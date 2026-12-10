@@ -13,7 +13,9 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
+	"github.com/jimbeveridge/loghorn/internal/ghtrace"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/recorder"
 	"github.com/jimbeveridge/loghorn/internal/wrap"
 )
@@ -30,6 +32,8 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 
 	var sources []io.Reader
 	var ghLogs []ghLog // one per source for the GitHub flags
+	var ghSpans [][]byte
+	var ghFailures []ghtrace.Failure
 	frame := configuredFrame(cfg)
 	switch kind {
 	case kindHistorical:
@@ -47,7 +51,11 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 		// it is framed record by record rather than by the configured format.
 		frame = ingest.Stored
 	case kindGHJob, kindGHRun:
-		ghLogs = fetchGHLogs(o)
+		if o.ghTrace {
+			ghLogs, ghSpans, ghFailures = fetchGHTrace(o)
+		} else {
+			ghLogs = fetchGHLogs(o)
+		}
 		for _, l := range ghLogs {
 			sources = append(sources, bytes.NewReader(l.data))
 		}
@@ -62,6 +70,17 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 		mode, runStart := webStoreMode(kind == kindHistorical, gh, kind == kindFile, time.Now())
 		ws = startWeb(o, cfg, cwd, mode, runStart)
 		defer ws.close()
+	}
+
+	if st := ws.store(); st != nil {
+		for _, l := range ghSpans {
+			if r, ok := record.NormalizeSpan(l); ok {
+				st.Add(r, time.Time{})
+			}
+		}
+	}
+	if m.filter {
+		printFailures(os.Stdout, ghFailures)
 	}
 
 	ro := recorder.Options{Store: ws.store(), Input: cfg.Input}
@@ -119,6 +138,57 @@ func fetchGHLogs(o opts) []ghLog {
 	if !o.ghAllJobs {
 		return []ghLog{{data: fetchGHLog(o)}}
 	}
+	run, jobs := runJobs(o)
+	describeAllJobs(os.Stderr, run.Run, jobs)
+	var logs []ghLog
+	for _, j := range jobs {
+		if l, ok := fetchJobLog(run, j); ok {
+			logs = append(logs, l)
+		}
+	}
+	if len(logs) == 0 {
+		fmt.Fprintf(os.Stderr, "loghorn: no job log of run %s could be fetched\n", run.Run)
+		os.Exit(1)
+	}
+	return logs
+}
+
+// fetchGHTrace reads -gh-run as a trace: the run's jobs and steps from the
+// jobs API, plus the logs of its failed jobs for their error lines (every
+// job's log with -gh-all-jobs, which also replays them). It returns the logs
+// to replay, the span lines and the failures for -filter.
+func fetchGHTrace(o opts) ([]ghLog, [][]byte, []ghtrace.Failure) {
+	run, jobs := runJobs(o)
+	if o.ghAllJobs {
+		describeAllJobs(os.Stderr, run.Run, jobs)
+	}
+	logs := map[int64][]byte{}
+	var replay []ghLog
+	for _, j := range jobs {
+		if !o.ghAllJobs && !j.Failed() {
+			continue
+		}
+		l, ok := fetchJobLog(run, j)
+		if !ok {
+			continue
+		}
+		logs[j.ID] = l.data
+		if o.ghAllJobs {
+			replay = append(replay, l)
+		}
+	}
+	spans, st, failures := ghtrace.Spans(jobs, logs, ghtrace.Options{Repo: run.Repo})
+	if len(spans) == 0 {
+		fmt.Fprintf(os.Stderr, "loghorn: no job of run %s has started\n", run.Run)
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stderr, "loghorn: run %s as a trace: %d spans (%s) for %d jobs and %d steps; %d errors and warnings kept from %d job logs (%d lines, %s)\n",
+		run.Run, st.Spans, size(st.SpanBytes), st.Jobs, st.Steps, st.Events, st.LogJobs, st.LogLines, size(st.LogBytes))
+	return replay, spans, failures
+}
+
+// runJobs resolves -gh-run and lists its jobs; every failure exits.
+func runJobs(o opts) (ghjob.RunRef, []ghjob.Job) {
 	run, err := ghjob.ParseRun(o.ghRun)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "loghorn:", err)
@@ -133,26 +203,49 @@ func fetchGHLogs(o opts) []ghLog {
 		}
 		os.Exit(1)
 	}
-	describeAllJobs(os.Stderr, run.Run, jobs)
-	var logs []ghLog
-	for _, j := range jobs {
-		data, err := ghjob.FetchLog(run.JobRef(j.ID))
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "loghorn: skipping job %d %q: %v\n", j.ID, j.Name, err)
-			continue
+	return run, jobs
+}
+
+// fetchJobLog downloads one job's log, tagged with its job; a failure is a
+// warning, and false.
+func fetchJobLog(run ghjob.RunRef, j ghjob.Job) (ghLog, bool) {
+	data, err := ghjob.FetchLog(run.JobRef(j.ID))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "loghorn: skipping job %d %q: %v\n", j.ID, j.Name, err)
+		return ghLog{}, false
+	}
+	id := strconv.FormatInt(j.ID, 10)
+	return ghLog{
+		name:   j.Name,
+		fields: map[string]any{"gh.job": j.Name, "gh.job_id": id},
+		data:   data,
+	}, true
+}
+
+// printFailures writes each failed job or step of a -gh-trace run and its
+// error lines, for -filter.
+func printFailures(w io.Writer, failures []ghtrace.Failure) {
+	for _, f := range failures {
+		where := f.Job
+		if f.Step != "" {
+			where += " / " + f.Step
 		}
-		id := strconv.FormatInt(j.ID, 10)
-		logs = append(logs, ghLog{
-			name:   j.Name,
-			fields: map[string]any{"gh.job": j.Name, "gh.job_id": id},
-			data:   data,
-		})
+		fmt.Fprintf(w, "FAILED %s (%s, %s)\n", where, f.Duration.Round(time.Second), f.Result)
+		for _, m := range f.Messages {
+			fmt.Fprintf(w, "    %s\n", m)
+		}
 	}
-	if len(logs) == 0 {
-		fmt.Fprintf(os.Stderr, "loghorn: no job log of run %s could be fetched\n", run.Run)
-		os.Exit(1)
+}
+
+// size formats a byte count for a person.
+func size(n int) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KB", float64(n)/(1<<10))
 	}
-	return logs
+	return fmt.Sprintf("%d B", n)
 }
 
 // fetchGHLog resolves -gh-job or -gh-run and fetches the job's whole log, so

@@ -52,6 +52,26 @@ type Job struct {
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	HTMLURL    string `json:"html_url"`
+	// RunAttempt counts re-runs of the run, from 1; 0 when GitHub omits it.
+	RunAttempt  int64  `json:"run_attempt"`
+	StartedAt   string `json:"started_at"`   // RFC 3339, "" before the job starts
+	CompletedAt string `json:"completed_at"` // RFC 3339, "" until it ends
+	Steps       []Step `json:"steps"`
+}
+
+// Step is one step of a job, as the jobs API lists it.
+type Step struct {
+	Number      int64  `json:"number"`
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Conclusion  string `json:"conclusion"`
+	StartedAt   string `json:"started_at"`
+	CompletedAt string `json:"completed_at"`
+}
+
+// Failed reports whether the step ended in failure.
+func (s Step) Failed() bool {
+	return s.Conclusion == "failure" || s.Conclusion == "timed_out"
 }
 
 // sanitize drops control characters from every text field. Job and workflow
@@ -59,8 +79,14 @@ type Job struct {
 // anyone opening a pull request — and are printed straight to the terminal,
 // so an escape sequence in one could otherwise drive it.
 func (j *Job) sanitize() {
-	for _, f := range []*string{&j.Name, &j.Workflow, &j.Branch, &j.Status, &j.Conclusion, &j.HTMLURL} {
+	for _, f := range []*string{&j.Name, &j.Workflow, &j.Branch, &j.Status, &j.Conclusion, &j.HTMLURL, &j.StartedAt, &j.CompletedAt} {
 		*f = stripControl(*f)
+	}
+	for i := range j.Steps {
+		st := &j.Steps[i]
+		for _, f := range []*string{&st.Name, &st.Status, &st.Conclusion, &st.StartedAt, &st.CompletedAt} {
+			*f = stripControl(*f)
+		}
 	}
 }
 
