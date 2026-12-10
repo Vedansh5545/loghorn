@@ -121,12 +121,17 @@ loghorn -web -historical            # the stored days, oldest first, then today
 loghorn -filter -gh-job 133607019104
 loghorn -web -gh-job https://github.com/owner/repo/actions/runs/43954926722/job/133607019104
 loghorn -web -gh-run https://github.com/owner/repo/actions/runs/43954926722
+loghorn -web -gh-run https://github.com/owner/repo/actions/runs/43954926722 -gh-all-jobs
 ```
 
 `-gh-job` takes a job ID (the number after `/job/` in its URL; the run is looked up) or
 the whole URL. `-gh-run` takes a run ID or run URL and shows the run's first failed job
 (its first job when none failed), listing every job on stderr so you can name another
-with `-gh-job`. Both go through the GitHub CLI, so `gh` must be installed and logged
+with `-gh-job`. Add `-gh-all-jobs` to replay every job of the run instead; each record
+gets `gh.job` (the job's name) and `gh.job_id` fields, so `-web` can filter or group by
+job, and `-filter` prints a `job <id> "<name>":` line on stderr before each job's
+failures. A job whose log can't be fetched (still running, say) is skipped with a
+warning. Both go through the GitHub CLI, so `gh` must be installed and logged
 in; a bare ID uses the repository of the current directory. The replay flags refuse a
 command or piped stdin, so from cron or CI pass `</dev/null`.
 
@@ -298,6 +303,7 @@ at most the 1000 most recent traces. See `docs/features.md`.
 | `-historical` | off | replay the stored files (needs `-web` or `-filter`) |
 | `-gh-job` | | replay a GitHub Actions job's log, by job ID or URL (needs `-web` or `-filter`) |
 | `-gh-run` | | replay the first failed job of a GitHub Actions run, by run ID or URL (needs `-web` or `-filter`) |
+| `-gh-all-jobs` | off | with `-gh-run`, replay every job of the run, tagging records with `gh.job` and `gh.job_id` |
 | `--otel` | off | receive the command's OTLP/HTTP logs and traces on 127.0.0.1 and record them (needs `-- <command>`) |
 | `-web` | off | serve the web query view on 127.0.0.1 and print its URL to stderr |
 | `-web-port` | `0` | port for `-web` (0 picks a free one) |

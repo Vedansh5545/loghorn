@@ -268,9 +268,16 @@ func Fetch(r Ref) (Job, []byte, error) {
 		return Job{}, nil, fmt.Errorf("reading job %s: %w", r.Job, err)
 	}
 	job.sanitize()
-	logs, err := api(r.Host, base+"/logs")
+	logs, err := FetchLog(r)
+	return job, logs, err
+}
+
+// FetchLog downloads a job's whole log without looking the job up, for a
+// caller that already has its record (from Jobs, say).
+func FetchLog(r Ref) ([]byte, error) {
+	logs, err := api(r.Host, repoPath(r.Repo)+"/actions/jobs/"+r.Job+"/logs")
 	if err != nil {
-		return job, nil, err
+		return nil, err
 	}
-	return job, bytes.TrimPrefix(logs, bom), nil
+	return bytes.TrimPrefix(logs, bom), nil
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -28,6 +29,7 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 	}
 
 	var sources []io.Reader
+	var ghLogs []ghLog // one per source for the GitHub flags
 	frame := configuredFrame(cfg)
 	switch kind {
 	case kindHistorical:
@@ -45,7 +47,10 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 		// it is framed record by record rather than by the configured format.
 		frame = ingest.Stored
 	case kindGHJob, kindGHRun:
-		sources = []io.Reader{bytes.NewReader(fetchGHLog(o))}
+		ghLogs = fetchGHLogs(o)
+		for _, l := range ghLogs {
+			sources = append(sources, bytes.NewReader(l.data))
+		}
 	case kindFile:
 		sources = []io.Reader{os.Stdin}
 	}
@@ -59,13 +64,25 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 		defer ws.close()
 	}
 
-	rec := recorder.New(recorder.Options{Store: ws.store(), Input: cfg.Input})
+	ro := recorder.Options{Store: ws.store(), Input: cfg.Input}
+	rec := recorder.New(ro)
 	var out io.Writer = io.Discard
 	if m.filter {
 		out = os.Stdout
 	}
-	// Each source is read on its own, in order: the stored days oldest first.
-	for _, src := range sources {
+	// Each source is read on its own, in order: the stored days oldest first,
+	// or a run's jobs by name.
+	for i, src := range sources {
+		if i < len(ghLogs) && ghLogs[i].fields != nil {
+			// Each job of -gh-all-jobs gets its own recorder, so its records
+			// carry its name and ID.
+			jo := ro
+			jo.Fields = ghLogs[i].fields
+			rec = recorder.New(jo)
+			if m.filter {
+				fmt.Fprintf(os.Stderr, "loghorn: job %s %q:\n", ghLogs[i].fields["gh.job_id"], ghLogs[i].name)
+			}
+		}
 		if err := wrap.Pipe(src, wrap.Options{Recorder: rec, Frame: frame, Filter: m.filter, Stdout: out}); err != nil {
 			fmt.Fprintln(os.Stderr, "loghorn:", err)
 			return 1
@@ -85,6 +102,57 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 		stop()
 	}
 	return 0
+}
+
+// ghLog is one GitHub Actions job's log to replay.
+type ghLog struct {
+	name   string
+	fields map[string]any // added to the job's records; nil for a single job
+	data   []byte
+}
+
+// fetchGHLogs fetches what the GitHub flags name: one job's log, or with
+// -gh-all-jobs every job's log of the run, each tagged with its job. A job
+// whose log can't be fetched (one still running, say) is skipped with a
+// warning; the run fails only when no log could be fetched at all.
+func fetchGHLogs(o opts) []ghLog {
+	if !o.ghAllJobs {
+		return []ghLog{{data: fetchGHLog(o)}}
+	}
+	run, err := ghjob.ParseRun(o.ghRun)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "loghorn:", err)
+		os.Exit(2)
+	}
+	refuseOtherInput("-gh-run reads a GitHub Actions log")
+	jobs, err := ghjob.Jobs(run)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "loghorn:", err)
+		if run.Repo == "" {
+			fmt.Fprintln(os.Stderr, bareIDHint)
+		}
+		os.Exit(1)
+	}
+	describeAllJobs(os.Stderr, run.Run, jobs)
+	var logs []ghLog
+	for _, j := range jobs {
+		data, err := ghjob.FetchLog(run.JobRef(j.ID))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "loghorn: skipping job %d %q: %v\n", j.ID, j.Name, err)
+			continue
+		}
+		id := strconv.FormatInt(j.ID, 10)
+		logs = append(logs, ghLog{
+			name:   j.Name,
+			fields: map[string]any{"gh.job": j.Name, "gh.job_id": id},
+			data:   data,
+		})
+	}
+	if len(logs) == 0 {
+		fmt.Fprintf(os.Stderr, "loghorn: no job log of run %s could be fetched\n", run.Run)
+		os.Exit(1)
+	}
+	return logs
 }
 
 // fetchGHLog resolves -gh-job or -gh-run and fetches the job's whole log, so

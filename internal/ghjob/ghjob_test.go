@@ -85,6 +85,24 @@ func TestFetchPassesRepoAndHost(t *testing.T) {
 	}
 }
 
+// FetchLog skips the job lookup: one gh call, for the log alone.
+func TestFetchLogMakesOneCall(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		return []byte("\xef\xbb\xbf2026-11-16T20:56:51Z hello\n"), nil
+	})
+	logs, err := FetchLog(Ref{Host: "ghe.example.com", Repo: "o/r", Job: "9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"api", "--hostname", "ghe.example.com", "repos/o/r/actions/jobs/9/logs"}}
+	if !reflect.DeepEqual(*calls, want) {
+		t.Fatalf("gh calls = %v, want %v", *calls, want)
+	}
+	if string(logs) != "2026-11-16T20:56:51Z hello\n" {
+		t.Fatalf("logs = %q", logs)
+	}
+}
+
 func TestFetchStopsAtTheFirstGHError(t *testing.T) {
 	calls := stubGH(t, func(args ...string) ([]byte, error) { return nil, errors.New("HTTP 404") })
 	if _, _, err := Fetch(Ref{Job: "9"}); err == nil || !strings.Contains(err.Error(), "404") {
