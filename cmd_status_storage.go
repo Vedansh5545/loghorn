@@ -14,8 +14,8 @@ import (
 )
 
 // storageLines are status's lines on serve's archive: its size against the
-// cap and keep days, then each producer the cap evicted files of since serve
-// started. "" when serve has no archive (a memory store, or a serve older
+// cap and keep days, then each tag's size and oldest day, marked "(cap)" when
+// the cap evicted a file of it since serve started. "" when serve has no archive (a memory store, or a serve older
 // than /api/storage) or doesn't answer.
 func storageLines(socket string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -39,11 +39,13 @@ func storageLines(socket string) string {
 		limit = "of " + config.FormatSize(u.Cap)
 	}
 	fmt.Fprintf(&b, "storage: %s %s, %d days\n", config.FormatSize(u.Bytes), limit, u.KeepDays)
-	for _, p := range u.Producers {
-		if p.Capped {
-			since := time.Unix(int64(p.Oldest)*86400, 0).UTC().Format("2006-01-02")
-			fmt.Fprintf(&b, "  %s/%s: since %s (cap)\n", p.App, p.Service, since)
+	for _, t := range u.Tags {
+		since := time.Unix(int64(t.Oldest)*86400, 0).UTC().Format("2006-01-02")
+		capped := ""
+		if t.Capped {
+			capped = " (cap)"
 		}
+		fmt.Fprintf(&b, "  %s: %s since %s%s\n", t.Tag, config.FormatSize(t.Bytes), since, capped)
 	}
 	return b.String()
 }

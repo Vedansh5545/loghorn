@@ -21,9 +21,9 @@ func TestStatusPrintsStorage(t *testing.T) {
 	t.Setenv("LOGHORN_DATA_DIR", e.data)
 	t.Setenv("LOGHORN_SOCKET", e.socket)
 	day := int(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC).Unix() / 86400)
-	usage := duckstore.Usage{Bytes: 2254857830, Cap: 10 << 30, KeepDays: 60, Producers: []duckstore.ProducerUsage{
-		{App: "shop", Service: "api", Bytes: 2 << 30, Oldest: day, Capped: true},
-		{App: "shop", Service: "web", Bytes: 1 << 20, Oldest: day - 5},
+	usage := duckstore.Usage{Bytes: 2254857830, Cap: 10 << 30, KeepDays: 60, Tags: []duckstore.TagUsage{
+		{Tag: "app", Bytes: 2 << 30, Oldest: day - 5},
+		{Tag: "test", Bytes: 1 << 20, Oldest: day, Capped: true},
 	}}
 	var mu sync.Mutex // guards usage and storage: the handler runs on serve's goroutine
 	storage := true
@@ -53,14 +53,14 @@ func TestStatusPrintsStorage(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d stderr %q", code, errOut)
 	}
-	want := "storage: 2.1 GiB of 10 GiB, 60 days\n  shop/api: since 2026-12-03 (cap)\n"
-	if !strings.Contains(out, want) || strings.Contains(out, "shop/web") {
+	want := "storage: 2.1 GiB of 10 GiB, 60 days\n  app: 2 GiB since 2026-11-28\n  test: 1 MiB since 2026-12-03 (cap)\n"
+	if !strings.Contains(out, want) {
 		t.Errorf("status output:\n%s\nwant it to hold:\n%s", out, want)
 	}
 
 	mu.Lock()
 	usage.Cap = 0
-	usage.Producers = nil
+	usage.Tags = nil
 	mu.Unlock()
 	if out, _, _ := dispatchIn(t, devNull(t), "status"); !strings.Contains(out, "storage: 2.1 GiB (no cap), 60 days\n") {
 		t.Errorf("no cap: status output:\n%s", out)

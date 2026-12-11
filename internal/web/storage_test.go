@@ -21,7 +21,7 @@ func TestStorageEndpoint(t *testing.T) {
 	f := &fixture{srv: srv}
 	var u duckstore.Usage
 	f.getJSON(t, "/api/storage", &u)
-	if u.Cap != 5<<30 || u.KeepDays != 30 || u.Bytes != 0 || u.Producers == nil || len(u.Producers) != 0 {
+	if u.Cap != 5<<30 || u.KeepDays != 30 || u.Bytes != 0 || u.Tags == nil || len(u.Tags) != 0 {
 		t.Errorf("usage %+v", u)
 	}
 

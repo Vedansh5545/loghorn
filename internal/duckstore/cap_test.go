@@ -1,7 +1,7 @@
 package duckstore
 
 import (
-	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -64,22 +64,6 @@ func (r *capRig) archive(t *testing.T) {
 // capDays are the four days before archDay.
 var capDays = []int{archDay - 4, archDay - 3, archDay - 2, archDay - 1}
 
-// twoProducers archives a/x with 2000 rows and b/y with 20 a day over
-// capDays, with extra, with no cap, and returns the rig.
-func twoProducers(t *testing.T, extra ...record.Record) *capRig {
-	t.Helper()
-	r := &capRig{dir: t.TempDir()}
-	r.open(t, 0, false)
-	for i, d := range capDays {
-		addSync(t, r.e, dated(appRows(t, d, 1+i*10000, 2000, "a", "x"))...)
-		addSync(t, r.e, dated(appRows(t, d, 5000+i*10000, 20, "b", "y"))...)
-	}
-	addSync(t, r.e, extra...)
-	addSync(t, r.e, withSeq(logRec(t, "s", "api", `,"n":0`), archDay<<32+1))
-	r.archive(t)
-	return r
-}
-
 // dated sets each record's time to 10:00 of its arrival day, so the index
 // groups it by that day.
 func dated(rs []record.Record) []record.Record {
@@ -106,43 +90,6 @@ func totalBytes(e *Engine) int64 {
 		n += f.bytes
 	}
 	return n
-}
-
-func TestCapEvictsHeaviestProducer(t *testing.T) {
-	t.Skip("Task 2")
-	r := twoProducers(t)
-	a, b := "a", "b"
-	fa, fb := filesOf(r.e, a), filesOf(r.e, b)
-	if len(fa) != 4 || len(fb) != 4 {
-		t.Fatalf("producer files a %d, b %d, want 4 each: %v", len(fa), len(fb), fileNames(r.e))
-	}
-	// Over by just under a's two oldest files: those two go.
-	limit := totalBytes(r.e) - fa[capDays[0]].bytes - fa[capDays[1]].bytes + 1
-	r.open(t, limit, false)
-	r.archive(t)
-	fa, fb = filesOf(r.e, a), filesOf(r.e, b)
-	if len(fb) != 4 {
-		t.Errorf("b kept %d files, want 4: %v", len(fb), fileNames(r.e))
-	}
-	if len(fa) != 2 || fa[capDays[2]].path == "" || fa[capDays[3]].path == "" {
-		t.Errorf("a kept %v, want its two newest: %v", fa, fileNames(r.e))
-	}
-	for _, d := range capDays[:2] {
-		if m, _ := filepath.Glob(filepath.Join(r.dir, ArchiveDir, archivePrefix+dayName(d)+"."+a+".*")); len(m) != 0 {
-			t.Errorf("evicted file still on disk: %v", m)
-		}
-		if got := r.warned("dropped a/x " + dayName(d)); len(got) != 1 {
-			t.Errorf("eviction log of %s: %v", dayName(d), got)
-		}
-	}
-	if totalBytes(r.e) > limit {
-		t.Errorf("archive %d bytes over cap %d", totalBytes(r.e), limit)
-	}
-	var n int
-	if err := r.e.DB().QueryRow("SELECT count(*) FROM all_records WHERE _app_key = 'a'").Scan(&n); err != nil || n != 4000 {
-		t.Errorf("a's records = %d (%v), want 4000", n, err)
-	}
-	checkDistinct(t, r.e)
 }
 
 func TestCapFallsBackToSharedByAge(t *testing.T) {
@@ -174,108 +121,153 @@ func TestCapFallsBackToSharedByAge(t *testing.T) {
 	}
 }
 
-func TestCapNothingEvictable(t *testing.T) {
-	t.Skip("Task 2")
+func TestCapOrder(t *testing.T) {
+	f := func(day int, tag string, gen int) archiveFile {
+		return archiveFile{first: day, last: day, tag: tag, gen: gen, path: archiveName(day, day, tag, gen)}
+	}
+	old := f(0, tagApp, 1)
+	old.superseded = true
+	app1, test1, mixed2 := f(1, tagApp, 2), f(1, tagTest, 3), f(2, "", 4)
+	test2, app3, test3 := f(2, tagTest, 5), f(3, tagApp, 6), f(3, tagTest, 7)
+	files := sortArchives([]archiveFile{app1, test1, mixed2, test2, app3, test3, old})
+	for i, want := range []archiveFile{old, test1, test2, app1, mixed2} {
+		got, ok := capVictim(files)
+		if !ok || got.path != want.path {
+			t.Fatalf("pick %d: %q (%v), want %q", i, got.path, ok, want.path)
+		}
+		files = slices.DeleteFunc(files, func(g archiveFile) bool { return g.path == got.path })
+	}
+	if got, ok := capVictim(files); ok {
+		t.Errorf("victim %q, want none: only the newest of each class is left", got.path)
+	}
+}
+
+// capArchive archives rows, with a row of archDay, with no cap and no
+// merging, and returns the rig.
+func capArchive(t *testing.T, rows ...record.Record) *capRig {
+	t.Helper()
 	r := &capRig{dir: t.TempDir()}
-	r.open(t, 0, false)
-	d := archDay - 1
-	addSync(t, r.e, appRows(t, d, 1, 30, "a", "x")...)
-	addSync(t, r.e, appRows(t, d, 100, 3, "b", "y")...)
+	r.open(t, 0, true)
+	addSync(t, r.e, rows...)
 	addSync(t, r.e, withSeq(logRec(t, "s", "api", `,"n":0`), archDay<<32+1))
 	r.archive(t)
-	before := fileNames(r.e)
-	if len(before) != 2 {
-		t.Fatalf("archives %v, want a producer file and a shared one", before)
-	}
-	r.open(t, 1, false)
-	r.archive(t)
-	r.archive(t)
-	if got := fileNames(r.e); strings.Join(got, ",") != strings.Join(before, ",") {
-		t.Errorf("archives %v, want %v kept", got, before)
-	}
-	got := r.warned("archive-cap")
-	if len(got) != 1 || !strings.Contains(got[0], "over its cap") {
-		t.Errorf("cap warnings %v, want exactly one", got)
-	}
-	if n := len(r.warned("dropped")); n != 0 {
-		t.Errorf("%d eviction logs, want none", n)
-	}
+	return r
 }
 
-func TestCapDropsInstancesOfEvicted(t *testing.T) {
-	t.Skip("Task 2")
-	// a was light the day before capDays: its 3 rows went to the shared file,
-	// which the cap keeps, so their index rows must stay.
-	const ix = "loghorn_db.main._instances"
-	light := capDays[0] - 1
-	r := twoProducers(t, dated(appRows(t, light, 9000, 3, "a", "x"))...)
-	if len(filesOf(r.e, tagApp)) != 1 {
-		t.Fatalf("archives %v, want a shared file of the light day", fileNames(r.e))
+// testDays are 3 test rows on each of days.
+func testDays(t *testing.T, days ...int) []record.Record {
+	t.Helper()
+	var out []record.Record
+	for i, d := range days {
+		out = append(out, dated(tagRows(t, d, 1+i*100, 3, true))...)
 	}
-	lightRows := len(ixRows(t, r.e, ix, "app_key = 'a' AND last_id < ?", int64(light+1)<<32))
-	if lightRows == 0 {
-		t.Fatal("no _instances rows of a's light day")
+	return out
+}
+
+func TestCapOnlyTests(t *testing.T) {
+	r := capArchive(t, testDays(t, capDays...)...)
+	if len(r.e.arch.files) != 4 || len(filesOf(r.e, tagTest)) != 4 {
+		t.Fatalf("archives %v, want 4 test files", fileNames(r.e))
 	}
-	rowsOf := func(app string) []ixRow { return ixRows(t, r.e, ix, "app_key = ?", app) }
-	if len(rowsOf("a")) == 0 || len(rowsOf("b")) == 0 {
-		t.Fatalf("no _instances rows: a %v, b %v", rowsOf("a"), rowsOf("b"))
+	r.open(t, 1, true)
+	r.archive(t)
+	r.archive(t)
+	left := filesOf(r.e, tagTest)
+	if len(r.e.arch.files) != 1 || left[capDays[3]].path == "" {
+		t.Errorf("archives %v, want only the newest", fileNames(r.e))
 	}
-	bBefore := len(rowsOf("b"))
-	evicted := func() (n int) {
-		for _, row := range rowsOf("a") {
-			if dayOf(int(row.firstID)) == capDays[0] && dayOf(int(row.lastID)) == capDays[0] {
-				n++
-			}
+	if got := r.warned("raise [serve] archive-cap"); len(got) != 1 {
+		t.Errorf("over-cap warnings %v, want one", got)
+	}
+	for _, d := range capDays[:3] {
+		if got := r.warned("dropped the test archive of " + dayName(d)); len(got) != 1 {
+			t.Errorf("eviction log of %s: %v", dayName(d), got)
 		}
-		return n
-	}
-	if evicted() == 0 {
-		t.Fatal("no _instances rows of a's first heavy day")
-	}
-	fa := filesOf(r.e, "a")
-	r.open(t, totalBytes(r.e)-fa[capDays[0]].bytes, false)
-	r.archive(t)
-	if len(filesOf(r.e, "a")) != 3 {
-		t.Fatalf("archives %v, want a's oldest evicted", fileNames(r.e))
-	}
-	if n := evicted(); n != 0 {
-		t.Errorf("%d rows of a's evicted day stayed", n)
-	}
-	if len(rowsOf("a")) == 0 {
-		t.Error("a's rows of later days went too")
-	}
-	if got := len(ixRows(t, r.e, ix, "app_key = 'a' AND last_id < ?", int64(light+1)<<32)); got != lightRows {
-		t.Errorf("a's rows of its light day %d, want %d kept", got, lightRows)
-	}
-	if got := len(rowsOf("b")); got != bBefore {
-		t.Errorf("b's rows %d, want %d", got, bBefore)
 	}
 }
 
-func TestArchiveUsage(t *testing.T) {
-	t.Skip("Task 2")
-	r := twoProducers(t)
+func TestCapDropsInstancesByTag(t *testing.T) {
+	const ix = "loghorn_db.main._instances"
+	d1, d2 := capDays[0], capDays[1]
+	rows := testDays(t, d1, d2)
+	rows = append(rows, dated(appRows(t, d1, 5000, 3, "shop", "web"))...)
+	r := capArchive(t, rows...)
+	count := func(test bool, day int) int {
+		return len(ixRows(t, r.e, ix, "test = ? AND first_id >= ? AND last_id < ?",
+			test, int64(day)<<32, int64(day+1)<<32))
+	}
+	app, later := count(false, d1), count(true, d2)
+	if count(true, d1) == 0 || app == 0 || later == 0 {
+		t.Fatalf("index rows: test d1 %d, app d1 %d, test d2 %d", count(true, d1), app, later)
+	}
+	r.open(t, totalBytes(r.e)-filesOf(r.e, tagTest)[d1].bytes, true)
+	r.archive(t)
+	if f := filesOf(r.e, tagTest); len(f) != 1 || f[d2].path == "" || len(filesOf(r.e, tagApp)) != 1 {
+		t.Fatalf("archives %v, want the test file of d1 evicted", fileNames(r.e))
+	}
+	if n := count(true, d1); n != 0 {
+		t.Errorf("%d test index rows of the evicted day stayed", n)
+	}
+	if n := count(false, d1); n != app {
+		t.Errorf("app index rows of d1: %d, want %d kept", n, app)
+	}
+	if n := count(true, d2); n != later {
+		t.Errorf("test index rows of d2: %d, want %d kept", n, later)
+	}
+}
+
+func TestUncoveredDays(t *testing.T) {
+	f := func(first, last int, tag string) archiveFile { return archiveFile{first: first, last: last, tag: tag} }
+	gone := f(1, 7, tagTest)
+	superseded := f(1, 7, tagTest)
+	superseded.superseded = true
+	for _, c := range []struct {
+		name string
+		gone archiveFile
+		left []archiveFile
+		want [][2]int
+	}{
+		{"nothing left", gone, nil, [][2]int{{1, 7}}},
+		{"the other tag and superseded files don't cover", gone,
+			[]archiveFile{f(1, 7, tagApp), superseded}, [][2]int{{1, 7}}},
+		{"a late file of the tag keeps its day", gone, []archiveFile{f(3, 3, tagTest)}, [][2]int{{1, 2}, {4, 7}}},
+		{"a mixed file may hold the tag's rows", gone, []archiveFile{f(5, 9, "")}, [][2]int{{1, 4}}},
+		{"any file may hold a mixed file's rows", f(1, 2, ""), []archiveFile{f(1, 1, tagApp), f(2, 2, tagTest)}, nil},
+	} {
+		if got := uncoveredDays(c.gone, c.left); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestArchiveUsageByTag(t *testing.T) {
+	d1, d2 := capDays[0], capDays[1]
+	rows := testDays(t, d1, d2)
+	rows = append(rows, dated(appRows(t, d2, 5000, 3, "shop", "web"))...)
+	r := capArchive(t, rows...)
+	app, tests := filesOf(r.e, tagApp), filesOf(r.e, tagTest)
 	u := r.e.ArchiveUsage()
 	if u.Bytes != totalBytes(r.e) || u.Cap != 0 || u.KeepDays != 60 {
 		t.Errorf("usage %+v, want bytes %d, cap 0, 60 days", u, totalBytes(r.e))
 	}
-	if len(u.Producers) != 2 || u.Producers[0].App != "a" || u.Producers[0].Service != "x" ||
-		u.Producers[1].App != "b" || u.Producers[1].Service != "y" ||
-		u.Producers[0].Bytes < u.Producers[1].Bytes || u.Producers[0].Oldest != capDays[0] ||
-		u.Producers[0].Capped || u.Producers[1].Capped {
-		t.Fatalf("producers %+v", u.Producers)
+	want := []TagUsage{
+		{Tag: "app", Bytes: app[d2].bytes, Oldest: d2},
+		{Tag: "test", Bytes: tests[d1].bytes + tests[d2].bytes, Oldest: d1},
 	}
-	fa := filesOf(r.e, "a")
-	limit := totalBytes(r.e) - fa[capDays[0]].bytes
-	r.open(t, limit, false)
+	if !slices.Equal(u.Tags, want) {
+		t.Fatalf("tags %+v, want %+v", u.Tags, want)
+	}
+	limit := totalBytes(r.e) - tests[d1].bytes
+	r.open(t, limit, true)
 	r.archive(t)
 	u = r.e.ArchiveUsage()
 	if u.Cap != limit || u.Bytes != totalBytes(r.e) {
 		t.Errorf("usage %+v, want cap %d", u, limit)
 	}
-	// Capped is per serve: the reopened engine evicted a's oldest file.
-	if !u.Producers[0].Capped || u.Producers[0].Oldest != capDays[1] || u.Producers[1].Capped {
-		t.Errorf("producers after the cap %+v", u.Producers)
+	// Capped is per serve: the reopened engine evicted the oldest test file.
+	want[1] = TagUsage{Tag: "test", Bytes: tests[d2].bytes, Oldest: d2, Capped: true}
+	if !slices.Equal(u.Tags, want) {
+		t.Errorf("tags after the cap %+v, want %+v", u.Tags, want)
 	}
 	m, err := OpenMemory(config.Input{}, nil)
 	if err != nil {

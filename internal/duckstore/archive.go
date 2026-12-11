@@ -37,9 +37,10 @@ type archiveFile struct {
 
 type archiveState struct {
 	files   []archiveFile
-	lastDay int // the latest day written (writer); 0 until Archive runs
-	cutoff  int // the first day kept (today − KeepDays); 0 until Archive runs
-	gen     int // the last gen nextGen gave out
+	lastDay int             // the latest day written (writer); 0 until Archive runs
+	cutoff  int             // the first day kept (today − KeepDays); 0 until Archive runs
+	gen     int             // the last gen nextGen gave out
+	capped  map[string]bool // tags (tagName) the cap evicted a file of; under schemaMu
 }
 
 // DefaultKeepDays is how many days before today archives are kept when
