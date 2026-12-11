@@ -1317,25 +1317,27 @@ func TestQueryFilterErrorLocates(t *testing.T) {
 }
 
 // modeServer serves, on a unix socket, a store of app shop holding one span
-// from a test process when test is set, else one from an app process.
-func modeServer(t *testing.T, test bool) *http.Client {
+// for each of modes: from a test process (true), from an app process (false).
+func modeServer(t *testing.T, modes ...bool) *http.Client {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	st := store.New(store.ModeLive)
 	t.Cleanup(func() { st.Close() })
-	attrs := `{"http.route":"/cart"}`
-	if test {
-		attrs = `{"test.case.name":"TestCart"}`
-	}
 	t0 := time.Now().Add(-10 * time.Minute)
-	line := fmt.Sprintf(`{"trace_id":"%032d","span_id":"%016d","parent_span_id":"","name":"op","kind":"server","start":%q,"end":%q,"duration_ms":5,"service.name":"shop","service.instance.id":"i1","attributes":%s}`,
-		1, 1, t0.Format(time.RFC3339Nano), t0.Add(time.Second).Format(time.RFC3339Nano), attrs)
-	r, ok := record.NormalizeSpan([]byte(line))
-	if !ok {
-		t.Fatal(line)
+	for i, test := range modes {
+		attrs := `{"http.route":"/cart"}`
+		if test {
+			attrs = `{"test.case.name":"TestCart"}`
+		}
+		line := fmt.Sprintf(`{"trace_id":"%032d","span_id":"%016d","parent_span_id":"","name":"op","kind":"server","start":%q,"end":%q,"duration_ms":5,"service.name":"shop","service.instance.id":"i%d","attributes":%s}`,
+			i+1, i+1, t0.Format(time.RFC3339Nano), t0.Add(time.Second).Format(time.RFC3339Nano), i+1, attrs)
+		r, ok := record.NormalizeSpan([]byte(line))
+		if !ok {
+			t.Fatal(line)
+		}
+		r.AppKey = "shop"
+		st.Add(r, time.Time{})
 	}
-	r.AppKey = "shop"
-	st.Add(r, time.Time{})
 	st.Flush()
 	path := filepath.Join(shortTemp(t), "s.sock")
 	ln, err := net.Listen("unix", path)
@@ -1348,13 +1350,14 @@ func modeServer(t *testing.T, test bool) *http.Client {
 	return unixClient(path)
 }
 
-// TestNoResultsHint: a query in one mode that finds nothing says so in
+// TestNoResultsHint: a query in a mode with no records says so in
 // X-Loghorn-Note when the other mode has records, in /api/query (the page's
 // JSON and an export format) and /api/sql; never when the other mode is
-// empty, and never when the query found rows.
+// empty, never when the query's own mode has records (a filter that matched
+// nothing), and never when the query found rows.
 func TestNoResultsHint(t *testing.T) {
-	const addTests = "no app records matched; test records are separate: add -tests"
-	const dropTests = "no test records matched; app records are separate: drop -tests"
+	const addTests = "there are no app records; test records are separate: add -tests"
+	const dropTests = "there are no test records; app records are separate: drop -tests"
 	note := func(c *http.Client, path, body string) string {
 		t.Helper()
 		resp, b := postSQL(t, c, "http://loghorn"+path, body)
@@ -1402,5 +1405,15 @@ func TestNoResultsHint(t *testing.T) {
 	}
 	if got := note(appsOnly, "/api/sql", sqlBody(true)); got != dropTests {
 		t.Errorf("apps only, /api/sql test mode: note %q", got)
+	}
+	both := modeServer(t, false, true)
+	for _, tests := range []bool{false, true} {
+		if got := note(both, "/api/query", q("cart", "tsv", tests)); got != "" {
+			t.Errorf("both modes, tests=%v, no rows: note %q", tests, got)
+		}
+		body := fmt.Sprintf(`{"sql":"SELECT * FROM spans WHERE name = 'none'","tests":%v}`, tests)
+		if got := note(both, "/api/sql", body); got != "" {
+			t.Errorf("both modes, /api/sql tests=%v, no rows: note %q", tests, got)
+		}
 	}
 }

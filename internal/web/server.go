@@ -618,7 +618,8 @@ func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// A query that matched nothing says when the other mode has records.
+	// A query that matched nothing says when its mode is empty and the other
+	// is not.
 	hint := ""
 	if format != export.SQL && res.Matched == 0 {
 		hint = s.modeHint(r.Context(), q.Focus.Mode())

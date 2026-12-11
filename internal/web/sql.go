@@ -57,7 +57,7 @@ type sqlRequest struct {
 // Each text value is cut to max_cell bytes and rows past about max_bytes of
 // answer are left out (capCells, capBytes), with a note for each.
 // The tables hold the request's mode (tests) only; a query with no rows
-// gets a note when the other mode has records (modeHint).
+// gets a note when its mode has no records and the other has (modeHint).
 // It is served on serve's unix socket only: the page never sends SQL.
 func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	if !onUnixSocket(r) {
@@ -174,17 +174,19 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b.Bytes())
 }
 
-// modeHint is the note for an answer with no rows in mode tests when the
-// other mode has records ("" when it has none): app and test records are
-// kept apart, so a query in the wrong mode finds nothing.
+// modeHint is the note for an answer with no rows in mode tests when that
+// mode holds no records at all and the other mode does ("" otherwise): app
+// and test records are kept apart, so a query in the empty mode finds
+// nothing. A mode that has records gets no hint: its empty answer is the
+// query's own (a filter that matched nothing), not the wrong mode.
 func (s *server) modeHint(ctx context.Context, tests bool) string {
-	if !s.o.Store.HasMode(ctx, !tests) {
+	if s.o.Store.HasMode(ctx, tests) || !s.o.Store.HasMode(ctx, !tests) {
 		return ""
 	}
 	if tests {
-		return "no test records matched; app records are separate: drop -tests"
+		return "there are no test records; app records are separate: drop -tests"
 	}
-	return "no app records matched; test records are separate: add -tests"
+	return "there are no app records; test records are separate: add -tests"
 }
 
 // capCells cuts every text value of rows (a string, or JSON text) longer
