@@ -2,11 +2,13 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -591,5 +593,148 @@ func TestOldInstancesGainTestColumn(t *testing.T) {
 		if p := openWith(t, dir, nil); p != "" {
 			t.Errorf("%s: next open printed %q, want no rebuild", old.stamp, p)
 		}
+	}
+}
+
+// TestMigrateV4StoreToV5EndToEnd: a v4 folder (DuckDB file with today's hot
+// rows and an _instances built by the v4 rules; archives: a shared+producer
+// day, a merged week with a late day, a legacy day) -> store.Open -> no
+// error; records in app mode + test mode == records before; the archive dir
+// has no untagged name; EnsureInstances rebuilt the index (stamp "instances
+// 6", test = bool_or(_test) over the process); a second Open migrates
+// nothing.
+func TestMigrateV4StoreToV5EndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	today := DayNumber(dayNow)
+	at := func(day int, m time.Duration) time.Time {
+		return time.Unix(int64(day)*86400, 0).UTC().Add(m * time.Minute)
+	}
+	var recs []record.Record
+	rec := func(day, n int, ts time.Time, kv ...any) {
+		f := map[string]any{"message": "m"}
+		for i := 0; i+1 < len(kv); i += 2 {
+			f[kv[i].(string)] = kv[i+1]
+		}
+		recs = append(recs, record.Record{Seq: day<<32 + n, AppKey: "shop", Time: ts, Fields: f, Raw: []byte(fmt.Sprintf("r %d %d", day, n))})
+	}
+	ids := func(day int, ns ...int) string {
+		var q []string
+		for _, n := range ns {
+			q = append(q, fmt.Sprint(int64(day)<<32+int64(n)))
+		}
+		return "_id IN (" + strings.Join(q, ", ") + ")"
+	}
+	name := func(first, last int, mid string) string {
+		n := "records-" + time.Unix(int64(first)*86400, 0).UTC().Format("2006-01-02")
+		if last != first {
+			n += "_" + time.Unix(int64(last)*86400, 0).UTC().Format("2006-01-02")
+		}
+		return n + mid + ".parquet"
+	}
+	inst := func(id string) []any {
+		return []any{"otel.resource.service.instance.id", id, "otel.resource.service.name", "shop-api"}
+	}
+	pid := []any{"otel.resource.process.pid", json.Number("42"), "otel.resource.host.name", "laptop", "otel.resource.service.name", "shop-worker"}
+	// A merged week: an app instance A and a test instance T each day.
+	w1, w7 := today-12, today-6
+	var week []string
+	for d := w1; d <= w7; d++ {
+		rec(d, 1, at(d, 600), inst("A")...)
+		rec(d, 2, at(d, 600), append(inst("T"), "test.case.name", "TestCart")...)
+		week = append(week, "("+ids(d, 1, 2)+")")
+	}
+	// A late day of the week: a new row, and one the merged file holds too.
+	w3 := w1 + 2
+	rec(w3, 3, at(w3, 700), inst("A")...)
+	// A shared and a producer file of one day: P's child there, its test
+	// span hot today.
+	p := today - 3
+	rec(p, 1, at(p, 600), inst("A")...)
+	rec(p, 2, at(p, 601), inst("A")...)
+	rec(p, 3, at(p, 600), inst("P")...)
+	// A legacy file of yesterday: a pid's test span before midnight, the
+	// pid's next row hot after it.
+	y := today - 1
+	rec(y, 1, at(y, 24*60-10), append(slices.Clone(pid), "test.case.name", "TestCart")...)
+	rec(today, 1, at(today, 10), pid...)
+	rec(today, 2, at(today, 60), append(inst("P"), "test.case.name", "TestCart")...)
+	rec(today, 3, at(today, 60), inst("A")...)
+	e, err := duckstore.OpenFiles(config.Input{}, nil, duckstore.FileOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range recs {
+		e.Add(r)
+	}
+	if !e.Sync(time.Minute) {
+		t.Fatal("sync timed out")
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := duckstoretest.WriteV4(dir, []duckstoretest.MixedFile{
+		{Name: name(w1, w7, ".g5"), Cond: strings.Join(week, " OR ")},
+		{Name: name(w3, w3, ".g8"), Cond: ids(w3, 2, 3)},
+		{Name: name(p, p, ".g3"), Cond: ids(p, 1, 2)},
+		{Name: name(p, p, ".0123456789ab.g3"), Cond: ids(p, 3)},
+		{Name: name(y, y, ""), Cond: ids(y, 1)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Test rows: T's, P's (the child by the process rule) and the pid's.
+	const total, wantTests = 7*2 + 1 + 3 + 1 + 3, 7 + 2 + 2
+	var progress strings.Builder
+	open := func() {
+		t.Helper()
+		s, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow }, Warn: func(string) {}, Progress: &progress})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open()
+	for _, want := range []string{"upgrading stored records to schema 5", "(split)", "upgrade done", "indexed runs"} {
+		if !strings.Contains(progress.String(), want) {
+			t.Errorf("progress %q, want %q", progress.String(), want)
+		}
+	}
+	names, err := filepath.Glob(filepath.Join(dir, duckstore.ArchiveDir, "records-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if b := filepath.Base(n); !strings.Contains(b, ".app.") && !strings.Contains(b, ".test.") {
+			t.Errorf("untagged %s left", b)
+		}
+	}
+	if got := fileQuery(t, dir, "SELECT value FROM _meta WHERE key = 'instances_config'"); !reflect.DeepEqual(got, []string{"instances 6"}) {
+		t.Errorf("stamp %v", got)
+	}
+	if got := fileQuery(t, dir, "SELECT key, bool_and(test), bool_or(test) FROM _instances WHERE kind = 'instance' GROUP BY key ORDER BY key"); !reflect.DeepEqual(got, []string{"A|false|false", "P|true|true", "T|true|true"}) {
+		t.Errorf("instances %v", got)
+	}
+	if got := fileQuery(t, dir, "SELECT bool_and(test) FROM _instances WHERE kind = 'pid'"); !reflect.DeepEqual(got, []string{"true"}) {
+		t.Errorf("pid sessions test %v", got)
+	}
+	r, err := duckstore.OpenFiles(config.Input{}, nil, duckstore.FileOptions{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n [2]int
+	for i, test := range []bool{false, true} {
+		if err := r.DB().QueryRow("SELECT count(*) FROM " + duckstore.RecordsView(test)).Scan(&n[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.Close()
+	if n[0]+n[1] != total || n[1] != wantTests {
+		t.Errorf("app %d + test %d records, want %d with %d test", n[0], n[1], total, wantTests)
+	}
+	progress.Reset()
+	open()
+	if progress.Len() > 0 {
+		t.Errorf("second open printed %q", progress.String())
 	}
 }

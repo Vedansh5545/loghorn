@@ -14,7 +14,10 @@
   clients see no socket until it ends.
 - `store.Open` (`openWriter`): `upgradeText` (one-time: deletes text logs
   an earlier serve left, importing them first when the store isn't marked
-  imported) → `duckstore.Migrate` (always; progress on serve's log) →
+  imported) → `duckstore.Migrate` (always; progress on serve's log: the
+  per-file steps, then the v5 finish, `finishSplit` in `split.go`, while
+  `splitPending`: the test-process rule over stored rows and the split of
+  mixed archives into app and test files, one commit per group) →
   `OpenFiles` → `Archive` → `ensureInstances` → `ready`. A newer-schema file
   or a failed migration (`store.SchemaFailure`) fails serve's start, so the
   next start resumes; any other store failure keeps the memory fallback (an

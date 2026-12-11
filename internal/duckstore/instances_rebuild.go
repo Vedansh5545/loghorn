@@ -137,14 +137,36 @@ func groupKeySQL(app, host, repo, branch, env, service, commit, day string) stri
 
 // rebuildSQL selects the _instances rows of the records src selects, the
 // same rows the indexer gives when it writes them in _id order (see
-// indexer.assign): the promoted columns are record.PromotedOf's values, and
-// the other facets are read resource first, strings only, as
-// record.Identity reads them. One limit: a pid's records are ordered by
-// _time (untimed last), where the live indexer takes them in arrival order,
-// so untimed or out-of-order pid records can split into sessions
-// differently. test is any of the key's records' stored _test, and
-// test_run testRunOf (NULL for a group).
+// indexer.assign): an aggregate over keyedSQL by (kind, key, env_key). test
+// is any of the key's records' stored _test, and test_run testRunOf (NULL
+// for a group).
 func (e *Engine) rebuildSQL(src string) string {
+	first := func(c string) string {
+		return "min_by(" + c + ", _id) FILTER (WHERE " + c + " IS NOT NULL)"
+	}
+	return `SELECT kind, key, ` + first("nullif(app, '')") + `, env_key, ` + first("host") + `, ` + first("repo") + `, ` + first("branch") + `,
+	` + first("env") + `, ` + first("service") + `, ` + first(`"commit"`) + `, ` + first("pid") + `, ` + first("run_value") + `,
+	` + first("day") + `, min(_time), max(_time), min(_id), max(_id), count(*), bool_or(test), ` + first("test_run") + `
+FROM (` + e.keyedSQL(src) + `) GROUP BY kind, key, env_key`
+}
+
+// keyedSQL selects one row per record of src with the _instances row it
+// belongs to (kind, key) and the facets rebuildSQL aggregates: _id, _time,
+// env_key, app, host, repo, branch, env, service, "commit", test (the
+// stored _test), pid, run_value, day and test_run. It is keyedOver over
+// factsSQL.
+func (e *Engine) keyedSQL(src string) string {
+	return keyedOver(e.factsSQL(src))
+}
+
+// factsSQL selects, for each record of src, the facts keyedOver keys it by,
+// one row each and no row beside it: _id, _time, env_key, app, inst, pid,
+// service, env, test (the stored _test), host, repo, branch, "commit",
+// run_id, run_value and test_run. The promoted columns are
+// record.PromotedOf's values, and the other facets are read resource first,
+// strings only, as record.Identity reads them. It parses attributes: over
+// many wide rows, run it on bounded _id ranges (see testProcessIDs).
+func (e *Engine) factsSQL(src string) string {
 	var paths []string
 	idx := map[string]int{} // attr -> 1-based index of its resource path in j
 	str := func(i int) string {
@@ -184,22 +206,28 @@ func (e *Engine) rebuildSQL(src string) string {
 		b.WriteString(" END")
 		runValue = b.String()
 	}
-	groupKey := groupKeySQL("app", "host", "repo", "branch", "env", "service", `"commit"`, "day")
-	pidWin := "PARTITION BY app, host, service, pid"
-	facets := "_id, _time, env_key, app, host, repo, branch, env, service, \"commit\", test"
-	first := func(c string) string {
-		return "min_by(" + c + ", _id) FILTER (WHERE " + c + " IS NOT NULL)"
-	}
 	return `WITH r AS (
 	SELECT _id, _time, _env AS env_key, coalesce(_app_key, '') AS app, "service.instance.id" AS inst, "process.pid" AS pid,
 		"service.name" AS service, "deployment.environment.name" AS env,
 		json_extract(attributes, [` + strings.Join(paths, ", ") + `]) AS j,
 		_test AS test
 	FROM (` + src + `)
-), f AS (
-	SELECT _id, _time, env_key, app, inst, pid, service, env, test, ` + host + ` AS host, ` + repo + ` AS repo, ` + branch + ` AS branch,
-		` + commit + ` AS "commit", ` + runID + ` AS run_id, ` + runValue + ` AS run_value, ` + testRun + ` AS test_run
-	FROM r
+)
+SELECT _id, _time, env_key, app, inst, pid, service, env, test, ` + host + ` AS host, ` + repo + ` AS repo, ` + branch + ` AS branch,
+	` + commit + ` AS "commit", ` + runID + ` AS run_id, ` + runValue + ` AS run_value, ` + testRun + ` AS test_run
+FROM r`
+}
+
+// keyedOver is keyedSQL over facts, factsSQL's rows. One limit: a pid's
+// records are ordered by _time (untimed last), where the live indexer takes
+// them in arrival order, so untimed or out-of-order pid records can split
+// into sessions differently.
+func keyedOver(facts string) string {
+	groupKey := groupKeySQL("app", "host", "repo", "branch", "env", "service", `"commit"`, "day")
+	pidWin := "PARTITION BY app, host, service, pid"
+	facets := "_id, _time, env_key, app, host, repo, branch, env, service, \"commit\", test"
+	return `WITH f AS (
+	` + facts + `
 ), k AS (
 	SELECT *, CASE WHEN inst IS NOT NULL THEN '` + record.IndexInstance + `' WHEN pid IS NOT NULL THEN '` + record.IndexPid + `'
 		WHEN run_id IS NOT NULL THEN '` + record.IndexLaunch + `' ELSE '` + record.IndexGroup + `' END AS kind
@@ -229,8 +257,5 @@ func (e *Engine) rebuildSQL(src string) string {
 		` + facets + `, pid, run_value, CAST(NULL AS INTEGER) AS day, test_run
 	FROM sessions
 )
-SELECT kind, key, ` + first("nullif(app, '')") + `, env_key, ` + first("host") + `, ` + first("repo") + `, ` + first("branch") + `,
-	` + first("env") + `, ` + first("service") + `, ` + first(`"commit"`) + `, ` + first("pid") + `, ` + first("run_value") + `,
-	` + first("day") + `, min(_time), max(_time), min(_id), max(_id), count(*), bool_or(test), ` + first("test_run") + `
-FROM keyed GROUP BY kind, key, env_key`
+SELECT * FROM keyed`
 }

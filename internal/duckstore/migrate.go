@@ -69,6 +69,11 @@ type migrator struct {
 	// been migrated (tests), once it has been written and before it replaces
 	// the old one.
 	failAfterFiles int
+	// failAfterGroups, when set, fails the v5 finish before its group of
+	// this index (0-based), after the earlier groups are split (tests).
+	failAfterGroups int
+	// stopCommitAfter is the finish engine's stopCommitAfter (tests).
+	stopCommitAfter int
 }
 
 // migrateBatch is how many rows recordBatches reads at a time.
@@ -81,8 +86,16 @@ var migrateBatch = 20_000
 // first, then the DuckDB file, whose field tallies cover the archived days.
 // A file replaces its old self only once it is complete and validated, so a
 // failure (a *MigrationError) leaves every file at the old version or the
-// new, and the next call migrates only what's left. With nothing to migrate
-// it prints and changes nothing. The caller holds the data folder's lock.
+// new, and the next call migrates only what's left.
+//
+// Then, once every file is at version 5, the v5 finish (finishSplit) runs
+// while one is pending (splitPending: a file crossed from version 4, or a
+// mixed archive is current): it applies the test-process rule to the stored
+// rows and splits every mixed archive into app and test files, a group of
+// overlapping files per commit, so a failure or a crash leaves the store
+// readable and the next call finishes the rest. With nothing to migrate or
+// finish it prints and changes nothing. The caller holds the data folder's
+// lock.
 func Migrate(in config.Input, warn func(string), o MigrateOptions) error {
 	return migrator{target: SchemaVersion, steps: steps}.run(in, warn, o)
 }
@@ -111,8 +124,19 @@ func (m migrator) run(in config.Input, warn func(string), o MigrateOptions) erro
 			todo = append(todo, f)
 		}
 	}
+	// The finish belongs to version 5: a test migrator to another target
+	// leaves it alone.
+	finish := m.target == SchemaVersion
 	if len(todo) == 0 {
-		return nil
+		pending := false
+		if finish {
+			if pending, err = e.splitPending(o.Dir); err != nil {
+				return err
+			}
+		}
+		if !pending {
+			return nil
+		}
 	}
 	// Spill beside the files, as the store's engine does, not into the
 	// working directory.
@@ -138,6 +162,18 @@ func (m migrator) run(in config.Input, warn func(string), o MigrateOptions) erro
 			return &MigrationError{File: f.path, Err: err, to: m.target}
 		}
 		p.end()
+	}
+	if finish {
+		pending, err := e.splitPending(o.Dir)
+		if err == nil && pending {
+			err = m.finishSplit(in, warn, o, p)
+		}
+		if err != nil {
+			if p.live {
+				p.printf("\n")
+			}
+			return &MigrationError{File: filepath.Join(o.Dir, ArchiveDir), Err: err, to: m.target}
+		}
 	}
 	p.printf("loghorn: upgrade done in %s\n", fmtDuration(o.Now().Sub(start)))
 	return nil
@@ -466,7 +502,20 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	if err := e.insertTallies(pt, tl); err != nil {
 		return err
 	}
-	return e.stampFile(migAlias, m.target)
+	return m.stamp(e, f)
+}
+
+// stamp sets the DuckDB file's version to m.target in the open transaction,
+// and when the file crosses from version 4 (or below) to 5 or above, notes
+// the v5 finish as pending (testSplitKey) with it.
+func (m migrator) stamp(e *Engine, f storedFile) error {
+	if err := e.stampFile(migAlias, m.target); err != nil {
+		return err
+	}
+	if f.version > 4 || m.target < 5 {
+		return nil
+	}
+	return e.exec("INSERT INTO "+ident(migAlias)+".main."+MetaTable+" VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value", testSplitKey, "pending")
 }
 
 // alterFile is migrateFile for column steps only: it alters the records
@@ -533,7 +582,7 @@ func (m migrator) alterFile(e *Engine, f storedFile, p *progress, i int) error {
 	if err := e.checkStored("SELECT * FROM " + ref); err != nil {
 		return err
 	}
-	return e.stampFile(migAlias, m.target)
+	return e.inTx(func() error { return m.stamp(e, f) })
 }
 
 // jsonBatch is how many rows of query src a statement that parses

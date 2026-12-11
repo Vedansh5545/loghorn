@@ -40,6 +40,23 @@ const fileAlias = "loghorn_db"
 // version but SchemaVersion (a *NewerSchemaError for a newer one; an older
 // one is Migrate's), so no query or write ever sees two versions.
 func OpenFiles(in config.Input, warn func(string), o FileOptions) (*Engine, error) {
+	e, err := openFileEngine(in, warn, o)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.harden(); err != nil {
+		e.closeDB()
+		return nil, err
+	}
+	e.start()
+	return e, nil
+}
+
+// openFileEngine is OpenFiles without harden and start: the files attached,
+// the archives listed and the views built, the configuration not locked and
+// no writer running. The v5 finish (finishSplit) works on such an engine,
+// calling the writer's methods itself; Close closes it.
+func openFileEngine(in config.Input, warn func(string), o FileOptions) (*Engine, error) {
 	e, err := open(in, warn)
 	if err != nil {
 		return nil, err
@@ -62,11 +79,6 @@ func OpenFiles(in config.Input, warn func(string), o FileOptions) (*Engine, erro
 		e.closeDB()
 		return nil, err
 	}
-	if err := e.harden(); err != nil {
-		e.closeDB()
-		return nil, err
-	}
-	e.start()
 	return e, nil
 }
 
