@@ -22,3 +22,21 @@ func TestSeverityString(t *testing.T) {
 		t.Fatalf("SevError.String() = %q, want ERROR", SevError.String())
 	}
 }
+
+// TestSevereNames: SevereNames are the names of SevError and every severity
+// above it, in order.
+func TestSevereNames(t *testing.T) {
+	var want []string
+	for s := SevError; s <= SevEmergency; s++ {
+		want = append(want, s.String())
+	}
+	got := SevereNames()
+	if len(got) != len(want) {
+		t.Fatalf("SevereNames() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("SevereNames() = %v, want %v", got, want)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package favorites
 import (
 	"strings"
 
+	"github.com/jimbeveridge/loghorn/internal/entry"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
 )
@@ -39,10 +40,8 @@ func present(fields ...string) query.Filter {
 	return f
 }
 
-var severeLevels = []string{"ERROR", "CRITICAL", "ALERT", "EMERGENCY"}
-
 func severe() query.Filter {
-	return query.Filter{Field: "severity", Op: "in", Values: append([]string(nil), severeLevels...)}
+	return query.Filter{Field: "severity", Op: "in", Values: entry.SevereNames()}
 }
 
 // httpFilters are the HTTP built-ins' filters after span.kind: an HTTP

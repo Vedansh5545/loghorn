@@ -241,7 +241,7 @@ reads one mode, never both. App data is the default; -tests switches
 query, ui and here to test data:
   loghorn ui -tests
   loghorn here -tests
-  loghorn query -tests 'http://127.0.0.1:4380/?app=shop&mode=tests&q=…'
+  loghorn query -tests '/?app=shop&mode=tests&q=…'
 A page link carries its mode (mode=tests), and query refuses a link whose
 mode -tests contradicts, naming the fix. A query that finds nothing says
 on stderr when the other mode has records.

@@ -230,9 +230,8 @@ func isBuiltin(scope Scope, id string) bool {
 // List returns, for one app, the built-ins (overrides applied), the global
 // favorites and that app's favorites, of those in mode (InMode). For "*" it
 // returns the built-ins, the global favorites and every app's favorites.
-// Order: pinned (by pin), then
-// built-ins in code order, then the rest by name (ignoring case) and app;
-// hidden built-ins last.
+// Order: pinned (by pin), then built-ins in code order, then the rest by
+// name (ignoring case) and app; hidden built-ins last.
 func (b *Book) List(app, mode string) ([]Listed, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -244,7 +243,6 @@ func (b *Book) List(app, mode string) ([]Listed, error) {
 }
 
 // list is List over every mode.
-
 func (b *Book) list(app string) ([]Listed, error) {
 	apps := []string{app}
 	if app == allApps {

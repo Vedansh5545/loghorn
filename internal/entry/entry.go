@@ -34,6 +34,13 @@ var sevNames = map[Severity]string{
 	SevAlert: "ALERT", SevEmergency: "EMERGENCY",
 }
 
+// SevereNames are the names of the severities ERROR or worse, low to high:
+// a failure to the Test failures built-in and to loghorn.test_cases (a case
+// with no result fails at one). Each call returns a new slice.
+func SevereNames() []string {
+	return []string{"ERROR", "CRITICAL", "ALERT", "EMERGENCY"}
+}
+
 func (s Severity) String() string {
 	if n, ok := sevNames[s]; ok {
 		return n

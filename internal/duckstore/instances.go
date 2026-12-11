@@ -218,13 +218,13 @@ func (x *indexer) known(k procKey) bool {
 	return t
 }
 
-// assign aggregates recs, in order, to one row per (kind, key, env_key),
-// without changing the caches. A process (any kind but group) is a test
-// when any of its records in the batch marks one (isTestMark) or it already
-// is one; then every record and row of it is a test. A group keeps the
-// per-record rule: a group row is a test when one of its own records marks
-// one. commit applies the batch's pid sessions and marks to the caches;
-// call it only once the batch is committed.
+// assign aggregates recs, in order, to one row per (kind, key, env_key).
+// It caches only loaded (committed) answers (known); this batch's pid
+// sessions and marks reach the caches only in commit, called once the
+// batch is committed. A process (any kind but group) is a test when any of
+// its records in the batch marks one (isTestMark) or it already is one;
+// then every record and row of it is a test. A group keeps the per-record
+// rule: a group row is a test when one of its own records marks one.
 func (x *indexer) assign(recs []record.Record) (b batchIndex, commit func()) {
 	byKey := map[[3]string]*instRow{}
 	var order [][3]string

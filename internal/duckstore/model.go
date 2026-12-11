@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jimbeveridge/loghorn/internal/entry"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
@@ -168,8 +169,9 @@ func testViews(t ModelTable, base string) []string {
 	if have["duration_ms"] {
 		dur = "TRY_CAST(duration_ms AS DOUBLE)"
 	}
-	severe := make([]string, len(failLevels))
-	for i, l := range failLevels {
+	levels := entry.SevereNames()
+	severe := make([]string, len(levels))
+	for i, l := range levels {
 		severe[i] = lit(l)
 	}
 	cases := `CREATE VIEW memory.loghorn.test_cases AS
@@ -215,10 +217,6 @@ FROM latest h JOIN latest o ON o.app_key = h.app_key AND o.repo IS NOT DISTINCT 
 WHERE h.branch <> ` + b + ` AND h.status = 'fail' AND o.branch = ` + b + ` AND o.status = 'pass'`
 	return []string{cases, flaky, regressions}
 }
-
-// failLevels are the severities a test case without a result fails at:
-// ERROR or worse (the test_failures built-in's severe()).
-var failLevels = []string{"ERROR", "CRITICAL", "ALERT", "EMERGENCY"}
 
 // boolLit is b as a SQL literal.
 func boolLit(b bool) string {

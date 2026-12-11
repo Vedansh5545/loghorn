@@ -44,10 +44,10 @@
   `TestQueryUsageExamplesRun` runs every `loghorn query -sql` example in
   both. Help that was asked for prints on stdout; a bad flag prints the
   flag package's error and a one-line pointer on stderr (`newFlagSet`).
-- `Store.SQL` takes the favorites (`/api/sql` reads `Book.List("*")`); favorite
-  views are applied after the model's core DDL, one by one, so a bad one is
-  skipped; `where_sql` and the views are compiled against the model's own
-  schema (`WithFixed`, every app).
+- `Store.SQL` takes the favorites (`/api/sql` reads `Book.List("*", mode)`,
+  the mode's favorites); favorite views are applied after the model's core
+  DDL, one by one, so a bad one is skipped; `where_sql` and the views are
+  compiled against the model's own schema (`WithFixed`, every app).
 - Clients find serve only through its socket (`sock.DefaultPath()`:
   `$LOGHORN_SOCKET`, else `/tmp/loghorn.sock`) and ask `/api/session` for its
   ports. Never assume 4380/4318 in a client.
@@ -89,6 +89,12 @@
   query puts `q.Focus.Bound()` in its relation's cond (`Relation` places
   it), or the focus doesn't narrow it. No focus condition reads
   `attributes`, `_raw` or `all_instances`.
+- Every record request, facet list and app list carries the mode (app or
+  test data): the page sends `focusJSON()` (`"tests":true`) or `tests=1`,
+  and `Focus.Bound`/`ModelCond` always end with `_test`. Only a trace and
+  `/api/context` (a log's neighbours) show both modes, and `Store.Schema`
+  (the field picker, like `loghorn.fields`) covers both: change none of
+  them alone.
 - Input that is deleted once recorded (the incoming spool) must go through
   `Store.AddWait` (`recorder.Options.Wait`), never `Store.Add`: `Add` skips
   records past the queue bound, and with no text logs a skipped record is
@@ -164,16 +170,18 @@
   every app's favorites, but writes to app favorites (and field settings)
   stay refused; global favorites can be written under any app.
 - The page's focus is not in `q`: it is URL parameters (`app`, `env`,
-  `repo`, `branch`; empty = NULL), remembered per app
-  (`loghorn.focus.<app>`), and sent with each record request (`focus.js`).
-  A new request that selects records must send `focusJSON()`. An older
-  page's `run`, `at`, `tests`, `host`, `commit` (and `service` beside
-  `app`) are dropped as they are read (`dropLegacyFocus` in `envs.js`,
-  after `envFromParams` reads `tests`). The header's group is ordered,
-  app › environment › worktree: a pick keeps only what still holds below
-  it (`nextFocus` in `envs.js`).
+  `repo`, `branch`; empty = NULL; `mode=tests` in test mode), remembered
+  per app (`loghorn.focus.<app>`), and sent with each record request
+  (`focus.js`). A new request that selects records must send
+  `focusJSON()`. An older page's `run`, `at`, `tests`, `host`, `commit`
+  (and `service` beside `app`) are dropped as they are read
+  (`dropLegacyFocus` in `envs.js`, after `testsFromParams` reads `tests`
+  and `env`); `env=dev/app` and `env=dev/test` read as a mode. The
+  header's group is ordered, mode › app › environment › worktree: a pick
+  keeps only what still holds below it (`nextFocus` in `envs.js`).
 - The page state (query and open favorite) is remembered per app and mode
-  in `localStorage` under `loghorn.state.<app>.<source>` (`*` for All),
+  in `localStorage` under `loghorn.state.<app>.<app|test>.<source>` (`*`
+  for All; app mode reads the older `loghorn.state.<app>.<source>`),
   written by `saveURL`. A load with no `q`, a mode switch
   and an app switch restore it, or open the mode's default built-in
   (`all_spans`, `all_logs`; `DEFAULT_FAV` in `columns.js`). Unreadable

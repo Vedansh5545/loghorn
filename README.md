@@ -621,9 +621,9 @@ every topic. Help prints on stdout. Flags take one dash or two.
 | `serve` | `-data`, `-socket`, `-web-port`, `-otlp-http-port`, `-otlp-grpc-port`, `-log FILE` |
 | `run` | `-filter`, `-serve`, `-service`, `-serve-down`, `-grpc`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
 | `open` | `-filter`, `-view`, `-web-port`, `-gh-job`, `-gh-run` |
-| `query` | `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows), `-max-cell`, `-max-bytes`, `-timeout` (10 s, at most 60 s) |
-| `ui` | `-print` |
-| `here` | `-json` |
+| `query` | `-tests`, `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows), `-max-cell`, `-max-bytes`, `-timeout` (10 s, at most 60 s) |
+| `ui` | `-tests`, `-print` |
+| `here` | `-tests`, `-json` |
 | `status` | `-env` |
 
 Earlier versions took everything as top-level flags. Each now names its new home when

@@ -29,7 +29,8 @@ type CountResult struct {
 // in one statement over one relation: the union of every valid spec's
 // fields, the range in the WHERE and one count(*) FILTER per spec. f
 // narrows the relation, and so every spec, to its focus (Focus.Bound): its
-// facets when its App is a single app, its mode always (nil: app mode). The error return is for engine failures only.
+// facets when its App is a single app, its mode always (nil: app mode).
+// The error return is for engine failures only.
 func Counts(ctx context.Context, b Backend, s schema.Schema, source string, specs []CountSpec, from, to time.Time, f *Focus) ([]CountResult, error) {
 	out := make([]CountResult, len(specs))
 	if len(specs) == 0 {

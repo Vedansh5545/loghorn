@@ -17,7 +17,8 @@ import (
 // default (store.DefaultFocus: its default environment and that
 // environment's latest worktree; nil when the app has no records);
 // otherwise f, whose mode holds even with no constraints (All environments
-// of that mode). An app of "" is the default app.
+// of that mode). A single app with no focus gets the app-mode default:
+// modeFocus covers test mode. An app of "" is the default app.
 func (s *server) focusFor(ctx context.Context, app string, f *query.Focus) (*query.Focus, error) {
 	app = orDefault(app)
 	if app == allApps {
@@ -26,7 +27,7 @@ func (s *server) focusFor(ctx context.Context, app string, f *query.Focus) (*que
 	if f != nil {
 		return f, nil
 	}
-	return s.o.Store.DefaultFocus(ctx, app, f.Mode())
+	return s.o.Store.DefaultFocus(ctx, app, false)
 }
 
 // modeFocus is focusFor in the mode tests names: with no focus in test
