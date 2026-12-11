@@ -199,11 +199,11 @@ func TestLocateNothing(t *testing.T) {
 	if got.Step != "none" || got.App != "shop-api" {
 		t.Errorf("located %+v", got)
 	}
-	if _, host := got.Focus["host"]; len(got.Focus) != 3 || host || *got.Focus["env"] != "dev/app" || *got.Focus["repo"] != "git@github.com:me/shop.git" ||
+	if _, host := got.Focus["host"]; len(got.Focus) != 3 || host || *got.Focus["env"] != "local/dev" || *got.Focus["repo"] != "git@github.com:me/shop.git" ||
 		*got.Focus["branch"] != "new" {
 		t.Errorf("focus = %v", got.Focus)
 	}
-	const want = "/?app=shop-api&env=dev%2Fapp&repo=git%40github.com%3Ame%2Fshop.git&branch=new"
+	const want = "/?app=shop-api&env=local%2Fdev&repo=git%40github.com%3Ame%2Fshop.git&branch=new"
 	if got.URL != want {
 		t.Errorf("url = %s; want %s", got.URL, want)
 	}
@@ -212,7 +212,7 @@ func TestLocateNothing(t *testing.T) {
 	}
 	// A match: the branch with a NULL repo, which the URL keeps empty.
 	f.getJSON(t, "/api/focus/locate?repo="+url.QueryEscape("git@github.com:me/shop.git")+"&branch=fix-bids&host=laptop", &got)
-	if got.Step != "branch" || got.App != "shop-api" || got.URL != "/?app=shop-api&env=dev%2Fapp&repo=&branch=fix-bids" {
+	if got.Step != "branch" || got.App != "shop-api" || got.URL != "/?app=shop-api&env=local%2Fdev&repo=&branch=fix-bids" {
 		t.Errorf("branch: %+v", got)
 	}
 	code, b := f.do(t, http.MethodGet, "/api/focus/locate?branch=x&app=*", "", "")

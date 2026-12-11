@@ -1,7 +1,6 @@
 package duckstore
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -163,25 +162,6 @@ func TestPromotedVcsColumns(t *testing.T) {
 	err = e.checkStored("SELECT * FROM all_records")
 	if err == nil || !strings.Contains(err.Error(), "rows with _env NULL") {
 		t.Errorf("checkStored after _env NULL: %v", err)
-	}
-}
-
-// TestEnvOfMatchesSQL: for each env case, envOf(fields) equals envSQL over
-// the same attributes.
-func TestEnvOfMatchesSQL(t *testing.T) {
-	e := rawEngine(t)
-	for _, c := range envCases() {
-		attrs, err := json.Marshal(c.fields)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got string
-		if err := e.wc.QueryRowContext(bg, "SELECT "+envSQL+" FROM (SELECT CAST(? AS JSON) AS attributes)", string(attrs)).Scan(&got); err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		if want := envOf(c.fields); got != want || got != c.env {
-			t.Errorf("%s: SQL %q, envOf %q, want %q", c.name, got, want, c.env)
-		}
 	}
 }
 

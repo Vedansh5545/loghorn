@@ -111,7 +111,7 @@ func TestFacetValuesUnconstrained(t *testing.T) {
 	if r := vals[query.FacetRepo]; len(r) != 1 || strOf(r[0].Value) != shopRepo || r[0].N != 4 {
 		t.Errorf("repo = %+v", r)
 	}
-	if e := vals[query.FacetEnv]; len(e) != 1 || strOf(e[0].Value) != record.EnvDevApp || e[0].N != 4 {
+	if e := vals[query.FacetEnv]; len(e) != 1 || strOf(e[0].Value) != record.EnvDefault || e[0].N != 4 {
 		t.Errorf("env = %+v", e)
 	}
 	if len(vals) != 3 {
@@ -335,11 +335,11 @@ func TestLocateNothingStore(t *testing.T) {
 	}
 }
 
-// envWorkspaces: shop's main@laptop has dev/app (M1, an hour ago) and a
-// newer dev/test (M2); its fix-bids@laptop only dev/test (F1); cart has
-// only dev/test.
+// envWorkspaces: shop's main@laptop has local/dev (M1, an hour ago) and a
+// newer local/staging (M2); its fix-bids@laptop only local/staging (F1); cart
+// has only local/staging.
 func envWorkspaces(now time.Time) []record.Record {
-	test := []string{"test.case.name", "TestX"}
+	test := []string{"deployment.environment.name", "staging"}
 	return []record.Record{
 		wsRec("shop", "laptop", shopRepo, "main", "M1", now.Add(-time.Hour)),
 		wsRec("shop", "laptop", shopRepo, "main", "M2", now.Add(-2*time.Minute), test...),
@@ -348,24 +348,24 @@ func envWorkspaces(now time.Time) []record.Record {
 	}
 }
 
-// TestDefaultFocusPrefersDevApp: the default focus takes the newest dev/app
-// row's workspace and env over a newer dev/test row; an app with only
-// dev/test rows gets dev/test.
-func TestDefaultFocusPrefersDevApp(t *testing.T) {
+// TestDefaultFocusPrefersLocalDev: the default focus takes the newest local/dev
+// row's workspace and env over a newer local/staging row; an app with only
+// local/staging rows gets local/staging.
+func TestDefaultFocusPrefersLocalDev(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	addAll(s, envWorkspaces(time.Now().UTC().Truncate(time.Second)))
 	f, err := s.DefaultFocus(context.Background(), "shop")
-	if err != nil || f == nil || f.Env() != record.EnvDevApp || strOf(f.Constraints[query.FacetBranch]) != "main" {
-		t.Errorf("shop default %+v, %v; want main, dev/app", f, err)
+	if err != nil || f == nil || f.Env() != record.EnvDefault || strOf(f.Constraints[query.FacetBranch]) != "main" {
+		t.Errorf("shop default %+v, %v; want main, local/dev", f, err)
 	}
 	f, err = s.DefaultFocus(context.Background(), "cart")
-	if err != nil || f == nil || f.Env() != record.EnvDevTest {
-		t.Errorf("cart default %+v, %v; want dev/test", f, err)
+	if err != nil || f == nil || f.Env() != envStaging {
+		t.Errorf("cart default %+v, %v; want local/staging", f, err)
 	}
 }
 
-// TestLocateEnv: Locate's focus takes the matched workspace's dev/app when
+// TestLocateEnv: Locate's focus takes the matched workspace's local/dev when
 // it has one, else its newest env; step none takes the app's, and none when
 // the app has no rows.
 func TestLocateEnv(t *testing.T) {
@@ -376,9 +376,9 @@ func TestLocateEnv(t *testing.T) {
 		r         LocateRequest
 		step, env string
 	}{
-		{LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop", App: "shop"}, StepRepoBranch, record.EnvDevApp},
-		{LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"}, StepRepoBranch, record.EnvDevTest},
-		{LocateRequest{Repo: "git@github.com:me/else.git", Branch: "new", Host: "laptop", App: "shop"}, StepNone, record.EnvDevApp},
+		{LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop", App: "shop"}, StepRepoBranch, record.EnvDefault},
+		{LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"}, StepRepoBranch, envStaging},
+		{LocateRequest{Repo: "git@github.com:me/else.git", Branch: "new", Host: "laptop", App: "shop"}, StepNone, record.EnvDefault},
 		{LocateRequest{Repo: "git@github.com:me/else.git", Branch: "new", Host: "laptop", App: "zzz"}, StepNone, ""},
 	} {
 		res := locate(t, s, c.r)
@@ -405,14 +405,14 @@ func TestLocateCandidatesEnv(t *testing.T) {
 		}
 		return out
 	}
-	// main is located in dev/app, where shop has no other worktree:
-	// fix-bids is dev/test only, and N1 names none.
+	// main is located in local/dev, where shop has no other worktree:
+	// fix-bids is local/staging only, and N1 names none.
 	if got := names(locate(t, s, LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop", App: "shop"})); len(got) != 0 {
-		t.Errorf("main (dev/app): others %v; want none", got)
+		t.Errorf("main (local/dev): others %v; want none", got)
 	}
-	// fix-bids is located in dev/test, where main has M2.
+	// fix-bids is located in local/staging, where main has M2.
 	if got := names(locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"})); !reflect.DeepEqual(got, []string{"main@" + shopRepo}) {
-		t.Errorf("fix-bids (dev/test): others %v; want main", got)
+		t.Errorf("fix-bids (local/staging): others %v; want main", got)
 	}
 }
 
@@ -428,16 +428,16 @@ func TestFacetValuesEnv(t *testing.T) {
 	for _, v := range vals[query.FacetEnv] {
 		envs = append(envs, strOf(v.Value))
 	}
-	if err != nil || !reflect.DeepEqual(envs, []string{record.EnvDevTest, record.EnvDevApp}) {
+	if err != nil || !reflect.DeepEqual(envs, []string{envStaging, record.EnvDefault}) {
 		t.Errorf("envs %v, %v", envs, err)
 	}
-	f := query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetEnv: sp(record.EnvDevApp)}}
+	f := query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetEnv: sp(record.EnvDefault)}}
 	pairs, err := s.FacetPairs(ctx, f, wtFacets)
 	if err != nil || len(pairs) != 1 || strOf(pairs[0].Values[query.FacetBranch]) != "main" {
-		t.Errorf("dev/app workspaces %+v, %v", pairs, err)
+		t.Errorf("local/dev workspaces %+v, %v", pairs, err)
 	}
 }
 
-// devApp is f with env dev/app, as Locate and DefaultFocus set it for an
-// app whose records carry no test key.
-func devApp(f query.Focus) query.Focus { return envFocus(f, record.EnvDevApp) }
+// devApp is f with env local/dev, as Locate and DefaultFocus set it for an
+// app whose records name no environment.
+func devApp(f query.Focus) query.Focus { return envFocus(f, record.EnvDefault) }

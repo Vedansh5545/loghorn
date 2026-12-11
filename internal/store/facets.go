@@ -214,13 +214,13 @@ func (s *Store) FacetPairs(ctx context.Context, f query.Focus, facets []query.Fa
 }
 
 // DefaultFocus is the worktree focus (WorktreeFocus) of the index row of
-// app with the latest last_time, preferring rows in record.EnvDevApp, in
+// app with the latest last_time, preferring rows in record.EnvDefault, in
 // that row's environment (none when its env_key is empty): the focus of a
 // request that names none. It is nil when app has no rows.
 func (s *Store) DefaultFocus(ctx context.Context, app string) (*query.Focus, error) {
 	defer s.read()()
 	rows, err := s.e.QueryContext(ctx, `SELECT env_key, repo, branch FROM `+sessionInstances+
-		` WHERE app_key = ? ORDER BY env_key IS DISTINCT FROM '`+record.EnvDevApp+`', last_time DESC NULLS LAST, last_id DESC LIMIT 1`, app)
+		` WHERE app_key = ? ORDER BY env_key IS DISTINCT FROM '`+record.EnvDefault+`', last_time DESC NULLS LAST, last_id DESC LIMIT 1`, app)
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +391,7 @@ func eqp(a, b *string) bool {
 	return *a == *b
 }
 
-// locEnv is the environment of the index rows match keeps: record.EnvDevApp
+// locEnv is the environment of the index rows match keeps: record.EnvDefault
 // when one of them has it, else the newest one's; "" when it keeps none.
 func locEnv(all []locRow, match func(l locRow) bool) string {
 	var newest *locRow
@@ -400,7 +400,7 @@ func locEnv(all []locRow, match func(l locRow) bool) string {
 		if !match(*l) {
 			continue
 		}
-		if l.env == record.EnvDevApp {
+		if l.env == record.EnvDefault {
 			return l.env
 		}
 		if newest == nil || laterFirst(l.last, newest.last, []*string{&l.env}, []*string{&newest.env}) {

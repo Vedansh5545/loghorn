@@ -256,7 +256,7 @@ func TestToSQLPushesTimeDown(t *testing.T) {
 		focus *Focus
 	}{
 		{"range", nil},
-		{"branch focus", &Focus{App: "shop", Constraints: map[Facet]*string{FacetEnv: sp(record.EnvDevApp), FacetBranch: sp("main")}}},
+		{"branch focus", &Focus{App: "shop", Constraints: map[Facet]*string{FacetEnv: sp(record.EnvDefault), FacetBranch: sp("main")}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

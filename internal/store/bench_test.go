@@ -221,7 +221,7 @@ func BenchmarkQueryFocus(b *testing.B) {
 		b.Fatal(err)
 	}
 	sch = schema.Effective(sch, nil)
-	f := query.WorktreeFocus("shop", sp(record.EnvDevApp), sp("git@github.com:me/shop.git"), sp("b2"))
+	f := query.WorktreeFocus("shop", sp(record.EnvDefault), sp("git@github.com:me/shop.git"), sp("b2"))
 	q := query.Query{Source: record.SourceLog, App: "shop", Range: query.Range{From: "all"}, Focus: &f}
 	now := start.Add(47 * time.Hour)
 	for b.Loop() {

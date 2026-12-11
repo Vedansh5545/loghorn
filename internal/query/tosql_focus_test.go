@@ -44,8 +44,8 @@ const (
 )
 
 // worktreeFixture is app shop's records over two branches, no branch, the
-// awkward branches a'b"c and x\ny, another repo, envs dev/app and dev/test
-// (a test.* key), an untimed record, a top-level (not resource) branch,
+// awkward branches a'b"c and x\ny, another repo, envs local/dev and
+// local/staging (deployment.environment.name), an untimed record, a top-level (not resource) branch,
 // records with an instance id and a pid, and one record of another app.
 func worktreeFixture() []record.Record {
 	wt := func(repo, branch string, kv ...any) []any {
@@ -64,8 +64,8 @@ func worktreeFixture() []record.Record {
 		condRec(3, 10, 2, wt("", "")...),
 		condRec(4, 10, 3, wt(wtRepo, `a'b"c`)...),
 		condRec(5, 10, 4, wt(wtRepo, "x\ny")...),
-		condRec(6, 10, 5, wt(wtRepo, "main", "test.name", "TestX")...),
-		condRec(7, 10, 6, wt(wtRepo, "", "test.name", "TestY")...),
+		condRec(6, 10, 5, wt(wtRepo, "main", resAttr+"deployment.environment.name", "staging")...),
+		condRec(7, 10, 6, wt(wtRepo, "", resAttr+"deployment.environment.name", "staging")...),
 		condRec(8, 10, 7, wt(wtOther, "main")...),
 		condRec(9, -1, 0, wt(wtRepo, "main")...), // untimed
 		condRec(10, 10, 8, resAttr+record.AttrRepo, wtRepo, record.AttrBranch, "main"),
@@ -98,9 +98,9 @@ func worktreeFocuses() []focusCase {
 		{"quotes", c(FacetBranch, sp(`a'b"c`)), []int{4}},
 		{"newline", c(FacetBranch, sp("x\ny")), []int{5}},
 		{"no branch", c(FacetBranch, nil), []int{3, 7}},
-		{"env only", c(FacetEnv, sp(record.EnvDevTest)), []int{6, 7}},
-		{"repo and branch", c(FacetEnv, sp(record.EnvDevApp), FacetRepo, sp(wtRepo), FacetBranch, sp("main")), []int{1, 9, 10}},
-		{"no worktree", c(FacetEnv, sp(record.EnvDevApp), FacetRepo, nil, FacetBranch, nil), []int{3}},
+		{"env only", c(FacetEnv, sp("local/staging")), []int{6, 7}},
+		{"repo and branch", c(FacetEnv, sp(record.EnvDefault), FacetRepo, sp(wtRepo), FacetBranch, sp("main")), []int{1, 9, 10}},
+		{"no worktree", c(FacetEnv, sp(record.EnvDefault), FacetRepo, nil, FacetBranch, nil), []int{3}},
 	}
 }
 
@@ -121,15 +121,15 @@ func TestToSQLFocus(t *testing.T) {
 		t.Errorf("empty focus: %v\n%s", err, empty)
 	}
 	q.Focus = &Focus{App: "shop", Constraints: map[Facet]*string{
-		FacetEnv: sp(record.EnvDevApp), FacetRepo: sp(wtRepo), FacetBranch: sp("it's")}}
+		FacetEnv: sp(record.EnvDefault), FacetRepo: sp(wtRepo), FacetBranch: sp("it's")}}
 	got, err := ToSQL(q, duckLogSchema, &Result{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
 		"app_key = 'shop'",
-		`env_key = 'dev/app' AND "vcs.repository.url.full" = 'https://x/shop.git' AND "vcs.ref.head.name" = 'it''s'`,
-		"-- focus: app=shop env=dev/app repo=https://x/shop.git branch=it's\n",
+		`env_key = 'local/dev' AND "vcs.repository.url.full" = 'https://x/shop.git' AND "vcs.ref.head.name" = 'it''s'`,
+		"-- focus: app=shop env=local/dev repo=https://x/shop.git branch=it's\n",
 		"Identity columns, always present",
 	} {
 		if !strings.Contains(got, want) {

@@ -8,7 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strings"
+	"strconv"
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
@@ -58,7 +58,8 @@ type step struct {
 
 // steps are the migrations Migrate runs, one per version below
 // SchemaVersion.
-var steps = []step{{from: 1, apply: renormalizeV1}, {from: 2, rows: addTsRows, add: addTsCols, set: addTsSet}, {from: 3, rows: addEnvRows, add: addEnvCols, set: addEnvSet}}
+var steps = []step{{from: 1, apply: renormalizeV1}, {from: 2, rows: addTsRows, add: addTsCols, set: addTsSet}, {from: 3, rows: addEnvRows, add: addEnvCols, set: addEnvSet},
+	{from: 4, rows: addTestRows, add: addTestCols, set: addTestSet}}
 
 // migrator migrates the stored files to version target.
 type migrator struct {
@@ -211,7 +212,7 @@ func (m migrator) chain(e *Engine, from int, oldRows string, put func([]record.R
 				return err
 			}
 			defer e.exec("DROP TABLE IF EXISTS " + next)
-			out = func(recs []record.Record) error { return e.appendTo("memory", name, recs) }
+			out = func(recs []record.Record) error { return e.appendTo("memory", name, recs, nil) }
 		}
 		if err := s.apply(e, src, out); err != nil {
 			return err
@@ -264,19 +265,51 @@ func (m migrator) migrateArchive(e *Engine, f storedFile, p *progress, i int) er
 }
 
 // copyArchive writes the archive's rows through the column steps to tmp.
+// Every step but the last writes its rows to a scratch file the next step
+// reads (stepFile): one export through two steps' JSON reads (version 3 to
+// 5) ran a wide archive out of memory where each step alone fits.
 func (m migrator) copyArchive(e *Engine, f storedFile, old, tmp string, kv []string, i int) error {
 	src := old
+	var scratch []string
+	defer func() {
+		for _, p := range scratch {
+			os.Remove(p)
+		}
+	}()
 	for v := f.version; v < m.target; v++ {
 		s, err := m.stepFrom(v)
 		if err != nil {
 			return err
 		}
-		src = s.rows(src)
+		if v+1 == m.target {
+			src = s.rows(src)
+			break
+		}
+		// The name ends in .parquet.tmp, so an open after a crash removes
+		// it (listArchives).
+		out := f.path + ".v" + strconv.Itoa(v+1) + ".parquet.tmp"
+		scratch = append(scratch, out)
+		if err := e.stepFile(s.rows(src), out); err != nil {
+			return err
+		}
+		src = "SELECT * FROM read_parquet(" + lit(out) + ")"
 	}
 	if err := e.exportParquet("SELECT "+columnList()+" FROM ("+src+")", tmp, kvMetadata(m.target, kv...)); err != nil {
 		return err
 	}
 	return m.failHere(i)
+}
+
+// stepFile writes the rows of query src, in no order, to the scratch Parquet
+// file path, in small row groups: it is never an archive (exportParquet
+// writes those), only one column step's output for the next to read. With
+// no sort, the copy streams.
+func (e *Engine) stepFile(src, path string) error {
+	os.Remove(path)
+	if err := e.exec("COPY (" + src + ") TO " + lit(path) + " (FORMAT parquet, ROW_GROUP_SIZE 1024)"); err != nil {
+		return fmt.Errorf("writing a step's rows: %w", err)
+	}
+	return nil
 }
 
 // rebuildArchive writes the archive's rows through the steps (chain) to an
@@ -292,7 +325,7 @@ func (m migrator) rebuildArchive(e *Engine, f storedFile, old, tmp string, kv []
 	}
 	defer e.exec("DROP TABLE IF EXISTS " + ref)
 	put := func(recs []record.Record) error {
-		if err := e.appendTo("memory", name, recs); err != nil {
+		if err := e.appendTo("memory", name, recs, nil); err != nil {
 			return err
 		}
 		p.add(len(recs))
@@ -378,7 +411,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	}
 	tl := tallies{}
 	put := func(recs []record.Record) error {
-		if err := e.appendTo(migAlias, newName, recs); err != nil {
+		if err := e.appendTo(migAlias, newName, recs, nil); err != nil {
 			return err
 		}
 		tl.add(recs)
@@ -439,7 +472,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 // alterFile is migrateFile for column steps only: it alters the records
 // table in place. No row is rebuilt, so the tallies and _instances stay as
 // they are. The columns are added in one transaction, then filled by one
-// UPDATE per range of jsonBatch rows (idBounds), each committed on its
+// UPDATE per step and range of jsonBatch rows (idBounds), each committed on its
 // own: one UPDATE over the whole table holds every changed row until it
 // commits, and ran out of memory on a file of a few days. The stamp is set
 // only once checkStored passes, so a run that fails anywhere leaves the old
@@ -447,7 +480,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 // every row again.
 func (m migrator) alterFile(e *Engine, f storedFile, p *progress, i int) error {
 	ref := (&part{alias: migAlias, writable: true, file: true}).ref()
-	var adds, sets []string
+	var adds, updates []string
 	for v := f.version; v < m.target; v++ {
 		s, err := m.stepFrom(v)
 		if err != nil {
@@ -456,7 +489,9 @@ func (m migrator) alterFile(e *Engine, f storedFile, p *progress, i int) error {
 		for _, c := range s.add {
 			adds = append(adds, "ALTER TABLE "+ref+" ADD COLUMN IF NOT EXISTS "+c)
 		}
-		sets = append(sets, s.set)
+		// One UPDATE per step: a later step may set a column an earlier one
+		// set (version 5 resets _env), and it reads the earlier one's values.
+		updates = append(updates, "UPDATE "+ref+" SET "+s.set+" WHERE ")
 	}
 	if err := e.inTx(func() error {
 		for _, q := range adds {
@@ -476,19 +511,20 @@ func (m migrator) alterFile(e *Engine, f storedFile, p *progress, i int) error {
 	if err != nil {
 		return err
 	}
-	update := "UPDATE " + ref + " SET " + strings.Join(sets, ", ") + " WHERE "
 	for _, in := range idRanges(bounds) {
-		if err := e.inTx(func() error {
-			res, err := e.wc.ExecContext(bg, update+in)
-			if err != nil {
+		for k, update := range updates {
+			if err := e.inTx(func() error {
+				res, err := e.wc.ExecContext(bg, update+in)
+				if err != nil {
+					return err
+				}
+				if n, err := res.RowsAffected(); err == nil && k == len(updates)-1 {
+					p.add(int(n))
+				}
+				return nil
+			}); err != nil {
 				return err
 			}
-			if n, err := res.RowsAffected(); err == nil {
-				p.add(int(n))
-			}
-			return nil
-		}); err != nil {
-			return err
 		}
 	}
 	if err := m.failHere(i); err != nil {

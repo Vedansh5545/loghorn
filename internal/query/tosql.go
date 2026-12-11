@@ -81,7 +81,7 @@ const errorSeverityRE = `'[\t-\r\x{85}\p{Z}]*(ERROR|CRITICAL|ALERT|EMERGENCY|FAT
 
 // modelColumns are the table model's own columns; a field path equal to one
 // of them (DuckDB identifiers are case-insensitive) has no column.
-var modelColumns = []string{"seq", "time", "app_key", "env_key", "raw", "attributes"}
+var modelColumns = []string{"seq", "time", "app_key", "env_key", "test", "raw", "attributes"}
 
 // sqlZone names the time zone RunSQL counts 6h and 1d buckets in (time.Local)
 // as an IANA name DuckDB knows. Tests replace it.

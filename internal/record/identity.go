@@ -12,10 +12,19 @@ const (
 	AttrRepo   = "vcs.repository.url.full"
 	AttrBranch = "vcs.ref.head.name"
 	AttrCommit = "vcs.ref.head.revision"
+	// AttrCloudProvider is where a record ran: the first part of its _env.
+	AttrCloudProvider = "cloud.provider"
 )
 
-// Environment keys: the _env value is "<where>/<what>". Today where is always
-// dev, and what is test for a record that carries a test.* key itself.
+// EnvDefault is the _env of a record that names neither its cloud.provider
+// nor its deployment.environment.name. A record's _env is
+// "<cloud.provider or local>/<deployment.environment.name or dev>", each read
+// resource first and used as received (never split on '/').
+const EnvDefault = "local/dev"
+
+// Legacy environment keys: before schema version 5, _env was dev/test for a
+// record that carried a test.* key and dev/app for any other. Links and
+// remembered state that name them are read for one release.
 const (
 	EnvDevApp  = "dev/app"
 	EnvDevTest = "dev/test"

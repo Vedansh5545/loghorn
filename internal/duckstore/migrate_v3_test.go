@@ -37,7 +37,7 @@ func downgradeV2(t *testing.T, dir string) {
 		// Small row groups, as exportParquet writes wide rows under a low
 		// memory limit: with the default ones a read of wide rows runs out of
 		// memory.
-		if err := e.exec("COPY (SELECT * EXCLUDE (_ts, \"vcs.repository.url.full\", \"vcs.ref.head.name\", _env) FROM read_parquet(" + lit(p) + ")) TO " + lit(p+".x") + " (FORMAT parquet, ROW_GROUP_SIZE 1024" + kvMetadata(2, kv...) + ")"); err != nil {
+		if err := e.exec("COPY (SELECT * EXCLUDE (_ts, \"vcs.repository.url.full\", \"vcs.ref.head.name\", _env, _test) FROM read_parquet(" + lit(p) + ")) TO " + lit(p+".x") + " (FORMAT parquet, ROW_GROUP_SIZE 1024" + kvMetadata(2, kv...) + ")"); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Rename(p+".x", p); err != nil {
@@ -47,7 +47,7 @@ func downgradeV2(t *testing.T, dir string) {
 	if err := e.exec("ATTACH " + lit(filepath.Join(dir, FileName)) + " AS d"); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"ALTER TABLE d.main.records DROP COLUMN _ts", "ALTER TABLE d.main.records DROP COLUMN \"vcs.repository.url.full\"", "ALTER TABLE d.main.records DROP COLUMN \"vcs.ref.head.name\"", "ALTER TABLE d.main.records DROP COLUMN _env", "CHECKPOINT d"} {
+	for _, q := range []string{"ALTER TABLE d.main.records DROP COLUMN _ts", "ALTER TABLE d.main.records DROP COLUMN \"vcs.repository.url.full\"", "ALTER TABLE d.main.records DROP COLUMN \"vcs.ref.head.name\"", "ALTER TABLE d.main.records DROP COLUMN _env", "ALTER TABLE d.main.records DROP COLUMN _test", "CHECKPOINT d"} {
 		if err := e.exec(q); err != nil {
 			t.Fatal(err)
 		}

@@ -10,6 +10,10 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
+// envStaging is the _env of a record whose deployment.environment.name is
+// staging.
+const envStaging = "local/staging"
+
 // envFocus is f with env constrained to env.
 func envFocus(f query.Focus, env string) query.Focus {
 	if f.Constraints == nil {
@@ -19,13 +23,13 @@ func envFocus(f query.Focus, env string) query.Focus {
 	return f
 }
 
-// envRecs is shop's instance I1 on fix-bids writing B (no test key, dev/app)
-// then A (test.case.name, dev/test): one process split between two
+// envRecs is shop's instance I1 on fix-bids writing B (no environment,
+// local/dev) then A (staging, local/staging): one process split between two
 // environments; then two test processes (T-a, T-b) of test run T1 by
-// test.run.id: ids 1-4.
+// test.run.id, in staging: ids 1-4.
 func envRecs(base time.Time) []record.Record {
 	test := func(r record.Record) record.Record {
-		r.Fields["test.case.name"] = "Test" + r.Fields["message"].(string)
+		r.Fields["deployment.environment.name"] = "staging"
 		return r
 	}
 	inst := func(id string, at time.Duration, kv ...string) record.Record {
@@ -40,7 +44,7 @@ func envRecs(base time.Time) []record.Record {
 }
 
 // TestQueryFocusEnvSplitProcess: a process whose records split shows only
-// its test records under dev/test, only the others under dev/app, and both
+// its staging records under local/staging, only the others under local/dev, and both
 // with no env; facet values follow the env.
 func TestQueryFocusEnvSplitProcess(t *testing.T) {
 	s := New(ModeHistorical)
@@ -55,16 +59,16 @@ func TestQueryFocusEnvSplitProcess(t *testing.T) {
 		env  string
 		want []int
 	}{
-		{record.EnvDevApp, ids[:1]},
-		{record.EnvDevTest, ids[1:]},
+		{record.EnvDefault, ids[:1]},
+		{envStaging, ids[1:]},
 	} {
 		ef := envFocus(f, c.env)
 		if got := rowSeqs(focusQuery(t, s, "shop", &ef)); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("env %s = %v; want %v", c.env, got, c.want)
 		}
 	}
-	vals, err := s.FacetValues(ctx, envFocus(query.Focus{App: "shop"}, record.EnvDevApp), []query.Facet{query.FacetBranch})
+	vals, err := s.FacetValues(ctx, envFocus(query.Focus{App: "shop"}, record.EnvDefault), []query.Facet{query.FacetBranch})
 	if err != nil || len(vals[query.FacetBranch]) != 1 || vals[query.FacetBranch][0].N != 1 {
-		t.Errorf("dev/app branch values %+v, %v", vals, err)
+		t.Errorf("local/dev branch values %+v, %v", vals, err)
 	}
 }

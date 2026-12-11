@@ -48,7 +48,7 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 
 	from, to := duckstoretest.PushdownFrom, duckstoretest.PushdownTo
 	rng := query.Range{From: from.Format(time.RFC3339), To: to.Format(time.RFC3339)}
-	devApp := record.EnvDevApp
+	devApp := record.EnvDefault
 	focus := &query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetEnv: &devApp, query.FacetBranch: sp("main")}}
 	lo := 0.0
 	type pushCase struct {

@@ -563,7 +563,7 @@ func TestEnsureInstancesOnConfigChange(t *testing.T) {
 
 // TestOldInstancesGainTestColumn: a file whose _instances predates env_key
 // (older stamps, with or without the test and test_run columns) has it
-// replaced at open, rebuilt from its records, and is stamped "instances 5".
+// replaced at open, rebuilt from its records, and is stamped "instances 6".
 func TestOldInstancesGainTestColumn(t *testing.T) {
 	dir := t.TempDir()
 	writeText(t, dir, "loghorn.log", dayNow.Add(-time.Hour),
@@ -585,7 +585,7 @@ func TestOldInstancesGainTestColumn(t *testing.T) {
 		if got := fileQuery(t, dir, "SELECT key, test, coalesce(test_run, '-') FROM _instances ORDER BY key"); !reflect.DeepEqual(got, []string{"A|true|T1", "B|false|-"}) {
 			t.Errorf("%s: test columns %v", old.stamp, got)
 		}
-		if got := fileQuery(t, dir, "SELECT value FROM _meta WHERE key = 'instances_config'"); !reflect.DeepEqual(got, []string{"instances 5"}) {
+		if got := fileQuery(t, dir, "SELECT value FROM _meta WHERE key = 'instances_config'"); !reflect.DeepEqual(got, []string{"instances 6"}) {
 			t.Errorf("%s: stamp %v", old.stamp, got)
 		}
 		if p := openWith(t, dir, nil); p != "" {

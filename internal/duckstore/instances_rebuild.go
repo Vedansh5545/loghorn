@@ -17,8 +17,8 @@ import (
 // file's _instances was built with.
 const instancesConfigKey = "instances_config"
 
-// instancesConfig names what the index's rows mean: "instances 5", then a
-// line "<app>=<attr>" per app with a run attribute, sorted. The 5 is bumped
+// instancesConfig names what the index's rows mean: "instances 6", then a
+// line "<app>=<attr>" per app with a run attribute, sorted. The 6 is bumped
 // whenever the index's meaning changes, so every file is rebuilt once.
 func instancesConfig(runAttrs map[string]string) string {
 	var lines []string
@@ -28,7 +28,7 @@ func instancesConfig(runAttrs map[string]string) string {
 		}
 	}
 	sort.Strings(lines)
-	s := "instances 5"
+	s := "instances 6"
 	for _, l := range lines {
 		s += "\n" + l
 	}
@@ -140,7 +140,7 @@ func groupKeySQL(app, host, repo, branch, env, service, commit, day string) stri
 // record.Identity reads them. One limit: a pid's records are ordered by
 // _time (untimed last), where the live indexer takes them in arrival order,
 // so untimed or out-of-order pid records can split into sessions
-// differently. test is isTestRecord over the record's attributes keys, and
+// differently. test is any of the key's records' stored _test, and
 // test_run testRunOf (NULL for a group).
 func (e *Engine) rebuildSQL(src string) string {
 	var paths []string
@@ -192,7 +192,7 @@ func (e *Engine) rebuildSQL(src string) string {
 	SELECT _id, _time, _env AS env_key, coalesce(_app_key, '') AS app, "service.instance.id" AS inst, "process.pid" AS pid,
 		"service.name" AS service, "deployment.environment.name" AS env,
 		json_extract(attributes, [` + strings.Join(paths, ", ") + `]) AS j,
-		` + testKeysSQL + ` AS test
+		_test AS test
 	FROM (` + src + `)
 ), f AS (
 	SELECT _id, _time, env_key, app, inst, pid, service, env, test, ` + host + ` AS host, ` + repo + ` AS repo, ` + branch + ` AS branch,

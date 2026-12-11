@@ -58,7 +58,7 @@ func TestModelViews(t *testing.T) {
 			rows.Scan(&n, &ty)
 			got = append(got, n+" "+ty)
 		}
-		want := "seq BIGINT|time TIMESTAMP WITH TIME ZONE|app_key VARCHAR|env_key VARCHAR|raw VARCHAR|service.instance.id VARCHAR|process.pid BIGINT|service.name VARCHAR|deployment.environment.name VARCHAR|host.name VARCHAR|vcs.repository.url.full VARCHAR|vcs.ref.head.name VARCHAR|vcs.ref.head.revision VARCHAR|loghorn.run.id VARCHAR|code BIGINT|latency DOUBLE|when TIMESTAMP WITH TIME ZONE|http.method VARCHAR|attributes JSON"
+		want := "seq BIGINT|time TIMESTAMP WITH TIME ZONE|app_key VARCHAR|env_key VARCHAR|test BOOLEAN|raw VARCHAR|service.instance.id VARCHAR|process.pid BIGINT|service.name VARCHAR|deployment.environment.name VARCHAR|host.name VARCHAR|vcs.repository.url.full VARCHAR|vcs.ref.head.name VARCHAR|vcs.ref.head.revision VARCHAR|loghorn.run.id VARCHAR|code BIGINT|latency DOUBLE|when TIMESTAMP WITH TIME ZONE|http.method VARCHAR|attributes JSON"
 		if strings.Join(got, "|") != want {
 			t.Fatalf("logs columns\n got %s\nwant %s", strings.Join(got, "|"), want)
 		}
@@ -147,8 +147,8 @@ func TestModelTablesView(t *testing.T) {
 			got = append(got, n+" | "+c)
 		}
 		want := []string{
-			`logs | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, env_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, code BIGINT, latency DOUBLE, "when" TIMESTAMPTZ, "http.method" VARCHAR, attributes JSON`,
-			`spans | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, env_key VARCHAR, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, duration_ms DOUBLE, name VARCHAR, attributes JSON`,
+			`logs | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, env_key VARCHAR, test BOOLEAN, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, code BIGINT, latency DOUBLE, "when" TIMESTAMPTZ, "http.method" VARCHAR, attributes JSON`,
+			`spans | seq BIGINT, "time" TIMESTAMPTZ, app_key VARCHAR, env_key VARCHAR, test BOOLEAN, raw VARCHAR, "service.instance.id" VARCHAR, "process.pid" BIGINT, "service.name" VARCHAR, "deployment.environment.name" VARCHAR, "host.name" VARCHAR, "vcs.repository.url.full" VARCHAR, "vcs.ref.head.name" VARCHAR, "vcs.ref.head.revision" VARCHAR, "loghorn.run.id" VARCHAR, duration_ms DOUBLE, name VARCHAR, attributes JSON`,
 		}
 		if strings.Join(got, "\n") != strings.Join(want, "\n") {
 			t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -390,20 +390,21 @@ func TestFavoriteViewBindFailure(t *testing.T) {
 	}
 }
 
-// TestModelViewsEnvKey: env_key is the record's _env, from logs and spans.
+// TestModelViewsEnvKey: env_key is the record's _env and test its _test,
+// in logs.
 func TestModelViewsEnvKey(t *testing.T) {
 	g := newRig(t)
 	g.add(
 		logRec(t, "api", "app", `,"test.case.name":"TestX"`),
-		logRec(t, "api", "app", `,"n":1`),
+		logRec(t, "api", "app", `,"deployment.environment.name":"staging"`),
 	)
 	withModel(t, g, func() {
-		var tests, apps int
-		if err := g.e.DB().QueryRow(`SELECT count(*) FILTER (WHERE env_key = 'dev/test'), count(*) FILTER (WHERE env_key = 'dev/app') FROM logs`).Scan(&tests, &apps); err != nil {
+		var tests, staging int
+		if err := g.e.DB().QueryRow(`SELECT count(*) FILTER (WHERE env_key = 'local/dev' AND test), count(*) FILTER (WHERE env_key = 'local/staging' AND NOT test) FROM logs`).Scan(&tests, &staging); err != nil {
 			t.Fatal(err)
 		}
-		if tests != 1 || apps != 1 {
-			t.Errorf("dev/test %d, dev/app %d, want 1 and 1", tests, apps)
+		if tests != 1 || staging != 1 {
+			t.Errorf("local/dev test %d, local/staging app %d, want 1 and 1", tests, staging)
 		}
 	}, appTable())
 }

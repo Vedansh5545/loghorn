@@ -20,7 +20,7 @@ type ModelTable struct {
 
 // modelColumns are the model's own columns; a field with one of these names
 // (in any case) has no column.
-var modelColumns = []string{"seq", "time", "app_key", "env_key", "raw", "attributes"}
+var modelColumns = []string{"seq", "time", "app_key", "env_key", "test", "raw", "attributes"}
 
 // FixedFields are the fields every model table has a column for, in column
 // order, whether or not any record carries them. The type is the default,
@@ -286,7 +286,7 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 // not a cast of _time, so a filter on it reaches the scans and prunes.
 func modelSelect(t ModelTable) string {
 	cols := modelColumnsOf(t)
-	out := []string{"_id AS seq", `_ts AS "time"`, "_app_key AS app_key", "_env AS env_key", "_text AS raw"}
+	out := []string{"_id AS seq", `_ts AS "time"`, "_app_key AS app_key", "_env AS env_key", "_test AS test", "_text AS raw"}
 	for _, a := range record.IdentityColumns {
 		out = append(out, identityColumn(a)+" AS "+ident(a))
 	}
@@ -294,7 +294,7 @@ func modelSelect(t ModelTable) string {
 		out = append(out, modelValue("v"+itoa(i), f.Type)+" AS "+ident(f.Path))
 	}
 	out = append(out, "attributes")
-	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "", append(promotedIdentity(), "_ts", "_env"), lit) + ")"
+	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "", append(promotedIdentity(), "_ts", "_env", "_test"), lit) + ")"
 }
 
 // modelValue is the model's value of v, Relation's value of a field of type

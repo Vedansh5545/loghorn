@@ -21,11 +21,11 @@ const PidGap = 30 * time.Minute
 // instancesDDL is the instance index: one row per service.instance.id, pid
 // session, launch (loghorn.run.id) and per-day group of records with no
 // identity, with its bounds, count and identity facets, and test: whether
-// any of its records is a test record (isTestRecord), and test_run: its
+// the process is a test (any of its records' _test; isTestMark), and test_run: its
 // test run's id (testRunOf; NULL for a group). "commit" is a SQL keyword,
 // so it is always quoted.
 //
-// env_key (record.EnvDevApp, EnvDevTest; envOf) is part of the key: a process
+// env_key (the records' _env; envOf) is part of the key: a process
 // whose records split between environments has one row per environment, each
 // with its own bounds and count.
 //
@@ -209,7 +209,7 @@ func (x *indexer) row(r record.Record, open map[pidKey]pidSession) instRow {
 	pr := record.PromotedOf(r)
 	row := instRow{
 		app:     r.AppKey,
-		envKey:  envOf(r.Fields),
+		envKey:  envOf(r),
 		host:    record.Identity(r.Fields, record.AttrHost),
 		repo:    record.Identity(r.Fields, record.AttrRepo),
 		branch:  record.Identity(r.Fields, record.AttrBranch),
@@ -217,7 +217,7 @@ func (x *indexer) row(r record.Record, open map[pidKey]pidSession) instRow {
 		env:     pr.DeploymentEnvironmentName,
 		service: pr.ServiceName,
 		firstID: int64(r.Seq), lastID: int64(r.Seq), n: 1,
-		test:    isTestRecord(r.Fields),
+		test:    isTestMark(r),
 		testRun: testRunOf(r.Fields),
 	}
 	timed := TimeFits(r.Time)
@@ -283,13 +283,26 @@ func isTestRecord(fields map[string]any) bool {
 	return false
 }
 
-// envOf is a record's _env: dev/test when it is a test record, else dev/app.
-// envSQL is the same rule over the attributes column.
-func envOf(fields map[string]any) string {
-	if isTestRecord(fields) {
-		return record.EnvDevTest
+// isTestMark reports whether a record marks a test: a test.* key
+// (isTestRecord), or its deployment.environment.name is test. markSQL is the
+// same rule over the stored columns.
+func isTestMark(r record.Record) bool {
+	return isTestRecord(r.Fields) || record.PromotedOf(r).DeploymentEnvironmentName == "test"
+}
+
+// envOf is a record's _env: "<cloud.provider>/<deployment.environment.name>",
+// each read resource first, strings only, as received; local and dev when
+// absent or empty. envSQL is the same rule over the stored columns.
+func envOf(r record.Record) string {
+	where := record.Identity(r.Fields, record.AttrCloudProvider)
+	if where == "" {
+		where = "local"
 	}
-	return record.EnvDevApp
+	what := record.PromotedOf(r).DeploymentEnvironmentName
+	if what == "" {
+		what = "dev"
+	}
+	return where + "/" + what
 }
 
 // floorDay is t's UTC day number (unix seconds / 86400, rounded down).

@@ -452,7 +452,7 @@ func duckFocusLoad(t *testing.T, recs []record.Record) string {
 	t.Helper()
 	var b strings.Builder
 	b.WriteString("SET TimeZone='UTC';\nCREATE SCHEMA loghorn;\n")
-	cols := []string{"seq BIGINT", `"time" TIMESTAMPTZ`, "app_key VARCHAR", "env_key VARCHAR", "raw VARCHAR"}
+	cols := []string{"seq BIGINT", `"time" TIMESTAMPTZ`, "app_key VARCHAR", "env_key VARCHAR", "test BOOLEAN", "raw VARCHAR"}
 	for _, a := range record.IdentityColumns {
 		typ := "VARCHAR"
 		if a == "process.pid" {
@@ -467,13 +467,22 @@ func duckFocusLoad(t *testing.T, recs []record.Record) string {
 		if !r.Time.IsZero() {
 			tm, _ = timestampLit(r.Time)
 		}
-		env := record.EnvDevApp // as duckstore's envOf
+		// _env and _test as duckstore's envOf and isTestMark.
+		where, what := record.Identity(r.Fields, record.AttrCloudProvider), record.PromotedOf(r).DeploymentEnvironmentName
+		if where == "" {
+			where = "local"
+		}
+		test := what == "test"
+		if what == "" {
+			what = "dev"
+		}
 		for k := range r.Fields {
 			if strings.HasPrefix(k, "test.") || strings.HasPrefix(k, "otel.resource.test.") {
-				env = record.EnvDevTest
+				test = true
 			}
 		}
-		vals := []string{strconv.Itoa(r.Seq), tm, "'" + r.AppKey + "'", "'" + env + "'", "'m'"}
+		env, _ := quoteString(where + "/" + what)
+		vals := []string{strconv.Itoa(r.Seq), tm, "'" + r.AppKey + "'", env, strconv.FormatBool(test), "'m'"}
 		for _, a := range record.IdentityColumns {
 			v := "NULL"
 			if a == "process.pid" {

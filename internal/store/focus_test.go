@@ -108,7 +108,7 @@ func TestQueryFocusColumns(t *testing.T) {
 	pid := identRec(at(1), "pid", ws("fix-bids", "service.name", "shop-worker")...)
 	pid.Fields[res+"process.pid"] = json.Number("77")
 	test := identRec(at(5), "test", ws("fix-bids")...)
-	test.Fields["test.case.name"] = "TestX"
+	test.Fields["deployment.environment.name"] = "staging"
 	ids := addAll(s, []record.Record{
 		identRec(at(0), "inst", ws("fix-bids", "service.name", "shop-api", "service.instance.id", "I1")...),
 		pid,
@@ -131,12 +131,12 @@ func TestQueryFocusColumns(t *testing.T) {
 		want []int
 	}{
 		{"fix-bids", branch(sp("fix-bids"), ""), []int{ids[0], ids[1], ids[2], ids[3], ids[5]}},
-		{"fix-bids dev/app", branch(sp("fix-bids"), record.EnvDevApp), ids[:4]},
-		{"fix-bids dev/test", branch(sp("fix-bids"), record.EnvDevTest), ids[5:6]},
+		{"fix-bids local/dev", branch(sp("fix-bids"), record.EnvDefault), ids[:4]},
+		{"fix-bids local/staging", branch(sp("fix-bids"), envStaging), ids[5:6]},
 		{"main", branch(sp("main"), ""), ids[4:5]},
 		{"no branch", branch(nil, ""), ids[6:]},
 		{"worktree", func() *query.Focus {
-			f := query.WorktreeFocus("", sp(record.EnvDevApp), sp("git@github.com:me/shop.git"), sp("fix-bids"))
+			f := query.WorktreeFocus("", sp(record.EnvDefault), sp("git@github.com:me/shop.git"), sp("fix-bids"))
 			return &f
 		}(), ids[:4]},
 	} {

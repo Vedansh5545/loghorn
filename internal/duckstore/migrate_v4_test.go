@@ -35,7 +35,7 @@ func downgradeV3(t *testing.T, dir string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := e.exec("COPY (SELECT * EXCLUDE (\"vcs.repository.url.full\", \"vcs.ref.head.name\", _env) FROM read_parquet(" + lit(p) + ")) TO " + lit(p+".x") + " (FORMAT parquet, ROW_GROUP_SIZE 1024" + kvMetadata(3, kv...) + ")"); err != nil {
+		if err := e.exec("COPY (SELECT * EXCLUDE (\"vcs.repository.url.full\", \"vcs.ref.head.name\", _env, _test) FROM read_parquet(" + lit(p) + ")) TO " + lit(p+".x") + " (FORMAT parquet, ROW_GROUP_SIZE 1024" + kvMetadata(3, kv...) + ")"); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Rename(p+".x", p); err != nil {
@@ -45,7 +45,7 @@ func downgradeV3(t *testing.T, dir string) {
 	if err := e.exec("ATTACH " + lit(filepath.Join(dir, FileName)) + " AS d"); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{`ALTER TABLE d.main.records DROP COLUMN "vcs.repository.url.full"`, `ALTER TABLE d.main.records DROP COLUMN "vcs.ref.head.name"`, "ALTER TABLE d.main.records DROP COLUMN _env", "CHECKPOINT d"} {
+	for _, q := range []string{`ALTER TABLE d.main.records DROP COLUMN "vcs.repository.url.full"`, `ALTER TABLE d.main.records DROP COLUMN "vcs.ref.head.name"`, "ALTER TABLE d.main.records DROP COLUMN _env", "ALTER TABLE d.main.records DROP COLUMN _test", "CHECKPOINT d"} {
 		if err := e.exec(q); err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +69,9 @@ func downgradeV3(t *testing.T, dir string) {
 	}
 }
 
-// envCase is a record's attributes and what version 4 stores for it.
+// envCase is a record's attributes and what the current version stores for
+// it: version 4's columns, _env by version 5's rule (none names an
+// environment).
 type envCase struct {
 	name         string
 	fields       map[string]any
@@ -80,14 +82,14 @@ type envCase struct {
 // envCases are the shapes the stored columns must agree on.
 func envCases() []envCase {
 	return []envCase{
-		{"r1", map[string]any{"test.case.name": "TestX"}, record.EnvDevTest, nil, nil},
-		{"r2", map[string]any{"otel.resource.test.suite.name": "s"}, record.EnvDevTest, nil, nil},
-		{"r3", map[string]any{"shop.test.file": "x"}, record.EnvDevApp, nil, nil},
-		{"r4", map[string]any{"otel.resource.vcs.ref.head.name": "main", "vcs.ref.head.name": "other"}, record.EnvDevApp, nil, "main"},
-		{"r5", map[string]any{"vcs.ref.head.name": "feat"}, record.EnvDevApp, nil, "feat"},
-		{"r6", map[string]any{"vcs.ref.head.name": json.Number("7")}, record.EnvDevApp, nil, nil},
-		{"r6b", map[string]any{"vcs.ref.head.name": ""}, record.EnvDevApp, nil, nil},
-		{"r7", map[string]any{"otel.resource.vcs.repository.url.full": "https://example.com/shop"}, record.EnvDevApp, "https://example.com/shop", nil},
+		{"r1", map[string]any{"test.case.name": "TestX"}, record.EnvDefault, nil, nil},
+		{"r2", map[string]any{"otel.resource.test.suite.name": "s"}, record.EnvDefault, nil, nil},
+		{"r3", map[string]any{"shop.test.file": "x"}, record.EnvDefault, nil, nil},
+		{"r4", map[string]any{"otel.resource.vcs.ref.head.name": "main", "vcs.ref.head.name": "other"}, record.EnvDefault, nil, "main"},
+		{"r5", map[string]any{"vcs.ref.head.name": "feat"}, record.EnvDefault, nil, "feat"},
+		{"r6", map[string]any{"vcs.ref.head.name": json.Number("7")}, record.EnvDefault, nil, nil},
+		{"r6b", map[string]any{"vcs.ref.head.name": ""}, record.EnvDefault, nil, nil},
+		{"r7", map[string]any{"otel.resource.vcs.repository.url.full": "https://example.com/shop"}, record.EnvDefault, "https://example.com/shop", nil},
 	}
 }
 
@@ -201,7 +203,7 @@ func TestMigrateV2ToV4(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, v := range versions(t, dir) {
-		if v != 4 {
+		if v != SchemaVersion {
 			t.Errorf("%s at version %d", name, v)
 		}
 	}
@@ -323,7 +325,7 @@ func TestMigrateV4WideFileLowMemory(t *testing.T) {
 		t.Fatal(firstLine(err))
 	}
 	var got, bad int
-	if err := rawEngineAttached(t, dir).wc.QueryRowContext(bg, "SELECT count(*), count(*) FILTER (WHERE _env IS DISTINCT FROM 'dev/app') FROM ("+storedSrcs(t, dir)[FileName]+")").Scan(&got, &bad); err != nil {
+	if err := rawEngineAttached(t, dir).wc.QueryRowContext(bg, "SELECT count(*), count(*) FILTER (WHERE _env IS DISTINCT FROM 'local/dev') FROM ("+storedSrcs(t, dir)[FileName]+")").Scan(&got, &bad); err != nil {
 		t.Fatal(err)
 	}
 	if got != 2*n || bad != 0 {
@@ -356,7 +358,7 @@ func TestMigrateV4WideArchiveLowMemory(t *testing.T) {
 	}
 	path := archivePath(dir, archDay-1)
 	var got, bad int
-	if err := rawEngine(t).wc.QueryRowContext(bg, "SELECT count(DISTINCT _id), count(*) FILTER (WHERE _env IS DISTINCT FROM 'dev/app') FROM read_parquet("+lit(path)+")").Scan(&got, &bad); err != nil {
+	if err := rawEngine(t).wc.QueryRowContext(bg, "SELECT count(DISTINCT _id), count(*) FILTER (WHERE _env IS DISTINCT FROM 'local/dev') FROM read_parquet("+lit(path)+")").Scan(&got, &bad); err != nil {
 		t.Fatal(err)
 	}
 	if got != n || bad != 0 {

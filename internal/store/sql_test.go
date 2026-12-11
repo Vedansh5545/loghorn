@@ -266,7 +266,7 @@ func TestInstancesView(t *testing.T) {
 
 func TestModelFixedColumnsAlwaysPresent(t *testing.T) {
 	s := sqlStore(t, 2)
-	want := "seq,time,app_key,env_key,raw,service.instance.id,process.pid,service.name,deployment.environment.name,host.name,vcs.repository.url.full,vcs.ref.head.name,vcs.ref.head.revision,loghorn.run.id"
+	want := "seq,time,app_key,env_key,test,raw,service.instance.id,process.pid,service.name,deployment.environment.name,host.name,vcs.repository.url.full,vcs.ref.head.name,vcs.ref.head.revision,loghorn.run.id"
 	var fixed []string
 	for _, f := range duckstore.FixedFields {
 		fixed = append(fixed, f.Path)

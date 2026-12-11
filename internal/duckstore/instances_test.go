@@ -405,9 +405,10 @@ func TestRebuildMatchesLive(t *testing.T) {
 	// The same launch after its lines joined the child's app and service: a
 	// second launch row.
 	at(d1, t1(46), "other", record.RunIDField, "R1", "otel.resource.service.name", "shop-api")
-	// A process whose records split between environments.
+	// A process whose records split between environments; its test mark is
+	// on one environment's record only.
 	at(d1, t1(47), "shop", "otel.resource.service.instance.id", "S", "test.case.name", "TestS")
-	at(d1, t1(48), "shop", "otel.resource.service.instance.id", "S")
+	at(d1, t1(48), "shop", "otel.resource.service.instance.id", "S", "otel.resource.deployment.environment.name", "staging")
 	at(d1, time.Time{}, "shop", "host.name", "laptop")
 	at(d2, t2(0), "shop", "host.name", "laptop")
 	at(d2, t2(1), "shop", "otel.resource.service.instance.id", "A")
@@ -600,26 +601,27 @@ func TestInstancesTestRun(t *testing.T) {
 	}
 }
 
-// splitRecs is a process "I1" of app shop whose first record is marked as a
-// test and whose second is not; pid session records the same without an id.
-func splitRecs(ids bool) (test, app record.Record) {
+// splitRecs is a process "I1" of app shop whose first record names no
+// environment (local/dev) and whose second names staging (local/staging);
+// pid session records the same without an id.
+func splitRecs(ids bool) (dev, staging record.Record) {
 	kv := []any{"otel.resource.service.name", "shop-api", "otel.resource.host.name", "laptop"}
 	if ids {
 		kv = append(kv, "otel.resource.service.instance.id", "I1")
 	} else {
 		kv = append(kv, "otel.resource.process.pid", 77)
 	}
-	test = ixRec("shop", ixT0, append([]any{"test.case.name", "TestX"}, kv...)...)
-	app = ixRec("shop", ixT0.Add(time.Minute), kv...)
+	dev = ixRec("shop", ixT0, kv...)
+	staging = ixRec("shop", ixT0.Add(time.Minute), append([]any{"deployment.environment.name", "staging"}, kv...)...)
 	return
 }
 
 func TestInstancesEnvKeySplit(t *testing.T) {
 	for _, ids := range []bool{true, false} {
 		g := newRig(t)
-		test, app := splitRecs(ids)
-		g.add(test)
-		g.add(app)
+		dev, staging := splitRecs(ids)
+		g.add(dev)
+		g.add(staging)
 		rows := ixRows(t, g.e, "all_instances", "true")
 		if len(rows) != 2 {
 			t.Fatalf("ids=%v: %d rows, want 2: %+v", ids, len(rows), rows)
@@ -628,11 +630,11 @@ func TestInstancesEnvKeySplit(t *testing.T) {
 		if a.key != b.key {
 			t.Errorf("ids=%v: keys %q, %q differ", ids, a.key, b.key)
 		}
-		if a.envKey != record.EnvDevTest || a.n != 1 || !a.first.Time.Equal(ixT0) || !a.last.Time.Equal(ixT0) || !a.test {
-			t.Errorf("ids=%v: test row %+v", ids, a)
+		if a.envKey != record.EnvDefault || a.n != 1 || !a.first.Time.Equal(ixT0) || !a.last.Time.Equal(ixT0) || a.test {
+			t.Errorf("ids=%v: local/dev row %+v", ids, a)
 		}
-		if b.envKey != record.EnvDevApp || b.n != 1 || !b.first.Time.Equal(ixT0.Add(time.Minute)) || !b.last.Time.Equal(b.first.Time) || b.test {
-			t.Errorf("ids=%v: app row %+v", ids, b)
+		if b.envKey != "local/staging" || b.n != 1 || !b.first.Time.Equal(ixT0.Add(time.Minute)) || !b.last.Time.Equal(b.first.Time) || b.test {
+			t.Errorf("ids=%v: local/staging row %+v", ids, b)
 		}
 	}
 }
@@ -650,8 +652,8 @@ func TestOldInstancesTableReplaced(t *testing.T) {
 		return e
 	}
 	e := open()
-	test, app := splitRecs(true)
-	addSync(t, e, withSeq(test, 1), withSeq(app, 2))
+	dev, staging := splitRecs(true)
+	addSync(t, e, withSeq(dev, 1), withSeq(staging, 2))
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -677,7 +679,7 @@ func TestOldInstancesTableReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := ixRows(t, e, "all_instances", "true")
-	if len(rows) != 2 || rows[0].envKey != record.EnvDevTest || rows[1].envKey != record.EnvDevApp || rows[0].n != 1 || rows[1].n != 1 {
+	if len(rows) != 2 || rows[0].envKey != record.EnvDefault || rows[1].envKey != "local/staging" || rows[0].n != 1 || rows[1].n != 1 {
 		t.Fatalf("rebuilt rows %+v", rows)
 	}
 	more, _ := splitRecs(true)

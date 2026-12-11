@@ -97,7 +97,7 @@ func (e *Engine) writeTx(p *part, recs []record.Record) error {
 	if err := e.exec("BEGIN TRANSACTION"); err != nil {
 		return err
 	}
-	err := e.appendRows(p, recs)
+	err := e.appendRows(p, recs, nil)
 	if err == nil {
 		err = e.saveTallies(p, recs)
 	}
@@ -192,8 +192,8 @@ func TimeFits(t time.Time) bool {
 	return !t.IsZero() && !t.Before(minTime) && !t.After(maxTime)
 }
 
-// row is a record's values in column order.
-func row(r record.Record) []driver.Value {
+// row is a record's values in column order; test is its _test.
+func row(r record.Record, test bool) []driver.Value {
 	var tm, ts any
 	if TimeFits(r.Time) {
 		tm = r.Time.UTC()
@@ -231,23 +231,28 @@ func row(r record.Record) []driver.Value {
 		nullStr(pr.DeploymentEnvironmentName), pid, nullStr(pr.OtelScopeName),
 		nullStr(tid), nullStr(sid), parent, nullStr(pr.SpanKind),
 		nullStr(sev), msg, dur, json.RawMessage(attributes(r.Fields)), raw, ts,
-		nullStr(pr.VCSRepositoryURLFull), nullStr(pr.VCSRefHeadName), envOf(r.Fields)}
+		nullStr(pr.VCSRepositoryURLFull), nullStr(pr.VCSRefHeadName), envOf(r), test}
 }
 
-func (e *Engine) appendRows(p *part, recs []record.Record) error {
-	return e.appendTo(p.alias, recordsTable, recs)
+func (e *Engine) appendRows(p *part, recs []record.Record, test []bool) error {
+	return e.appendTo(p.alias, recordsTable, recs, test)
 }
 
 // appendTo appends recs to table (with the records columns) in catalog, on
-// the writer's connection, so inside its open transaction.
-func (e *Engine) appendTo(catalog, table string, recs []record.Record) error {
+// the writer's connection, so inside its open transaction. test[i] is
+// recs[i]'s _test; with test nil, each record's own mark (isTestMark).
+func (e *Engine) appendTo(catalog, table string, recs []record.Record, test []bool) error {
 	return e.wc.Raw(func(dc any) error {
 		a, err := duckdb.NewAppender(dc.(driver.Conn), catalog, "main", table)
 		if err != nil {
 			return err
 		}
-		for _, r := range recs {
-			if err := a.AppendRow(row(r)...); err != nil {
+		for i, r := range recs {
+			t := isTestMark(r)
+			if test != nil {
+				t = test[i]
+			}
+			if err := a.AppendRow(row(r, t)...); err != nil {
 				a.Close()
 				return fmt.Errorf("append to %s: %w", ident(catalog)+".main."+ident(table), err)
 			}

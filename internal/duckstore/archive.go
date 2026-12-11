@@ -404,7 +404,7 @@ func (e *Engine) heavyProducers(src string) (heavy []heavyProducer, total int, e
 // exportParquet writes them, with the Parquet file: the count, the ids, and
 // hashes of every _raw, and of every attributes when attrs is set (a
 // migration may change attributes, so it doesn't compare them), and that
-// the file's _ts, _env and vcs columns are what the writer stores (checkStored).
+// the file's _ts, _env, _test and vcs columns are what the writer stores (checkStored).
 func (e *Engine) validateRows(src, file string, attrs bool) error {
 	dst := archiveSelect([]string{file})
 	if err := e.compareRows(src, dst, attrs, true); err != nil {
@@ -414,7 +414,7 @@ func (e *Engine) validateRows(src, file string, attrs bool) error {
 }
 
 // checkStored fails unless every row of query src holds what the writer
-// stores: _ts equal to tsExpr (NULL where _time is), _env set, and the vcs
+// stores: _ts equal to tsExpr (NULL where _time is), _env and _test set, and the vcs
 // columns equal to the attributes' value (attrIdentitySQL). The vcs check
 // reads attributes as JSON, so it runs in ranges of jsonBatch rows
 // (idBounds), and so does naming the wrong column: one pass over a day of
@@ -432,6 +432,9 @@ func (e *Engine) checkStored(src string) error {
 	}
 	if n, err := count("_env", "_env IS NULL"); err != nil || n > 0 {
 		return orRows(err, "%d rows with _env NULL", n)
+	}
+	if n, err := count("_test", "_test IS NULL"); err != nil || n > 0 {
+		return orRows(err, "%d rows with _test NULL", n)
 	}
 	n, err := e.jsonBatch(src)
 	if err != nil {
