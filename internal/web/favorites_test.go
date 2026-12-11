@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -491,5 +492,82 @@ func TestRunsSourceRefused(t *testing.T) {
 	code, b := f.do(t, http.MethodPost, "/api/query", `{"source":"runs","app":"shop-api","range":{"from":"all"}}`, "")
 	if code != 400 || !strings.Contains(strings.ReplaceAll(string(b), `\"`, `"`), `unknown source "runs"`) {
 		t.Fatalf("/api/query runs = %d %s", code, b)
+	}
+}
+
+// modeSpans are shop-api's two app spans, each of its own process, and one
+// span of a test process.
+const modeSpans = `{"trace_id":"000000000000000000000000000e0001","span_id":"00000000000e0001","name":"GET /items","kind":"server","start":"2026-11-17T16:00:00.000Z","end":"2026-11-17T16:00:00.012Z","duration_ms":12,"attributes":{},"service.name":"shop-api","otel.resource.service.instance.id":"I-app"}
+{"trace_id":"000000000000000000000000000e0002","span_id":"00000000000e0002","name":"sweep","kind":"internal","start":"2026-11-17T16:00:01.000Z","end":"2026-11-17T16:00:01.002Z","duration_ms":2,"attributes":{},"service.name":"shop-api","otel.resource.service.instance.id":"I-app"}
+{"trace_id":"000000000000000000000000000e0003","span_id":"00000000000e0003","name":"TestCheckout","kind":"internal","start":"2026-11-17T16:00:02.000Z","end":"2026-11-17T16:00:02.002Z","duration_ms":2,"attributes":{"test.case.name":"TestCheckout"},"service.name":"shop-api","otel.resource.service.instance.id":"I-test"}
+`
+
+// TestFavoritesByMode: ?tests=1 lists the test-mode favorites, counted over
+// test records; a save stores the modes it names.
+func TestFavoritesByMode(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "spans.jsonl")
+	if err := os.WriteFile(p, []byte(modeSpans), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, p)
+	list := func(query string) map[string]listedResp {
+		t.Helper()
+		var got struct{ Favorites []listedResp }
+		f.getJSON(t, "/api/favorites?source=otel&from=all&"+query, &got)
+		out := map[string]listedResp{}
+		for _, l := range got.Favorites {
+			out[l.ID] = l
+		}
+		return out
+	}
+	count := func(l listedResp) int {
+		if l.Count == nil {
+			return -1
+		}
+		return *l.Count
+	}
+
+	const body = `"scope":"app","query":{"source":"otel"}`
+	var made struct {
+		ID    string
+		Modes []string
+	}
+	f.send(t, http.MethodPost, "/api/favorites?app=shop-api", `{"name":"Mine","modes":["test"],`+body+`}`, &made)
+	if len(made.Modes) != 1 || made.Modes[0] != "test" {
+		t.Fatalf("created modes = %v", made.Modes)
+	}
+	f.send(t, http.MethodPost, "/api/favorites?app=shop-api", `{"name":"Plain",`+body+`}`, nil)
+	// A rename sends no modes: they stay.
+	f.send(t, http.MethodPut, "/api/favorites/app/mine?app=shop-api", `{"name":"Still mine",`+body+`}`, nil)
+	code, b := f.do(t, http.MethodPost, "/api/favorites?app=shop-api", `{"name":"Bad","modes":["prod"],`+body+`}`, "")
+	wantError(t, code, 400, b)
+
+	focus := "&focus=" + url.QueryEscape(`{"tests":true}`)
+	for _, q := range []string{"app=shop-api&tests=1", "app=shop-api&tests=1" + focus, "app=*&tests=1", "app=*&tests=1" + focus} {
+		got := list(q)
+		var ids []string
+		for id := range got {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		if want := []string{"all_spans", "mine", "span_errors", "span_stack_dumps"}; !slices.Equal(ids, want) {
+			t.Errorf("%s lists %v, want %v", q, ids, want)
+		}
+		if n := count(got["all_spans"]); n != 1 {
+			t.Errorf("%s: all_spans count = %d, want the 1 test span", q, n)
+		}
+		if n := count(got["mine"]); n != 1 {
+			t.Errorf("%s: mine count = %d, want 1", q, n)
+		}
+	}
+	got := list("app=shop-api")
+	if _, ok := got["mine"]; ok {
+		t.Error("a test-mode favorite is listed in app mode")
+	}
+	if _, ok := got["plain"]; !ok {
+		t.Error("a favorite with no modes is missing from app mode")
+	}
+	if n := count(got["all_spans"]); n != 2 {
+		t.Errorf("app mode all_spans count = %d, want 2", n)
 	}
 }

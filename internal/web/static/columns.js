@@ -124,9 +124,23 @@ export function isModified(state, favQuery, defaults) {
   return MODIFIED_KEYS.some((k) => stable(a[k]) !== stable(b[k]));
 }
 
-// stateKey names the localStorage entry remembering a mode's last query.
-export function stateKey(app, source) {
+// stateKey names the localStorage entry remembering the last query of an
+// app, in app or test mode (tests), over a source.
+export function stateKey(app, source, tests) {
+  return "loghorn.state." + (app || "default") + "." + (tests ? "test" : "app") + "." + source;
+}
+
+// legacyStateKey is stateKey as it was before there were modes.
+export function legacyStateKey(app, source) {
   return "loghorn.state." + (app || "default") + "." + source;
+}
+
+// storedState is the remembered entry get (localStorage's getItem) holds, or
+// null. With none under stateKey, app mode reads the old key.
+export function storedState(get, app, source, tests) {
+  const v = get(stateKey(app, source, tests));
+  if (v !== null || tests) return v;
+  return get(legacyStateKey(app, source));
 }
 
 // timeSet is a result's resolved bound: "" for none or a 0001- (unresolved)

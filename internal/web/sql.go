@@ -112,7 +112,7 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	favs, favNote := s.sqlFavorites()
+	favs, favNote := s.sqlFavorites(req.Tests)
 	res, err := s.o.Store.SQL(ctx, req.SQL, req.Limit, favs, store.SQLOptions{Tests: req.Tests, BaseBranch: req.BaseBranch})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {

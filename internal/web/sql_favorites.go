@@ -10,25 +10,34 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
-// sqlFavorites lists every app's favorites, and the global ones, for
-// loghorn.favorites, each with its page link. When the favorites files can't
-// be read it lists the built-ins only and returns a note saying so.
-func (s *server) sqlFavorites() ([]store.SQLFavorite, string) {
-	ls, err := s.book.List("*")
+// sqlFavorites lists every app's favorites, and the global ones, of the
+// mode tests names, for loghorn.favorites, each with its page link (which
+// opens that mode). When the favorites files can't be read it lists the
+// built-ins only and returns a note saying so.
+func (s *server) sqlFavorites(tests bool) ([]store.SQLFavorite, string) {
+	mode := favorites.ModeOf(tests)
+	ls, err := s.book.List("*", mode)
 	note := ""
 	if err != nil {
 		note = fmt.Sprintf("favorites unavailable: %v; loghorn.favorites lists the built-ins only", err)
 		ls = nil
 		for _, b := range favorites.Builtins() {
+			if !b.InMode(mode) {
+				continue
+			}
 			ls = append(ls, favorites.Listed{Favorite: b.Favorite, Scope: favorites.ScopeGlobal, Builtin: true, ShowEmpty: b.ShowEmpty})
 		}
 	}
 	out := make([]store.SQLFavorite, 0, len(ls))
 	for _, l := range ls {
+		link := favoriteURL(s.o.Port, l)
+		if tests {
+			link += "&mode=tests"
+		}
 		out = append(out, store.SQLFavorite{
 			ID: l.ID, Name: l.Name, Description: l.Description,
 			Scope: string(l.Scope), App: l.App, Query: l.Query,
-			URL: favoriteURL(s.o.Port, l),
+			URL: link,
 		})
 	}
 	return out, note

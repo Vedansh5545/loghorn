@@ -32,7 +32,7 @@ func mustCreate(t *testing.T, b *Book, app string, scope Scope, f Favorite) List
 
 func mustList(t *testing.T, b *Book, app string) []Listed {
 	t.Helper()
-	ls, err := b.List(app)
+	ls, err := b.List(app, ModeApp)
 	if err != nil {
 		t.Fatalf("List(%q): %v", app, err)
 	}
@@ -545,5 +545,81 @@ func TestFillRoundTripsTOML(t *testing.T) {
 	}
 	if n := strings.Count(string(data), "fill"); n != 2 {
 		t.Errorf("queries.toml has %d fill keys, want 2 (nil writes none):\n%s", n, data)
+	}
+}
+
+// TestListByMode: a favorite is listed only in its modes (none: app mode),
+// and the file keeps modes, omitting it when empty.
+func TestListByMode(t *testing.T) {
+	b := newBook(t)
+	plain := mustCreate(t, b, "shop", ScopeApp, fav("plain"))
+	tf, both := fav("only tests"), fav("both")
+	tf.Modes = []string{ModeTest}
+	both.Modes = []string{ModeApp, ModeTest}
+	only := mustCreate(t, b, "shop", ScopeApp, tf)
+	two := mustCreate(t, b, "shop", ScopeApp, both)
+	if !reflect.DeepEqual(only.Modes, []string{ModeTest}) {
+		t.Errorf("created modes = %v", only.Modes)
+	}
+	for mode, want := range map[string]map[string]bool{
+		ModeApp:  {plain.ID: true, two.ID: true},
+		ModeTest: {only.ID: true, two.ID: true},
+	} {
+		ls, err := b.List("shop", mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, l := range ls {
+			if !l.Builtin {
+				got[l.ID] = true
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s mode lists %v, want %v", mode, got, want)
+		}
+	}
+	data, err := os.ReadFile(b.appPath("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "modes ="); n != 2 {
+		t.Errorf("%d modes lines, want 2:\n%s", n, data)
+	}
+	saved, err := load(b.appPath("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range [][]string{nil, {ModeTest}, {ModeApp, ModeTest}} {
+		if !reflect.DeepEqual(saved[i].Modes, want) {
+			t.Errorf("%s: loaded modes %v, want %v", saved[i].ID, saved[i].Modes, want)
+		}
+	}
+
+	// An update that names no modes (a rename) keeps them, a move too; one
+	// that names modes replaces them.
+	u, err := b.Update("shop", ScopeApp, only.ID, ScopeGlobal, fav("renamed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(u.Modes, []string{ModeTest}) {
+		t.Errorf("modes after a move = %v", u.Modes)
+	}
+	next := fav("renamed")
+	next.Modes = []string{ModeApp}
+	if u, err = b.Update("shop", ScopeGlobal, u.ID, ScopeGlobal, next); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(u.Modes, []string{ModeApp}) {
+		t.Errorf("modes after an update naming them = %v", u.Modes)
+	}
+}
+
+func TestModeOf(t *testing.T) {
+	if ModeOf(false) != "app" || ModeOf(true) != "test" {
+		t.Errorf("ModeOf = %q, %q", ModeOf(false), ModeOf(true))
+	}
+	if !(Favorite{}).InMode(ModeApp) || (Favorite{}).InMode(ModeTest) {
+		t.Error("a favorite with no modes belongs to app mode only")
 	}
 }

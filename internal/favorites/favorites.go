@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -45,16 +46,41 @@ var (
 	ErrNeedApp = errors.New("Choose an app to save")
 )
 
+// The modes a favorite can belong to: app data and test data.
+const (
+	ModeApp  = "app"
+	ModeTest = "test"
+)
+
+// ModeOf is the mode a request's tests flag names.
+func ModeOf(tests bool) string {
+	if tests {
+		return ModeTest
+	}
+	return ModeApp
+}
+
 // Favorite is a named query. Query.Columns holds its pinned columns; with
 // Query.Fill (nil: on only when Columns is empty) it says what the table
-// shows. Built-ins carry pinned columns in code.
+// shows. Built-ins carry pinned columns in code. Modes are the modes it is
+// listed in (none: app mode); a built-in's come from code, whatever its
+// override says.
 type Favorite struct {
 	ID          string      `toml:"id" json:"id"`
 	Name        string      `toml:"name" json:"name"`
 	Description string      `toml:"description,omitempty" json:"description,omitempty"`
 	Pin         int         `toml:"pin,omitempty,omitzero" json:"pin,omitempty"`
 	Hidden      bool        `toml:"hidden,omitempty" json:"hidden,omitempty"`
+	Modes       []string    `toml:"modes,omitempty" json:"modes,omitempty"`
 	Query       query.Query `toml:"query" json:"query"`
+}
+
+// InMode reports whether f is listed in mode.
+func (f Favorite) InMode(mode string) bool {
+	if len(f.Modes) == 0 {
+		return mode == ModeApp
+	}
+	return slices.Contains(f.Modes, mode)
 }
 
 // Scope says which file a favorite lives in.
@@ -202,15 +228,22 @@ func isBuiltin(scope Scope, id string) bool {
 }
 
 // List returns, for one app, the built-ins (overrides applied), the global
-// favorites and that app's favorites. For "*" it returns the built-ins, the
-// global favorites and every app's favorites. Order: pinned (by pin), then
+// favorites and that app's favorites, of those in mode (InMode). For "*" it
+// returns the built-ins, the global favorites and every app's favorites.
+// Order: pinned (by pin), then
 // built-ins in code order, then the rest by name (ignoring case) and app;
 // hidden built-ins last.
-func (b *Book) List(app string) ([]Listed, error) {
+func (b *Book) List(app, mode string) ([]Listed, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.list(app)
+	ls, err := b.list(app)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(ls, func(l Listed) bool { return !l.InMode(mode) }), nil
 }
+
+// list is List over every mode.
 
 func (b *Book) list(app string) ([]Listed, error) {
 	apps := []string{app}
@@ -320,6 +353,7 @@ func applyOverride(bi Builtin, o Favorite, has bool) Listed {
 		return l
 	}
 	l.Favorite = o
+	l.Modes = bi.Modes
 	// An override saved before built-ins carried columns has none and no
 	// fill: it would open fully adaptive, so it takes the code's columns,
 	// hide and fill and keeps its own filters and name. One that sets fill
@@ -402,7 +436,8 @@ func (b *Book) Create(app string, scope Scope, f Favorite) (Listed, error) {
 }
 
 // Update replaces the name, description and query of the favorite id in
-// scope, keeping its id, pin and hidden flag. When to differs from scope it
+// scope, keeping its id, pin and hidden flag, and its modes unless f names
+// some. When to differs from scope it
 // moves the favorite to the other file, keeping its id unless that clashes
 // there. Updating a built-in with no override creates the override.
 func (b *Book) Update(app string, scope Scope, id string, to Scope, f Favorite) (Listed, error) {
@@ -435,6 +470,13 @@ func (b *Book) Update(app string, scope Scope, id string, to Scope, f Favorite) 
 	next.Query.Focus = nil // a favorite never keeps a focus
 	if i >= 0 {
 		next.Pin, next.Hidden = favs[i].Pin, favs[i].Hidden
+		next.Modes = favs[i].Modes
+	}
+	if len(f.Modes) > 0 {
+		next.Modes = f.Modes
+	}
+	if builtin {
+		next.Modes = nil // the code's apply
 	}
 
 	if to == scope {

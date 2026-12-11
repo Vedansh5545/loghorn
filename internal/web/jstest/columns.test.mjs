@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, stateKey, DEFAULT_FAV, exactRange, linkWithRange } from "../static/columns.js";
+import { fillOn, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, stateKey, legacyStateKey, storedState, DEFAULT_FAV, exactRange, linkWithRange } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -108,10 +108,23 @@ test("isModified: hide differs is modified", () => {
   assert.equal(isModified(Object.assign(opened(), { hide: ["x"] }), builtin(), defaults), true);
 });
 
-test("stateKey", () => {
-  assert.equal(stateKey("*", "otel"), "loghorn.state.*.otel");
-  assert.equal(stateKey("", "log"), "loghorn.state.default.log");
-  assert.equal(stateKey("web", "otel"), "loghorn.state.web.otel");
+test("stateKey names the app, the mode and the source", () => {
+  assert.equal(stateKey("shop", "otel", true), "loghorn.state.shop.test.otel");
+  assert.equal(stateKey("shop", "otel", false), "loghorn.state.shop.app.otel");
+  assert.equal(stateKey("*", "otel", false), "loghorn.state.*.app.otel");
+  assert.equal(stateKey("", "log", true), "loghorn.state.default.test.log");
+  assert.equal(legacyStateKey("shop", "otel"), "loghorn.state.shop.otel");
+  assert.equal(legacyStateKey("", "log"), "loghorn.state.default.log");
+});
+
+test("storedState falls back to the old key in app mode only", () => {
+  const store = (o) => (k) => (k in o ? o[k] : null);
+  const old = store({ "loghorn.state.shop.otel": "old" });
+  assert.equal(storedState(old, "shop", "otel", false), "old");
+  assert.equal(storedState(old, "shop", "otel", true), null);
+  const both = store({ "loghorn.state.shop.otel": "old", "loghorn.state.shop.app.otel": "new", "loghorn.state.shop.test.otel": "t" });
+  assert.equal(storedState(both, "shop", "otel", false), "new");
+  assert.equal(storedState(both, "shop", "otel", true), "t");
 });
 test("DEFAULT_FAV", () => assert.deepEqual(DEFAULT_FAV, { otel: "all_spans", log: "all_logs" }));
 

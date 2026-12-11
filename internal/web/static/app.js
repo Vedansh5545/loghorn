@@ -6,11 +6,11 @@ import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
 import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./trace.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, timeSet, unhide } from "./columns.js";
+import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { currentCrumbs, goTo as navGoTo, initNav } from "./nav.js";
 import { dropLegacyFocus, testsFromParams } from "./envs.js";
-import { adoptDefault, adoptEnv, emptyText, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
+import { adoptDefault, adoptEnv, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -465,25 +465,25 @@ function saveURL() {
 // stays).
 let restoredFav = null;
 
-// rememberState writes the state under stateKey(app, mode), so that the
-// next load, mode or app switch can restore it (restoreState). Nothing is
-// written before the app is chosen or while openDefault is replacing the
+// rememberState writes the state under stateKey(app, source, mode), so that
+// the next load, or a switch of app, source or mode (App / Tests), can
+// restore it (restoreState). Nothing is written before the app is chosen or while openDefault is replacing the
 // state.
 function rememberState() {
   if (!state.app || (pendingDefault !== 0 && pendingDefault === defaultSeq)) return;
   try {
-    localStorage.setItem(stateKey(state.app, state.source), JSON.stringify({ q: stateQ(), fav: favValue() }));
+    localStorage.setItem(stateKey(state.app, state.source, focus.tests), JSON.stringify({ q: stateQ(), fav: favValue() }));
   } catch {
     // remembered state is a per-browser convenience only
   }
 }
 
-// readState reads the remembered state of app and source: {q, fav}, or
-// null when there is none or it is unreadable (no banner: the default
+// readState reads the remembered state of app and source in the page's mode:
+// {q, fav}, or null when there is none or it is unreadable (no banner: the default
 // opens instead).
 function readState(app, source) {
   try {
-    const e = JSON.parse(localStorage.getItem(stateKey(app, source)) || "null");
+    const e = JSON.parse(storedState((k) => localStorage.getItem(k), app, source, focus.tests) || "null");
     const q = e && (typeof e.q === "string" ? JSON.parse(e.q) : e.q);
     if (!q || typeof q !== "object" || Array.isArray(q)) return null;
     return { q, fav: typeof e.fav === "string" ? e.fav : "" };
@@ -1210,7 +1210,7 @@ async function loadLists() {
   }
   const [a, f, w] = await Promise.all([
     api("GET", "/api/apps?" + rangeQuery()),
-    api("GET", "/api/favorites?" + rangeQuery() + appParam() + focusQuery()),
+    api("GET", "/api/favorites?" + rangeQuery() + appParam() + focusQuery() + (focus.tests ? "&tests=1" : "")),
     w0 || loadWorktrees(app, mine),
   ]);
   if (mine !== listsSeq || w === null) return false;
@@ -1260,6 +1260,15 @@ function focusChanged() {
   saveURL();
   reloadLists();
   runQuery();
+}
+
+// modeChanged follows a switch between App and Tests (the query of the mode
+// left was remembered first): the new mode's remembered state returns, or
+// the source's default built-in opens.
+async function modeChanged() {
+  if (await restoreState(state.app, state.source)) return;
+  enterMode(state.source);
+  await openDefault(state.source);
 }
 
 // syncNoRecords shows, when a result is empty, a note: when the focus has
@@ -1726,7 +1735,8 @@ async function followURL() {
   const src = SOURCES.includes(q.source) ? q.source : "otel";
   if (src === state.source) {
     if (currentCrumbs().length) return;
-    if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue()) return;
+    const tests = !!focusFromParams(p)?.tests;
+    if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue() && tests === focus.tests) return;
   }
   // An entry of another app (Back past an app favorite opened under All)
   // returns to that app, so its query is not remembered under this one.
@@ -4664,6 +4674,8 @@ async function saveFromDialog(asNew) {
   q.range = { ...favDlg.range };
   pinsOf(q);
   const body = { name, description: $("fd-desc").value.trim(), scope: $("fd-scope-global").checked ? "global" : "app", query: q };
+  // A new favorite belongs to the page's mode; a save over one keeps its modes.
+  if (asNew) body.modes = [focus.tests ? "test" : "app"];
   favDlg.busy = true;
   let l;
   try {
@@ -4804,13 +4816,14 @@ function watchInstance() {
 }
 
 // start is the first load: with a q in the URL, the URL's state (refresh);
-// else the state remembered for the app and mode, or the mode's default
-// built-in. The mode itself is not remembered: a load with no q starts in
-// Spans.
+// else the state remembered for the app, source and mode (the URL's mode, or
+// the app's remembered focus's), or the source's default built-in. The source
+// itself is not remembered: a load with no q starts in Spans.
 async function start() {
   if (urlHadQuery) return refresh();
   try {
     await loadSession();
+    syncFocusApp(); // the mode says which remembered state returns
     if (!(await restoreState(state.app, state.source))) await openDefault(state.source);
   } catch (err) {
     showError(err.message);
@@ -4839,7 +4852,12 @@ async function init() {
   });
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, cancelAggregate, openAggregate });
   initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getApp: () => state.app, getFocus: focusJSON });
-  initFocus({ api, onChange: focusChanged });
+  initFocus({
+    api,
+    onChange: focusChanged,
+    beforeMode: rememberState,
+    onMode: () => modeChanged().catch((err) => showError(err.message)),
+  });
   await start();
   restoreTraceFromURL();
   restoreAggregateFromURL(); // a URL never names both views

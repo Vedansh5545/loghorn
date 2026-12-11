@@ -29,6 +29,24 @@ func (s *server) focusFor(ctx context.Context, app string, f *query.Focus) (*que
 	return s.o.Store.DefaultFocus(ctx, app, f.Mode())
 }
 
+// modeFocus is focusFor in the mode tests names: with no focus in test
+// mode, the app's default test focus (under All apps, the mode alone), and a
+// focus sent is read in that mode.
+func (s *server) modeFocus(ctx context.Context, app string, f *query.Focus, tests bool) (*query.Focus, error) {
+	if !tests {
+		return s.focusFor(ctx, app, f)
+	}
+	if f != nil {
+		in := *f
+		in.Tests = true
+		return s.focusFor(ctx, app, &in)
+	}
+	if orDefault(app) == allApps {
+		return &query.Focus{App: allApps, Tests: true}, nil
+	}
+	return s.o.Store.DefaultFocus(ctx, orDefault(app), true)
+}
+
 // focusApp is the single app a focus endpoint reads (?app=, "" the default
 // app). All apps has no focus: it writes a 400 and returns false.
 func focusApp(w http.ResponseWriter, r *http.Request) (string, bool) {

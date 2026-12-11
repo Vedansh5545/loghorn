@@ -117,3 +117,50 @@ func TestSQLFavoritesFileBroken(t *testing.T) {
 		t.Fatalf("note = %q", n)
 	}
 }
+
+// TestSQLFavoritesByMode: /api/sql lists, and makes views for, the
+// favorites of its mode only; their links open that mode.
+func TestSQLFavoritesByMode(t *testing.T) {
+	base := t.TempDir()
+	book := &favorites.Book{Base: base}
+	q := query.Query{Columns: []string{"name"}}
+	if _, err := book.Create("*", favorites.ScopeGlobal, favorites.Favorite{Name: "Appy", Query: q}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.Create("*", favorites.ScopeGlobal, favorites.Favorite{Name: "Testy", Modes: []string{favorites.ModeTest}, Query: q}); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := sqlServerBase(t, 1, base)
+	for _, m := range []struct {
+		tests     bool
+		has, lack string
+	}{{false, "appy", "testy"}, {true, "testy", "appy"}} {
+		run := func(sql string) (int, string) {
+			t.Helper()
+			req, err := json.Marshal(map[string]any{"sql": sql, "tests": m.tests})
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, body := postSQL(t, c, "http://loghorn/api/sql", string(req))
+			return resp.StatusCode, body
+		}
+		code, body := run("SELECT id FROM loghorn.favorites WHERE id IN ('appy','testy','kind_server') ORDER BY id")
+		want := "id\nappy\nkind_server\n"
+		if m.tests {
+			want = "id\ntesty\n"
+		}
+		if code != 200 || body != want {
+			t.Errorf("tests=%v: favorites = %d %q, want %q", m.tests, code, body, want)
+		}
+		if code, body = run(`SELECT count(*) AS n FROM favorites."` + m.has + `"`); code != 200 {
+			t.Errorf("tests=%v: view %s: %d %s", m.tests, m.has, code, body)
+		}
+		if code, body = run(`SELECT count(*) AS n FROM favorites."` + m.lack + `"`); code == 200 {
+			t.Errorf("tests=%v: view %s exists: %s", m.tests, m.lack, body)
+		}
+		_, body = run("SELECT url FROM loghorn.favorites WHERE id = '" + m.has + "'")
+		if got := strings.Contains(body, "mode=tests"); got != m.tests {
+			t.Errorf("tests=%v: url %q", m.tests, body)
+		}
+	}
+}

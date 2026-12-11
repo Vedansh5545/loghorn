@@ -212,9 +212,10 @@ func TestQueryUsageExamplesRun(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	base := t.TempDir()
 	book := &favorites.Book{Base: base}
-	if _, err := book.Create("*", favorites.ScopeGlobal, favorites.Favorite{Name: "Slow cart", Query: query.Query{
-		Source: record.SourceOtel, Columns: []string{"http.route", "duration_ms"},
-		Filters: []query.Filter{{Field: "duration_ms", Op: ">", Values: []string{"500"}}}}}); err != nil {
+	if _, err := book.Create("*", favorites.ScopeGlobal, favorites.Favorite{Name: "Slow cart",
+		Modes: []string{favorites.ModeApp, favorites.ModeTest}, Query: query.Query{
+			Source: record.SourceOtel, Columns: []string{"http.route", "duration_ms"},
+			Filters: []query.Filter{{Field: "duration_ms", Op: ">", Values: []string{"500"}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	st := store.New(store.ModeLive)
@@ -269,7 +270,8 @@ func TestQueryUsageExamplesRun(t *testing.T) {
 	if r := runCLI(t, opts{sql: `SELECT count(*) AS n FROM favorites.slow_cart`}, nil, path); r.stdout != "n\n3\n" {
 		t.Errorf("slow_cart view: %q %q", r.stdout, r.stderr)
 	}
-	// In test mode the favorite's view reads the test span only.
+	// In test mode the view (the favorite is in both modes) reads the test
+	// span only.
 	if r := runCLI(t, opts{sql: `SELECT count(*) AS n FROM favorites.slow_cart`, tests: true}, nil, path); r.stdout != "n\n1\n" {
 		t.Errorf("slow_cart view -tests: %q %q", r.stdout, r.stderr)
 	}

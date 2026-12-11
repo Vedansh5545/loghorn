@@ -81,6 +81,12 @@ func builtin(id, name, desc, source string, showEmpty bool, filters ...query.Fil
 	}
 }
 
+// everyMode lists a built-in in test mode too; the others are app mode's.
+func (b Builtin) everyMode() Builtin {
+	b.Modes = []string{ModeApp, ModeTest}
+	return b
+}
+
 // Builtins returns the built-in favorites in list order. Each call builds a
 // fresh copy, so callers may change what they get.
 func Builtins() []Builtin {
@@ -94,9 +100,9 @@ func Builtins() []Builtin {
 	logCols := []string{"timestamp", "severity", "message"}
 	out := []Builtin{
 		builtin("all_spans", "All spans", "Every span.", otel, true).
-			pins("timestamp", "name", "duration_ms", "service.name"),
+			pins("timestamp", "name", "duration_ms", "service.name").everyMode(),
 		builtin("all_logs", "All logs", "Every log record.", log, true).
-			pins(logCols...),
+			pins(logCols...).everyMode(),
 	}
 	for _, k := range []string{"server", "client", "internal", "producer", "consumer"} {
 		up := strings.ToUpper(k)
@@ -126,7 +132,7 @@ func Builtins() []Builtin {
 			pins(),
 		builtin("span_errors", "Errors", "Spans with error severity (error status included).", otel, true,
 			severe()).
-			pins(spanErr...),
+			pins(spanErr...).everyMode(),
 		// Exporters put exception.stacktrace on an exception event (the
 		// OTel convention) or straight on the span's attributes.
 		builtin("span_stack_dumps", "Stack dumps", "Spans carrying a stack trace, as an attribute or on an exception event.", otel, true,
@@ -135,17 +141,17 @@ func Builtins() []Builtin {
 				f.Or = append(f.Or, query.Filter{Field: "events", Op: "contains", Values: []string{"exception.stacktrace"}})
 				return f
 			}()).
-			pins(spanErr...),
+			pins(spanErr...).everyMode(),
 		builtin("log_errors", "Errors", "Logs at ERROR severity or above.", log, true,
 			severe()).
-			pins(logCols...),
+			pins(logCols...).everyMode(),
 		builtin("log_stack_dumps", "Stack dumps", "Logs carrying a stack trace.", log, true,
 			func() query.Filter {
 				f := present("exception.stacktrace", "stack", "stacktrace", "stack_trace", "err.stack", "error.stack")
 				f.Or = append(f.Or, query.Filter{Field: "message", Op: "regex", Values: []string{StackHeader}})
 				return f
 			}()).
-			pins(logCols...),
+			pins(logCols...).everyMode(),
 	)
 	return out
 }

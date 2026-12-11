@@ -289,7 +289,7 @@ func TestConvertConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := c.b.List("shop-api"); err != nil {
+			if _, err := c.b.List("shop-api", ModeApp); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -360,7 +360,7 @@ func TestConvertLeavesBadFileAlone(t *testing.T) {
 	const bad = "[[favorite\nname = oops"
 	const pins = "[[pin]]\nsource = \"log\"\nkind = \"x\"\n"
 	c := newConv(t, bad, pins)
-	_, err := c.b.List("shop-api")
+	_, err := c.b.List("shop-api", ModeApp)
 	if err == nil || !strings.Contains(err.Error(), "queries.toml") {
 		t.Fatalf("err = %v; want one naming queries.toml", err)
 	}
@@ -373,7 +373,7 @@ func TestConvertLeavesBadFileAlone(t *testing.T) {
 
 	// A bad pins.toml with a good queries.toml: nothing is written either.
 	c = newConv(t, v1Queries1, "[[pin\n")
-	if _, err := c.b.List("shop-api"); err == nil || !strings.Contains(err.Error(), "pins.toml") {
+	if _, err := c.b.List("shop-api", ModeApp); err == nil || !strings.Contains(err.Error(), "pins.toml") {
 		t.Fatalf("err = %v; want one naming pins.toml", err)
 	}
 	got, _ := os.ReadFile(filepath.Join(c.dir, "queries.toml"))

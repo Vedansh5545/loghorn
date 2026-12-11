@@ -942,7 +942,7 @@ type listedJSON struct {
 }
 
 // listFavorites lists the favorites of ?source= for ?app= (every app's for
-// allApps), each counted within ?from=&to= by one Store.Counts call over the
+// allApps) in the mode ?tests=1 or the focus names, each counted within ?from=&to= by one Store.Counts call over the
 // app's effective schema, narrowed by ?focus=<focus JSON> for a single app
 // (with none, the app's default focus: see focusFor), the page's focus.
 // Hidden built-ins are listed and not counted.
@@ -960,12 +960,13 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := s.focusFor(r.Context(), app, focus)
+	tests := r.URL.Query().Get("tests") == "1" || focus.Mode()
+	page, err := s.modeFocus(r.Context(), app, focus, tests)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	ls, err := s.book.List(app)
+	ls, err := s.book.List(app, favorites.ModeOf(tests))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1020,7 +1021,13 @@ type favoriteBody struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	Scope       favorites.Scope `json:"scope"`
+	Modes       []string        `json:"modes"` // none: as saved before, else app mode
 	Query       query.Query     `json:"query"`
+}
+
+// favorite is the favorite the body saves.
+func (b favoriteBody) favorite() favorites.Favorite {
+	return favorites.Favorite{Name: b.Name, Description: b.Description, Modes: b.Modes, Query: b.Query}
 }
 
 // validScope reports whether v names a scope.
@@ -1048,6 +1055,12 @@ func (s *server) readFavorite(w http.ResponseWriter, r *http.Request, app string
 	if body.Scope == favorites.ScopeApp && app == allApps {
 		writeError(w, http.StatusBadRequest, favorites.ErrNeedApp.Error())
 		return body, false
+	}
+	for _, m := range body.Modes {
+		if m != favorites.ModeApp && m != favorites.ModeTest {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown mode %q: want app or test", m))
+			return body, false
+		}
 	}
 	src, ok := record.ParseSource(body.Query.Source)
 	if !ok {
@@ -1099,7 +1112,7 @@ func (s *server) createFavorite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	l, err := s.book.Create(app, body.Scope, favorites.Favorite{Name: body.Name, Description: body.Description, Query: body.Query})
+	l, err := s.book.Create(app, body.Scope, body.favorite())
 	if err != nil {
 		favoriteError(w, err)
 		return
@@ -1123,8 +1136,7 @@ func (s *server) updateFavorite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	l, err := s.book.Update(app, sc, r.PathValue("id"), body.Scope,
-		favorites.Favorite{Name: body.Name, Description: body.Description, Query: body.Query})
+	l, err := s.book.Update(app, sc, r.PathValue("id"), body.Scope, body.favorite())
 	if err != nil {
 		favoriteError(w, err)
 		return

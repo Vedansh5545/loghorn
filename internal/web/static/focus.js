@@ -508,14 +508,17 @@ export function setFocusFromURL(app, f) {
 
 // pickTests applies the mode switch's choice (on: Tests): nextFocus clears
 // the environment and the worktree, so the new mode's default is adopted
-// as the lists reload. It keeps the app, All apps included.
+// as the lists reload. It keeps the app, All apps included. The page
+// remembers the query of the mode left (beforeMode), then shows the new
+// mode's (onMode).
 function pickTests(on) {
   if (owner === null || on === focus.tests) return;
+  d.beforeMode();
   envPick++; // an environment pick still on its way belongs to the old mode
   shown = [];
   setFocus(nextFocus({ tests: focus.tests, constraints: focus.constraints }, "tests", on, []));
   rememberFocus(owner);
-  d.onChange();
+  d.onMode();
 }
 
 // syncTestsSwitch marks the mode switch's button of the focus's mode.
@@ -530,8 +533,9 @@ function syncTestsSwitch() {
 }
 
 // initFocus wires the header's mode switch and environment and worktree
-// segments. deps: api (app.js's), and onChange, called after the user
-// changed the focus (write the URL, refresh).
+// segments. deps: api (app.js's); onChange, called after the user changed
+// the environment or worktree (write the URL, refresh); beforeMode and
+// onMode, around a pick of the mode.
 export function initFocus(deps) {
   d = deps;
   for (const b of $("ctx-tests").querySelectorAll("[data-tests]")) {

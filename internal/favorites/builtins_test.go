@@ -3,6 +3,7 @@ package favorites
 import (
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -179,6 +180,53 @@ func TestBuiltinShownPinsWithinLimit(t *testing.T) {
 		}
 		if n > schema.MaxColumns {
 			t.Errorf("%s shows %d pinned columns, limit %d: %s", b.ID, n, schema.MaxColumns, strings.Join(b.Query.Columns, ", "))
+		}
+	}
+}
+
+// TestBuiltinModes: test mode lists only the built-ins that make sense for
+// test data; an override of a built-in applies in every mode.
+func TestBuiltinModes(t *testing.T) {
+	b := newBook(t)
+	builtins := func(mode string) map[string]Listed {
+		t.Helper()
+		ls, err := b.List("shop", mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]Listed{}
+		for _, l := range ls {
+			if l.Builtin {
+				out[l.ID] = l
+			}
+		}
+		return out
+	}
+	want := []string{"all_logs", "all_spans", "log_errors", "log_stack_dumps", "span_errors", "span_stack_dumps"}
+	var got []string
+	for id := range builtins(ModeTest) {
+		got = append(got, id)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("test mode built-ins = %v, want %v", got, want)
+	}
+	if n := len(builtins(ModeApp)); n != len(Builtins()) {
+		t.Errorf("app mode lists %d built-ins, want %d", n, len(Builtins()))
+	}
+
+	// An edited built-in keeps its modes, and hiding it hides it in both.
+	if _, err := b.Update("shop", ScopeGlobal, "span_errors", ScopeGlobal, fav("My errors")); err != nil {
+		t.Fatal(err)
+	}
+	hidden := true
+	if _, err := b.Mark("shop", ScopeGlobal, "span_errors", nil, &hidden); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{ModeApp, ModeTest} {
+		l, ok := builtins(mode)["span_errors"]
+		if !ok || !l.Hidden || l.Name != "My errors" {
+			t.Errorf("%s mode: span_errors = %+v (listed %v)", mode, l, ok)
 		}
 	}
 }
