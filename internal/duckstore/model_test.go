@@ -441,8 +441,8 @@ func testSpan(t *testing.T, trace, span, parent, name string, min int, status, a
 // TestTestViews: loghorn.test_cases lists test results (records with
 // test.case.result.status, spans named after their test.case.name) from
 // spans and logs, with the name, status and error fallbacks, and leaves out
-// spans that only carry a stamped test.case.name and spans with no test
-// conventions; flaky_tests and test_regressions are built over it.
+// spans that only carry a stamped test.case.name, spans with no test
+// conventions and logs that name no test; flaky_tests and test_regressions are built over it.
 func TestTestViews(t *testing.T) {
 	g := newRig(t)
 	vcs := func(commit, branch string) string {
@@ -467,7 +467,9 @@ func TestTestViews(t *testing.T) {
 		testSpan(t, "8", "h", "", "TestD", 6, "error", vcs("c2", "feat")),
 		// I, J: results that arrive as logs: TestE skipped, TestF failed.
 		logRec(t, "shop-test", "x", `,"test.case.name":"TestE","test.case.result.status":"skip",`+vcs("c2", "feat")),
-		logRec(t, "shop-test", "x", `,"test.case.name":"TestF","test.case.result.status":"fail","exception.type":"AssertionError",`+vcs("c2", "feat")),
+		logRec(t, "shop-test", "x", `,"test.case.name":"TestF","test.case.result.status":"FAIL","exception.type":"AssertionError",`+vcs("c2", "feat")),
+		// K: a result log that names no test: no test case.
+		logRec(t, "shop-test", "x", `,"test.case.result.status":"pass",`+vcs("c2", "feat")),
 	)
 	spans := ModelTable{Source: record.SourceOtel, Fields: WithFixed(schema.Schema{Source: record.SourceOtel, Fields: spanTable().Fields}).Fields}
 	logs := ModelTable{Source: record.SourceLog, Fields: WithFixed(schema.Schema{Source: record.SourceLog}).Fields}

@@ -153,9 +153,13 @@ FROM ` + sessionSchema + `all_instances WHERE test = ` + boolLit(tests)
 // span named after its own test.case.name (a test's span that names no
 // result). A span that only carries test.case.name is not one: an app may
 // stamp the name on every span a test makes. Its status is the result as
-// given (pass, fail, or the app's own value such as skip), else fail at
-// ERROR severity or worse, else pass. Its test is test.case.name, else the
-// span's name.
+// given, lowercased (pass, fail, or the app's own value such as skip), else
+// fail at ERROR severity or worse, else pass. Its test is test.case.name,
+// else the span's name; a log needs test.case.name. An app should report a
+// result once, on the test's span or as a log: a span named after its test
+// with no status is a pass, so a failure sent only as a log would also show
+// that pass (rows aren't matched across tables: that needs a join the
+// caller's range can't bound).
 //
 // test_cases reads each table once, with no self-join or shared CTE, so a
 // "time" filter on it reaches every records scan: a check across a trace
@@ -179,7 +183,7 @@ func testViews(spans ModelTable, logs *ModelTable, base string) []string {
 	}
 	cases := `CREATE VIEW memory.loghorn.test_cases AS
 SELECT "time", trace_id, span_id, coalesce(case_name, name) AS test, suite,
-  CASE WHEN coalesce(result, '') <> '' THEN result
+  CASE WHEN coalesce(result, '') <> '' THEN lower(result)
     WHEN severity IN (` + strings.Join(severe, ", ") + `) THEN 'fail' ELSE 'pass' END AS status,
   coalesce(nullif(status_message, ''), nullif(exception_message, ''), nullif(exception_type, '')) AS error,
   duration_ms, "commit", branch, env_key, app_key, repo
@@ -234,7 +238,8 @@ func testCaseSelect(t ModelTable, table string, span bool) string {
 		dur = "TRY_CAST(duration_ms AS DOUBLE)"
 	}
 	result, caseName := attr("test.case.result.status"), attr("test.case.name")
-	name, cond := "NULL", result+" IS NOT NULL"
+	// A log has no name of its own: it is a result only with the test's.
+	name, cond := "NULL", "("+result+" IS NOT NULL AND "+caseName+" IS NOT NULL)"
 	if span {
 		name = str("name")
 		cond = "(" + result + " IS NOT NULL OR " + name + " = " + caseName + ")"

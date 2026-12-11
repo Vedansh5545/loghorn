@@ -265,12 +265,13 @@ query -tests -to-sql prints runs under -tests -sql.
 
 The built-ins Test failures and Slowest tests are listed in test mode only.
 Three views answer questions across runs. loghorn.test_cases has a row per
-test result: a span or log with test.case.result.status, or a span named
-after its own test.case.name (a span that only carries the name is not
-one). Its test is test.case.name, else the span's name; its status is
-test.case.result.status as given (pass, fail, skip…), else fail at ERROR
-severity or worse; its error is status_message, else exception.message,
-else exception.type.
+test result: a span with test.case.result.status, a log with it and
+test.case.name, or a span named after its own test.case.name (a span that
+only carries the name is not one). Report each result once, on the span
+or as a log. Its test is test.case.name, else the span's name; its status
+is test.case.result.status lowercased (pass, fail, skip…), else fail at
+ERROR severity or worse; its error is status_message, else
+exception.message, else exception.type.
   loghorn query -tests -sql 'SELECT test, status, error, branch FROM loghorn.test_cases WHERE status = '\''fail'\'' ORDER BY "time" DESC LIMIT 20'
 loghorn.flaky_tests lists the tests that both passed and failed on one
 commit; loghorn.test_regressions the tests whose latest result on a branch
