@@ -456,6 +456,10 @@ func TestTestViews(t *testing.T) {
 		testSpan(t, "4", "d", "", "TestB", 0, "", vcs("c0", "main")),
 		// E: a child of C: no test case.
 		testSpan(t, "3", "e", fmt.Sprintf("%016s", "c"), "step", 3, "error", vcs("c2", "feat")),
+		// F, G: TestC fails on another repo's feat and passes on this repo's
+		// main: no regression across repos.
+		testSpan(t, "6", "f", "", "TestC", 4, "error", vcs("c9", "feat")+`,"vcs.repository.url.full":"github.com/acme/other"`),
+		testSpan(t, "7", "g", "", "TestC", 5, "", vcs("c0", "main")),
 	)
 	spans := ModelTable{Source: record.SourceOtel, Fields: WithFixed(schema.Schema{Source: record.SourceOtel, Fields: spanTable().Fields}).Fields}
 	rows := func(q string) string {
@@ -498,6 +502,8 @@ func TestTestViews(t *testing.T) {
 			"10:01 TestA <nil> fail want 2 1001 c1 feat local/dev 1 a",
 			"10:02 TestA <nil> pass <nil> 1002 c1 feat local/dev 2 b",
 			"10:03 TestB <nil> fail <nil> 1003 c2 feat local/dev 3 c",
+			"10:04 TestC <nil> fail <nil> 1004 c9 feat local/dev 6 f",
+			"10:05 TestC <nil> pass <nil> 1005 c0 main local/dev 7 g",
 		}, "\n")
 		if got != want {
 			t.Errorf("test_cases\n got %s\nwant %s", got, want)
@@ -511,9 +517,9 @@ func TestTestViews(t *testing.T) {
 		}
 		cols := rows(`SELECT name, columns FROM loghorn.tables WHERE name LIKE 'loghorn.test%' OR name = 'loghorn.flaky_tests' ORDER BY name`)
 		wantCols := strings.Join([]string{
-			`loghorn.flaky_tests test VARCHAR, suite VARCHAR, commit VARCHAR, passed BIGINT, failed BIGINT, last TIMESTAMPTZ`,
-			`loghorn.test_cases "time" TIMESTAMPTZ, trace_id VARCHAR, span_id VARCHAR, test VARCHAR, suite VARCHAR, status VARCHAR, error VARCHAR, duration_ms DOUBLE, commit VARCHAR, branch VARCHAR, env_key VARCHAR`,
-			`loghorn.test_regressions test VARCHAR, suite VARCHAR, branch VARCHAR, failed_at TIMESTAMPTZ, error VARCHAR, trace_id VARCHAR, base_branch VARCHAR, base_passed_at TIMESTAMPTZ`,
+			`loghorn.flaky_tests test VARCHAR, suite VARCHAR, commit VARCHAR, passed BIGINT, failed BIGINT, last TIMESTAMPTZ, app_key VARCHAR, repo VARCHAR`,
+			`loghorn.test_cases "time" TIMESTAMPTZ, trace_id VARCHAR, span_id VARCHAR, test VARCHAR, suite VARCHAR, status VARCHAR, error VARCHAR, duration_ms DOUBLE, commit VARCHAR, branch VARCHAR, env_key VARCHAR, app_key VARCHAR, repo VARCHAR`,
+			`loghorn.test_regressions test VARCHAR, suite VARCHAR, branch VARCHAR, failed_at TIMESTAMPTZ, error VARCHAR, trace_id VARCHAR, base_branch VARCHAR, base_passed_at TIMESTAMPTZ, app_key VARCHAR, repo VARCHAR`,
 		}, "\n")
 		if cols != wantCols {
 			t.Errorf("columns\n got %s\nwant %s", cols, wantCols)

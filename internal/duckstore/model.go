@@ -144,7 +144,8 @@ FROM ` + sessionSchema + `all_instances WHERE test = ` + boolLit(tests)
 // A test case is a span with test.case.name, or, in a trace with no such
 // span, its root span: a test traced without the test conventions is its
 // root span. Where test.case.* is absent the span's name and severity stand
-// in (the test built-ins' fallbacks). Only the fixed and identity columns
+// in (the test built-ins' fallbacks). A test is one per app, repo, name and
+// suite: results of another app or repo never meet. Only the fixed and identity columns
 // and attributes are read, so the views bind on any store.
 func testViews(t ModelTable, base string) []string {
 	if base == "" {
@@ -177,38 +178,40 @@ WITH s AS (
     ` + str("parent_span_id") + ` AS parent_span_id, ` + str("severity") + ` AS severity,
     ` + str("status_message") + ` AS status_message, ` + dur + ` AS duration_ms,
     ` + attr("test.case.name") + ` AS case_name, ` + attr("name") + ` AS name,
-    lower(` + attr("test.case.result.status") + `) AS result, ` + attr("test.suite.name") + ` AS suite,
+    ` + attr("test.case.result.status") + ` AS result, ` + attr("test.suite.name") + ` AS suite,
     ` + attr("exception.message") + ` AS exception_message, ` + attr("exception.type") + ` AS exception_type,
-    "vcs.ref.head.revision" AS "commit", "vcs.ref.head.name" AS branch, env_key
+    "vcs.ref.head.revision" AS "commit", "vcs.ref.head.name" AS branch, env_key,
+    app_key, "vcs.repository.url.full" AS repo
   FROM memory.main.spans WHERE test
 )
 SELECT "time", trace_id, span_id, coalesce(case_name, name) AS test, suite,
   CASE WHEN result IN ('pass', 'fail') THEN result
-    WHEN upper(severity) IN (` + strings.Join(severe, ", ") + `) THEN 'fail' ELSE 'pass' END AS status,
-  coalesce(nullif(status_message, ''), exception_message, exception_type) AS error,
-  duration_ms, "commit", branch, env_key
+    WHEN severity IN (` + strings.Join(severe, ", ") + `) THEN 'fail' ELSE 'pass' END AS status,
+  coalesce(nullif(status_message, ''), nullif(exception_message, ''), nullif(exception_type, '')) AS error,
+  duration_ms, "commit", branch, env_key, app_key, repo
 FROM s
 WHERE case_name IS NOT NULL
   OR coalesce(parent_span_id, '') = '' AND NOT EXISTS (
     SELECT 1 FROM s c WHERE c.case_name IS NOT NULL AND c.trace_id = s.trace_id)`
 	flaky := `CREATE VIEW memory.loghorn.flaky_tests AS
 SELECT test, suite, "commit", count(*) FILTER (WHERE status = 'pass') AS passed,
-  count(*) FILTER (WHERE status = 'fail') AS failed, max("time") AS last
+  count(*) FILTER (WHERE status = 'fail') AS failed, max("time") AS last, app_key, repo
 FROM memory.loghorn.test_cases
 WHERE "commit" IS NOT NULL
-GROUP BY test, suite, "commit"
+GROUP BY app_key, repo, test, suite, "commit"
 HAVING count(*) FILTER (WHERE status = 'pass') > 0 AND count(*) FILTER (WHERE status = 'fail') > 0`
 	b := lit(base)
 	regressions := `CREATE VIEW memory.loghorn.test_regressions AS
 WITH latest AS (
-  SELECT test, suite, branch, status, "time", error, trace_id
+  SELECT app_key, repo, test, suite, branch, status, "time", error, trace_id
   FROM memory.loghorn.test_cases
   WHERE branch IS NOT NULL
-  QUALIFY row_number() OVER (PARTITION BY test, suite, branch ORDER BY "time" DESC, span_id DESC) = 1
+  QUALIFY row_number() OVER (PARTITION BY app_key, repo, test, suite, branch ORDER BY "time" DESC, span_id DESC) = 1
 )
 SELECT h.test, h.suite, h.branch, h."time" AS failed_at, h.error, h.trace_id,
-  o.branch AS base_branch, o."time" AS base_passed_at
-FROM latest h JOIN latest o ON o.test = h.test AND o.suite IS NOT DISTINCT FROM h.suite
+  o.branch AS base_branch, o."time" AS base_passed_at, h.app_key, h.repo
+FROM latest h JOIN latest o ON o.app_key = h.app_key AND o.repo IS NOT DISTINCT FROM h.repo
+  AND o.test = h.test AND o.suite IS NOT DISTINCT FROM h.suite
 WHERE h.branch <> ` + b + ` AND h.status = 'fail' AND o.branch = ` + b + ` AND o.status = 'pass'`
 	return []string{cases, flaky, regressions}
 }
