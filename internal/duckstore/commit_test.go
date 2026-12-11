@@ -377,10 +377,17 @@ func TestCommitRefusesUntagged(t *testing.T) {
 	lo, hi := int64(day)<<32, int64(day+1)<<32
 	e.wmu.Lock()
 	src := fmt.Sprintf("SELECT %s FROM %s WHERE _id >= %d AND _id < %d", columnList(), e.dest.ref(), lo, hi)
-	err := e.commit([]newFile{{name: archiveName(day, day, "", e.nextGen()), src: src}}, nil, lo, hi)
+	g := e.nextGen()
+	var errs []error
+	// Untagged, and an earlier version's producer name.
+	for _, tag := range []string{"", "0123456789ab"} {
+		errs = append(errs, e.commit([]newFile{{name: archiveName(day, day, tag, g), src: src}}, nil, lo, hi))
+	}
 	e.wmu.Unlock()
-	if err == nil {
-		t.Fatal("untagged file published")
+	for i, err := range errs {
+		if err == nil {
+			t.Fatalf("untagged file %d published", i)
+		}
 	}
 	if f, _ := filepath.Glob(filepath.Join(dir, ArchiveDir, "*")); len(f) != 0 {
 		t.Errorf("files left: %v", f)

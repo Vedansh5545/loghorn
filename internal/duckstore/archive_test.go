@@ -3,6 +3,7 @@ package duckstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -418,5 +419,37 @@ func TestExportCrashKeepsOneCopy(t *testing.T) {
 	}
 	if got := rowSums(t, e); got != want {
 		t.Errorf("after re-export: %s, want %s", got, want)
+	}
+}
+
+// TestExportKeepsNullTest: a hot row with _test NULL (none should be) goes
+// to the app file rather than leaving the hot table unarchived.
+func TestExportKeepsNullTest(t *testing.T) {
+	dir := t.TempDir()
+	e := openFiles(t, dir, func(string) {})
+	defer e.Close()
+	day := archDay - 1
+	addSync(t, e, tagRows(t, day, 1, 3, false)...)
+	addSync(t, e, tagRows(t, day, 4, 2, true)...)
+	e.wmu.Lock()
+	err := e.exec(fmt.Sprintf("UPDATE loghorn_db.main.records SET _test = NULL WHERE _id = %d", day<<32+1))
+	if err == nil {
+		err = e.archiveDay(e.dest, day)
+	}
+	e.wmu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := hotCount(t, e); n != 0 {
+		t.Errorf("hot rows = %d, want 0", n)
+	}
+	for _, f := range e.arch.files {
+		n, tests := fileRows(t, e, f.path)
+		if f.tag == tagApp && n != 3 || f.tag == tagTest && (n != 2 || tests != 2) {
+			t.Errorf("%s: %d rows, %d test", filepath.Base(f.path), n, tests)
+		}
+	}
+	if n := count(t, e); n != 5 {
+		t.Errorf("records = %d, want 5", n)
 	}
 }

@@ -327,8 +327,12 @@ func (e *Engine) archiveDay(p *part, day int) error {
 	if len(paths) > 0 {
 		src += " UNION ALL " + archiveSelect(paths) + " WHERE _id NOT IN (SELECT _id FROM " + p.ref() + ")"
 	}
-	var n [2]int64 // app rows, test rows
-	if err := e.wc.QueryRowContext(bg, "SELECT count(*) FILTER (WHERE NOT _test), count(*) FILTER (WHERE _test) FROM ("+
+	// A row with _test NULL (none should be) goes with the app rows:
+	// filtered out of both files, it would leave with the hot rows
+	// unarchived (commit compares each file with its own source only).
+	cond := [2]string{"_test IS NOT TRUE", "_test"} // app, test
+	var n [2]int64
+	if err := e.wc.QueryRowContext(bg, "SELECT count(*) FILTER (WHERE "+cond[0]+"), count(*) FILTER (WHERE "+cond[1]+") FROM ("+
 		dedup("SELECT _id, _test FROM ("+src+")")+")").Scan(&n[0], &n[1]); err != nil {
 		return fmt.Errorf("counting test rows: %w", err)
 	}
@@ -337,7 +341,7 @@ func (e *Engine) archiveDay(p *part, day int) error {
 	for i, test := range []bool{false, true} {
 		if n[i] > 0 {
 			out = append(out, newFile{name: archiveName(day, day, tagOf(test), gen),
-				src: fmt.Sprintf("SELECT * FROM (%s) WHERE _test = %t", src, test)})
+				src: "SELECT * FROM (" + src + ") WHERE " + cond[i]})
 		}
 	}
 	return e.commit(out, replaces, lo, hi)
