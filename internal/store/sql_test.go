@@ -164,7 +164,7 @@ func TestStoreSQLOneTablePerSource(t *testing.T) {
 	if n := sqlRows(t, s, `SELECT count(*) FROM logs`, 10).Rows[0][0]; n != int64(4) {
 		t.Fatalf("logs has %v records, want 4", n)
 	}
-	if got := fmt.Sprint(sqlRows(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, 10).Rows); got != "[[loghorn.favorites] [loghorn.fields] [loghorn.instances] [logs] [spans]]" {
+	if got := fmt.Sprint(sqlRows(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, 10).Rows); got != "[[loghorn.favorites] [loghorn.fields] [loghorn.flaky_tests] [loghorn.instances] [loghorn.test_cases] [loghorn.test_regressions] [logs] [spans]]" {
 		t.Fatalf("loghorn.tables = %s", got)
 	}
 }

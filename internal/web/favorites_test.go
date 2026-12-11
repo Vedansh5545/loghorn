@@ -550,7 +550,7 @@ func TestFavoritesByMode(t *testing.T) {
 			ids = append(ids, id)
 		}
 		slices.Sort(ids)
-		if want := []string{"all_spans", "mine", "span_errors", "span_stack_dumps"}; !slices.Equal(ids, want) {
+		if want := []string{"all_spans", "mine", "span_errors", "span_stack_dumps", "test_failures", "test_slowest"}; !slices.Equal(ids, want) {
 			t.Errorf("%s lists %v, want %v", q, ids, want)
 		}
 		if n := count(got["all_spans"]); n != 1 {

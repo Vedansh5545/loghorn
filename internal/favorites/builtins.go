@@ -87,6 +87,12 @@ func (b Builtin) everyMode() Builtin {
 	return b
 }
 
+// testOnly lists a built-in in test mode only.
+func (b Builtin) testOnly() Builtin {
+	b.Modes = []string{ModeTest}
+	return b
+}
+
 // Builtins returns the built-in favorites in list order. Each call builds a
 // fresh copy, so callers may change what they get.
 func Builtins() []Builtin {
@@ -152,6 +158,24 @@ func Builtins() []Builtin {
 				return f
 			}()).
 			pins(logCols...).everyMode(),
+		// The test built-ins read test.case.* where the test framework sets
+		// it, and fall back to the span's own name and severity, so a test
+		// traced without the test semantic conventions still shows.
+		builtin("test_failures", "Test failures", "Test spans that failed: a fail result, or error severity.", otel, true,
+			func() query.Filter {
+				f := eq("test.case.result.status", "fail")
+				f.Or = append(f.Or, severe())
+				return f
+			}()).
+			pins("timestamp", "test.case.name", "name", "test.suite.name", "status_message", "exception.message", "duration_ms").testOnly(),
+		func() Builtin {
+			b := builtin("test_slowest", "Slowest tests", "Test spans by name, slowest p95 duration first.", otel, true).pins().testOnly()
+			b.Query.View = "table"
+			b.Query.GroupBy = []string{"name"}
+			b.Query.Aggregates = []query.Aggregate{{Op: "max", Field: "duration_ms"}, {Op: "p95", Field: "duration_ms"}}
+			b.Query.Order = &query.Order{Op: "p95", Field: "duration_ms"}
+			return b
+		}(),
 	)
 	return out
 }

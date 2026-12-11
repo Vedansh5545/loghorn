@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -267,6 +269,14 @@ func TestQueryUsageExamplesRun(t *testing.T) {
 	if tests == 0 {
 		t.Error("found no -tests -sql examples in the help")
 	}
+	for _, v := range []string{"loghorn.test_cases", "loghorn.flaky_tests", "loghorn.test_regressions"} {
+		if !slices.ContainsFunc(ex, func(e helpExample) bool { return e.tests && strings.Contains(e.sql, v) }) {
+			t.Errorf("no -tests -sql example over %s", v)
+		}
+	}
+	if r := runCLI(t, opts{sql: `SELECT test, status FROM loghorn.test_cases`, tests: true}, nil, path); r.stdout != "test\tstatus\nTestCart\tpass\n" {
+		t.Errorf("test_cases -tests: %q %q", r.stdout, r.stderr)
+	}
 	if r := runCLI(t, opts{sql: `SELECT count(*) AS n FROM favorites.slow_cart`}, nil, path); r.stdout != "n\n3\n" {
 		t.Errorf("slow_cart view: %q %q", r.stdout, r.stderr)
 	}
@@ -322,5 +332,52 @@ func TestQuerySQLTimeout(t *testing.T) {
 		if r := runCLI(t, opts{sql: `SELECT 1`, timeout: d, timeoutSet: true}, nil, path); r.code != 2 || !strings.Contains(r.stderr, "-timeout must be") {
 			t.Errorf("%v: exit %d; stderr %q", d, r.code, r.stderr)
 		}
+	}
+}
+
+// TestQuerySQLBaseBranch: query -tests -sql sends the checkout's default
+// branch as base_branch (loghorn.test_regressions' base); app mode and a
+// query with no checkout send none.
+func TestQuerySQLBaseBranch(t *testing.T) {
+	var got []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) })
+	mux.HandleFunc("/api/sql", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			BaseBranch *string `json:"base_branch"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		if req.BaseBranch == nil {
+			got = append(got, "<none>")
+		} else {
+			got = append(got, *req.BaseBranch)
+		}
+		w.Write([]byte("n\n1\n"))
+	})
+	path := sockPath(t)
+	ln, err := sock.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+
+	dir := namedRepo(t, "shop", "fix-bids")
+	gitIn(t, dir, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+	gitIn(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	run := func(tests bool, cwd string) {
+		t.Helper()
+		var out, errb strings.Builder
+		o := opts{sql: "SELECT 1 AS n", tests: tests}
+		if code := runQuery(o, queryEnv{stdin: strings.NewReader(""), stdout: &out, stderr: &errb, socket: path, cwd: cwd}); code != 0 {
+			t.Fatalf("exit %d: %s", code, errb.String())
+		}
+	}
+	run(true, dir)
+	run(false, dir)
+	run(true, "")
+	if want := []string{"trunk", "<none>", "<none>"}; !slices.Equal(got, want) {
+		t.Errorf("base_branch sent %v, want %v", got, want)
 	}
 }

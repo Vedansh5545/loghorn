@@ -590,7 +590,9 @@ loghorn query '/?q=…'                            # no host: the running serve,
   both names where OTel renamed an attribute. `loghorn.fields` lists field paths with their SQL names
   and counts per day, and `loghorn.attr(attributes, 'key')` reads a flat dotted key.
   `logs`, `spans` and `loghorn.instances` hold app data only, or test data only with
-  `-tests`. `logs` and `spans` carry each record's environment as `env_key`
+  `-tests`. Under `-tests`, `loghorn.test_cases` has a row per test case, and
+  `loghorn.flaky_tests` and `loghorn.test_regressions` are built over it (`loghorn help tests`).
+  `logs` and `spans` carry each record's environment as `env_key`
   (`local/dev`); one worktree's records are
   `WHERE app_key = 'shop' AND env_key = 'local/dev' AND "vcs.ref.head.name" = 'main'`,
   and one process or one `loghorn run` is a filter on `"service.instance.id"` or

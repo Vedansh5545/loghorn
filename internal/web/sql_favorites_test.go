@@ -42,6 +42,9 @@ func TestSQLListsFavorites(t *testing.T) {
 		t.Fatalf("app=%v global=%v in %s", app, global, body)
 	}
 	for _, b := range favorites.Builtins() {
+		if !b.InMode(favorites.ModeApp) {
+			continue // the request is in app mode
+		}
 		if got[b.ID] != "global" {
 			t.Errorf("built-in %s missing or not global: %q", b.ID, got[b.ID])
 		}

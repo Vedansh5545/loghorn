@@ -68,9 +68,10 @@ func WithFixed(s schema.Schema) schema.Schema {
 // schema favorites, empty; views memory.main.logs and memory.main.spans over
 // the records and their archives (one per table of m.Tables); and the schema
 // loghorn with the macro loghorn.attr and the views loghorn.tables,
-// loghorn.fields, loghorn.instances and loghorn.favorites (m.Favorites). Everything is dropped and made again, so
-// a table that is gone loses its view. logs, spans and loghorn.instances
-// hold only m.Tests's mode; loghorn.fields covers both. views makes favorites."<id>" for each
+// loghorn.fields, loghorn.instances, loghorn.favorites (m.Favorites) and, with
+// spans, the test views (testViews). Everything is dropped and made again, so
+// a table that is gone loses its view. logs, spans, loghorn.instances and the
+// test views hold only m.Tests's mode; loghorn.fields covers both. views makes favorites."<id>" for each
 // favorite with a View body; WithModel applies them after core, one by one.
 //
 // A view added to the loghorn schema changes the loghorn.tables list that
@@ -93,6 +94,9 @@ func ModelDDL(m Model) (core, views []string) {
 		if !seen[name] {
 			seen[name] = true
 			core = append(core, "CREATE VIEW memory.main."+name+" AS "+modelSelect(t, m.Tests))
+			if name == "spans" {
+				core = append(core, testViews(t, m.BaseBranch)...)
+			}
 		}
 	}
 	for _, f := range m.Favorites {
@@ -129,6 +133,89 @@ SELECT kind, key, ` + runKeySQL + ` AS run_key, app_key, env_key, host, repo, br
   first_id, last_id, n, test, test_run
 FROM ` + sessionSchema + `all_instances WHERE test = ` + boolLit(tests)
 }
+
+// testViews are the test-mode views over spans (t, its model table):
+// loghorn.test_cases, one row per test case; loghorn.flaky_tests, the tests
+// that both passed and failed on one commit; and loghorn.test_regressions,
+// the tests whose latest result on a branch is a failure while their latest
+// on base (the repo's base branch, "" for main) is a pass. They read the
+// spans' test flag, so in app mode they are empty.
+//
+// A test case is a span with test.case.name, or, in a trace with no such
+// span, its root span: a test traced without the test conventions is its
+// root span. Where test.case.* is absent the span's name and severity stand
+// in (the test built-ins' fallbacks). Only the fixed and identity columns
+// and attributes are read, so the views bind on any store.
+func testViews(t ModelTable, base string) []string {
+	if base == "" {
+		base = "main"
+	}
+	have := map[string]bool{}
+	for _, f := range modelColumnsOf(t) {
+		have[f.Path] = true
+	}
+	attr := func(key string) string { return "memory.loghorn.attr(attributes, " + lit(key) + ")" }
+	// str is a fixed string column, read from the attributes where the
+	// table has none (a model built without WithFixed).
+	str := func(path string) string {
+		if have[path] {
+			return "CAST(" + ident(path) + " AS VARCHAR)"
+		}
+		return attr(path)
+	}
+	dur := "TRY_CAST(" + attr("duration_ms") + " AS DOUBLE)"
+	if have["duration_ms"] {
+		dur = "TRY_CAST(duration_ms AS DOUBLE)"
+	}
+	severe := make([]string, len(failLevels))
+	for i, l := range failLevels {
+		severe[i] = lit(l)
+	}
+	cases := `CREATE VIEW memory.loghorn.test_cases AS
+WITH s AS (
+  SELECT "time", ` + str("trace_id") + ` AS trace_id, ` + str("span_id") + ` AS span_id,
+    ` + str("parent_span_id") + ` AS parent_span_id, ` + str("severity") + ` AS severity,
+    ` + str("status_message") + ` AS status_message, ` + dur + ` AS duration_ms,
+    ` + attr("test.case.name") + ` AS case_name, ` + attr("name") + ` AS name,
+    lower(` + attr("test.case.result.status") + `) AS result, ` + attr("test.suite.name") + ` AS suite,
+    ` + attr("exception.message") + ` AS exception_message, ` + attr("exception.type") + ` AS exception_type,
+    "vcs.ref.head.revision" AS "commit", "vcs.ref.head.name" AS branch, env_key
+  FROM memory.main.spans WHERE test
+)
+SELECT "time", trace_id, span_id, coalesce(case_name, name) AS test, suite,
+  CASE WHEN result IN ('pass', 'fail') THEN result
+    WHEN upper(severity) IN (` + strings.Join(severe, ", ") + `) THEN 'fail' ELSE 'pass' END AS status,
+  coalesce(nullif(status_message, ''), exception_message, exception_type) AS error,
+  duration_ms, "commit", branch, env_key
+FROM s
+WHERE case_name IS NOT NULL
+  OR coalesce(parent_span_id, '') = '' AND NOT EXISTS (
+    SELECT 1 FROM s c WHERE c.case_name IS NOT NULL AND c.trace_id = s.trace_id)`
+	flaky := `CREATE VIEW memory.loghorn.flaky_tests AS
+SELECT test, suite, "commit", count(*) FILTER (WHERE status = 'pass') AS passed,
+  count(*) FILTER (WHERE status = 'fail') AS failed, max("time") AS last
+FROM memory.loghorn.test_cases
+WHERE "commit" IS NOT NULL
+GROUP BY test, suite, "commit"
+HAVING count(*) FILTER (WHERE status = 'pass') > 0 AND count(*) FILTER (WHERE status = 'fail') > 0`
+	b := lit(base)
+	regressions := `CREATE VIEW memory.loghorn.test_regressions AS
+WITH latest AS (
+  SELECT test, suite, branch, status, "time", error, trace_id
+  FROM memory.loghorn.test_cases
+  WHERE branch IS NOT NULL
+  QUALIFY row_number() OVER (PARTITION BY test, suite, branch ORDER BY "time" DESC, span_id DESC) = 1
+)
+SELECT h.test, h.suite, h.branch, h."time" AS failed_at, h.error, h.trace_id,
+  o.branch AS base_branch, o."time" AS base_passed_at
+FROM latest h JOIN latest o ON o.test = h.test AND o.suite IS NOT DISTINCT FROM h.suite
+WHERE h.branch <> ` + b + ` AND h.status = 'fail' AND o.branch = ` + b + ` AND o.status = 'pass'`
+	return []string{cases, flaky, regressions}
+}
+
+// failLevels are the severities a test case without a result fails at:
+// ERROR or worse (the test_failures built-in's severe()).
+var failLevels = []string{"ERROR", "CRITICAL", "ALERT", "EMERGENCY"}
 
 // boolLit is b as a SQL literal.
 func boolLit(b bool) string {

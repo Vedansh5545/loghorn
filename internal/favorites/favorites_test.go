@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,6 +38,11 @@ func mustList(t *testing.T, b *Book, app string) []Listed {
 		t.Fatalf("List(%q): %v", app, err)
 	}
 	return ls
+}
+
+// appBuiltins are the built-ins app mode lists.
+func appBuiltins() []Builtin {
+	return slices.DeleteFunc(Builtins(), func(b Builtin) bool { return !b.InMode(ModeApp) })
 }
 
 // find returns the listed favorite with the given scope, app and id.
@@ -148,14 +154,14 @@ func TestScopes(t *testing.T) {
 	if _, i := find(ls, ScopeGlobal, "", g.ID); i < 0 {
 		t.Fatalf("shop-api list lacks the global favorite: %+v", ls)
 	}
-	for _, bi := range Builtins() {
+	for _, bi := range appBuiltins() {
 		l, i := find(ls, ScopeGlobal, "", bi.ID)
 		if i < 0 || !l.Builtin || l.Overridden || l.ShowEmpty != bi.ShowEmpty {
 			t.Fatalf("built-in %s listed as %+v (at %d)", bi.ID, l, i)
 		}
 	}
-	if len(ls) != len(Builtins())+2 {
-		t.Fatalf("shop-api lists %d; want %d", len(ls), len(Builtins())+2)
+	if len(ls) != len(appBuiltins())+2 {
+		t.Fatalf("shop-api lists %d; want %d", len(ls), len(appBuiltins())+2)
 	}
 
 	ls = mustList(t, b, "mail-worker")
@@ -409,7 +415,7 @@ func TestPinOrder(t *testing.T) {
 		t.Fatalf("after unpin G = %v; want A, B, built-ins", got)
 	}
 	// The rest sort by name, ignoring case, after the built-ins.
-	n := len(Builtins())
+	n := len(appBuiltins())
 	rest := ls[2+n:]
 	var names []string
 	for _, l := range rest {

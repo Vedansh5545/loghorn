@@ -263,6 +263,20 @@ query -tests -to-sql prints runs under -tests -sql.
   loghorn query -tests -sql 'SELECT app_key, env_key, count(*) AS n FROM spans GROUP BY ALL ORDER BY ALL'
   loghorn query -tests -sql 'SELECT app_key, kind, key, last_time FROM loghorn.instances ORDER BY last_time DESC LIMIT 10'
 
+The built-ins Test failures and Slowest tests are listed in test mode only.
+Three views answer questions across runs. loghorn.test_cases has a row per
+test case: a span with test.case.name, else the root span of a trace that
+has none. Its test is test.case.name, else the span's name; its status is
+test.case.result.status (pass or fail), else fail at ERROR severity or worse;
+its error is status_message, else exception.message, else exception.type.
+  loghorn query -tests -sql 'SELECT test, status, error, branch FROM loghorn.test_cases WHERE status = '\''fail'\'' ORDER BY "time" DESC LIMIT 20'
+loghorn.flaky_tests lists the tests that both passed and failed on one
+commit; loghorn.test_regressions the tests whose latest result on a branch
+failed while their latest on the base branch (origin's HEAD of the checkout
+query runs in, else main) passed.
+  loghorn query -tests -sql 'SELECT test, "commit", passed, failed FROM loghorn.flaky_tests ORDER BY failed DESC'
+  loghorn query -tests -sql 'SELECT test, branch, failed_at, error, base_passed_at FROM loghorn.test_regressions ORDER BY failed_at DESC'
+
 Older links named the mode as an environment: env=dev/test reads as test
 mode and env=dev/app as app mode, for one more release. -focus refuses both.
 `

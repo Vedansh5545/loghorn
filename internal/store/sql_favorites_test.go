@@ -277,7 +277,10 @@ func TestBuiltinsWhereSQLParity(t *testing.T) {
 				table = "spans"
 			}
 			got := sqlIDs(t, s, `SELECT seq FROM `+table+` WHERE `+w+` ORDER BY seq`, favs)
-			want := pageIDs(t, s, "*", b.Query)
+			// The page's rows of a table built-in are its samples' rows.
+			q := b.Query
+			q.View, q.GroupBy, q.Aggregates, q.Order = "", nil, nil, nil
+			want := pageIDs(t, s, "*", q)
 			if !slices.Equal(got, want) {
 				t.Fatalf("where_sql %s\nSQL ids  %v\npage ids %v", w, got, want)
 			}
@@ -451,7 +454,7 @@ func TestTablesListsModel(t *testing.T) {
 		{ID: "select", Name: "s", Scope: "global", Query: query.Query{Columns: []string{"message"}}},
 	}
 	res := favSQL(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, favs)
-	want := `[[favorites."select"] [favorites.slow_cart] [loghorn.favorites] [loghorn.fields] [loghorn.instances] [logs] [spans]]`
+	want := `[[favorites."select"] [favorites.slow_cart] [loghorn.favorites] [loghorn.fields] [loghorn.flaky_tests] [loghorn.instances] [loghorn.test_cases] [loghorn.test_regressions] [logs] [spans]]`
 	if got := fmt.Sprint(res.Rows); got != want {
 		t.Fatalf("names %s\nwant  %s", got, want)
 	}

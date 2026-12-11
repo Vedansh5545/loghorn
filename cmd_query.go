@@ -373,7 +373,13 @@ func runSQL(o opts, env queryEnv) int {
 		MaxBytes *int   `json:"max_bytes,omitempty"`
 		Timeout  int64  `json:"timeout_ms,omitempty"`
 		Tests    bool   `json:"tests,omitempty"`
+		// BaseBranch is the base of loghorn.test_regressions (test mode
+		// only): the checkout's default branch, main outside one.
+		BaseBranch string `json:"base_branch,omitempty"`
 	}{SQL: text, Format: string(f), Tests: o.tests}
+	if o.tests && env.cwd != "" {
+		req.BaseBranch = defaultBranch(env.cwd)
+	}
 	wait := sock.ResponseTimeout
 	if o.timeoutSet {
 		req.Timeout = o.timeout.Milliseconds()

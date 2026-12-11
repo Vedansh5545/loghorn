@@ -27,12 +27,12 @@ func TestBuiltinsValidate(t *testing.T) {
 		if bi.Name == "" || bi.Query.Source == "" {
 			t.Errorf("built-in %s: name %q source %q", bi.ID, bi.Name, bi.Query.Source)
 		}
-		if err := bi.Query.Validate(schema.Schema{Source: bi.Query.Source}); err != nil {
+		if err := bi.Query.Validate(builtinSchema(bi.Query.Source)); err != nil {
 			t.Errorf("built-in %s: %v", bi.ID, err)
 		}
 	}
-	if len(seen) != 17 {
-		t.Errorf("%d built-ins; want 17", len(seen))
+	if len(seen) != 19 {
+		t.Errorf("%d built-ins; want 19", len(seen))
 	}
 	// Callers get their own copy.
 	Builtins()[2].Query.Filters[0].Values[0] = "changed"
@@ -100,6 +100,7 @@ func TestBuiltinColumns(t *testing.T) {
 		"span_errors": spanErr, "span_stack_dumps": spanErr,
 		"log_errors": logCols, "log_stack_dumps": logCols,
 		"all_spans": {"timestamp", "name", "duration_ms", "service.name"}, "all_logs": logCols,
+		"test_failures": {"timestamp", "test.case.name", "name", "test.suite.name", "status_message", "exception.message", "duration_ms"},
 	}
 	for _, b := range Builtins() {
 		w := want[b.ID] // nil for the fully adaptive ones
@@ -122,7 +123,7 @@ func fixturePaths(t *testing.T) (spans, logs map[string]bool) {
 	spanLine := func(attrs string) string {
 		return `{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000001","name":"GET /x","kind":"server",` +
 			`"start":"2026-11-17T17:01:08.000Z","end":"2026-11-17T17:01:08.200Z","duration_ms":200,"status":"error","status_message":"boom",` +
-			`"service.name":"svc","attributes":{` + attrs + `,"http.route":"/x","server.address":"h","exception.type":"E"},"events":[]}`
+			`"service.name":"svc","attributes":{` + attrs + `,"http.route":"/x","server.address":"h","exception.type":"E","exception.message":"boom","test.case.name":"TestX","test.suite.name":"pkg"},"events":[]}`
 	}
 	spans = map[string]bool{}
 	for _, attrs := range []string{
@@ -202,7 +203,7 @@ func TestBuiltinModes(t *testing.T) {
 		}
 		return out
 	}
-	want := []string{"all_logs", "all_spans", "log_errors", "log_stack_dumps", "span_errors", "span_stack_dumps"}
+	want := []string{"all_logs", "all_spans", "log_errors", "log_stack_dumps", "span_errors", "span_stack_dumps", "test_failures", "test_slowest"}
 	var got []string
 	for id := range builtins(ModeTest) {
 		got = append(got, id)
@@ -211,8 +212,8 @@ func TestBuiltinModes(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("test mode built-ins = %v, want %v", got, want)
 	}
-	if n := len(builtins(ModeApp)); n != len(Builtins()) {
-		t.Errorf("app mode lists %d built-ins, want %d", n, len(Builtins()))
+	if n := len(builtins(ModeApp)); n != len(Builtins())-2 {
+		t.Errorf("app mode lists %d built-ins, want %d", n, len(Builtins())-2)
 	}
 
 	// An edited built-in keeps its modes, and hiding it hides it in both.
@@ -229,4 +230,48 @@ func TestBuiltinModes(t *testing.T) {
 			t.Errorf("%s mode: span_errors = %+v (listed %v)", mode, l, ok)
 		}
 	}
+}
+
+// TestTestBuiltins: the test built-ins validate, are listed in test mode
+// only, and say what the spec asks of them.
+func TestTestBuiltins(t *testing.T) {
+	for _, id := range []string{"test_failures", "test_slowest"} {
+		b, ok := builtinByID(id)
+		if !ok {
+			t.Fatalf("no built-in %s", id)
+		}
+		if err := b.Query.Validate(builtinSchema(b.Query.Source)); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+		if !slices.Equal(b.Modes, []string{ModeTest}) || !b.ShowEmpty || b.Query.Source != record.SourceOtel {
+			t.Errorf("%s: modes %v showEmpty %v source %s", id, b.Modes, b.ShowEmpty, b.Query.Source)
+		}
+	}
+	f, _ := builtinByID("test_failures")
+	if fl := f.Query.Filters; len(fl) != 1 || fl[0].Field != "test.case.result.status" || fl[0].Op != "=" ||
+		len(fl[0].Or) != 1 || fl[0].Or[0].Field != "severity" {
+		t.Errorf("test_failures filters = %+v", fl)
+	}
+	s, _ := builtinByID("test_slowest")
+	q := s.Query
+	if q.View != "table" || !slices.Equal(q.GroupBy, []string{"name"}) || len(q.Aggregates) != 2 ||
+		q.Order == nil || q.Order.Op != "p95" || q.Order.Field != "duration_ms" || q.Order.Asc {
+		t.Errorf("test_slowest query = %+v", q)
+	}
+	b := newBook(t)
+	ls, err := b.List("shop", ModeApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range ls {
+		if strings.HasPrefix(l.ID, "test_") {
+			t.Errorf("app mode lists %s", l.ID)
+		}
+	}
+}
+
+// builtinSchema is the schema a built-in validates against: duration_ms is
+// a number on every span store (the spans model's fixed column).
+func builtinSchema(source string) schema.Schema {
+	return schema.Schema{Source: source, Fields: []schema.Field{{Path: "duration_ms", Type: schema.TFloat}}}
 }
