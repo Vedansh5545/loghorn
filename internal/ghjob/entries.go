@@ -1,7 +1,6 @@
 package ghjob
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"strings"
@@ -22,14 +21,11 @@ const EntriesStream = "github-actions"
 func LogEntries(log []byte) []byte {
 	var out bytes.Buffer
 	group := ""
-	sc := bufio.NewScanner(bytes.NewReader(log))
-	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	for sc.Scan() {
-		raw := bytes.TrimRight(sc.Bytes(), "\r")
+	EachLine(log, func(raw []byte) {
 		line := string(raw)
 		ts := ""
 		if _, err := time.Parse(time.RFC3339Nano, line); err == nil && strings.HasSuffix(line, "Z") {
-			continue // a timestamp alone: GitHub's stamp on a blank output line
+			return // a timestamp alone: GitHub's stamp on a blank output line
 		}
 		if stamp, rest, ok := strings.Cut(line, " "); ok {
 			if t, err := time.Parse(time.RFC3339Nano, stamp); err == nil && strings.HasSuffix(stamp, "Z") {
@@ -40,35 +36,35 @@ func LogEntries(log []byte) []byte {
 		if strings.HasPrefix(strings.TrimSpace(line), "{") && json.Valid([]byte(line)) {
 			out.Write(raw)
 			out.WriteByte('\n')
-			continue
+			return
 		}
 		severity := "INFO"
 		switch {
 		case strings.HasPrefix(line, "##[group]"):
-			group = stripControl(strings.TrimSpace(line[len("##[group]"):]))
-			continue
+			group = CleanText(strings.TrimSpace(line[len("##[group]"):]))
+			return
 		case strings.HasPrefix(line, "##[endgroup]"):
 			group = ""
-			continue
+			return
 		case strings.HasPrefix(line, "##[error]"):
 			severity, line = "ERROR", line[len("##[error]"):]
 		case strings.HasPrefix(line, "##[warning]"):
 			severity, line = "WARNING", line[len("##[warning]"):]
 		}
-		msg := strings.TrimRight(stripControl(line), " ")
+		msg := strings.TrimRight(CleanText(line), " ")
 		if strings.TrimSpace(msg) == "" {
-			continue
+			return
 		}
 		e := entry{Severity: severity, Message: msg, Group: group}
 		e.Timestamp = ts
 		e.Labels.Schema = EntriesStream
 		b, err := json.Marshal(e)
 		if err != nil {
-			continue
+			return
 		}
 		out.Write(b)
 		out.WriteByte('\n')
-	}
+	})
 	return out.Bytes()
 }
 

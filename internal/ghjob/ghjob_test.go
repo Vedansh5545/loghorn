@@ -254,7 +254,7 @@ func TestJobTextLosesControlCharacters(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, j := range []Job{jobs[0], job} {
-		if j.Name != "x]0;pwnedyz" || j.Workflow != "w[2Jv" || j.Conclusion != "failure" {
+		if j.Name != "xyz" || j.Workflow != "wv" || j.Conclusion != "failure" {
 			t.Fatalf("control characters survived: %+v", j)
 		}
 	}

@@ -118,9 +118,12 @@ func runWithEnv(t *testing.T, env []string, args ...string) result {
 	cmd.Stdin = devNull
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	_ = cmd.Run()
+	err = cmd.Run()
 	if ctx.Err() != nil {
 		t.Fatalf("loghorn %q timed out; stderr:\n%s", args, stderr.String())
+	}
+	if cmd.ProcessState == nil {
+		t.Fatalf("running loghorn %q: %v", args, err)
 	}
 	return result{stdout: stdout.String(), stderr: stderr.String(), code: cmd.ProcessState.ExitCode()}
 }

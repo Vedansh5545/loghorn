@@ -161,6 +161,11 @@ func TestDescribeAllJobs(t *testing.T) {
 	if b.String() != want {
 		t.Errorf("describeAllJobs =\n%s\nwant\n%s", b.String(), want)
 	}
+	b.Reset()
+	describeAllJobs(&b, "901", jobs[:1])
+	if !strings.HasPrefix(b.String(), "loghorn: run 901 has 1 job; ") {
+		t.Errorf("describeAllJobs (one) = %q", b.String())
+	}
 }
 
 func TestModeCheckOtel(t *testing.T) {

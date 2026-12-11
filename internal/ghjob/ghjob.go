@@ -69,23 +69,18 @@ type Step struct {
 	CompletedAt string `json:"completed_at"`
 }
 
-// Failed reports whether the step ended in failure.
-func (s Step) Failed() bool {
-	return s.Conclusion == "failure" || s.Conclusion == "timed_out"
-}
-
 // sanitize drops control characters from every text field. Job and workflow
 // names are chosen by whoever writes the workflow — on a public repository,
 // anyone opening a pull request — and are printed straight to the terminal,
 // so an escape sequence in one could otherwise drive it.
 func (j *Job) sanitize() {
 	for _, f := range []*string{&j.Name, &j.Workflow, &j.Branch, &j.Status, &j.Conclusion, &j.HTMLURL, &j.StartedAt, &j.CompletedAt} {
-		*f = stripControl(*f)
+		*f = CleanText(*f)
 	}
 	for i := range j.Steps {
 		st := &j.Steps[i]
 		for _, f := range []*string{&st.Name, &st.Status, &st.Conclusion, &st.StartedAt, &st.CompletedAt} {
-			*f = stripControl(*f)
+			*f = CleanText(*f)
 		}
 	}
 }

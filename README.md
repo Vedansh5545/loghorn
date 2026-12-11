@@ -144,12 +144,14 @@ as well, the filtered lines print in that JSON form.
 
 Add `-gh-trace` to see a run as a trace instead of a log. Each job becomes a span under
 one root span for the run, and each step a span under its job, timed from the jobs API:
-the waterfall shows which step was slow or failed, and the Spans views compare steps
-across runs. `##[error]` and `##[warning]` lines become events on the step they were
+the waterfall shows which step was slow or failed, and the Spans views compare the
+run's steps with each other (a replay holds one run). `##[error]` and `##[warning]` lines become events on the step they were
 written in. Only the failed jobs' logs are downloaded, for those lines, so a run of
 thousands of log lines is stored as one span per job and step; each step span keeps a
 link to its log on GitHub (`url.full`). Trace and span IDs come from the run, attempt,
-job and step, so importing a run twice gives the same trace. With `-filter`, it prints
+job and step, so importing a run twice gives the same trace. Skipped jobs and steps
+never ran, so they have no span, and a run that is cancelled or still running says so
+on its root span. With `-filter`, it prints
 each failed step and its error lines. Add `-gh-all-jobs` as well to replay every job's
 log beside the trace. Both go through the GitHub CLI, so `gh` must be installed and logged
 in; a bare ID uses the repository of the current directory. The replay flags refuse a

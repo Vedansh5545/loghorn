@@ -180,7 +180,7 @@ func describeJobs(w io.Writer, run string, jobs []ghjob.Job, chosen int) {
 // describeAllJobs lists the run's jobs for -gh-all-jobs, which replays every
 // one of them.
 func describeAllJobs(w io.Writer, run string, jobs []ghjob.Job) {
-	fmt.Fprintf(w, "loghorn: run %s has %d jobs; replaying all of them:\n", run, len(jobs))
+	fmt.Fprintf(w, "loghorn: run %s has %s; replaying all of them:\n", run, plural(len(jobs), "job"))
 	items := jobItems(jobs)
 	for i, j := range jobs {
 		fmt.Fprintf(w, "    %d  %s\n", j.ID, items[i])

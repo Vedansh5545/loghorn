@@ -148,6 +148,9 @@ func fetchGHLogs(o opts) []ghLog {
 	describeAllJobs(os.Stderr, run.Run, jobs)
 	var logs []ghLog
 	for _, j := range jobs {
+		if j.Conclusion == "skipped" {
+			continue // never ran, so it has no log
+		}
 		if l, ok := fetchJobLog(run, j); ok {
 			logs = append(logs, l)
 		}
@@ -171,7 +174,7 @@ func fetchGHTrace(o opts) ([]ghLog, [][]byte, []ghtrace.Failure) {
 	logs := map[int64][]byte{}
 	var replay []ghLog
 	for _, j := range jobs {
-		if !o.ghAllJobs && !j.Failed() {
+		if (!o.ghAllJobs && !j.Failed()) || j.Conclusion == "skipped" {
 			continue
 		}
 		l, ok := fetchJobLog(run, j)

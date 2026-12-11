@@ -11,8 +11,6 @@
 package ghtrace
 
 import (
-	"bufio"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 )
@@ -95,10 +92,12 @@ type annotation struct {
 	message string
 }
 
-// Spans builds the run's span lines from its jobs, all of one run attempt (as
-// ghjob.Jobs lists them). logs maps a job ID to that job's whole log; a job
-// with no log gets no events, so a caller can fetch only the failed jobs'.
-// A job or step that never started has no span.
+// Spans builds the run's span lines from its jobs, as ghjob.Jobs lists them:
+// the latest attempt of each job, so after "re-run failed jobs" the list mixes
+// attempts. The trace is the run's latest attempt; each job span carries its
+// own attempt. logs maps a job ID to that job's whole log; a job with no log
+// gets no events, so a caller can fetch only the failed jobs'. A job or step
+// that never started, or was skipped, has no span.
 func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats, []Failure) {
 	var st Stats
 	if len(jobs) == 0 {
@@ -118,9 +117,9 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 		repo = o.Repo
 	}
 	first := jobs[0]
-	attempt := first.RunAttempt
-	if attempt == 0 {
-		attempt = 1
+	attempt := int64(1)
+	for _, j := range jobs {
+		attempt = max(attempt, j.RunAttempt)
 	}
 	runKey := fmt.Sprintf("github-actions/%s/run/%d/attempt/%d", repo, first.RunID, attempt)
 	traceID := hexID(runKey, 16)
@@ -129,10 +128,18 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 	var out []span
 	var failures []Failure
 	var runStart, runEnd time.Time
-	runFailed := false
+	runFailed, runCancelled, runUnfinished := false, false, false
 	for _, j := range jobs {
+		switch {
+		case j.Failed():
+			runFailed = true
+		case j.Conclusion == "cancelled":
+			runCancelled = true
+		case j.Conclusion == "":
+			runUnfinished = true // queued or still running
+		}
 		start, okStart := parseTime(j.StartedAt)
-		if !okStart {
+		if !okStart || j.Conclusion == "skipped" {
 			continue
 		}
 		end, okEnd := parseTime(j.CompletedAt)
@@ -142,8 +149,9 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 		if okEnd && end.After(runEnd) {
 			runEnd = end
 		}
-		if j.Failed() {
-			runFailed = true
+		jobAttempt := j.RunAttempt
+		if jobAttempt == 0 {
+			jobAttempt = 1
 		}
 		jobKey := runKey + "/job/" + strconv.FormatInt(j.ID, 10)
 		jobID := hexID(jobKey, 8)
@@ -157,7 +165,7 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 			"vcs.ref.head.name":               j.Branch,
 			"gh.job":                          j.Name,
 			"gh.job_id":                       strconv.FormatInt(j.ID, 10),
-			"gh.run_attempt":                  attempt,
+			"gh.run_attempt":                  jobAttempt,
 		}
 		dropEmpty(jobAttrs)
 		js := newSpan(traceID, jobID, rootID, j.Name, start, end, okEnd, j.Conclusion, jobAttrs, repo)
@@ -176,7 +184,7 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 		windows := make([][2]time.Time, 0, len(j.Steps))
 		for _, s := range j.Steps {
 			sStart, ok := parseTime(s.StartedAt)
-			if !ok {
+			if !ok || s.Conclusion == "skipped" {
 				continue
 			}
 			sEnd, okSEnd := parseTime(s.CompletedAt)
@@ -203,13 +211,21 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 		}
 
 		// Each annotation goes to the step whose window holds it, else the job.
+		// Windows overlap by a second (a step starts in the second the one
+		// before it ends), so a line in that second goes to the later step,
+		// which the line more likely came from; an error line prefers a failed
+		// step among those that hold it.
 		for _, a := range notes {
-			target := &js
+			target, onFailed := &js, false
 			for i, w := range windows {
-				if !a.at.Before(w[0]) && (w[1].IsZero() || a.at.Before(w[1])) {
-					target = &stepSpans[i]
-					break
+				if a.at.Before(w[0]) || (!w[1].IsZero() && !a.at.Before(w[1])) {
+					continue
 				}
+				isFailed := a.level == "error" && stepSpans[i].Status == "error"
+				if onFailed && !isFailed {
+					continue // an error line stays on the failed step it found
+				}
+				target, onFailed = &stepSpans[i], isFailed
 			}
 			addEvent(target, a, maxEvents)
 		}
@@ -237,9 +253,19 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 	if rootName == "" {
 		rootName = "run " + strconv.FormatInt(first.RunID, 10)
 	}
+	// The run failed if any job failed; else it was cancelled if any job was;
+	// else, with a job unfinished, it has no conclusion and no end yet.
 	conclusion := "success"
-	if runFailed {
+	switch {
+	case runFailed:
 		conclusion = "failure"
+	case runCancelled:
+		conclusion = "cancelled"
+	case runUnfinished:
+		conclusion = ""
+	}
+	if runUnfinished {
+		runEnd = time.Time{}
 	}
 	rootAttrs := map[string]any{
 		"cicd.pipeline.name":            first.Workflow,
@@ -325,18 +351,15 @@ func failure(job, step string, s *span) Failure {
 func annotations(log []byte) ([]annotation, int) {
 	var out []annotation
 	n := 0
-	sc := bufio.NewScanner(bytes.NewReader(log))
-	sc.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	for sc.Scan() {
+	ghjob.EachLine(log, func(raw []byte) {
 		n++
-		line := strings.TrimRight(sc.Text(), "\r")
-		stamp, rest, ok := strings.Cut(line, " ")
+		stamp, rest, ok := strings.Cut(string(raw), " ")
 		if !ok {
-			continue
+			return
 		}
 		at, ok := parseTime(stamp)
 		if !ok {
-			continue
+			return
 		}
 		var level string
 		switch {
@@ -345,25 +368,19 @@ func annotations(log []byte) ([]annotation, int) {
 		case strings.HasPrefix(rest, "##[warning]"):
 			level = "warning"
 		default:
-			continue
+			return
 		}
 		msg := clean(rest[len("##["+level+"]"):])
 		out = append(out, annotation{at: at, level: level, message: msg})
-	}
+	})
 	return out, n
 }
 
-// clean drops control characters (a log is written by the workflow, which on
-// a public repository anyone opening a pull request controls) and caps the
-// length.
+// clean makes a log message safe and readable (ghjob.CleanText: a log is
+// written by the workflow, which on a public repository anyone opening a pull
+// request controls) and caps the length.
 func clean(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, s)
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(ghjob.CleanText(s))
 	if r := []rune(s); len(r) > maxMessage {
 		s = string(r[:maxMessage]) + "…"
 	}

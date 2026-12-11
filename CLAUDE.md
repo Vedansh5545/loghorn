@@ -107,8 +107,12 @@ Test it with no `.git` and with `HOME` as an ancestor of the start directory
   in `spanLine` must be mirrored there, or GitHub traces and OTLP traces
   disagree in the Spans views. `accept_test.go` feeds every line through
   `record.NormalizeSpan`.
-- Both packages use only the standard library, so they build and test
-  without module downloads. Keep it that way.
+- Both packages' non-test code uses only the standard library, so it builds
+  without module downloads. Keep it that way. (`ghtrace/accept_test.go`
+  imports `internal/record`, which does need modules.)
 - Job and step names and log lines are written by whoever edits the workflow,
   on a public repository anyone opening a pull request: strip control
-  characters before they reach the terminal (`Job.sanitize`, `ghtrace.clean`).
+  characters and escape sequences before they reach the terminal or the web
+  view (`ghjob.CleanText`).
+- Read logs with `ghjob.EachLine`, not a `bufio.Scanner`: a scanner stops at
+  its buffer size and drops the rest of the log without an error.

@@ -2,6 +2,7 @@ package ghtrace
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -115,7 +116,7 @@ func TestAnnotationsBecomeEventsOnTheirStep(t *testing.T) {
 	if e0["name"] != "error" || e0["attributes"].(map[string]any)["message"] != "Process completed with exit code 1." {
 		t.Fatalf("event = %v", e0)
 	}
-	if msg := evs[1].(map[string]any)["attributes"].(map[string]any)["message"]; msg != "slow [31mtest" {
+	if msg := evs[1].(map[string]any)["attributes"].(map[string]any)["message"]; msg != "slow test" {
 		t.Fatalf("control characters survived: %q", msg)
 	}
 	job := byName(t, spans, "test", "")
@@ -188,5 +189,113 @@ func TestNoStartedJobsMeansNoSpans(t *testing.T) {
 	}
 	if lines, _, _ := Spans(nil, nil, Options{}); lines != nil {
 		t.Fatalf("lines = %s", lines)
+	}
+}
+
+// A step that fails within a second starts in the second the step before it
+// ended; its error line belongs to it, not to the step before.
+func TestErrorOfAFastFailingStep(t *testing.T) {
+	jobs := []ghjob.Job{{
+		ID: 1, Name: "test", RunID: 9, Conclusion: "failure",
+		StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:06Z",
+		Steps: []ghjob.Step{
+			{Number: 1, Name: "Set up job", Conclusion: "success", StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:05Z"},
+			{Number: 2, Name: "lint", Conclusion: "failure", StartedAt: "2026-11-16T20:00:05Z", CompletedAt: "2026-11-16T20:00:05Z"},
+			{Number: 3, Name: "Post", Conclusion: "success", StartedAt: "2026-11-16T20:00:05Z", CompletedAt: "2026-11-16T20:00:06Z"},
+		},
+	}}
+	log := "2026-11-16T20:00:05.4Z ##[error]Process completed with exit code 127.\n" +
+		"2026-11-16T20:00:05.9Z ##[warning]cache not saved\n"
+	_, _, failures := Spans(jobs, map[int64][]byte{1: []byte(log)}, Options{Repo: "o/r"})
+	if len(failures) != 1 || failures[0].Step != "lint" || len(failures[0].Messages) != 1 {
+		t.Fatalf("failures = %+v", failures)
+	}
+	lines, _, _ := Spans(jobs, map[int64][]byte{1: []byte(log)}, Options{Repo: "o/r"})
+	spans := decode(t, lines)
+	if post := byName(t, spans, "Post", ""); post["events"] == nil {
+		t.Errorf("the warning in the shared second should go to the latest step: %v", post)
+	}
+}
+
+// A run is failed if a job failed, else cancelled if one was; with a job
+// unfinished it has no conclusion and no end.
+func TestRootStatus(t *testing.T) {
+	job := func(id int64, conclusion, end string) ghjob.Job {
+		return ghjob.Job{ID: id, Name: fmt.Sprint("j", id), RunID: 9, Conclusion: conclusion,
+			StartedAt: "2026-11-16T20:00:00Z", CompletedAt: end}
+	}
+	const end = "2026-11-16T20:00:10Z"
+	for _, tc := range []struct {
+		name        string
+		jobs        []ghjob.Job
+		status, res string
+		hasEnd      bool
+	}{
+		{"success", []ghjob.Job{job(1, "success", end)}, "ok", "success", true},
+		{"failed", []ghjob.Job{job(1, "success", end), job(2, "failure", end), job(3, "cancelled", end)}, "error", "failure", true},
+		{"cancelled", []ghjob.Job{job(1, "success", end), job(2, "cancelled", end)}, "", "cancellation", true},
+		{"running", []ghjob.Job{job(1, "success", end), job(2, "", "")}, "", "", false},
+		{"queued", []ghjob.Job{job(1, "success", end), {ID: 2, Name: "q", RunID: 9, Status: "queued"}}, "", "", false},
+	} {
+		lines, _, _ := Spans(tc.jobs, nil, Options{Repo: "o/r"})
+		root := decode(t, lines)[0]
+		attrs := root["attributes"].(map[string]any)
+		status, _ := root["status"].(string)
+		res, _ := attrs["cicd.pipeline.task.run.result"].(string)
+		_, hasEnd := root["end"]
+		if status != tc.status || res != tc.res || hasEnd != tc.hasEnd {
+			t.Errorf("%s: status %q result %q end %v, want %q %q %v", tc.name, status, res, hasEnd, tc.status, tc.res, tc.hasEnd)
+		}
+	}
+}
+
+// After "re-run failed jobs" the list mixes attempts: the trace is the latest
+// attempt, and each job span keeps its own.
+func TestMixedAttempts(t *testing.T) {
+	jobs := []ghjob.Job{
+		{ID: 1, Name: "a-build", RunID: 9, RunAttempt: 1, Conclusion: "success", StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:10Z"},
+		{ID: 2, Name: "b-test", RunID: 9, RunAttempt: 2, Conclusion: "success", StartedAt: "2026-11-16T21:00:00Z", CompletedAt: "2026-11-16T21:00:10Z"},
+	}
+	lines, _, _ := Spans(jobs, nil, Options{Repo: "o/r"})
+	spans := decode(t, lines)
+	if a := spans[0]["attributes"].(map[string]any)["gh.run_attempt"]; a != 2.0 {
+		t.Errorf("root attempt = %v, want 2", a)
+	}
+	if a := byName(t, spans, "a-build", "")["attributes"].(map[string]any)["gh.run_attempt"]; a != 1.0 {
+		t.Errorf("a-build attempt = %v, want 1", a)
+	}
+	if a := byName(t, spans, "b-test", "")["attributes"].(map[string]any)["gh.run_attempt"]; a != 2.0 {
+		t.Errorf("b-test attempt = %v, want 2", a)
+	}
+	jobs[0].Name, jobs[1].Name = "z-build", "a-test" // sort order must not change the trace
+	renamed, _, _ := Spans([]ghjob.Job{jobs[1], jobs[0]}, nil, Options{Repo: "o/r"})
+	if decode(t, renamed)[0]["trace_id"] != spans[0]["trace_id"] {
+		t.Errorf("the trace ID depends on job order")
+	}
+}
+
+// A skipped job or step never ran, so it has no span.
+func TestSkippedHasNoSpan(t *testing.T) {
+	jobs := testJobs()
+	jobs[2].StartedAt, jobs[2].CompletedAt = "2026-11-16T20:03:01Z", "2026-11-16T20:03:00Z" // as GitHub stamps a skipped job
+	jobs[1].Steps[2].StartedAt, jobs[1].Steps[2].CompletedAt = "2026-11-16T20:02:59Z", "2026-11-16T20:02:59Z"
+	lines, st, _ := Spans(jobs, nil, Options{})
+	for _, s := range decode(t, lines) {
+		if s["name"] == "deploy" || s["name"] == "Upload" {
+			t.Errorf("skipped %v has a span", s["name"])
+		}
+	}
+	if st.Jobs != 2 || st.Steps != 4 {
+		t.Errorf("stats = %+v", st)
+	}
+}
+
+func TestAnnotationTabsAndHugeLines(t *testing.T) {
+	log := "2026-11-16T20:01:00Z ##[error]a\tb\n" +
+		"2026-11-16T20:01:01Z " + strings.Repeat("x", 17<<20) + "\n" +
+		"2026-11-16T20:01:02Z ##[error]after\n"
+	_, st, failures := Spans(testJobs(), map[int64][]byte{12: []byte(log)}, Options{})
+	if st.LogLines != 3 || len(failures) != 1 || len(failures[0].Messages) != 2 || failures[0].Messages[0] != "a b" {
+		t.Fatalf("stats %+v failures %+v", st, failures)
 	}
 }
