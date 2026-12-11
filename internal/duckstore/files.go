@@ -19,10 +19,7 @@ type FileOptions struct {
 	KeepDays int
 	// ArchiveCap bounds the archive's bytes (0: no cap).
 	ArchiveCap int64
-	// HeavyRows is the rows of one producer in a day that get it a file of
-	// its own (0: the default); MergeBytes bounds a merged file (0: the
-	// default). Tests set them small.
-	HeavyRows  int
+	// MergeBytes bounds a merged file (0: the default). Tests set it small.
 	MergeBytes int64
 	// NoMerge turns merging off (mergeArchives): the text upgrade's archive
 	// pass, whose days' single-day files it then removes, sets it.

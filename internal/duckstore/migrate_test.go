@@ -26,7 +26,7 @@ const (
 
 // writeV1Folder fills dir as the store leaves it at SchemaVersion: three
 // archived days and today's rows in the DuckDB file, three records each.
-// It returns the archives' paths, oldest first.
+// It returns the archives' paths, in listing order (oldest first).
 func writeV1Folder(t *testing.T, dir string) []string {
 	t.Helper()
 	return writeFolder(t, dir)
@@ -54,9 +54,14 @@ func writeFolder(t *testing.T, dir string, extra ...record.Record) []string {
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// Every archive, in listing order (a day with test rows has two).
+	files, err := listArchives(filepath.Join(dir, ArchiveDir))
+	if err != nil {
+		t.Fatal(err)
+	}
 	var paths []string
-	for d := archDay - 3; d < archDay; d++ {
-		paths = append(paths, archivePath(dir, d))
+	for _, f := range files {
+		paths = append(paths, f.path)
 	}
 	return paths
 }

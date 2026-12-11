@@ -3,6 +3,7 @@ package duckstore
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -108,7 +109,7 @@ func TestMergeWeek(t *testing.T) {
 		t.Fatalf("archives %v, want one merged file", names)
 	}
 	f := e.arch.files[0]
-	if wantName := archiveName(mergeWeek, mergeWeek+6, "", f.gen); names[0] != wantName {
+	if wantName := archiveName(mergeWeek, mergeWeek+6, tagApp, f.gen); names[0] != wantName {
 		t.Errorf("merged file %s, want %s", names[0], wantName)
 	}
 	if got := rowSums(t, e); got != want {
@@ -131,8 +132,8 @@ func TestMergeRespectsBucket(t *testing.T) {
 	}
 	names := fileNames(e)
 	if len(e.arch.files) != 2 ||
-		names[0] != archiveName(mergeWeek+5, mergeWeek+6, "", e.arch.files[0].gen) ||
-		names[1] != archiveName(b, b+1, "", e.arch.files[1].gen) {
+		names[0] != archiveName(mergeWeek+5, mergeWeek+6, tagApp, e.arch.files[0].gen) ||
+		names[1] != archiveName(b, b+1, tagApp, e.arch.files[1].gen) {
 		t.Errorf("archives %v, want one merged file per bucket", names)
 	}
 	if got := rowSums(t, e); got != want {
@@ -166,7 +167,7 @@ func TestMergeSkipsHotAndYesterday(t *testing.T) {
 	exportDays(t, e, b+1)
 	mergeNow(t, e)
 	names := fileNames(e)
-	if len(names) != 2 || names[0] != archiveName(b, b+1, "", e.arch.files[0].gen) {
+	if len(names) != 2 || names[0] != archiveName(b, b+1, tagApp, e.arch.files[0].gen) {
 		t.Errorf("archives %v, want b…b+1 merged and yesterday alone", names)
 	}
 	if got := rowSums(t, e); got != want {
@@ -195,34 +196,75 @@ func TestMergeRespectsBytes(t *testing.T) {
 	}
 }
 
-func TestMergeLeavesProducerFiles(t *testing.T) {
-	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: t.TempDir(), KeepDays: 60, HeavyRows: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
+// TestMergeByTag: the app and test files of a week merge into one app and
+// one test file.
+func TestMergeByTag(t *testing.T) {
+	e := openMerge(t, t.TempDir())
 	defer e.Close()
 	for _, d := range []int{mergeWeek, mergeWeek + 1} {
-		addSync(t, e, producerRows(t, d, 1, 12, "a", "x")...)
-		addSync(t, e, producerRows(t, d, 20, 2, "b", "")...)
+		addSync(t, e, tagRows(t, d, 1, 3, false)...)
+		addSync(t, e, tagRows(t, d, 10, 2, true)...)
 	}
 	addSync(t, e, withSeq(logRec(t, "s", "api", ``), archDay<<32+1))
 	want := rowSums(t, e)
 	if err := e.Archive(archDay); err != nil {
 		t.Fatal(err)
 	}
-	var shared, producer int
+	got := map[string]bool{}
 	for _, f := range e.arch.files {
-		switch {
-		case f.producer == "" && f.first == mergeWeek && f.last == mergeWeek+1:
-			shared++
-		case f.producer == producerKey("a", "x") && f.first == f.last:
-			producer++
-		default:
+		if f.first != mergeWeek || f.last != mergeWeek+1 {
 			t.Errorf("unexpected archive %s", filepath.Base(f.path))
 		}
+		n, tests := fileRows(t, e, f.path)
+		if f.tag == tagApp && (n != 6 || tests != 0) || f.tag == tagTest && (n != 4 || tests != 4) {
+			t.Errorf("%s: %d rows, %d test", filepath.Base(f.path), n, tests)
+		}
+		got[f.tag] = true
 	}
-	if shared != 1 || producer != 2 {
-		t.Errorf("archives %v, want one merged shared file and two producer files", fileNames(e))
+	if len(e.arch.files) != 2 || !got[tagApp] || !got[tagTest] {
+		t.Errorf("archives %v, want one merged app file and one merged test file", fileNames(e))
+	}
+	if got := rowSums(t, e); got != want {
+		t.Errorf("after merge: %s, want %s", got, want)
+	}
+	checkDistinct(t, e)
+}
+
+// TestMergeBlockedByMixed: a week holding a current mixed file merges
+// nothing, of either tag.
+func TestMergeBlockedByMixed(t *testing.T) {
+	dir := t.TempDir()
+	e := openMerge(t, dir)
+	days := []int{mergeWeek, mergeWeek + 1, mergeWeek + 2}
+	for _, d := range days {
+		addSync(t, e, tagRows(t, d, 1, 3, false)...)
+		addSync(t, e, tagRows(t, d, 10, 2, true)...)
+	}
+	addSync(t, e, withSeq(logRec(t, "s", "api", ``), archDay<<32+1))
+	want := rowSums(t, e)
+	exportDays(t, e, days...)
+	// The last day's app file becomes a mixed file, as an earlier version
+	// wrote it (it holds only app rows here; the name is what counts).
+	var app archiveFile
+	for _, f := range e.arch.files {
+		if f.first == mergeWeek+2 && f.tag == tagApp {
+			app = f
+		}
+	}
+	e.Close()
+	mixed := filepath.Join(dir, ArchiveDir, archiveName(app.first, app.last, "", app.gen))
+	if err := os.Rename(app.path, mixed); err != nil {
+		t.Fatal(err)
+	}
+	e = openMerge(t, dir)
+	defer e.Close()
+	before := fileNames(e)
+	if len(before) != 6 {
+		t.Fatalf("archives %v, want six single-day files", before)
+	}
+	mergeNow(t, e)
+	if got := fileNames(e); !slices.Equal(got, before) {
+		t.Errorf("archives %v, want %v kept", got, before)
 	}
 	if got := rowSums(t, e); got != want {
 		t.Errorf("after merge: %s, want %s", got, want)
@@ -255,7 +297,7 @@ func TestMergeLateRowsForMergedDay(t *testing.T) {
 	if err := e.Archive(archDay); err != nil {
 		t.Fatal(err)
 	}
-	if names := fileNames(e); len(names) != 1 || names[0] != archiveName(mergeWeek, mergeWeek+6, "", e.arch.files[0].gen) {
+	if names := fileNames(e); len(names) != 1 || names[0] != archiveName(mergeWeek, mergeWeek+6, tagApp, e.arch.files[0].gen) {
 		t.Errorf("archives %v, want the late file merged", names)
 	}
 	if got := rowSums(t, e); got != want {

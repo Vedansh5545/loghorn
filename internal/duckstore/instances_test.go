@@ -425,8 +425,8 @@ func TestRebuildMatchesLive(t *testing.T) {
 	if err := e.Archive(d2); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.arch.files) != 1 {
-		t.Fatalf("%d archives, want 1", len(e.arch.files))
+	if len(e.arch.files) != 2 { // d1's app and test files
+		t.Fatalf("%d archives, want 2", len(e.arch.files))
 	}
 	const table = "loghorn_db.main._instances"
 	live := ixRows(t, e, table, "true")

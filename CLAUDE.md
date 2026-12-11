@@ -299,8 +299,12 @@ float64 math.
   rows a later commit holds is superseded (`markSuperseded`, from names
   alone): never read, warned about at open, deleted by expiry or first by
   the cap; any other file put in by hand is read as current. A merge must
-  consume every current shared file its range overlaps (`mergeGroups`), or
-  the names stop telling which files it replaced.
+  consume every current file of its tag its range overlaps (`mergeGroups`),
+  or the names stop telling which files it replaced. Archives are tagged
+  (`.app.`: `_test` false, `.test.`: true; `archiveName`), and `commit`
+  refuses an untagged name; untagged (mixed) files come only from earlier
+  versions and are superseded once a higher-gen tagged file contains their
+  range (rule 4).
 - A Parquet fixture of wide rows needs a small `ROW_GROUP_SIZE` (about
   1024 rows of 3 KB, as `exportParquet` writes under a low memory limit),
   or a test engine with a 256 MB limit runs out of memory reading it.

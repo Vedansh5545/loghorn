@@ -12,35 +12,41 @@ import (
 )
 
 func TestArchiveNameRoundTrip(t *testing.T) {
-	prod := producerKey("shop", "api")
-	if len(prod) != 12 || strings.Trim(prod, "0123456789abcdef") != "" {
-		t.Fatalf("producerKey = %q", prod)
-	}
+	const prod = "0123456789ab" // an earlier version's producer key
 	for _, c := range []struct {
-		first, last int
-		producer    string
-		gen         int
-		name        string
+		first, last    int
+		tag            string
+		legacyProducer bool
+		gen            int
+		name           string
 	}{
-		{archDay, archDay, "", 4, "records-2025-11-23.g4.parquet"},
-		{archDay, archDay + 6, "", 12, "records-2025-11-23_2025-11-29.g12.parquet"},
-		{archDay, archDay, prod, 7, "records-2025-11-23." + prod + ".g7.parquet"},
-		{archDay, archDay, "", 0, "records-2025-11-23.parquet"},
+		{archDay, archDay, tagApp, false, 4, "records-2025-11-23.app.g4.parquet"},
+		{archDay, archDay + 6, tagTest, false, 12, "records-2025-11-23_2025-11-29.test.g12.parquet"},
+		{archDay, archDay, "", false, 4, "records-2025-11-23.g4.parquet"},
+		{archDay, archDay + 6, "", false, 12, "records-2025-11-23_2025-11-29.g12.parquet"},
+		{archDay, archDay, "", true, 7, "records-2025-11-23." + prod + ".g7.parquet"},
+		{archDay, archDay, "", false, 0, "records-2025-11-23.parquet"},
 	} {
-		if got := archiveName(c.first, c.last, c.producer, c.gen); got != c.name {
-			t.Errorf("archiveName = %q, want %q", got, c.name)
+		if !c.legacyProducer {
+			if got := archiveName(c.first, c.last, c.tag, c.gen); got != c.name {
+				t.Errorf("archiveName = %q, want %q", got, c.name)
+			}
 		}
-		first, last, producer, gen, ok := parseArchiveName(c.name)
-		if !ok || first != c.first || last != c.last || producer != c.producer || gen != c.gen {
-			t.Errorf("parseArchiveName(%q) = %d %d %q %d %v", c.name, first, last, producer, gen, ok)
+		first, last, tag, legacy, gen, ok := parseArchiveName(c.name)
+		if !ok || first != c.first || last != c.last || tag != c.tag || legacy != c.legacyProducer || gen != c.gen {
+			t.Errorf("parseArchiveName(%q) = %d %d %q %v %d %v", c.name, first, last, tag, legacy, gen, ok)
 		}
+	}
+	if tagOf(true) != tagTest || tagOf(false) != tagApp {
+		t.Errorf("tagOf: %q %q", tagOf(true), tagOf(false))
 	}
 	for _, bad := range []string{
 		"records-2025-11-23.parquet.tmp", "records-2025-11-23.g0.parquet", "records-2025-11-23.g04.parquet",
-		"records-2025-11-23.abc.g4.parquet", "records-2025-11-23_2025-11-22.g4.parquet",
+		"records-2025-11-23.abc.g4.parquet", "records-2025-11-23.App.g4.parquet", "records-2025-11-23.app.parquet",
+		"records-2025-11-23_2025-11-22.g4.parquet",
 		"records-2025-11-23_2025-11-29.parquet", "records-x.g1.parquet", "other.parquet", "commit-4.json",
 	} {
-		if _, _, _, _, ok := parseArchiveName(bad); ok {
+		if _, _, _, _, _, ok := parseArchiveName(bad); ok {
 			t.Errorf("parseArchiveName(%q) accepted", bad)
 		}
 	}
@@ -109,7 +115,7 @@ func crashCommit(t *testing.T, stop int, run func(e *Engine) error) {
 	}
 	gens := map[string]bool{}
 	for _, name := range dayFiles(t, dir, archDay-1) {
-		_, _, _, g, ok := parseArchiveName(name)
+		_, _, _, _, g, ok := parseArchiveName(name)
 		if !ok {
 			t.Errorf("stray file %s", name)
 		}
@@ -142,9 +148,8 @@ func TestCommitCrashAfterFirstRename(t *testing.T) {
 		mid := lo + 3
 		g := e.nextGen()
 		out := []newFile{
-			{name: archiveName(day, day, "", g), src: fmt.Sprintf("SELECT * FROM (%s) WHERE _id < %d", src, mid)},
-			{name: archiveName(day, day, producerKey("s", "api"), g), src: fmt.Sprintf("SELECT * FROM (%s) WHERE _id >= %d", src, mid),
-				producer: &producerID{App: "s", Service: "api"}},
+			{name: archiveName(day, day, tagApp, g), src: fmt.Sprintf("SELECT * FROM (%s) WHERE _id < %d", src, mid)},
+			{name: archiveName(day, day, tagTest, g), src: fmt.Sprintf("SELECT * FROM (%s) WHERE _id >= %d", src, mid)},
 		}
 		return e.commit(out, e.arch.files[:1], lo, hi)
 	})
@@ -202,8 +207,8 @@ func TestCommitOverlappingOutputsRefused(t *testing.T) {
 	e.wmu.Lock()
 	src := fmt.Sprintf("SELECT %s FROM %s WHERE _id >= %d AND _id < %d", columnList(), e.dest.ref(), lo, hi)
 	g := e.nextGen()
-	err := e.commit([]newFile{{name: archiveName(day, day, "", g), src: src},
-		{name: archiveName(day, day, producerKey("s", "api"), g), src: src, producer: &producerID{App: "s", Service: "api"}}}, nil, lo, hi)
+	err := e.commit([]newFile{{name: archiveName(day, day, tagApp, g), src: src},
+		{name: archiveName(day, day, tagTest, g), src: src}}, nil, lo, hi)
 	e.wmu.Unlock()
 	if err == nil {
 		t.Fatal("overlapping outputs published")
@@ -228,7 +233,7 @@ func TestCommitRefusesDuplicateIds(t *testing.T) {
 	lo, hi := int64(day)<<32, int64(day+1)<<32
 	e.wmu.Lock()
 	src := fmt.Sprintf("SELECT %s FROM %s WHERE _id >= %d AND _id < %d", columnList(), e.dest.ref(), lo, hi)
-	name := archiveName(day, day, "", e.nextGen())
+	name := archiveName(day, day, tagApp, e.nextGen())
 	err := e.commit([]newFile{{name: name, src: src + " UNION ALL " + src + " AND _id = " + fmt.Sprint(lo+1)}}, nil, lo, hi)
 	e.wmu.Unlock()
 	if err != nil {
@@ -324,7 +329,7 @@ func TestExpiryHidesDaysBeforeCutoff(t *testing.T) {
 	e.wmu.Lock()
 	lo, hi := int64(archDay-5)<<32, int64(archDay)<<32
 	src := fmt.Sprintf("SELECT %s FROM %s WHERE _id >= %d AND _id < %d", columnList(), e.dest.ref(), lo, hi)
-	err := e.commit([]newFile{{name: archiveName(archDay-5, archDay-1, "", e.nextGen()), src: src}}, nil, lo, hi)
+	err := e.commit([]newFile{{name: archiveName(archDay-5, archDay-1, tagApp, e.nextGen()), src: src}}, nil, lo, hi)
 	e.wmu.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -358,5 +363,29 @@ func TestCommitKeepsJournalWhenRemovalSyncFails(t *testing.T) {
 	}
 	if j, _ := filepath.Glob(filepath.Join(dir, ArchiveDir, "commit-*")); len(j) != 1 {
 		t.Errorf("journals %v, want the commit's kept", j)
+	}
+}
+
+// TestCommitRefusesUntagged: a commit never publishes a mixed (untagged)
+// file; nothing is written and the hot rows stay.
+func TestCommitRefusesUntagged(t *testing.T) {
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	defer e.Close()
+	twoDays(t, e)
+	day := archDay - 1
+	lo, hi := int64(day)<<32, int64(day+1)<<32
+	e.wmu.Lock()
+	src := fmt.Sprintf("SELECT %s FROM %s WHERE _id >= %d AND _id < %d", columnList(), e.dest.ref(), lo, hi)
+	err := e.commit([]newFile{{name: archiveName(day, day, "", e.nextGen()), src: src}}, nil, lo, hi)
+	e.wmu.Unlock()
+	if err == nil {
+		t.Fatal("untagged file published")
+	}
+	if f, _ := filepath.Glob(filepath.Join(dir, ArchiveDir, "*")); len(f) != 0 {
+		t.Errorf("files left: %v", f)
+	}
+	if hotCount(t, e) != 3 {
+		t.Errorf("hot rows %d, want 3", hotCount(t, e))
 	}
 }

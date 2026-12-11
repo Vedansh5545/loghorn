@@ -21,7 +21,7 @@ const v3ColumnNames = v2ColumnNames + `, _ts`
 
 // downgradeV3 takes every stored file of dir to version 3 as a version 3
 // loghorn wrote it: without "vcs.repository.url.full", "vcs.ref.head.name"
-// and _env, stamped 3, each archive keeping its name, commit and producer.
+// and _env, stamped 3, each archive keeping its name and commit.
 func downgradeV3(t *testing.T, dir string) {
 	t.Helper()
 	e := rawEngine(t)
@@ -31,7 +31,7 @@ func downgradeV3(t *testing.T, dir string) {
 	}
 	for _, a := range archives {
 		p := a.path
-		kv, err := e.archiveKV(p, kvCommitKey, kvProducerKey)
+		kv, err := e.archiveKV(p, kvCommitKey)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -233,7 +233,10 @@ func TestMigrateV4ResumesAfterFailure(t *testing.T) {
 	if !errors.As(err, &me) || me.File != archives[1] {
 		t.Fatalf("error %v, want a MigrationError for %s", err, archives[1])
 	}
-	want := map[string]int{filepath.Base(archives[0]): SchemaVersion, filepath.Base(archives[1]): 3, filepath.Base(archives[2]): 3, FileName: 3}
+	want := map[string]int{filepath.Base(archives[0]): SchemaVersion, FileName: 3}
+	for _, a := range archives[1:] {
+		want[filepath.Base(a)] = 3
+	}
 	if got := versions(t, dir); !reflect.DeepEqual(got, want) {
 		t.Errorf("versions %v, want %v", got, want)
 	}

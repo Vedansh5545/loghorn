@@ -291,7 +291,7 @@ func TestWriterArchivesClosedDays(t *testing.T) {
 	dir := textDir(t)
 	w := openStore(t, dir, ModeLive)
 	defer w.s.Close()
-	if m, _ := filepath.Glob(filepath.Join(dir, duckstore.ArchiveDir, "records-2026-11-22.g*.parquet")); len(m) != 1 {
+	if m, _ := filepath.Glob(filepath.Join(dir, duckstore.ArchiveDir, "records-2026-11-22.app.g*.parquet")); len(m) != 1 {
 		t.Errorf("yesterday's archive: %v", m)
 	}
 	if n := total(w.s); n != 6 {

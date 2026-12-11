@@ -20,17 +20,19 @@ const ArchiveDir = "duckdb-archive"
 // archivePrefix starts every archive's name.
 const archivePrefix = "records-"
 
-// archiveFile is one published archive: days first..last, the producer
-// key of a producer file ("" for a shared one), the commit's gen (0 for a
-// legacy name) and the file's size. A superseded file (markSuperseded) is
+// archiveFile is one published archive: days first..last, its tag (app,
+// test, or "" for a mixed file; legacyProducer for an earlier version's
+// producer file, mixed too), the commit's gen (0 for a legacy name) and the
+// file's size. A superseded file (markSuperseded) is
 // listed but never read: only expiry and the cap delete it.
 type archiveFile struct {
-	first, last int
-	producer    string
-	gen         int
-	path        string
-	bytes       int64
-	superseded  bool
+	first, last    int
+	tag            string
+	legacyProducer bool
+	gen            int
+	path           string
+	bytes          int64
+	superseded     bool
 }
 
 type archiveState struct {
@@ -38,11 +40,6 @@ type archiveState struct {
 	lastDay int // the latest day written (writer); 0 until Archive runs
 	cutoff  int // the first day kept (today − KeepDays); 0 until Archive runs
 	gen     int // the last gen nextGen gave out
-	// names are the producers' app and service by key (loadProducerNames)
-	// and capped the keys the cap evicted a file of: written by the writer
-	// under schemaMu, read by ArchiveUsage.
-	names  map[string]producerID
-	capped map[string]bool
 }
 
 // DefaultKeepDays is how many days before today archives are kept when
@@ -98,11 +95,11 @@ func listArchives(dir string) ([]archiveFile, error) {
 			os.Remove(filepath.Join(dir, name))
 			continue
 		}
-		first, last, producer, gen, ok := parseArchiveName(name)
+		first, last, tag, legacyProducer, gen, ok := parseArchiveName(name)
 		if !ok {
 			continue
 		}
-		f := archiveFile{first: first, last: last, producer: producer, gen: gen, path: filepath.Join(dir, name)}
+		f := archiveFile{first: first, last: last, tag: tag, legacyProducer: legacyProducer, gen: gen, path: filepath.Join(dir, name)}
 		if fi, err := en.Info(); err == nil {
 			f.bytes = fi.Size()
 		}
@@ -219,7 +216,7 @@ func (e *Engine) hotDays() (days map[int]bool, ok bool) {
 
 // Archive moves every closed day (before today) from the database file to
 // Parquet, deletes archives older than today − KeepDays, merges small
-// shared archives (mergeArchives) and evicts files over ArchiveCap
+// archives of one tag (mergeArchives) and evicts files over ArchiveCap
 // (enforceCap) (writer only).
 // A day whose export fails or doesn't validate stays in the files, with a
 // warning, and is tried again next time.
@@ -277,7 +274,6 @@ func (e *Engine) archive(today int) error {
 		e.warnOnce("loghorn: DuckDB archive merge failed (the files stay as they are, and the merge is tried again later): " + firstLine(err))
 		errs = append(errs, err)
 	}
-	e.loadProducerNames()
 	if err := e.enforceCap(); err != nil {
 		e.warnOnce("loghorn: DuckDB archive cap failed (tried again at the next archive): " + firstLine(err))
 		errs = append(errs, err)
@@ -310,24 +306,12 @@ func (e *Engine) closedDays(p *part, today int) []int {
 	return out
 }
 
-// DefaultHeavyRows is the rows of one producer in a day that get it a file
-// of its own when FileOptions.HeavyRows is 0.
-const DefaultHeavyRows = 1_000_000
-
-func (e *Engine) heavyRows() int {
-	if e.files.HeavyRows > 0 {
-		return e.files.HeavyRows
-	}
-	return DefaultHeavyRows
-}
-
 // archiveDay exports one day of p in one commit: the day's hot rows, with
-// the rows of the day's earlier single-day archives (superseded ones
-// aside) that aren't hot, go to
-// new files that replace those archives, and the day's rows leave p. A
-// producer (app and service) with at least HeavyRows rows that day gets a
-// file of its own; the rest go to one shared file (none if nothing is
-// left). Merged archives are never replaced: their days' late rows go to
+// the rows of the day's earlier single-day archives of any tag (superseded
+// ones aside) that aren't hot, go to new files that replace those
+// archives, and the day's rows leave p. The app rows (_test false) go to
+// an .app. file and the test rows to a .test. file, each only when there
+// are any. Merged archives are never replaced: their days' late rows go to
 // the new single-day files.
 func (e *Engine) archiveDay(p *part, day int) error {
 	lo, hi := int64(day)<<32, int64(day+1)<<32
@@ -343,61 +327,20 @@ func (e *Engine) archiveDay(p *part, day int) error {
 	if len(paths) > 0 {
 		src += " UNION ALL " + archiveSelect(paths) + " WHERE _id NOT IN (SELECT _id FROM " + p.ref() + ")"
 	}
-	heavy, total, err := e.heavyProducers(src)
-	if err != nil {
-		return fmt.Errorf("counting producers: %w", err)
+	var n [2]int64 // app rows, test rows
+	if err := e.wc.QueryRowContext(bg, "SELECT count(*) FILTER (WHERE NOT _test), count(*) FILTER (WHERE _test) FROM ("+
+		dedup("SELECT _id, _test FROM ("+src+")")+")").Scan(&n[0], &n[1]); err != nil {
+		return fmt.Errorf("counting test rows: %w", err)
 	}
 	gen := e.nextGen()
 	var out []newFile
-	var conds []string
-	heavyN := 0
-	for _, h := range heavy {
-		cond := fmt.Sprintf("coalesce(_app_key, '') = %s AND coalesce(\"service.name\", '') = %s", lit(h.App), lit(h.Service))
-		conds = append(conds, "("+cond+")")
-		heavyN += h.rows
-		pid := h.producerID
-		out = append(out, newFile{
-			name:     archiveName(day, day, producerKey(pid.App, pid.Service), gen),
-			src:      "SELECT * FROM (" + src + ") WHERE " + cond,
-			producer: &pid,
-		})
-	}
-	switch {
-	case len(heavy) == 0:
-		out = append(out, newFile{name: archiveName(day, day, "", gen), src: src})
-	case total > heavyN:
-		out = append(out, newFile{
-			name: archiveName(day, day, "", gen),
-			src:  "SELECT * FROM (" + src + ") WHERE NOT (" + strings.Join(conds, " OR ") + ")",
-		})
+	for i, test := range []bool{false, true} {
+		if n[i] > 0 {
+			out = append(out, newFile{name: archiveName(day, day, tagOf(test), gen),
+				src: fmt.Sprintf("SELECT * FROM (%s) WHERE _test = %t", src, test)})
+		}
 	}
 	return e.commit(out, replaces, lo, hi)
-}
-
-type heavyProducer struct {
-	producerID
-	rows int
-}
-
-// heavyProducers are the producers with at least HeavyRows rows among the
-// rows of src (in app, service order), and the rows of src in all.
-func (e *Engine) heavyProducers(src string) (heavy []heavyProducer, total int, err error) {
-	rows, err := e.wc.QueryContext(bg, `SELECT coalesce(_app_key, ''), coalesce("service.name", ''), count(*) FROM (`+dedup(src)+`) GROUP BY 1, 2 ORDER BY 1, 2`)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var h heavyProducer
-		if err := rows.Scan(&h.App, &h.Service, &h.rows); err != nil {
-			return nil, 0, err
-		}
-		total += h.rows
-		if h.rows >= e.heavyRows() {
-			heavy = append(heavy, h)
-		}
-	}
-	return heavy, total, rows.Err()
 }
 
 // validateRows compares the rows of query src, one per _id as

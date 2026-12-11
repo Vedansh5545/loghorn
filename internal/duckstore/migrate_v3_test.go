@@ -20,7 +20,7 @@ const v2ColumnNames = `_id, _time, _time_inherited, _source, _app_key, service.n
 
 // downgradeV2 takes every stored file of dir (superseded archives too) to
 // version 2 as a version 2 loghorn wrote it: no _ts, stamped 2, each
-// archive keeping its name, commit and producer.
+// archive keeping its name and commit.
 func downgradeV2(t *testing.T, dir string) {
 	t.Helper()
 	e := rawEngine(t)
@@ -30,7 +30,7 @@ func downgradeV2(t *testing.T, dir string) {
 	}
 	for _, a := range archives {
 		p := a.path
-		kv, err := e.archiveKV(p, kvCommitKey, kvProducerKey)
+		kv, err := e.archiveKV(p, kvCommitKey)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,8 +106,8 @@ func writeV2Folder(t *testing.T, dir string) []string {
 }
 
 // v3State is what a migration to version 3 must keep, by file: each row's
-// id with hashes of _raw and attributes, each archive's commit and
-// producer, and the field tallies.
+// id with hashes of _raw and attributes, each archive's commit, and
+// the field tallies.
 func v3State(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	e := rawEngineAttached(t, dir)
@@ -119,7 +119,7 @@ func v3State(t *testing.T, dir string) map[string]string {
 		}
 		out[name] = rows
 		if name != FileName {
-			kv, err := e.archiveKV(filepath.Join(dir, ArchiveDir, name), kvCommitKey, kvProducerKey)
+			kv, err := e.archiveKV(filepath.Join(dir, ArchiveDir, name), kvCommitKey)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -200,7 +200,10 @@ func TestMigrateV3ResumesAfterFailure(t *testing.T) {
 	if !errors.As(err, &me) || me.File != archives[1] {
 		t.Fatalf("error %v, want a MigrationError for %s", err, archives[1])
 	}
-	want := map[string]int{filepath.Base(archives[0]): SchemaVersion, filepath.Base(archives[1]): 2, filepath.Base(archives[2]): 2, FileName: 2}
+	want := map[string]int{filepath.Base(archives[0]): SchemaVersion, FileName: 2}
+	for _, a := range archives[1:] {
+		want[filepath.Base(a)] = 2
+	}
 	if got := versions(t, dir); !reflect.DeepEqual(got, want) {
 		t.Errorf("versions %v, want %v", got, want)
 	}

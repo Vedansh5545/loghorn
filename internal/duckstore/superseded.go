@@ -14,16 +14,20 @@ import (
 // archive with none, so one is left only by a lost commit journal or a file
 // put back by hand. A file is superseded when:
 //
-//  1. it covers one day D and another single-day file of D has a higher gen:
-//     every export of D replaces all of D's single-day files (archiveDay);
-//  2. it is a shared single-day file of D and a merged file covering D has a
-//     higher gen: the merge consumed it (late rows exported after the merge
-//     have a higher gen than the merged file, and are current);
-//  3. it is a merged file and an overlapping merged file has a higher gen.
+//  1. it covers one day D and another single-day file of D, of any tag, has
+//     a higher gen: every export of D replaces all of D's single-day files
+//     (archiveDay);
+//  2. it is a single-day file of D and a merged file of its tag covering D
+//     has a higher gen: the merge consumed it (late rows exported after the
+//     merge have a higher gen than the merged file, and are current);
+//  3. it is a merged file and an overlapping merged file of its tag has a
+//     higher gen;
+//  4. it is mixed (untagged) and a tagged file of a higher gen contains its
+//     whole range: the split replaced it with app and test files.
 //
-// Rules 2 and 3 hold because a merge consumes every current shared file
-// whose days overlap its range (mergeGroups). Producer files are never
-// merged, so only rule 1 applies to them.
+// Rules 2 and 3 hold because a merge consumes every current file of its tag
+// whose days overlap its range (mergeGroups). An earlier version's producer
+// files were never merged, so rules 2 and 3 don't apply to them.
 func markSuperseded(files []archiveFile) {
 	top := map[int]int{} // the highest gen among each day's single-day files
 	for _, f := range files {
@@ -40,11 +44,17 @@ func markSuperseded(files []archiveFile) {
 			f.superseded = true
 			continue
 		}
-		if f.producer != "" {
-			continue
-		}
 		for _, m := range files {
-			if m.first < m.last && m.producer == "" && m.gen > f.gen && m.first <= f.last && f.first <= m.last {
+			if m.gen <= f.gen {
+				continue
+			}
+			// Rules 2 and 3: a merged file of f's tag overlapping f.
+			if !f.legacyProducer && !m.legacyProducer && m.tag == f.tag && m.first < m.last && m.first <= f.last && f.first <= m.last {
+				f.superseded = true
+				break
+			}
+			// Rule 4: a tagged file containing the mixed file's range.
+			if f.tag == "" && m.tag != "" && m.first <= f.first && f.last <= m.last {
 				f.superseded = true
 				break
 			}

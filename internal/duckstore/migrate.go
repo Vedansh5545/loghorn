@@ -223,7 +223,7 @@ func (m migrator) chain(e *Engine, from int, oldRows string, put func([]record.R
 }
 
 // migrateArchive rewrites one archive to a temporary file beside it with
-// the new stamp, keeping its commit and producer; once that holds the same
+// the new stamp, keeping its commit; once that holds the same
 // rows (validateRows, without attributes) and is on disk, it replaces the
 // archive under the same name. Column steps only: a copy through their
 // rows. Otherwise the rows go through the steps into an in-memory table
@@ -236,8 +236,8 @@ func (m migrator) migrateArchive(e *Engine, f storedFile, p *progress, i int) er
 	tmp := f.path + ".tmp"
 	os.Remove(tmp)
 	old := "SELECT * FROM read_parquet(" + lit(f.path) + ")"
-	// The rewrite keeps the file's name and its commit and producer.
-	kv, err := e.archiveKV(f.path, kvCommitKey, kvProducerKey)
+	// The rewrite keeps the file's name and its commit.
+	kv, err := e.archiveKV(f.path, kvCommitKey)
 	if err == nil {
 		if only {
 			err = m.copyArchive(e, f, old, tmp, kv, i)

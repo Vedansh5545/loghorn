@@ -140,7 +140,7 @@ func importText(o Options, today int) error {
 }
 
 // clearFiles removes the database file and the single-day archive files
-// of days: records-<day>.parquet and records-<day>.[<producer>.]g<gen>.parquet.
+// of days: records-<day>.parquet and records-<day>.[<tag>.]g<gen>.parquet.
 func clearFiles(dir string, days []int) {
 	for _, sfx := range []string{"", ".wal"} {
 		os.Remove(filepath.Join(dir, duckstore.FileName+sfx))

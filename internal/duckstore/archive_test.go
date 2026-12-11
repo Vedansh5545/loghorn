@@ -6,22 +6,22 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
 const archDay = 20415 // 2025-11-23
 
-// archivePath is the shared single-day archive of day in dir: the one
+// archivePath is the app single-day archive of day in dir: the one
 // published, else the legacy name.
 func archivePath(dir string, day int) string {
-	if m, _ := filepath.Glob(filepath.Join(dir, ArchiveDir, archivePrefix+dayName(day)+".g*.parquet")); len(m) == 1 {
+	if m, _ := filepath.Glob(filepath.Join(dir, ArchiveDir, archivePrefix+dayName(day)+".app.g*.parquet")); len(m) == 1 {
 		return m[0]
 	}
 	return filepath.Join(dir, ArchiveDir, archiveName(day, day, "", 0))
@@ -250,19 +250,9 @@ func TestUnknownHotDaysCountNothingTwice(t *testing.T) {
 	}
 }
 
-// openHeavy opens a store whose producers get their own file at 10 rows.
-func openHeavy(t *testing.T, dir string) *Engine {
-	t.Helper()
-	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: dir, KeepDays: 3, HeavyRows: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return e
-}
-
-// producerRows are n records of day for app and service ("" for none), with
+// appRows are n records of day for app and service ("" for none), with
 // ids from first.
-func producerRows(t *testing.T, day, first, n int, app, service string) []record.Record {
+func appRows(t *testing.T, day, first, n int, app, service string) []record.Record {
 	t.Helper()
 	var out []record.Record
 	for i := 0; i < n; i++ {
@@ -273,80 +263,117 @@ func producerRows(t *testing.T, day, first, n int, app, service string) []record
 	return out
 }
 
-// splitDay adds 25 rows of a/x, 5 of a/y and 3 of b (no service) to the day
-// before archDay, then archives it.
+// tagRows are n records of day with ids from first; test ones carry a
+// test.name key, so each is a test record (no process ties them to the
+// app rows).
+func tagRows(t *testing.T, day, first, n int, test bool) []record.Record {
+	t.Helper()
+	var out []record.Record
+	for i := 0; i < n; i++ {
+		extra := `,"n":` + strconv.Itoa(first+i)
+		if test {
+			extra += `,"test.name":"TestX"`
+		}
+		out = append(out, withSeq(logRec(t, "s", "api", extra), day<<32+first+i))
+	}
+	return out
+}
+
+// splitDay adds 3 app and 2 test rows to the day before archDay and a row
+// of archDay, then archives.
 func splitDay(t *testing.T, e *Engine) {
 	t.Helper()
 	day := archDay - 1
-	addSync(t, e, producerRows(t, day, 1, 25, "a", "x")...)
-	addSync(t, e, producerRows(t, day, 26, 5, "a", "y")...)
-	addSync(t, e, producerRows(t, day, 31, 3, "b", "")...)
+	addSync(t, e, tagRows(t, day, 1, 3, false)...)
+	addSync(t, e, tagRows(t, day, 4, 2, true)...)
 	addSync(t, e, withSeq(logRec(t, "x", "api", `,"n":99`), archDay<<32+1))
 	if err := e.Archive(archDay); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestExportSplitsHeavyProducer(t *testing.T) {
+// fileRows is the rows of one Parquet file, and how many have _test.
+func fileRows(t *testing.T, e *Engine, path string) (n, tests int) {
+	t.Helper()
+	if err := e.DB().QueryRow("SELECT count(*), count(*) FILTER (WHERE _test) FROM read_parquet("+lit(path)+")").Scan(&n, &tests); err != nil {
+		t.Fatal(err)
+	}
+	return n, tests
+}
+
+func TestExportSplitsByTest(t *testing.T) {
 	dir := t.TempDir()
-	e := openHeavy(t, dir)
+	e := openFiles(t, dir, nil)
 	defer e.Close()
 	splitDay(t, e)
-	var names []string
+	day := archDay - 1
+	if len(e.arch.files) != 2 {
+		t.Fatalf("archive files %v, want an app and a test file", dayFiles(t, dir, day))
+	}
+	gen := e.arch.files[0].gen
 	for _, f := range e.arch.files {
-		names = append(names, filepath.Base(f.path))
-		var n int
-		if err := e.DB().QueryRow("SELECT count(*) FROM read_parquet(" + lit(f.path) + ")").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		e.wmu.Lock()
-		kv, err := e.archiveKV(f.path, kvProducerKey)
-		e.wmu.Unlock()
-		if err != nil {
-			t.Fatal(err)
-		}
-		switch f.producer {
-		case producerKey("a", "x"):
-			if n != 25 || !reflect.DeepEqual(kv, []string{kvProducerKey, `{"app":"a","service":"x"}`}) {
-				t.Errorf("a/x file: %d rows, kv %v", n, kv)
+		n, tests := fileRows(t, e, f.path)
+		switch filepath.Base(f.path) {
+		case archiveName(day, day, tagApp, gen):
+			if n != 3 || tests != 0 {
+				t.Errorf("app file: %d rows, %d test", n, tests)
 			}
-		case "":
-			if n != 8 || len(kv) != 0 {
-				t.Errorf("shared file: %d rows, kv %v", n, kv)
+		case archiveName(day, day, tagTest, gen):
+			if n != 2 || tests != 2 {
+				t.Errorf("test file: %d rows, %d test", n, tests)
 			}
 		default:
-			t.Errorf("unexpected producer file %s", f.path)
+			t.Errorf("unexpected file %s", f.path)
 		}
 	}
-	if len(names) != 2 {
-		t.Errorf("archive files %v, want a producer file and a shared file", names)
-	}
-	if n := count(t, e); n != 34 { // 33 archived + today's
-		t.Errorf("records = %d, want 34", n)
+	if n := count(t, e); n != 6 { // 5 archived + today's
+		t.Errorf("records = %d, want 6", n)
 	}
 	if n := hotCount(t, e); n != 1 {
 		t.Errorf("hot rows = %d, want 1", n)
 	}
 }
 
-func TestReExportReplacesSplit(t *testing.T) {
+func TestExportNoTestFile(t *testing.T) {
 	dir := t.TempDir()
-	e := openHeavy(t, dir)
+	e := openFiles(t, dir, nil)
+	defer e.Close()
+	day := archDay - 1
+	addSync(t, e, tagRows(t, day, 1, 3, false)...)
+	if err := e.Archive(archDay); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.arch.files) != 1 || filepath.Base(e.arch.files[0].path) != archiveName(day, day, tagApp, e.arch.files[0].gen) {
+		t.Errorf("files %v, want only the app file", dayFiles(t, dir, day))
+	}
+}
+
+func TestReExportReplacesBothTags(t *testing.T) {
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
 	defer e.Close()
 	splitDay(t, e)
-	addSync(t, e, producerRows(t, archDay-1, 34, 4, "a", "y")...)
+	old := dayFiles(t, dir, archDay-1)
+	addSync(t, e, tagRows(t, archDay-1, 10, 4, false)...)
 	if err := e.Archive(archDay); err != nil {
 		t.Fatal(err)
 	}
 	gens := map[int]bool{}
+	tags := map[string]bool{}
 	for _, f := range e.arch.files {
 		gens[f.gen] = true
+		tags[f.tag] = true
 	}
-	if len(gens) != 1 || len(e.arch.files) != 2 {
-		t.Errorf("files %v, want one generation of two", dayFiles(t, dir, archDay-1))
+	if len(gens) != 1 || len(e.arch.files) != 2 || !tags[tagApp] || !tags[tagTest] {
+		t.Errorf("files %v, want one generation of an app and a test file", dayFiles(t, dir, archDay-1))
 	}
-	if n := count(t, e); n != 38 { // 37 archived + today's
-		t.Errorf("records = %d, want 38", n)
+	for _, f := range e.arch.files {
+		if slices.Contains(old, filepath.Base(f.path)) {
+			t.Errorf("%s not replaced", f.path)
+		}
+	}
+	if n := count(t, e); n != 10 { // 9 archived + today's
+		t.Errorf("records = %d, want 10", n)
 	}
 	var n, distinct int
 	if err := e.DB().QueryRow("SELECT count(*), count(DISTINCT _id) FROM all_records").Scan(&n, &distinct); err != nil || n != distinct {
@@ -358,9 +385,9 @@ func TestReExportReplacesSplit(t *testing.T) {
 // first rename is undone at the next open; the earlier files are whole.
 func TestExportCrashKeepsOneCopy(t *testing.T) {
 	dir := t.TempDir()
-	e := openHeavy(t, dir)
+	e := openFiles(t, dir, nil)
 	splitDay(t, e)
-	addSync(t, e, producerRows(t, archDay-1, 34, 4, "a", "y")...)
+	addSync(t, e, tagRows(t, archDay-1, 10, 4, true)...)
 	want := rowSums(t, e)
 	e.wmu.Lock()
 	e.stopCommitAfter = 1
@@ -371,13 +398,13 @@ func TestExportCrashKeepsOneCopy(t *testing.T) {
 		t.Fatalf("export: %v, want errStopped", err)
 	}
 	e.Close()
-	e = openHeavy(t, dir)
+	e = openFiles(t, dir, nil)
 	defer e.Close()
 	if got := rowSums(t, e); got != want {
 		t.Errorf("after reopen: %s, want %s", got, want)
 	}
-	if n := count(t, e); n != 38 {
-		t.Errorf("records = %d, want 38", n)
+	if n := count(t, e); n != 10 {
+		t.Errorf("records = %d, want 10", n)
 	}
 	gens := map[int]bool{}
 	for _, f := range e.arch.files {

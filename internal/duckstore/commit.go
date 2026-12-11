@@ -1,8 +1,6 @@
 package duckstore
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,36 +14,56 @@ import (
 
 // Archive names (see the archive-retention design):
 //
-//	records-<first>.parquet                               legacy: shared, one day, gen 0
-//	records-<first>[_<last>][.<producer>].g<gen>.parquet
+//	records-<first>.parquet                               legacy: mixed, one day, gen 0
+//	records-<first>[_<last>].<tag>.g<gen>.parquet         tag app or test
+//	records-<first>[_<last>][.<producer>].g<gen>.parquet  legacy: mixed
 //
 // <first> and <last> are YYYY-MM-DD (_<last> only for a file spanning
-// days), <producer> is producerKey's 12 hex digits (absent for a file
-// shared by every producer) and <gen> the commit that published the file:
-// one more than any gen in the folder then, so a name is never reused.
+// days), <tag> says which rows the file holds (app: _test false, test:
+// _test true) and <gen> the commit that published the file: one more than
+// any gen in the folder then, so a name is never reused. Every file a
+// commit writes is tagged; an untagged file (no tag, or an earlier
+// version's 12 hex digit producer key) holds both kinds of rows: a mixed
+// file, which only the v5 split replaces.
 
-// archiveName is the name of an archive of days first..last.
-func archiveName(first, last int, producer string, gen int) string {
+// Archive tags: which rows a file holds.
+const (
+	tagApp  = "app"
+	tagTest = "test"
+)
+
+// tagOf is the tag of a file holding rows with _test = test.
+func tagOf(test bool) string {
+	if test {
+		return tagTest
+	}
+	return tagApp
+}
+
+// archiveName is the name of an archive of days first..last with tag (""
+// gives the untagged, mixed form: test fixtures only).
+func archiveName(first, last int, tag string, gen int) string {
 	n := archivePrefix + dayName(first)
-	if gen == 0 && producer == "" && first == last {
+	if gen == 0 && tag == "" && first == last {
 		return n + ".parquet"
 	}
 	if last != first {
 		n += "_" + dayName(last)
 	}
-	if producer != "" {
-		n += "." + producer
+	if tag != "" {
+		n += "." + tag
 	}
 	return n + ".g" + strconv.Itoa(gen) + ".parquet"
 }
 
 // parseArchiveName reads an archive's name; ok is false for anything else.
-// A legacy name gives gen 0 and no producer.
-func parseArchiveName(name string) (first, last int, producer string, gen int, ok bool) {
+// tag is app or test, or "" for a mixed file: untagged, legacy (gen 0) or
+// an earlier version's producer file (legacyProducer).
+func parseArchiveName(name string) (first, last int, tag string, legacyProducer bool, gen int, ok bool) {
 	rest, ok1 := strings.CutPrefix(name, archivePrefix)
 	rest, ok2 := strings.CutSuffix(rest, ".parquet")
 	if !ok1 || !ok2 {
-		return 0, 0, "", 0, false
+		return 0, 0, "", false, 0, false
 	}
 	parts := strings.Split(rest, ".")
 	switch len(parts) {
@@ -54,37 +72,43 @@ func parseArchiveName(name string) (first, last int, producer string, gen int, o
 		g, found := strings.CutPrefix(parts[len(parts)-1], "g")
 		n, err := strconv.Atoi(g)
 		if !found || err != nil || n < 1 || g != strconv.Itoa(n) {
-			return 0, 0, "", 0, false
+			return 0, 0, "", false, 0, false
 		}
 		gen = n
 		if len(parts) == 3 {
-			producer = parts[1]
-			if !isProducerKey(producer) {
-				return 0, 0, "", 0, false
+			switch p := parts[1]; {
+			case p == tagApp || p == tagTest:
+				tag = p
+			case isProducerKey(p):
+				legacyProducer = true
+			default:
+				return 0, 0, "", false, 0, false
 			}
 		}
 	default:
-		return 0, 0, "", 0, false
+		return 0, 0, "", false, 0, false
 	}
 	days := strings.Split(parts[0], "_")
 	if len(days) > 2 || (len(days) == 2 && gen == 0) {
-		return 0, 0, "", 0, false
+		return 0, 0, "", false, 0, false
 	}
 	var ds []int
 	for _, s := range days {
 		d, err := time.Parse("2006-01-02", s)
 		if err != nil {
-			return 0, 0, "", 0, false
+			return 0, 0, "", false, 0, false
 		}
 		ds = append(ds, int(d.Unix()/86400))
 	}
 	first, last = ds[0], ds[len(ds)-1]
 	if last <= first && len(ds) == 2 {
-		return 0, 0, "", 0, false
+		return 0, 0, "", false, 0, false
 	}
-	return first, last, producer, gen, true
+	return first, last, tag, legacyProducer, gen, true
 }
 
+// isProducerKey reports whether s is an earlier version's producer key: 12
+// lowercase hex digits.
 func isProducerKey(s string) bool {
 	if len(s) != 12 {
 		return false
@@ -97,18 +121,9 @@ func isProducerKey(s string) bool {
 	return true
 }
 
-// producerKey names a producer's files: 12 lowercase hex digits of the
-// SHA-256 of its app key and service (empty for none).
-func producerKey(app, service string) string {
-	h := sha256.Sum256([]byte(app + "\x00" + service))
-	return hex.EncodeToString(h[:6])
-}
-
-// Parquet key-value metadata keys of an archive beside kvVersionKey.
-const (
-	kvCommitKey   = "loghorn.commit"
-	kvProducerKey = "loghorn.producer"
-)
+// kvCommitKey is the Parquet key-value metadata key of an archive's commit,
+// beside kvVersionKey.
+const kvCommitKey = "loghorn.commit"
 
 // commitMeta is a commit: the files it published and the ones they
 // replace, by name. Each published file carries it (kvCommitKey), and so
@@ -123,17 +138,10 @@ type commitMeta struct {
 	Published bool `json:"published,omitempty"`
 }
 
-// producerID is the producer whose rows a producer file holds.
-type producerID struct {
-	App     string `json:"app"`
-	Service string `json:"service"`
-}
-
 // newFile is one file a commit publishes: its name and the SELECT of the
 // rows it holds (any duplicate _id is kept once).
 type newFile struct {
 	name, src string
-	producer  *producerID
 }
 
 // errStopped is what a commit stopped by the stopCommitAfter test hook
@@ -154,7 +162,7 @@ func (e *Engine) nextGen() int {
 	entries, _ := os.ReadDir(e.archiveDir())
 	for _, en := range entries {
 		name := strings.TrimSuffix(en.Name(), ".tmp")
-		if _, _, _, n, ok := parseArchiveName(name); ok {
+		if _, _, _, _, n, ok := parseArchiveName(name); ok {
 			g = max(g, n)
 		} else if s, ok := strings.CutPrefix(name, "commit-"); ok {
 			if n, err := strconv.Atoi(strings.TrimSuffix(s, ".json")); err == nil {
@@ -294,14 +302,10 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 		return nil, err
 	}
 	for _, f := range out {
-		_, _, producer, g, ok := parseArchiveName(f.name)
-		// A producer file's name carries its producer's key; a shared
-		// file has neither.
-		if f.producer == nil {
-			ok = ok && producer == ""
-		} else {
-			ok = ok && producer == producerKey(f.producer.App, f.producer.Service)
-		}
+		// Every new file is tagged: an untagged one would hold both kinds
+		// of rows.
+		_, _, tag, _, g, ok := parseArchiveName(f.name)
+		ok = ok && tag != ""
 		if !ok || g == 0 || (meta.Gen != 0 && g != meta.Gen) {
 			return nil, fmt.Errorf("archive commit: bad file name %q", f.name)
 		}
@@ -322,13 +326,6 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 	for _, f := range out {
 		tmp := filepath.Join(dir, f.name+".tmp")
 		kv := []string{kvCommitKey, string(commitJSON)}
-		if f.producer != nil {
-			pj, err := json.Marshal(f.producer)
-			if err != nil {
-				return nil, err
-			}
-			kv = append(kv, kvProducerKey, string(pj))
-		}
 		os.Remove(tmp)
 		if err := e.exportParquet(f.src, tmp, kvMetadata(SchemaVersion, kv...)); err != nil {
 			removeTmps()
@@ -336,8 +333,8 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 		}
 		srcs = append(srcs, "("+f.src+")")
 		tmps = append(tmps, tmp)
-		first, last, producer, gen, _ := parseArchiveName(f.name)
-		added = append(added, archiveFile{first: first, last: last, producer: producer, gen: gen, path: filepath.Join(dir, f.name)})
+		first, last, tag, _, gen, _ := parseArchiveName(f.name)
+		added = append(added, archiveFile{first: first, last: last, tag: tag, gen: gen, path: filepath.Join(dir, f.name)})
 	}
 	// The files together hold the sources' rows, each _id once.
 	got := archiveSelect(tmps)
