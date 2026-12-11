@@ -88,11 +88,19 @@ func (j *Job) sanitize() {
 // stripControl removes C0, DEL and C1 control characters, ESC among them.
 func stripControl(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || isBidiControl(r) {
 			return -1
 		}
 		return r
 	}, s)
+}
+
+// isBidiControl reports the invisible marks that reorder text for display
+// (U+202E RIGHT-TO-LEFT OVERRIDE and kin). They can't drive a terminal, but
+// they can make a printed job name or log line read as something else.
+func isBidiControl(r rune) bool {
+	return r == 0x061C || r == 0x200E || r == 0x200F ||
+		(r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
 }
 
 // Repo is the job's "owner/name", read from its page URL, or "" if that
@@ -250,13 +258,25 @@ func repoPath(repo string) string {
 	return "repos/" + repo
 }
 
+// ErrJobListCut comes with the jobs Jobs did list when the run has more than
+// maxJobPages pages of them; the caller can warn and go on.
+var ErrJobListCut = fmt.Errorf("the job list stops at %d jobs", maxJobPages*100)
+
 // Jobs lists the jobs of a run's latest attempt, sorted by name so matrix
-// legs like "integration (1)…(4)" sit together in order.
+// legs like "integration (1)…(4)" sit together in order. A job listed on two
+// pages (one added to a running run between reads) is kept once. Past
+// maxJobPages pages it returns what it has with ErrJobListCut.
 func Jobs(r RunRef) ([]Job, error) {
 	// 100 is the API's page maximum, so a large matrix run takes several
 	// pages; total_count says when every job is in.
 	var jobs []Job
-	for page := 1; page <= maxJobPages; page++ {
+	seen := map[int64]bool{}
+	cut := false
+	for page := 1; ; page++ {
+		if page > maxJobPages {
+			cut = true
+			break
+		}
 		body, err := api(r.Host, fmt.Sprintf("%s/actions/runs/%s/jobs?per_page=100&page=%d", repoPath(r.Repo), r.Run, page))
 		if err != nil {
 			return nil, err
@@ -268,7 +288,12 @@ func Jobs(r RunRef) ([]Job, error) {
 		if err := json.Unmarshal(body, &p); err != nil {
 			return nil, fmt.Errorf("reading the jobs of run %s: %w", r.Run, err)
 		}
-		jobs = append(jobs, p.Jobs...)
+		for _, j := range p.Jobs {
+			if !seen[j.ID] {
+				seen[j.ID] = true
+				jobs = append(jobs, j)
+			}
+		}
 		if len(p.Jobs) == 0 || len(jobs) >= p.Total {
 			break
 		}
@@ -280,6 +305,9 @@ func Jobs(r RunRef) ([]Job, error) {
 		jobs[i].sanitize()
 	}
 	sort.SliceStable(jobs, func(i, k int) bool { return jobs[i].Name < jobs[k].Name })
+	if cut {
+		return jobs, ErrJobListCut
+	}
 	return jobs, nil
 }
 

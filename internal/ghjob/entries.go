@@ -12,15 +12,17 @@ const EntriesStream = "github-actions"
 
 // LogEntries rewrites a job log's plain-text lines as LogEntry JSON lines, so
 // the web view stores them: loghorn keeps a line only when it is a JSON
-// record with a stream. Each line keeps GitHub's timestamp; ##[error] and
-// ##[warning] lines get ERROR and WARNING severity (the marker dropped), and
-// every line carries gh.group, the title of the ##[group] it ran under (a
+// record with a stream. Each line keeps GitHub's timestamp (a line without
+// one takes the previous line's); ##[error], ##[warning], ##[notice] and
+// ##[debug] lines get ERROR, WARNING, NOTICE and DEBUG severity and
+// ##[command] lines INFO, each with the marker dropped; and every line
+// carries gh.group, the title of the ##[group] it ran under (a
 // step's "Run …" line, say). ##[group] and ##[endgroup] marker lines
 // themselves are dropped. A line that is already a JSON object is kept as it
 // is, prefix and all, for the parser to read; a blank line is dropped.
 func LogEntries(log []byte) []byte {
 	var out bytes.Buffer
-	group := ""
+	group, last := "", ""
 	EachLine(log, func(raw []byte) {
 		line := string(raw)
 		ts := ""
@@ -31,6 +33,7 @@ func LogEntries(log []byte) []byte {
 			if t, err := time.Parse(time.RFC3339Nano, stamp); err == nil && strings.HasSuffix(stamp, "Z") {
 				ts = t.UTC().Format(time.RFC3339Nano)
 				line = rest
+				last = ts
 			}
 		}
 		if strings.HasPrefix(strings.TrimSpace(line), "{") && json.Valid([]byte(line)) {
@@ -50,6 +53,15 @@ func LogEntries(log []byte) []byte {
 			severity, line = "ERROR", line[len("##[error]"):]
 		case strings.HasPrefix(line, "##[warning]"):
 			severity, line = "WARNING", line[len("##[warning]"):]
+		case strings.HasPrefix(line, "##[notice]"):
+			severity, line = "NOTICE", line[len("##[notice]"):]
+		case strings.HasPrefix(line, "##[debug]"):
+			severity, line = "DEBUG", line[len("##[debug]"):]
+		case strings.HasPrefix(line, "##[command]"):
+			line = line[len("##[command]"):]
+		}
+		if ts == "" {
+			ts = last // a line GitHub didn't stamp belongs with the one before
 		}
 		msg := strings.TrimRight(CleanText(line), " ")
 		if strings.TrimSpace(msg) == "" {

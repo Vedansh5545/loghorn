@@ -112,7 +112,10 @@ Test it with no `.git` and with `HOME` as an ancestor of the start directory
   imports `internal/record`, which does need modules.)
 - Job and step names and log lines are written by whoever edits the workflow,
   on a public repository anyone opening a pull request: strip control
-  characters and escape sequences before they reach the terminal or the web
-  view (`ghjob.CleanText`).
+  characters, escape sequences and bidi marks before they reach the terminal
+  or the web view (`ghjob.CleanText`, `ghjob.CleanLog` for whole logs).
+- A GitHub import's records name no service, so `runReplay` sets the store's
+  fallback service to the repository before adding anything; its spans carry
+  the same name, so logs and trace share a service.
 - Read logs with `ghjob.EachLine`, not a `bufio.Scanner`: a scanner stops at
   its buffer size and drops the rest of the log without an error.

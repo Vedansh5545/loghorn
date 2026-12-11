@@ -50,7 +50,7 @@ func TestLogEntries(t *testing.T) {
 	check(1, "2026-11-17T17:00:30.3Z", "INFO", "> app@1.0.0 test", "Run npm test")
 	check(2, "2026-11-17T17:00:30.5Z", "ERROR", "Process completed with exit code 1.", "Run npm test")
 	check(3, "2026-11-17T17:00:30.7Z", "WARNING", "disk almost full", "")
-	check(4, "", "INFO", "no prefix here", "")
+	check(4, "2026-11-17T17:00:30.8Z", "INFO", "no prefix here", "")
 	check(5, "2026-11-17T17:00:31Z", "INFO", "FAIL github.com/o/r/pkg 0.012s", "")
 }
 
@@ -78,5 +78,40 @@ func TestCleanText(t *testing.T) {
 		if got := CleanText(in); got != want {
 			t.Errorf("CleanText(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestLogEntriesMarkers(t *testing.T) {
+	log := "2026-11-17T17:00:30Z ##[notice]heads up\n" +
+		"2026-11-17T17:00:31Z ##[debug]details\n" +
+		"2026-11-17T17:00:32Z ##[command]/usr/bin/git version\n"
+	var got []map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(string(LogEntries([]byte(log)))), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, m)
+	}
+	want := [][2]string{{"NOTICE", "heads up"}, {"DEBUG", "details"}, {"INFO", "/usr/bin/git version"}}
+	if len(got) != len(want) {
+		t.Fatalf("got %d entries", len(got))
+	}
+	for i, w := range want {
+		if got[i]["severity"] != w[0] || got[i]["message"] != w[1] {
+			t.Errorf("entry %d = %v, want %v", i, got[i], w)
+		}
+	}
+}
+
+func TestCleanLog(t *testing.T) {
+	in := "2026-11-17T17:00:30Z \x1b]52;c;aGk=\x07error \x1b[31mred\x1b[0m\tdone\r\n" +
+		`{"message":"json","labels":{"schema":"app"}}` + "\n" +
+		"rtl \u202egnp.exe\n"
+	want := "2026-11-17T17:00:30Z error red done\n" +
+		`{"message":"json","labels":{"schema":"app"}}` + "\n" +
+		"rtl gnp.exe\n"
+	if got := string(CleanLog([]byte(in))); got != want {
+		t.Errorf("CleanLog =\n%q\nwant\n%q", got, want)
 	}
 }

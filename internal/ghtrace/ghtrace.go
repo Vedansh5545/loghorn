@@ -22,8 +22,8 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 )
 
-// DefaultMaxEvents is how many annotations a span keeps when Options leaves
-// MaxEvents at zero.
+// DefaultMaxEvents is how many errors, and separately how many warnings, a
+// span keeps when Options leaves MaxEvents at zero.
 const DefaultMaxEvents = 20
 
 // maxMessage caps an event's message, in runes.
@@ -36,8 +36,9 @@ type Options struct {
 	// wins, so a run named by a URL typed in another letter case is still the
 	// same trace.
 	Repo string
-	// MaxEvents caps the annotations kept per span; the rest are counted in
-	// gh.events_dropped. Zero means DefaultMaxEvents.
+	// MaxEvents caps the errors kept per span, and separately the warnings,
+	// so a step's flood of warnings can't crowd out the error that failed it.
+	// The rest are counted in gh.events_dropped. Zero means DefaultMaxEvents.
 	MaxEvents int
 }
 
@@ -239,7 +240,14 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 				}
 			}
 			if !stepFailed {
-				failures = append(failures, failure(j.Name, "", &js))
+				// The job failed outside any failed step (a timeout cancels
+				// the step that was running, say); its error lines sit on
+				// whichever steps held them, so gather them all.
+				f := failure(j.Name, "", &js)
+				for i := range stepSpans {
+					f.Messages = append(f.Messages, failure("", "", &stepSpans[i]).Messages...)
+				}
+				failures = append(failures, f)
 			}
 		}
 		out = append(out, js)
@@ -319,7 +327,13 @@ func newSpan(traceID, spanID, parent, name string, start, end time.Time, hasEnd 
 }
 
 func addEvent(s *span, a annotation, max int) {
-	if len(s.Events) >= max {
+	same := 0
+	for _, e := range s.Events {
+		if e.Name == a.level {
+			same++
+		}
+	}
+	if same >= max {
 		n, _ := s.Attributes["gh.events_dropped"].(int)
 		s.Attributes["gh.events_dropped"] = n + 1
 		return

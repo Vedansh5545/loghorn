@@ -199,16 +199,19 @@ func TestJobsFollowsPages(t *testing.T) {
 	}
 }
 
-// A total_count that never stops growing can't keep the list fetching.
+// A total_count that never stops growing can't keep the list fetching: the
+// list stops at the page limit and says so, and a job seen on every page is
+// listed once.
 func TestJobsStopsAtThePageLimit(t *testing.T) {
 	calls := stubGH(t, func(args ...string) ([]byte, error) {
 		return []byte(`{"total_count":999999,"jobs":[{"id":1,"name":"a"}]}`), nil
 	})
-	if _, err := Jobs(RunRef{Repo: "o/r", Run: "5"}); err != nil {
-		t.Fatal(err)
+	jobs, err := Jobs(RunRef{Repo: "o/r", Run: "5"})
+	if !errors.Is(err, ErrJobListCut) {
+		t.Fatalf("err = %v, want ErrJobListCut", err)
 	}
-	if len(*calls) != maxJobPages {
-		t.Fatalf("calls = %d, want %d", len(*calls), maxJobPages)
+	if len(*calls) != maxJobPages || len(jobs) != 1 {
+		t.Fatalf("calls = %d, jobs = %d; want %d and 1", len(*calls), len(jobs), maxJobPages)
 	}
 }
 

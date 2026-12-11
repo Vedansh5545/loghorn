@@ -26,6 +26,18 @@ func CleanText(s string) string {
 	return stripControl(s)
 }
 
+// CleanLog runs CleanText over every line of a log, for printing it to a
+// terminal. Line breaks become \n; nothing else about a line's shape changes,
+// so GitHub's timestamp prefix and JSON records still parse.
+func CleanLog(log []byte) []byte {
+	out := make([]byte, 0, len(log))
+	EachLine(log, func(line []byte) {
+		out = append(out, CleanText(string(line))...)
+		out = append(out, '\n')
+	})
+	return out
+}
+
 // EachLine calls fn with each line of b, without its line ending. Unlike a
 // bufio.Scanner it has no line-length limit, so one huge line can't end the
 // read early.

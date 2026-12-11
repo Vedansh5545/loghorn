@@ -299,3 +299,31 @@ func TestAnnotationTabsAndHugeLines(t *testing.T) {
 		t.Fatalf("stats %+v failures %+v", st, failures)
 	}
 }
+
+// Warnings are capped apart from errors, so the error that failed a step is
+// kept, and printed, even after a flood of warnings.
+func TestWarningsDontCrowdOutErrors(t *testing.T) {
+	log := strings.Repeat("2026-11-16T20:01:00Z ##[warning]deprecated\n", 25) +
+		"2026-11-16T20:02:00Z ##[error]Process completed with exit code 1.\n"
+	lines, _, failures := Spans(testJobs(), map[int64][]byte{12: []byte(log)}, Options{})
+	goTest := byName(t, decode(t, lines), "go test", "test")
+	if n := goTest["attributes"].(map[string]any)["gh.events_dropped"]; n != 5.0 {
+		t.Errorf("gh.events_dropped = %v, want the 5 warnings past 20", n)
+	}
+	if len(failures) != 1 || len(failures[0].Messages) != 1 || failures[0].Messages[0] != "Process completed with exit code 1." {
+		t.Fatalf("failures = %+v", failures)
+	}
+}
+
+// A job that fails outside any failed step (a timeout cancels the running
+// step) still reports the error lines its steps hold.
+func TestFailedJobWithoutAFailedStepKeepsItsErrors(t *testing.T) {
+	jobs := testJobs()
+	jobs[1].Steps[1].Conclusion = "cancelled"
+	log := "2026-11-16T20:02:30Z ##[error]The job has exceeded the maximum execution time of 2m0s\n"
+	_, _, failures := Spans(jobs, map[int64][]byte{12: []byte(log)}, Options{})
+	if len(failures) != 1 || failures[0].Step != "" || len(failures[0].Messages) != 1 ||
+		!strings.Contains(failures[0].Messages[0], "maximum execution time") {
+		t.Fatalf("failures = %+v", failures)
+	}
+}
