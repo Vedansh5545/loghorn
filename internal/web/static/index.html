@@ -15,7 +15,8 @@
     <h1 id="title">loghorn</h1>
     <button id="reload" class="link reload" type="button" title="serve restarted since this page loaded: reload to use the new build" hidden>RELOAD</button>
     <nav id="ctx-path" class="ctx-path" aria-label="focus">
-      <span id="ctx-app" class="ctx-seg"><select id="app" aria-label="app"></select></span>
+      <span id="ctx-tests" class="ctx-seg tabs" role="group" aria-label="mode"><button type="button" class="tab active" data-tests="0" aria-pressed="true" title="records of the apps you run">App</button><button type="button" class="tab" data-tests="1" aria-pressed="false" title="records of test processes">Tests</button></span>
+      <span id="ctx-app" class="ctx-seg"><span class="ctx-sep" aria-hidden="true">›</span><select id="app" aria-label="app"></select></span>
       <span id="ctx-env" class="ctx-seg"><span class="ctx-sep" aria-hidden="true">›</span><select id="env" aria-label="environment"></select><input id="env-filter" type="search" placeholder="filter" aria-label="filter environments" hidden></span>
       <span id="ctx-worktree" class="ctx-seg"><span class="ctx-sep" aria-hidden="true">›</span><select id="worktree" aria-label="worktree"></select></span>
     </nav>

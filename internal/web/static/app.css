@@ -215,6 +215,9 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .ctx-path { display: flex; align-items: center; gap: 2px; min-width: 0; border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
 .ctx-seg { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
 .ctx-sep { flex: none; color: var(--muted); padding: 0 2px; }
+/* The mode switch: a .tabs pair, first in the focus group. */
+#ctx-tests { flex: none; }
+#ctx-tests .tab { padding: 1px 8px; font-size: 12.5px; white-space: nowrap; }
 .ctx-path select { flex: 0 1 auto; min-width: 4em; max-width: 26ch; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; border-color: transparent; background: var(--bg); font-weight: 600; padding: 2px 4px; }
 .ctx-path select:hover:not(:disabled), .ctx-path select:focus-visible { border-color: var(--line); background: var(--input-bg); }
 /* The environment box: a base-select leaves its label out of its width, so

@@ -9,7 +9,7 @@ import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, timeSet, unhide } from "./columns.js";
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { currentCrumbs, goTo as navGoTo, initNav } from "./nav.js";
-import { dropLegacyFocus, envFromParams } from "./envs.js";
+import { dropLegacyFocus, testsFromParams } from "./envs.js";
 import { adoptDefault, adoptEnv, emptyText, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
@@ -562,14 +562,15 @@ let urlHadQuery = false;
 // loadURL reads the query (q), the open favorite and the focus from the
 // page URL. A top-level app= (the URL ui and locate open, which has no q)
 // names the app when q names none. An older page's focus keys (run, at,
-// tests, host, commit, service beside app) are dropped from the URL
-// (dropLegacyFocus), tests=only as env.
+// tests, host, commit, service beside app, env dev/app or dev/test) are
+// dropped from the URL (dropLegacyFocus); tests=only and env=dev/test
+// become mode=tests.
 function loadURL() {
   const p = new URLSearchParams(location.search);
   urlFocus = focusFromParams(p);
-  const env = envFromParams(p);
+  const tests = testsFromParams(p);
   if (dropLegacyFocus(p)) {
-    if (env !== null) p.set("env", env);
+    if (tests) p.set("mode", "tests");
     const s = p.toString();
     history.replaceState(history.state, "", (s ? "?" + s : location.pathname) + location.hash);
   }
@@ -1193,7 +1194,8 @@ async function loadLists() {
   const e = await loadEnvs(app, mine);
   if (mine !== listsSeq || e === null) return false;
   // The key a result drawn so far belongs to; with no focus yet, the
-  // server's default (dev/app, the latest worktree).
+  // server's default (its default env, the latest worktree) in app mode,
+  // the mode alone in test mode.
   const before = resultKey();
   const envChanged = adoptEnv(app, e);
   let w0 = null;
@@ -1222,11 +1224,12 @@ async function loadLists() {
     }
     restoredFav = null;
   }
-  // With no focus the server applied its default, dev/app and the most
-  // recently active worktree; the page now names it, and a result already
-  // drawn for the default belongs to the adopted focus too. An env the
-  // requests did not carry (an old or retired one, or an app without
-  // dev/app) means a result drawn so far is of another focus: run again.
+  // With no focus in app mode the server applied its default, its default
+  // env and the most recently active worktree; the page now names it, and a
+  // result already drawn for the default belongs to the adopted focus too.
+  // An env the requests did not carry (an old or retired one, or test
+  // mode's default, which requests carry only once adopted) means a result
+  // drawn so far is of another focus: run again.
   if (before !== resultKey()) {
     if (!envChanged && lastResultKey === before) lastResultKey = resultKey();
     saveURL();

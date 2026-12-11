@@ -1,19 +1,21 @@
-// loghorn page focus: the environment and worktree of one app the page
-// looks at. The focus is not part of the query (q): it lives in the URL as
-// the parameters env, repo and branch beside app (an empty value is NULL;
-// env=* is All environments; an older page's run, at, tests, host, commit
-// and service are dropped as they are read: dropLegacyFocus), is remembered
-// per app in localStorage, and every request that selects records sends it
+// loghorn page focus: the mode (App or Tests) and the environment and
+// worktree of one app the page looks at. The focus is not part of the
+// query (q): it lives in the URL as the parameters env, repo and branch
+// beside app, then mode=tests in test mode (an empty value is NULL; env=*
+// is All environments; an older page's run, at, tests, host, commit and
+// service are dropped as they are read: dropLegacyFocus, and its env
+// dev/app or dev/test reads as a mode), is remembered per app in
+// localStorage, and every request that selects records sends it
 // (focusJSON, which leaves All environments out: no env condition). The
-// environment is adopted first (adoptEnv: the chosen one when the app has
-// it, else dev/app, else the newest), so old state never lands on an empty
-// view; with no focus yet, the page then adopts the most recently active
-// worktree of that environment. The header's group: app › environment ›
-// worktree, ordered: a pick keeps only what still holds below it
-// (nextFocus). Every value reaches the DOM through textContent or
-// attributes.
+// mode is known first; the environment is adopted next among the mode's
+// (adoptEnv: the chosen one when the app has it, else the newest local one,
+// else the newest), so old state never lands on an empty view; with no
+// focus yet, the page then adopts the most recently active worktree of that
+// environment. The header's group: mode › app › environment › worktree,
+// ordered: a pick keeps only what still holds below it (nextFocus). Every
+// value reaches the DOM through textContent or attributes.
 
-import { ALL_ENVS, DEV_APP, ENV_FILTER_MIN, FOCUS_FACETS, dropLegacyFocus, envFromParams, envList, filterEnvs, isWorktree, lastMs, nextFocus, pickEnv, repoName, worktreeLabels } from "./envs.js";
+import { ALL_ENVS, ENV_FILTER_MIN, FOCUS_FACETS, dropLegacyFocus, envFromParams, envList, filterEnvs, isWorktree, lastMs, namesMode, nextFocus, pickEnv, repoName, testsFromParams, worktreeLabels } from "./envs.js";
 
 const $ = (id) => document.getElementById(id);
 const enc = encodeURIComponent;
@@ -25,12 +27,13 @@ const KEY = "loghorn.focus."; // localStorage: loghorn.focus.<app> = the focus's
 const ALL_WORKTREES = "all"; // the select's value for All worktrees
 const CURRENT = "current"; // the select's value for a focus no listed worktree matches
 
-// focus is the page's focus: constraints maps a facet to a string, or null
-// for NULL; a facet absent from it is unconstrained, and env is ALL_ENVS for
-// All environments (never null).
-export const focus = { constraints: {} };
+// focus is the page's focus: tests is the mode (true: Tests); constraints
+// maps a facet to a string, or null for NULL; a facet absent from it is
+// unconstrained, and env is ALL_ENVS for All environments (never null).
+// The mode holds with or without constraints, and under All apps.
+export const focus = { tests: false, constraints: {} };
 
-let present = false; // the page has a focus; without one, none is sent
+let present = false; // the page has a focus (a constraint); without one, only the mode is sent
 let pendingEnv = ""; // with no focus yet, the env adoptEnv chose; adoptDefault makes the focus
 let latestEnvs = 0; // the newest loadEnvs call; an older answer is dropped
 let envs = []; // the app's environments the box lists, newest first
@@ -52,10 +55,15 @@ export function hasFocus() {
   return present;
 }
 
+// setFocus makes f ({tests, constraints}) the page's focus. One with no
+// constraint is no focus yet, in f's mode: the mode's default is adopted
+// (adoptEnv, adoptDefault). null is no focus in app mode.
 function setFocus(f) {
-  present = !!f;
-  pendingEnv = "";
+  focus.tests = !!(f && f.tests);
   focus.constraints = f ? Object.assign({}, f.constraints) : {};
+  present = Object.keys(focus.constraints).length > 0;
+  pendingEnv = "";
+  syncTestsSwitch();
 }
 
 // envAll reports whether the focus is on All environments.
@@ -69,14 +77,18 @@ function sent(constraints) {
   return o;
 }
 
-// focusFromParams reads a focus from URL parameters (p is left as it is);
-// null when they hold no facet. An older page's keys (dropLegacyFocus) are
-// dropped, and its tests=only reads as env dev/test.
+// focusFromParams reads a focus ({tests, constraints}) from URL parameters
+// (p is left as it is); null when they name neither a facet nor a mode. An
+// older page's keys (dropLegacyFocus) are dropped; its tests=only and
+// env=dev/test read as test mode, env=dev/app as app mode, each with no
+// env (the mode's default applies).
 export function focusFromParams(p) {
   p = new URLSearchParams(p);
-  const env = envFromParams(p); // the old tests=only is dev/test; adoptEnv checks it
+  const tests = testsFromParams(p);
+  const mode = namesMode(p);
+  const env = envFromParams(p);
   dropLegacyFocus(p);
-  if (env === null && !FACETS.some((fc) => p.has(fc))) return null;
+  if (env === null && !mode && !FACETS.some((fc) => p.has(fc))) return null;
   const constraints = {};
   for (const fc of FACETS) {
     if (fc === "env" || !p.has(fc)) continue;
@@ -84,39 +96,44 @@ export function focusFromParams(p) {
     constraints[fc] = v === "" ? null : v;
   }
   if (env !== null) constraints.env = env;
-  return { constraints };
+  return { tests, constraints };
 }
 
-// focusParams is the focus as URL parameters, "&env=…&repo=…&branch=…":
-// facets in a fixed order, NULL as an empty value; "" with no focus.
+// focusParams is the focus as URL parameters, "&env=…&repo=…&branch=…",
+// then "&mode=tests" in test mode: facets in a fixed order, NULL as an
+// empty value; "" with no focus in app mode.
 export function focusParams() {
-  if (!present) return "";
   let s = "";
-  for (const fc of FACETS) {
+  for (const fc of present ? FACETS : []) {
     if (!has(focus.constraints, fc)) continue;
     const v = focus.constraints[fc];
     s += "&" + fc + "=" + (v === null ? "" : enc(v));
   }
+  if (focus.tests) s += "&mode=tests";
   return s;
 }
 
-// focusJSON is the focus as the server reads it (q.focus, ?focus=); null
-// with no focus, so the request carries none and the server's default
-// applies.
+// focusJSON is the focus as the server reads it (q.focus, ?focus=), with
+// "tests": true in test mode. With no focus it is null in app mode, so the
+// request carries none and the server's default applies; in test mode it
+// is the mode and the env adoptEnv chose, if any (none: All environments
+// of the mode, until the default is adopted).
 export function focusJSON() {
-  if (!present) return null;
+  if (!present && !focus.tests) return null;
   const o = {};
-  const c = sent(focus.constraints);
+  if (focus.tests) o.tests = true;
+  const c = sent(present ? focus.constraints : { env: pendingEnv });
   for (const fc of FACETS) if (has(c, fc)) o[fc] = c[fc];
   return o;
 }
 
-// rememberFocus stores the focus as app's, for the next visit. Never for
-// All apps.
+// rememberFocus stores the focus, mode included, as app's, for the next
+// visit; no focus in app mode forgets app's. Never for All apps.
 export function rememberFocus(app) {
-  if (!remembers(app) || !present) return;
+  if (!remembers(app)) return;
   try {
-    localStorage.setItem(KEY + app, focusParams().slice(1));
+    if (!present && !focus.tests) localStorage.removeItem(KEY + app);
+    else localStorage.setItem(KEY + app, focusParams().slice(1));
   } catch {
     // the remembered focus is a per-browser convenience only
   }
@@ -135,26 +152,32 @@ export function recalledFocus(app) {
   }
 }
 
-// useFocusFor gives the focus to app, unless it is app's already: under All
-// apps none; else fromURL (which becomes app's remembered focus), else the
-// remembered one, else none, so the server's default applies until the
-// worktrees load. It reports whether the focus changed hands.
+// useFocusFor gives the focus to app, unless it is app's already: fromURL
+// (which becomes app's remembered focus) when given; else under All apps
+// only the mode; else on the first app the remembered one (its mode
+// included); else the remembered one when it is of the page's mode (a new
+// app keeps the mode: nextFocus's order), else no focus in the mode, so
+// the mode's default applies until the worktrees load. It reports whether
+// the focus changed hands.
 export function useFocusFor(app, fromURL) {
   if (owner === app) return false;
+  const first = owner === null;
   owner = app;
   shown = [];
   envs = [];
   pendingEnv = "";
-  if (!remembers(app)) {
-    setFocus(null);
-    return true;
-  }
   if (fromURL) {
-    setFocus(fromURL);
+    setFocus(remembers(app) ? fromURL : { tests: fromURL.tests, constraints: {} });
     rememberFocus(app);
     return true;
   }
-  setFocus(recalledFocus(app));
+  const mode = { tests: focus.tests, constraints: {} };
+  if (!remembers(app)) {
+    setFocus(mode);
+    return true;
+  }
+  const r = recalledFocus(app);
+  setFocus(r && (first || r.tests === focus.tests) ? r : mode);
   return true;
 }
 
@@ -171,7 +194,8 @@ function envOf() {
 // the page still loads.
 async function fetchWorktrees(app, env) {
   if (!remembers(app) || !env) return [];
-  const path = "/api/focus/facets?pairs=" + WORKTREE.join(",") + "&app=" + enc(app) + "&focus=" + enc(JSON.stringify({ env }));
+  const f = focus.tests ? { tests: true, env } : { env };
+  const path = "/api/focus/facets?pairs=" + WORKTREE.join(",") + "&app=" + enc(app) + "&focus=" + enc(JSON.stringify(f));
   let data = null;
   try {
     data = await d.api("GET", path);
@@ -196,8 +220,9 @@ export async function loadWorktrees(app, mine) {
 // adoptDefault makes the page's focus when app has none yet: the env
 // adoptEnv chose and the most recently active of pairs (loadWorktrees'
 // order, loaded in that env); with no pairs, the env alone. Until then
-// requests carry no focus, so the server's default (dev/app, the latest
-// worktree) applies. It reports whether it made one; the caller writes the
+// requests carry no focus in app mode, so the server's default (its
+// default env, the latest worktree) applies, and in test mode the mode
+// and that env. It reports whether it made one; the caller writes the
 // URL.
 export function adoptDefault(app, pairs) {
   if (present || !remembers(app) || app !== owner) return false;
@@ -206,7 +231,7 @@ export function adoptDefault(app, pairs) {
   const constraints = {};
   if (pendingEnv) constraints.env = pendingEnv;
   if (named) for (const fc of WORKTREE) constraints[fc] = pairs[0].values[fc] ?? null;
-  setFocus({ constraints });
+  setFocus({ tests: focus.tests, constraints });
   rememberFocus(app);
   return true;
 }
@@ -218,15 +243,17 @@ export function needsDefault(app) {
 
 // ---- the environment box ----
 
-// loadEnvs fetches app's environments, newest first. mine is the caller's
-// sequence number; the answer is null when a newer call superseded this
-// one. Under All apps there are none; a failed fetch lists none.
+// loadEnvs fetches app's environments in the focus's mode, newest first.
+// mine is the caller's sequence number; the answer is null when a newer
+// call superseded this one. Under All apps there are none; a failed fetch
+// lists none.
 export async function loadEnvs(app, mine) {
   latestEnvs = mine;
   if (!remembers(app)) return [];
+  const mode = focus.tests ? "&focus=" + enc(JSON.stringify({ tests: true })) : "";
   let data = null;
   try {
-    data = await d.api("GET", "/api/focus/facets?app=" + enc(app) + "&facets=env");
+    data = await d.api("GET", "/api/focus/facets?app=" + enc(app) + "&facets=env" + mode);
   } catch {
     data = null;
   }
@@ -237,14 +264,17 @@ export async function loadEnvs(app, mine) {
 // adoptEnv makes the focus's environment one app has (pickEnv): the
 // focus's when it is All or listed, else the default. With no focus yet it
 // only notes the default (pendingEnv) for adoptDefault, so nothing is sent
-// before the worktree is named. It reports whether the env requests carry
-// changed: with no focus, the server's default env is dev/app. An app with
-// no environments yet keeps its focus as it is.
+// before the worktree is named in app mode (in test mode requests carry the
+// mode and that env). It reports whether the env requests carry changed:
+// with no focus in app mode, the server's default env, which is the one
+// noted (defaultEnv picks as the server does). An app with no environments
+// yet keeps its focus as it is.
 export function adoptEnv(app, list) {
   if (!remembers(app) || app !== owner || !list || !list.length) return false;
   if (!present) {
+    const was = pendingEnv;
     pendingEnv = pickEnv(null, list);
-    return pendingEnv !== DEV_APP;
+    return focus.tests && pendingEnv !== was;
   }
   const was = sent(focus.constraints).env ?? null;
   const env = pickEnv(focus.constraints.env ?? null, list);
@@ -297,7 +327,7 @@ async function pickEnvBox() {
   const pairs = v === ALL_ENVS ? [] : await fetchWorktrees(app, v);
   if (mine !== envPick || owner !== app) return;
   const base = present ? focus.constraints : defaultConstraints();
-  setFocus({ constraints: nextFocus(base, "env", v, pairs) });
+  setFocus(nextFocus({ tests: focus.tests, constraints: base }, "env", v, pairs));
   rememberFocus(app);
   renderEnvs(app, envs);
   renderWorktrees(app, pairs);
@@ -387,12 +417,12 @@ export function renderWorktrees(app, pairs) {
 }
 
 // syncBranchBanner shows the no-branch note above the results while the
-// env is a dev one (dev/…) in which app has no worktree: its records carry
-// neither repo nor branch. It is not the error banner, so clearError leaves
-// it.
+// env is a local one (local/…) in which app has no worktree: its records
+// carry neither repo nor branch. It is not the error banner, so clearError
+// leaves it.
 function syncBranchBanner(app) {
   const env = envOf();
-  $("focus-banner").hidden = !(remembers(app) && env.startsWith("dev/") && !shown.length);
+  $("focus-banner").hidden = !(remembers(app) && env.startsWith("local/") && !shown.length);
 }
 
 // emptyText is the empty result's note when the focus matches nothing yet:
@@ -456,25 +486,58 @@ function pickWorktree() {
     value = p.values;
   }
   const base = present ? focus.constraints : defaultConstraints();
-  setFocus({ constraints: nextFocus(base, "worktree", value, shown) });
+  setFocus(nextFocus({ tests: focus.tests, constraints: base }, "worktree", value, shown));
   rememberFocus(owner);
   renderWorktrees(owner, shown);
   d.onChange();
 }
 
 // setFocusFromURL gives app the focus a page URL names (Back or Forward to
-// another entry), or the remembered one when it names none.
+// another entry), or when it names none, app mode: the remembered focus
+// when it is app mode's, else no focus. Under All apps only the mode.
 export function setFocusFromURL(app, f) {
-  if (!remembers(app) || owner !== app) return;
-  setFocus(f || recalledFocus(app));
+  if (owner !== app) return;
+  if (!remembers(app)) {
+    setFocus({ tests: !!(f && f.tests), constraints: {} });
+    return;
+  }
+  const r = f ? null : recalledFocus(app);
+  setFocus(f || (r && !r.tests ? r : null));
   rememberFocus(app);
 }
 
-// initFocus wires the header's environment and worktree segments.
-// deps: api (app.js's), and onChange, called after the user changed the
-// focus (write the URL, refresh).
+// pickTests applies the mode switch's choice (on: Tests): nextFocus clears
+// the environment and the worktree, so the new mode's default is adopted
+// as the lists reload. It keeps the app, All apps included.
+function pickTests(on) {
+  if (owner === null || on === focus.tests) return;
+  envPick++; // an environment pick still on its way belongs to the old mode
+  shown = [];
+  setFocus(nextFocus({ tests: focus.tests, constraints: focus.constraints }, "tests", on, []));
+  rememberFocus(owner);
+  d.onChange();
+}
+
+// syncTestsSwitch marks the mode switch's button of the focus's mode.
+function syncTestsSwitch() {
+  const sw = typeof document === "undefined" ? null : $("ctx-tests");
+  if (!sw) return;
+  for (const b of sw.querySelectorAll("[data-tests]")) {
+    const on = (b.dataset.tests === "1") === focus.tests;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+}
+
+// initFocus wires the header's mode switch and environment and worktree
+// segments. deps: api (app.js's), and onChange, called after the user
+// changed the focus (write the URL, refresh).
 export function initFocus(deps) {
   d = deps;
+  for (const b of $("ctx-tests").querySelectorAll("[data-tests]")) {
+    b.addEventListener("click", () => pickTests(b.dataset.tests === "1"));
+  }
+  syncTestsSwitch();
   $("env").addEventListener("change", pickEnvBox);
   $("env-filter").addEventListener("input", () => renderEnvs(owner, envs));
   $("worktree").addEventListener("change", pickWorktree);

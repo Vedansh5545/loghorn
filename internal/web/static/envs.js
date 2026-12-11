@@ -1,10 +1,13 @@
-// loghorn environments: the pure logic of the header's environment box (no
-// DOM, no localStorage). An environment is a record's env_key, "<where>/<what>"
-// (dev/app, dev/test); All environments (ALL_ENVS) is no env condition.
+// loghorn environments: the pure logic of the header's mode switch and
+// environment box (no DOM, no localStorage). An environment is a record's
+// env_key, "<provider>/<name>" (local/dev, gcp/staging); All environments
+// (ALL_ENVS) is no env condition. The mode (App or Tests) is not an
+// environment: it is the focus's tests flag. The old dev/app and dev/test
+// were modes as environments; they are read for one release as a mode.
 
 export const ALL_ENVS = "*";
-export const DEV_APP = "dev/app";
-export const DEV_TEST = "dev/test";
+export const DEV_APP = "dev/app"; // read for one release: app mode
+export const DEV_TEST = "dev/test"; // read for one release: test mode
 // ENV_FILTER_MIN is the list length from which the box shows its filter.
 export const ENV_FILTER_MIN = 6;
 
@@ -28,10 +31,12 @@ export function filterEnvs(list, text) {
   return t ? list.filter((e) => e.toLowerCase().includes(t)) : list.slice();
 }
 
-// defaultEnv is the env a focus gets when none is chosen: dev/app when the
-// app has it, else its newest, else "" (the app has none yet).
+// defaultEnv is the env a focus gets when none is chosen, as the server's
+// default picks it: the newest local one (local/…), else the newest, else
+// "" (the app has none yet in the mode). list is newest first.
 export function defaultEnv(list) {
-  if (list.includes(DEV_APP)) return DEV_APP;
+  const local = list.find((e) => typeof e === "string" && e.startsWith("local/"));
+  if (local !== undefined) return local;
   return list.length ? list[0] : "";
 }
 
@@ -42,27 +47,48 @@ export function pickEnv(current, list) {
   return defaultEnv(list);
 }
 
-// envFromParams reads the env of URL parameters: env= when set, else
-// dev/test for the old tests=only, else null (not chosen).
+// isLegacyEnv reports whether v is an old mode-as-environment value.
+const isLegacyEnv = (v) => v === DEV_APP || v === DEV_TEST;
+
+// envFromParams reads the env of URL parameters: env= when set, else null
+// (not chosen). The old dev/app and dev/test are null too: they name a mode
+// (testsFromParams), and the mode's default env applies.
 export function envFromParams(p) {
   const v = p.get("env");
-  if (v !== null && v !== "") return v;
-  if (p.get("tests") === "only") return DEV_TEST;
-  return null;
+  if (v === null || v === "" || isLegacyEnv(v)) return null;
+  return v;
+}
+
+// testsFromParams reads the mode of URL parameters: true (Tests) for
+// mode=tests, and for an older page's tests=only or env=dev/test; else
+// false (App).
+export function testsFromParams(p) {
+  return p.get("mode") === "tests" || p.get("tests") === "only" || p.get("env") === DEV_TEST;
+}
+
+// namesMode reports whether URL parameters name a mode: mode=, or an older
+// page's tests= or env=dev/app or dev/test.
+export function namesMode(p) {
+  return p.has("mode") || p.has("tests") || isLegacyEnv(p.get("env"));
 }
 
 // LEGACY_KEYS are the focus parameters an older page wrote, read for one
-// release and dropped: run and at (runs are gone), tests (envFromParams
-// reads it as dev/test first), and host and commit (the focus is env, repo
+// release and dropped: run and at (runs are gone), tests (testsFromParams
+// reads it as a mode first), and host and commit (the focus is env, repo
 // and branch now).
 const LEGACY_KEYS = ["run", "at", "tests", "host", "commit"];
 
 // dropLegacyFocus deletes the legacy focus keys from p (URL parameters or a
 // remembered focus) and reports whether it deleted any. service goes too
-// when app is present; alone it is the page's alias of app and stays. Call
-// it after envFromParams, which reads tests.
+// when app is present; alone it is the page's alias of app and stays. env
+// goes when it is dev/app or dev/test (a mode). Call it after
+// testsFromParams, which reads tests and env.
 export function dropLegacyFocus(p) {
   let dropped = false;
+  if (isLegacyEnv(p.get("env"))) {
+    p.delete("env");
+    dropped = true;
+  }
   const keys = p.has("app") ? LEGACY_KEYS.concat("service") : LEGACY_KEYS;
   for (const k of keys) {
     if (!p.has(k)) continue;
@@ -93,30 +119,36 @@ function sameWorktree(f, values) {
   return hasKey(f, "repo") && hasKey(f, "branch") && f.repo === val(values.repo) && f.branch === val(values.branch);
 }
 
-// nextFocus is the focus after a pick in the ordered group (environment,
-// then worktree). part is "env" (value: an env, or ALL_ENVS) or "worktree"
-// (value: a pair's values {repo, branch}, or null for All worktrees).
-// worktrees are the new env's listed pairs ({values}). All environments
-// clears the worktree; a new env keeps it only when worktrees list it; a
-// worktree sets both repo and branch, a missing one as NULL.
+// nextFocus is the focus ({tests, constraints}) after a pick in the ordered
+// group: mode, (app,) environment, worktree. part is "tests" (value: true
+// for Tests, false for App), "env" (value: an env, or ALL_ENVS) or
+// "worktree" (value: a pair's values {repo, branch}, or null for All
+// worktrees). worktrees are the new env's listed pairs ({values}). A mode
+// clears the environment (the new mode's default applies) and the
+// worktree; All environments clears the worktree; a new env keeps it only
+// when worktrees list it; a worktree sets both repo and branch, a missing
+// one as NULL. Every pick but a mode keeps the mode.
 export function nextFocus(focus, part, value, worktrees) {
-  const f = focus || {};
+  const tests = !!(focus && focus.tests);
+  const f = (focus && focus.constraints) || {};
   const out = {};
+  if (part === "tests") return { tests: !!value, constraints: out };
+  const result = { tests, constraints: out };
   if (part === "env") {
     out.env = value;
-    if (value === ALL_ENVS) return out;
+    if (value === ALL_ENVS) return result;
     if ((hasKey(f, "repo") || hasKey(f, "branch")) && (worktrees || []).some((p) => p && sameWorktree(f, p.values || {}))) {
       out.repo = f.repo;
       out.branch = f.branch;
     }
-    return out;
+    return result;
   }
   if (hasKey(f, "env")) out.env = f.env;
   if (value) {
     out.repo = val(value.repo);
     out.branch = val(value.branch);
   }
-  return out;
+  return result;
 }
 
 // repoName is a repo URL's last path element without .git.
