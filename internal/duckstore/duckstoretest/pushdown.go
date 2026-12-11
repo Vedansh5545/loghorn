@@ -27,7 +27,8 @@ var (
 
 // PushdownScans is what one read of one mode's records view over
 // OpenPushdown checks: the DuckDB file's table and two archive groups of
-// that mode's files (the memory part is empty, so EMPTY_RESULT).
+// that mode's files (the memory part is empty, so EMPTY_RESULT). A read of
+// all_records covers both modes, so it checks twice as many.
 var PushdownScans = plantest.Scans{Tables: 1, Parquet: 2}
 
 // pushdownOptions are the engine options the fixture is written and read

@@ -296,6 +296,11 @@ func (e *Engine) commit(out []newFile, replaces []archiveFile, hotLo, hotHi int6
 // writeCommit is commit's step 1: the files of out as .tmp, checked and on
 // disk, and the journal. It sets meta's gen and files, and returns the
 // listing entries of the files once published.
+//
+// The files are checked only against their own sources (never checkStored),
+// and commit then deletes the whole hot range: a row that no source selects
+// is lost. The sources must put every row in exactly one file (a NULL-safe
+// condition such as IS NOT TRUE, not = false).
 func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, error) {
 	dir := e.archiveDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {

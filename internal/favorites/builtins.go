@@ -86,7 +86,8 @@ func (b Builtin) everyMode() Builtin {
 	return b
 }
 
-// testOnly lists a built-in in test mode only.
+// testOnly lists a built-in in test mode only. A new one changes what
+// TestBuiltinModes expects of each mode.
 func (b Builtin) testOnly() Builtin {
 	b.Modes = []string{ModeTest}
 	return b

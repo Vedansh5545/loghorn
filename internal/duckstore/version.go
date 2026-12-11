@@ -120,7 +120,8 @@ func parseVersion(s string) (int, error) {
 }
 
 // kvMetadata is the COPY option stamping a Parquet file with version v
-// (none for version 1) and the key/value pairs in extra.
+// (none for version 1) and the key/value pairs in extra. A test that writes
+// an archive by hand needs it too: open takes an unstamped file as version 1.
 func kvMetadata(v int, extra ...string) string {
 	var kv []string
 	if v > 1 {
