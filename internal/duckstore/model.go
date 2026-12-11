@@ -90,15 +90,21 @@ func ModelDDL(m Model) (core, views []string) {
 		attrMacro,
 	}
 	seen := map[string]bool{}
+	var spans, logs *ModelTable
 	for _, t := range m.Tables {
 		name := ModelTableName(t.Source)
 		if !seen[name] {
 			seen[name] = true
 			core = append(core, "CREATE VIEW memory.main."+name+" AS "+modelSelect(t, m.Tests))
 			if name == "spans" {
-				core = append(core, testViews(t, m.BaseBranch)...)
+				spans = &t
+			} else {
+				logs = &t
 			}
 		}
+	}
+	if spans != nil {
+		core = append(core, testViews(*spans, logs, m.BaseBranch)...)
 	}
 	for _, f := range m.Favorites {
 		if f.View != "" && favoriteOK(f) {
@@ -135,66 +141,51 @@ SELECT kind, key, ` + runKeySQL + ` AS run_key, app_key, env_key, host, repo, br
 FROM ` + sessionSchema + `all_instances WHERE test = ` + boolLit(tests)
 }
 
-// testViews are the test-mode views over spans (t, its model table):
-// loghorn.test_cases, one row per test case; loghorn.flaky_tests, the tests
-// that both passed and failed on one commit; and loghorn.test_regressions,
-// the tests whose latest result on a branch is a failure while their latest
-// on base (the repo's base branch, "" for main) is a pass. They read the
-// spans' test flag, so in app mode they are empty.
+// testViews are the test-mode views over spans and, when the model has one,
+// logs (their model tables): loghorn.test_cases, one row per test result;
+// loghorn.flaky_tests, the tests that both passed and failed on one commit;
+// and loghorn.test_regressions, the tests whose latest result on a branch is
+// a failure while their latest on base (the repo's base branch, "" for main)
+// is a pass. They read the records' test flag, so in app mode they are
+// empty.
 //
-// A test case is a span with test.case.name, or, in a trace with no such
-// span, its root span: a test traced without the test conventions is its
-// root span. Where test.case.* is absent the span's name and severity stand
-// in (the test built-ins' fallbacks). A test is one per app, repo, name and
-// suite: results of another app or repo never meet. Only the fixed and identity columns
-// and attributes are read, so the views bind on any store.
-func testViews(t ModelTable, base string) []string {
+// A test result is a record, span or log, with test.case.result.status, or a
+// span named after its own test.case.name (a test's span that names no
+// result). A span that only carries test.case.name is not one: an app may
+// stamp the name on every span a test makes. Its status is the result as
+// given (pass, fail, or the app's own value such as skip), else fail at
+// ERROR severity or worse, else pass. Its test is test.case.name, else the
+// span's name.
+//
+// test_cases reads each table once, with no self-join or shared CTE, so a
+// "time" filter on it reaches every records scan: a check across a trace
+// (does any span of it name a test?) can't be bounded by the caller's range,
+// and over a large store it ran out of memory. A test is one per app, repo,
+// name and suite: results of another app or repo never meet. Only the fixed
+// and identity columns and attributes are read, so the views bind on any
+// store.
+func testViews(spans ModelTable, logs *ModelTable, base string) []string {
 	if base == "" {
 		base = "main"
-	}
-	have := map[string]bool{}
-	for _, f := range modelColumnsOf(t) {
-		have[f.Path] = true
-	}
-	attr := func(key string) string { return "memory.loghorn.attr(attributes, " + lit(key) + ")" }
-	// str is a fixed string column, read from the attributes where the
-	// table has none (a model built without WithFixed).
-	str := func(path string) string {
-		if have[path] {
-			return "CAST(" + ident(path) + " AS VARCHAR)"
-		}
-		return attr(path)
-	}
-	dur := "TRY_CAST(" + attr("duration_ms") + " AS DOUBLE)"
-	if have["duration_ms"] {
-		dur = "TRY_CAST(duration_ms AS DOUBLE)"
 	}
 	levels := entry.SevereNames()
 	severe := make([]string, len(levels))
 	for i, l := range levels {
 		severe[i] = lit(l)
 	}
+	parts := []string{testCaseSelect(spans, "spans", true)}
+	if logs != nil {
+		parts = append(parts, testCaseSelect(*logs, "logs", false))
+	}
 	cases := `CREATE VIEW memory.loghorn.test_cases AS
-WITH s AS (
-  SELECT "time", ` + str("trace_id") + ` AS trace_id, ` + str("span_id") + ` AS span_id,
-    ` + str("parent_span_id") + ` AS parent_span_id, ` + str("severity") + ` AS severity,
-    ` + str("status_message") + ` AS status_message, ` + dur + ` AS duration_ms,
-    ` + attr("test.case.name") + ` AS case_name, ` + attr("name") + ` AS name,
-    ` + attr("test.case.result.status") + ` AS result, ` + attr("test.suite.name") + ` AS suite,
-    ` + attr("exception.message") + ` AS exception_message, ` + attr("exception.type") + ` AS exception_type,
-    "vcs.ref.head.revision" AS "commit", "vcs.ref.head.name" AS branch, env_key,
-    app_key, "vcs.repository.url.full" AS repo
-  FROM memory.main.spans WHERE test
-)
 SELECT "time", trace_id, span_id, coalesce(case_name, name) AS test, suite,
-  CASE WHEN result IN ('pass', 'fail') THEN result
+  CASE WHEN coalesce(result, '') <> '' THEN result
     WHEN severity IN (` + strings.Join(severe, ", ") + `) THEN 'fail' ELSE 'pass' END AS status,
   coalesce(nullif(status_message, ''), nullif(exception_message, ''), nullif(exception_type, '')) AS error,
   duration_ms, "commit", branch, env_key, app_key, repo
-FROM s
-WHERE case_name IS NOT NULL
-  OR coalesce(parent_span_id, '') = '' AND NOT EXISTS (
-    SELECT 1 FROM s c WHERE c.case_name IS NOT NULL AND c.trace_id = s.trace_id)`
+FROM (
+` + strings.Join(parts, "\nUNION ALL\n") + `
+)`
 	flaky := `CREATE VIEW memory.loghorn.flaky_tests AS
 SELECT test, suite, "commit", count(*) FILTER (WHERE status = 'pass') AS passed,
   count(*) FILTER (WHERE status = 'fail') AS failed, max("time") AS last, app_key, repo
@@ -216,6 +207,46 @@ FROM latest h JOIN latest o ON o.app_key = h.app_key AND o.repo IS NOT DISTINCT 
   AND o.test = h.test AND o.suite IS NOT DISTINCT FROM h.suite
 WHERE h.branch <> ` + b + ` AND h.status = 'fail' AND o.branch = ` + b + ` AND o.status = 'pass'`
 	return []string{cases, flaky, regressions}
+}
+
+// testCaseSelect is one table's part of loghorn.test_cases: the test
+// records of t (named table) with test.case.result.status, and for spans
+// also those named after their own test.case.name. The condition is in the
+// same SELECT as the extracted columns, on the raw expressions, so only the
+// records it keeps pay for the other extractions: over a large store,
+// extracting every column of every test record first ran out of memory.
+func testCaseSelect(t ModelTable, table string, span bool) string {
+	have := map[string]bool{}
+	for _, f := range modelColumnsOf(t) {
+		have[f.Path] = true
+	}
+	attr := func(key string) string { return "memory.loghorn.attr(attributes, " + lit(key) + ")" }
+	// str is a string column, read from the attributes where the table has
+	// none (a model built without WithFixed, or a span field no span had).
+	str := func(path string) string {
+		if have[path] {
+			return "CAST(" + ident(path) + " AS VARCHAR)"
+		}
+		return attr(path)
+	}
+	dur := "TRY_CAST(" + attr("duration_ms") + " AS DOUBLE)"
+	if have["duration_ms"] {
+		dur = "TRY_CAST(duration_ms AS DOUBLE)"
+	}
+	result, caseName := attr("test.case.result.status"), attr("test.case.name")
+	name, cond := "NULL", result+" IS NOT NULL"
+	if span {
+		name = str("name")
+		cond = "(" + result + " IS NOT NULL OR " + name + " = " + caseName + ")"
+	}
+	return `  SELECT "time", ` + str("trace_id") + ` AS trace_id, ` + str("span_id") + ` AS span_id,
+    ` + str("severity") + ` AS severity, ` + str("status_message") + ` AS status_message, ` + dur + ` AS duration_ms,
+    ` + caseName + ` AS case_name, ` + name + ` AS name,
+    ` + result + ` AS result, ` + attr("test.suite.name") + ` AS suite,
+    ` + attr("exception.message") + ` AS exception_message, ` + attr("exception.type") + ` AS exception_type,
+    "vcs.ref.head.revision" AS "commit", "vcs.ref.head.name" AS branch, env_key,
+    app_key, "vcs.repository.url.full" AS repo
+  FROM memory.main.` + table + ` WHERE test AND ` + cond
 }
 
 // boolLit is b as a SQL literal.

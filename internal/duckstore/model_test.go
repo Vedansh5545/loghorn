@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/duckstore/plantest"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
@@ -437,9 +438,11 @@ func testSpan(t *testing.T, trace, span, parent, name string, min int, status, a
 		trace, span, parent, name, start.Format(time.RFC3339Nano), start.Add(time.Second).Format(time.RFC3339Nano), 1000+min, st, attrs))
 }
 
-// TestTestViews: loghorn.test_cases lists test-case spans and, in traces
-// with none, root spans, with the name, status and error fallbacks;
-// flaky_tests and test_regressions are built over it.
+// TestTestViews: loghorn.test_cases lists test results (records with
+// test.case.result.status, spans named after their test.case.name) from
+// spans and logs, with the name, status and error fallbacks, and leaves out
+// spans that only carry a stamped test.case.name and spans with no test
+// conventions; flaky_tests and test_regressions are built over it.
 func TestTestViews(t *testing.T) {
 	g := newRig(t)
 	vcs := func(commit, branch string) string {
@@ -450,18 +453,24 @@ func TestTestViews(t *testing.T) {
 		testSpan(t, "1", "a", "", "run TestA", 1, "", `"test.case.name":"TestA","test.case.result.status":"fail","exception.message":"want 2",`+vcs("c1", "feat")),
 		// B: TestA passes later on c1: flaky.
 		testSpan(t, "2", "b", "", "run TestA", 2, "", `"test.case.name":"TestA","test.case.result.status":"pass",`+vcs("c1", "feat")),
-		// C: a root span with no test.case.name and error status: TestB fails on feat.
-		testSpan(t, "3", "c", "", "TestB", 3, "error", vcs("c2", "feat")),
-		// D: TestB's root span on main, no status: a pass on base.
-		testSpan(t, "4", "d", "", "TestB", 0, "", vcs("c0", "main")),
-		// E: a child of C: no test case.
-		testSpan(t, "3", "e", fmt.Sprintf("%016s", "c"), "step", 3, "error", vcs("c2", "feat")),
+		// C: TestB's span, named after it, with error status: TestB fails on feat.
+		testSpan(t, "3", "c", "", "TestB", 3, "error", `"test.case.name":"TestB",`+vcs("c2", "feat")),
+		// D: TestB's span on main, no status: a pass on base.
+		testSpan(t, "4", "d", "", "TestB", 0, "", `"test.case.name":"TestB",`+vcs("c0", "main")),
+		// E: a child of C with the test's name stamped on it: no test case.
+		testSpan(t, "3", "e", fmt.Sprintf("%016s", "c"), "BEGIN", 3, "error", `"test.case.name":"TestB",`+vcs("c2", "feat")),
 		// F, G: TestC fails on another repo's feat and passes on this repo's
 		// main: no regression across repos.
-		testSpan(t, "6", "f", "", "TestC", 4, "error", vcs("c9", "feat")+`,"vcs.repository.url.full":"github.com/acme/other"`),
-		testSpan(t, "7", "g", "", "TestC", 5, "", vcs("c0", "main")),
+		testSpan(t, "6", "f", "", "TestC", 4, "error", `"test.case.name":"TestC",`+vcs("c9", "feat")+`,"vcs.repository.url.full":"github.com/acme/other"`),
+		testSpan(t, "7", "g", "", "TestC", 5, "", `"test.case.name":"TestC",`+vcs("c0", "main")),
+		// H: a root span with no test conventions: no test case.
+		testSpan(t, "8", "h", "", "TestD", 6, "error", vcs("c2", "feat")),
+		// I, J: results that arrive as logs: TestE skipped, TestF failed.
+		logRec(t, "shop-test", "x", `,"test.case.name":"TestE","test.case.result.status":"skip",`+vcs("c2", "feat")),
+		logRec(t, "shop-test", "x", `,"test.case.name":"TestF","test.case.result.status":"fail","exception.type":"AssertionError",`+vcs("c2", "feat")),
 	)
 	spans := ModelTable{Source: record.SourceOtel, Fields: WithFixed(schema.Schema{Source: record.SourceOtel, Fields: spanTable().Fields}).Fields}
+	logs := ModelTable{Source: record.SourceLog, Fields: WithFixed(schema.Schema{Source: record.SourceLog}).Fields}
 	rows := func(q string) string {
 		t.Helper()
 		r, err := g.e.DB().Query(q)
@@ -494,9 +503,9 @@ func TestTestViews(t *testing.T) {
 		}
 		return strings.Join(out, "\n")
 	}
-	withModelOf(t, g, Model{Tables: []ModelTable{spans}, Tests: true, BaseBranch: "main"}, func() {
+	withModelOf(t, g, Model{Tables: []ModelTable{logs, spans}, Tests: true, BaseBranch: "main"}, func() {
 		got := rows(`SELECT "time", test, suite, status, error, duration_ms, "commit", branch, env_key,
-			right(trace_id, 1), right(span_id, 1) FROM loghorn.test_cases ORDER BY "time"`)
+			right(trace_id, 1), right(span_id, 1) FROM loghorn.test_cases ORDER BY "time", test`)
 		want := strings.Join([]string{
 			"10:00 TestB <nil> pass <nil> 1000 c0 main local/dev 4 d",
 			"10:01 TestA <nil> fail want 2 1001 c1 feat local/dev 1 a",
@@ -504,6 +513,8 @@ func TestTestViews(t *testing.T) {
 			"10:03 TestB <nil> fail <nil> 1003 c2 feat local/dev 3 c",
 			"10:04 TestC <nil> fail <nil> 1004 c9 feat local/dev 6 f",
 			"10:05 TestC <nil> pass <nil> 1005 c0 main local/dev 7 g",
+			"10:00 TestE <nil> skip <nil> <nil> c2 feat local/dev <nil> <nil>",
+			"10:00 TestF <nil> fail AssertionError <nil> c2 feat local/dev <nil> <nil>",
 		}, "\n")
 		if got != want {
 			t.Errorf("test_cases\n got %s\nwant %s", got, want)
@@ -539,14 +550,36 @@ func TestTestViews(t *testing.T) {
 	})
 }
 
+// TestTestCasesTimePushdown: a "time" filter on loghorn.test_cases reaches
+// both records scans (spans and logs) as a filter on _ts. A view that checks
+// across a trace (a self-join, or a CTE it reads twice) scans every test
+// record whatever the range, and ran out of memory on a large store.
+func TestTestCasesTimePushdown(t *testing.T) {
+	g := newRig(t)
+	for min := 1; min <= 3; min++ {
+		g.add(testSpan(t, fmt.Sprint(min), "a", "", "TestA", min, "", `"test.case.name":"TestA","test.case.result.status":"pass"`))
+	}
+	g.add(logRec(t, "shop-test", "x", `,"test.case.name":"TestB","test.case.result.status":"pass"`))
+	spans := ModelTable{Source: record.SourceOtel, Fields: WithFixed(schema.Schema{Source: record.SourceOtel, Fields: spanTable().Fields}).Fields}
+	logs := ModelTable{Source: record.SourceLog, Fields: WithFixed(schema.Schema{Source: record.SourceLog}).Fields}
+	withModelOf(t, g, Model{Tables: []ModelTable{logs, spans}, Tests: true}, func() {
+		// Strictly inside the records' times (the plantest statistics trap).
+		from := time.Date(2026, 11, 20, 10, 2, 0, 0, time.UTC)
+		plantest.TimeFilters(t, g.e.DB(), `SELECT test FROM loghorn.test_cases WHERE "time" >= ?`, []any{from}, "_ts", plantest.Scans{Tables: 2})
+	})
+}
+
 // TestTestViewsAnyStore: the views bind on a spans table without the fixed
-// columns and over spans with none of the test.* fields; a test process's
-// root spans are its test cases.
+// columns (with no logs table) and over spans with none of the test.*
+// fields; a test's span named after its test.case.name is its test case,
+// read from the attributes, and a root span with no test conventions is
+// none.
 func TestTestViewsAnyStore(t *testing.T) {
 	g := newRig(t)
 	g.add(
 		spanRec(t, `{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000001","name":"plain","kind":"server","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.000Z","duration_ms":1000,"service.name":"svc"}`),
-		spanRec(t, `{"trace_id":"0af7651916cd43dd8448eb211c80319d","span_id":"a000000000000002","name":"TestEnv","kind":"server","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.000Z","duration_ms":250,"status":"error","status_message":"boom","service.name":"svc","deployment.environment.name":"test"}`),
+		spanRec(t, `{"trace_id":"0af7651916cd43dd8448eb211c80319d","span_id":"a000000000000002","name":"TestEnv","kind":"server","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.000Z","duration_ms":250,"status":"error","status_message":"boom","service.name":"svc","deployment.environment.name":"test","attributes":{"test.case.name":"TestEnv"}}`),
+		spanRec(t, `{"trace_id":"0af7651916cd43dd8448eb211c80319e","span_id":"a000000000000003","name":"TestBare","kind":"server","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.000Z","duration_ms":250,"status":"error","service.name":"svc","deployment.environment.name":"test"}`),
 	)
 	withModelOf(t, g, Model{Tables: []ModelTable{spanTable()}, Tests: true}, func() {
 		var test, status, errText string
@@ -556,6 +589,9 @@ func TestTestViewsAnyStore(t *testing.T) {
 		}
 		if test != "TestEnv" || status != "fail" || errText != "boom" || dur != 250 {
 			t.Errorf("test_cases = %s %s %s %v", test, status, errText, dur)
+		}
+		if n := g.one(`SELECT count(*) FROM loghorn.test_cases`); n != int64(1) {
+			t.Errorf("test_cases has %v rows, want 1 (no bare root span)", n)
 		}
 		for _, v := range []string{"flaky_tests", "test_regressions"} {
 			if n := g.one(`SELECT count(*) FROM loghorn.` + v); n != int64(0) {

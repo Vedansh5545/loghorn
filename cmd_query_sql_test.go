@@ -234,7 +234,7 @@ func TestQueryUsageExamplesRun(t *testing.T) {
 	}
 	// A test process's slow span, for the -tests examples: app mode (and
 	// so favorites.slow_cart) never sees it.
-	tl := fmt.Sprintf(`{"trace_id":"%032d","span_id":"%016d","parent_span_id":"","name":"test-op","kind":"server","start":%q,"end":%q,"duration_ms":900,"service.name":"shop-api","service.instance.id":"i-test","attributes":{"http.route":"/cart","test.case.name":"TestCart"}}`,
+	tl := fmt.Sprintf(`{"trace_id":"%032d","span_id":"%016d","parent_span_id":"","name":"test-op","kind":"server","start":%q,"end":%q,"duration_ms":900,"service.name":"shop-api","service.instance.id":"i-test","attributes":{"http.route":"/cart","test.case.name":"TestCart","test.case.result.status":"pass"}}`,
 		9, 9, at.Format(time.RFC3339Nano), at.Add(time.Second).Format(time.RFC3339Nano))
 	tr, ok := record.NormalizeSpan([]byte(tl))
 	if !ok {
