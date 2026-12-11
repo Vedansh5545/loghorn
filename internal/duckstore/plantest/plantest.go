@@ -85,7 +85,7 @@ func checkPlan(planJSON, col string) (Scans, []string) {
 	}
 	re := regexp.MustCompile(`(^|\()\s*` + regexp.QuoteMeta(col) + `\s*(>=|>|<=|<|=)\s`)
 	// DuckDB lifts a subquery it plans more than once (the hot ids, when
-	// all_records is read in several places) into a CTE, read by CTE_SCANs.
+	// the records are read in several places) into a CTE, read by CTE_SCANs.
 	// A CTE is skipped like an inline hot-ids probe only when every one of
 	// its CTE_SCANs is in a hot-ids probe's place.
 	type uses struct{ hot, all int }
@@ -155,7 +155,7 @@ func checkPlan(planJSON, col string) (Scans, []string) {
 	return got, problems
 }
 
-// isHotIDs is the probe all_records makes into the hot ids (an overlapping
+// isHotIDs is the probe a records view makes into the hot ids (an overlapping
 // archive's "_id NOT IN"): its second child reads only _id from the tables.
 func isHotIDs(n node) bool {
 	return n.Name == "HASH_JOIN" && text(n.ExtraInfo["Join Type"]) == "MARK" && strings.TrimSpace(text(n.ExtraInfo["Conditions"])) == "_id = #0"

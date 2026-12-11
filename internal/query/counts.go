@@ -82,7 +82,7 @@ func Counts(ctx context.Context, b Backend, s schema.Schema, source string, spec
 		app = f.App
 	}
 	cond, condArgs := f.ForApp(app).Bound()
-	rel, relArgs := b.Relation(src, app, x.cols, cond, condArgs)
+	rel, relArgs := b.Relation(src, app, f.Mode(), x.cols, cond, condArgs)
 	// `?` arguments bind in the order they appear in the SQL text, so the
 	// relation goes first in a WITH clause and its arguments lead; selecting
 	// FROM (rel) after the count list would put them out of order.

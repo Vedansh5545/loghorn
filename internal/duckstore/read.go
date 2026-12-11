@@ -15,7 +15,7 @@ import (
 var bg = context.Background()
 
 // Relation is a SELECT over the records of source and app ("" or "*": every
-// app). Its columns are _id, _time, _time_inherited, _app_key, _source, _raw
+// app) in one mode: the test records when tests, else the app's. Its columns are _id, _time, _time_inherited, _app_key, _source, _raw
 // (the bytes), attributes (the stored JSON, for runIDSQL; read it only for
 // the rows shown, as parsing it is costly), _text (_raw as text for
 // searching; escaped where it is not valid UTF-8), then for each field i: vi, the value converted to cols[i].Type (NULL when
@@ -28,9 +28,9 @@ var bg = context.Background()
 // columns) is ANDed into the innermost WHERE, beside the
 // source and app, before any field is read; its arguments condArgs follow
 // the source and app arguments.
-func (e *Engine) Relation(source, app string, cols []schema.Field, cond string, condArgs []any) (string, []any) {
+func (e *Engine) Relation(source, app string, tests bool, cols []schema.Field, cond string, condArgs []any) (string, []any) {
 	var args []any
-	q := relation(source, app, cols, cond, nil, func(v string) string {
+	q := relation(source, app, tests, cols, cond, nil, func(v string) string {
 		args = append(args, v)
 		return "?"
 	})
@@ -41,9 +41,9 @@ func (e *Engine) Relation(source, app string, cols []schema.Field, cond string, 
 // parameter, or a literal for a view. cond's own values are already in it.
 // extra names all_records columns the table model reads (its identity
 // columns), passed through after _text.
-func relation(source, app string, cols []schema.Field, cond string, extra []string, bind func(string) string) string {
+func relation(source, app string, tests bool, cols []schema.Field, cond string, extra []string, bind func(string) string) string {
 	base := "_id, _time, _time_inherited, _app_key, _source, _raw, attributes"
-	from := sessionSchema + "all_records"
+	from := recordsView(tests)
 	text := base + ", coalesce(try(decode(_raw)), CAST(_raw AS VARCHAR)) AS _text"
 	if len(extra) > 0 {
 		text += ", " + strings.Join(extra, ", ")

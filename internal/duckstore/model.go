@@ -382,8 +382,9 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 	return append(cols, rest...)
 }
 
-// modelSelect is the body of t's view, of the records of one mode (_test
-// equal to tests, a literal in the relation's innermost WHERE). Its "time"
+// modelSelect is the body of t's view, of the records of one mode: that
+// mode's records view, with _test equal to tests (a literal in the
+// relation's innermost WHERE). Its "time"
 // is the stored _ts (tsExpr), not a cast of _time, so a filter on it
 // reaches the scans and prunes.
 func modelSelect(t ModelTable, tests bool) string {
@@ -396,7 +397,7 @@ func modelSelect(t ModelTable, tests bool) string {
 		out = append(out, modelValue("v"+itoa(i), f.Type)+" AS "+ident(f.Path))
 	}
 	out = append(out, "attributes")
-	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "_test = "+boolLit(tests), append(promotedIdentity(), "_ts", "_env", "_test"), lit) + ")"
+	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", tests, cols, "_test = "+boolLit(tests), append(promotedIdentity(), "_ts", "_env", "_test"), lit) + ")"
 }
 
 // modelValue is the model's value of v, Relation's value of a field of type

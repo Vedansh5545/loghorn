@@ -126,19 +126,19 @@ func TestAggregateRecordsKeepsSpansBeforeRange(t *testing.T) {
 
 // TestAggregateRecordsPushTimeDown: the aggregate's outer scan and both
 // candidate subqueries filter on _time, so a range skips archives outside
-// it.
+// it. The outer scan reads both modes' files, each subquery its mode's.
 func TestAggregateRecordsPushTimeDown(t *testing.T) {
 	e := duckstoretest.OpenPushdown(t, t.TempDir())
 	defer e.Close()
 	s := wrap(e, ModeHistorical)
-	for _, f := range []*query.Focus{nil, {App: "shop", Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}}} {
+	for _, f := range []*query.Focus{nil, {App: "shop", Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}}, {App: "shop", Tests: true}} {
 		func() {
 			defer s.read()()
 			where, args, err := s.aggregateWhere(context.Background(), "GET /x", "shop", duckstoretest.PushdownFrom, duckstoretest.PushdownTo, f)
 			if err != nil {
 				t.Fatal(err)
 			}
-			plantest.TimeFilters(t, e.DB(), "SELECT _id FROM all_records WHERE "+where, args, "_time", plantest.Scans{Tables: 3, Parquet: 6})
+			plantest.TimeFilters(t, e.DB(), "SELECT _id FROM all_records WHERE "+where, args, "_time", plantest.Scans{Tables: 4, Parquet: 8})
 		}()
 	}
 }

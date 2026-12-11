@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/duckstore/plantest"
 )
 
@@ -23,23 +24,26 @@ func TestPushdownFixture(t *testing.T) {
 	if untimed < 1 {
 		t.Errorf("untimed rows = %d, want at least 1", untimed)
 	}
-	const q = `SELECT _id FROM all_records WHERE _time >= make_timestamp_ns(CAST(? AS BIGINT)) AND _time <= make_timestamp_ns(CAST(? AS BIGINT))`
 	args := []any{PushdownFrom.UnixNano(), PushdownTo.UnixNano()}
-	if got := plantest.TimeFilters(t, e.DB(), q, args, "_time", PushdownScans); got != PushdownScans {
-		t.Errorf("db scans = %+v, want %+v", got, PushdownScans)
-	}
-	err := e.ReadOnly(context.Background(), func(conn *sql.Conn) error {
-		got, err := plantest.Check(conn, q, args, "_time", PushdownScans)
+	// Each mode's view scans its own files.
+	for _, tests := range []bool{false, true} {
+		q := "SELECT _id FROM " + duckstore.RecordsView(tests) + " WHERE _time >= make_timestamp_ns(CAST(? AS BIGINT)) AND _time <= make_timestamp_ns(CAST(? AS BIGINT))"
+		if got := plantest.TimeFilters(t, e.DB(), q, args, "_time", PushdownScans); got != PushdownScans {
+			t.Errorf("tests=%v: db scans = %+v, want %+v", tests, got, PushdownScans)
+		}
+		err := e.ReadOnly(context.Background(), func(conn *sql.Conn) error {
+			got, err := plantest.Check(conn, q, args, "_time", PushdownScans)
+			if err != nil {
+				return err
+			}
+			if got != PushdownScans {
+				t.Errorf("tests=%v: conn scans = %+v, want %+v", tests, got, PushdownScans)
+			}
+			return nil
+		})
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
-		if got != PushdownScans {
-			t.Errorf("conn scans = %+v, want %+v", got, PushdownScans)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 }
 

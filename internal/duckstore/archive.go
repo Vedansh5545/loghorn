@@ -143,32 +143,47 @@ func archiveSelect(paths []string) string {
 	return "SELECT " + cols + " FROM read_parquet([" + strings.Join(q, ", ") + "], union_by_name = true)"
 }
 
-// archiveSelects reads the archives for all_records. An archive with a day
+// archiveSelects reads the archives for the view of one mode: with tagApp or
+// tagTest, that tag's files and the mixed files' rows of that mode; with "",
+// every row of every file. An archive with a day
 // that still has rows in a hot table (a crash between publishing it and
 // deleting them, or late rows) leaves out the rows it shares with them, so
 // nothing is read twice; and one that starts before the expiry cutoff (a
 // merged file straddling it) leaves out the expired days. Superseded archives are
 // left out.
-func (e *Engine) archiveSelects() []string {
-	type group struct{ overlap, expired bool }
+func (e *Engine) archiveSelects(tag string) []string {
+	type group struct{ mixed, overlap, expired bool }
 	paths := map[group][]string{}
 	hot, known := e.hotDays()
 	for _, f := range e.arch.files {
-		if f.superseded {
+		if f.superseded || (tag != "" && f.tag != "" && f.tag != tag) {
 			continue
 		}
-		g := group{overlap: !known, expired: e.arch.cutoff > 0 && f.first < e.arch.cutoff} // unknown: any archive may overlap
+		g := group{mixed: tag != "" && f.tag == "", overlap: !known, expired: e.arch.cutoff > 0 && f.first < e.arch.cutoff} // unknown: any archive may overlap
 		for d := f.first; d <= f.last && !g.overlap; d++ {
 			g.overlap = hot[d]
 		}
 		paths[g] = append(paths[g], f.path)
 	}
 	var out []string
-	for _, g := range []group{{false, false}, {false, true}, {true, false}, {true, true}} {
+	var groups []group
+	for _, mixed := range []bool{false, true} {
+		for _, overlap := range []bool{false, true} {
+			groups = append(groups, group{mixed, overlap, false}, group{mixed, overlap, true})
+		}
+	}
+	for _, g := range groups {
 		if len(paths[g]) == 0 {
 			continue
 		}
 		var where []string
+		if g.mixed {
+			if tag == tagTest {
+				where = append(where, testRowCond)
+			} else {
+				where = append(where, appRowCond)
+			}
+		}
 		if g.expired {
 			where = append(where, fmt.Sprintf("_id >= %d", int64(e.arch.cutoff)<<32))
 		}

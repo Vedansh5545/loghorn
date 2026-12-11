@@ -95,18 +95,44 @@ func (p *part) instancesRef() string { return ident(p.alias) + ".main._instances
 // sessionSchema is the session's own catalog, where the views live.
 const sessionSchema = "memory.main."
 
-// rebuildViews replaces all_records, all_fields and all_instances with views over the
-// current parts. Writer side, with schemaMu held or before readers start.
+// The _test conditions that part the tables and the mixed archives by mode.
+// A row with a NULL _test is an app row, as the archive writes it.
+const (
+	appRowCond  = "_test IS NOT TRUE"
+	testRowCond = "_test"
+)
+
+// recordsView is the view of one mode's records: test records, or the app's.
+func recordsView(tests bool) string {
+	if tests {
+		return sessionSchema + "all_test_records"
+	}
+	return sessionSchema + "all_app_records"
+}
+
+// RecordsView is the view holding one mode's records, with all_records'
+// columns: a read of one mode scans only that mode's archives.
+func RecordsView(tests bool) string { return recordsView(tests) }
+
+// rebuildViews replaces all_app_records, all_test_records, all_records (both),
+// all_fields and all_instances with views over the current parts and
+// archives. Writer side, with schemaMu held or before readers start.
 func (e *Engine) rebuildViews() error {
-	var recs, fields, insts []string
+	var app, test, fields, insts []string
 	for _, p := range e.parts {
-		recs = append(recs, "SELECT "+columnList()+" FROM "+p.ref())
+		sel := "SELECT " + columnList() + " FROM " + p.ref() + " WHERE "
+		app = append(app, sel+appRowCond)
+		test = append(test, sel+testRowCond)
 		fields = append(fields, "SELECT * FROM "+p.fieldsRef())
 		insts = append(insts, p.instancesRef())
 	}
-	recs = append(recs, e.archiveSelects()...)
+	app = append(app, e.archiveSelects(tagApp)...)
+	test = append(test, e.archiveSelects(tagTest)...)
 	for _, q := range []string{
-		"CREATE OR REPLACE VIEW " + sessionSchema + "all_records AS " + strings.Join(recs, " UNION ALL "),
+		"CREATE OR REPLACE VIEW " + recordsView(false) + " AS " + strings.Join(app, " UNION ALL "),
+		"CREATE OR REPLACE VIEW " + recordsView(true) + " AS " + strings.Join(test, " UNION ALL "),
+		"CREATE OR REPLACE VIEW " + sessionSchema + "all_records AS SELECT * FROM " + recordsView(false) +
+			" UNION ALL SELECT * FROM " + recordsView(true),
 		"CREATE OR REPLACE VIEW " + sessionSchema + "all_fields AS " + strings.Join(fields, " UNION ALL "),
 		allInstancesView(insts),
 	} {

@@ -16,7 +16,7 @@ import (
 // Backend is the SQL store RunSQL reads. Relation and Rebuild are described
 // by duckstore.Engine.
 type Backend interface {
-	Relation(source, app string, cols []schema.Field, cond string, condArgs []any) (string, []any)
+	Relation(source, app string, tests bool, cols []schema.Field, cond string, condArgs []any) (string, []any)
 	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
 	Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record
 }
@@ -97,7 +97,7 @@ func newSQLRun(ctx context.Context, b Backend, s schema.Schema, q Query, now tim
 	// The focus's facets narrow only a single app; its mode holds for every
 	// app (ForApp), so the condition is never empty.
 	cond, condArgs := q.Focus.ForApp(q.App).Bound()
-	rel, args := b.Relation(src, q.App, x.cols, cond, condArgs)
+	rel, args := b.Relation(src, q.App, q.Focus.Mode(), x.cols, cond, condArgs)
 	x.with = "WITH r AS (" + rel + "), m AS (SELECT * FROM r WHERE " + conds() + ") "
 	x.args = append(args, x.args...)
 

@@ -75,7 +75,7 @@ func (g *rig) one(q string, args ...any) any {
 // _id order.
 func (g *rig) relation(src, svc string, f schema.Field) (vals []any, bad []bool) {
 	g.t.Helper()
-	q, args := g.e.Relation(src, svc, []schema.Field{f}, "", nil)
+	q, args := g.e.Relation(src, svc, false, []schema.Field{f}, "", nil)
 	rows, err := g.e.DB().Query("SELECT v0, x0 FROM ("+q+") ORDER BY _id", args...)
 	if err != nil {
 		g.t.Fatalf("%v\n%s", err, q)
@@ -561,7 +561,7 @@ func TestRelationReadsPromotedColumn(t *testing.T) {
 	g := newRig(t)
 	g.add(spanRec(t, `{"span_id":"a000000000000001","name":"n","kind":"client","start":"2026-11-17T17:01:01.000Z","service.name":"top","otel.resource.service.name":"shop-api","attributes":{"db.system.name":"pg"}}`))
 	fs := []schema.Field{{Path: "service.name", Type: schema.TString}, {Path: "db.system.name", Type: schema.TString}}
-	q, args := g.e.Relation(record.SourceOtel, "*", fs, "", nil)
+	q, args := g.e.Relation(record.SourceOtel, "*", false, fs, "", nil)
 	if !strings.Contains(q, `to_json("service.name")`) || strings.Contains(q, lit(jsonPointer("service.name"))) {
 		t.Errorf("service.name not read from its column:\n%s", q)
 	}
@@ -573,7 +573,7 @@ func TestRelationReadsPromotedColumn(t *testing.T) {
 		t.Errorf("v0 %q v1 %q", v0, v1)
 	}
 	// Only promoted fields: no attributes parse at all.
-	q, _ = g.e.Relation(record.SourceOtel, "*", fs[:1], "", nil)
+	q, _ = g.e.Relation(record.SourceOtel, "*", false, fs[:1], "", nil)
 	if strings.Contains(q, "json_extract(attributes") {
 		t.Errorf("attributes parsed for a promoted field only:\n%s", q)
 	}

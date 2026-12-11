@@ -147,7 +147,7 @@ func TestRelationReadsArchives(t *testing.T) {
 	defer e.Close()
 	twoDays(t, e)
 	e.Archive(archDay)
-	q, args := e.Relation(record.SourceLog, "s", []schema.Field{{Path: "n", Type: schema.TInt}}, "", nil)
+	q, args := e.Relation(record.SourceLog, "s", false, []schema.Field{{Path: "n", Type: schema.TInt}}, "", nil)
 	var sum int64
 	if err := e.DB().QueryRow("SELECT sum(v0) FROM ("+q+")", args...).Scan(&sum); err != nil {
 		t.Fatal(err)
@@ -452,4 +452,83 @@ func TestExportKeepsNullTest(t *testing.T) {
 	if n := count(t, e); n != 5 {
 		t.Errorf("records = %d, want 5", n)
 	}
+}
+
+// TestViewsByMode: all_app_records and all_test_records each read their own
+// files, their rows of a mixed file and of the tables; all_records is both.
+// An id both in a table and in an archive is read once.
+func TestViewsByMode(t *testing.T) {
+	dir := t.TempDir()
+	e := openFiles(t, dir, nil)
+	day, mixedDay, today := archDay-1, archDay-2, archDay
+	mixed := append(tagRows(t, mixedDay, 1, 1, false), tagRows(t, mixedDay, 2, 1, true)...)
+	addSync(t, e, mixed...)
+	if err := os.MkdirAll(e.archiveDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.wmu.Lock()
+	err := e.exportParquet("SELECT "+columnList()+" FROM "+e.dest.ref(), filepath.Join(e.archiveDir(), archiveName(mixedDay, mixedDay, "", 1)), kvMetadata(SchemaVersion))
+	if err == nil {
+		err = e.exec("DELETE FROM " + e.dest.ref())
+	}
+	e.wmu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Close()
+	e = openFiles(t, dir, nil)
+	defer e.Close()
+	app, test := tagRows(t, day, 1, 2, false), tagRows(t, day, 3, 1, true)
+	addSync(t, e, app...)
+	addSync(t, e, test...)
+	addSync(t, e, tagRows(t, today, 1, 1, false)...)
+	addSync(t, e, tagRows(t, today, 2, 1, true)...)
+	if err := e.Archive(today); err != nil {
+		t.Fatal(err)
+	}
+	tags := map[string]int{}
+	for _, f := range e.arch.files {
+		tags[f.tag]++
+	}
+	if len(e.arch.files) != 3 || tags[tagApp] != 1 || tags[tagTest] != 1 || tags[""] != 1 {
+		t.Fatalf("archive files %+v, want an app, a test and a mixed file", e.arch.files)
+	}
+	check := func(when string) {
+		t.Helper()
+		for _, c := range []struct {
+			view        string
+			rows, tests int
+		}{
+			{recordsView(false), 4, 0},
+			{recordsView(true), 3, 3},
+			{sessionSchema + "all_records", 7, 3},
+		} {
+			var n, distinct, tests int
+			q := "SELECT count(*), count(DISTINCT _id), count(*) FILTER (WHERE _test) FROM " + c.view
+			if err := e.DB().QueryRow(q).Scan(&n, &distinct, &tests); err != nil {
+				t.Fatal(err)
+			}
+			if n != c.rows || distinct != c.rows || tests != c.tests {
+				t.Errorf("%s: %s: %d rows, %d ids, %d test; want %d rows, %d test", when, c.view, n, distinct, tests, c.rows, c.tests)
+			}
+		}
+		for mode, want := range map[bool]int{false: 4, true: 3} {
+			q, args := e.Relation(record.SourceLog, "*", mode, nil, "", nil)
+			var n int
+			if err := e.DB().QueryRow("SELECT count(*) FROM ("+q+")", args...).Scan(&n); err != nil || n != want {
+				t.Errorf("%s: Relation(tests=%v): %d rows (%v), want %d", when, mode, n, err, want)
+			}
+		}
+	}
+	check("archived")
+	// Rows of the tagged and the mixed files back in a table, as a crash
+	// between publishing a file and deleting its rows leaves them.
+	addSync(t, e, app[0], test[0], mixed[0], mixed[1])
+	e.schemaMu.Lock()
+	err = e.rebuildViews()
+	e.schemaMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("overlapping")
 }

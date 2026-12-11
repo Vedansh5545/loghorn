@@ -25,9 +25,9 @@ var (
 	PushdownTo   = time.Date(2025, 11, 23, 18, 0, 0, 0, time.UTC)
 )
 
-// PushdownScans is what one read of all_records over OpenPushdown checks:
-// the DuckDB file's table and two archive groups (the memory part is empty,
-// so EMPTY_RESULT).
+// PushdownScans is what one read of one mode's records view over
+// OpenPushdown checks: the DuckDB file's table and two archive groups of
+// that mode's files (the memory part is empty, so EMPTY_RESULT).
 var PushdownScans = plantest.Scans{Tables: 1, Parquet: 2}
 
 // pushdownOptions are the engine options the fixture is written and read
@@ -81,16 +81,20 @@ func pushdownDay(day int) []record.Record {
 		pushdownSpan(day<<32+4, mid.Add(time.Second), 4),
 		pushdownSpan(day<<32+5, mid.Add(2*time.Second), 5),
 		pushdownTestSpan(day<<32+7, mid.Add(3*time.Second)),
+		pushdownTestSpan(day<<32+8, PushdownEarly),
+		pushdownTestSpan(day<<32+9, PushdownLate),
 	}
 }
 
 // pushdownTestSpan is a span of a test process (I-test, marked by its
-// test.* key): every day has one, so every part holds both _test values and
-// DuckDB's statistics drop neither mode's scan.
+// test.* key): every day has them, so every part holds both _test values and
+// DuckDB's statistics drop neither mode's scan; at PushdownEarly and
+// PushdownLate too, so each day's test archive spans the tests' bounds.
 func pushdownTestSpan(seq int, ts time.Time) record.Record {
 	r := pushdownSpan(seq, ts, 7)
 	r.Fields["service.instance.id"] = "I-test"
 	r.Fields["test.case.name"] = "case"
+	r.Fields["parent_span_id"] = fmt.Sprintf("%016x", 4) // as pushdownSpan's n == 5
 	r.Raw, _ = json.Marshal(r.Fields)
 	return r
 }

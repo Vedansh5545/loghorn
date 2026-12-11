@@ -124,7 +124,7 @@ func (e *Engine) EnsureInstances(progress io.Writer) error {
 // rebuildSource selects the records the file's _instances indexes: its
 // records table and the archives (not the memory table, which has its own).
 func (e *Engine) rebuildSource(p *part) string {
-	return strings.Join(append([]string{"SELECT " + columnList() + " FROM " + p.ref()}, e.archiveSelects()...), " UNION ALL ")
+	return strings.Join(append([]string{"SELECT " + columnList() + " FROM " + p.ref()}, e.archiveSelects("")...), " UNION ALL ")
 }
 
 // groupKeySQL is GroupKey in SQL, over expressions for its arguments: app

@@ -2,7 +2,8 @@
 // records, for logs and spans alike, with the common fields as columns,
 // every normalized field in a JSON attributes column, and the record as
 // captured in _raw.
-// The views all_records and all_fields in the session's own in-memory
+// The views all_records (with all_app_records and all_test_records, its two
+// modes) and all_fields in the session's own in-memory
 // catalog cover every table and archive; the web view reads only those.
 package duckstore
 

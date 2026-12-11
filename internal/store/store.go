@@ -371,7 +371,7 @@ func (s *Store) Apps(source string, tests bool, from, to time.Time) ([]Count, er
 		cond += " AND (_time IS NULL OR _time < make_timestamp_ns(CAST(? AS BIGINT)))"
 		args = append(args, to.UnixNano())
 	}
-	rows, err := s.e.DB().Query("SELECT _app_key, count(*) FROM all_records WHERE "+cond+" GROUP BY 1", args...)
+	rows, err := s.e.DB().Query("SELECT _app_key, count(*) FROM "+duckstore.RecordsView(tests)+" WHERE "+cond+" GROUP BY 1", args...)
 	if err != nil {
 		return []Count{}, err
 	}
@@ -635,8 +635,10 @@ func (s *Store) aggregateWhere(ctx context.Context, name, service string, from, 
 			}
 		}
 	}
-	where += " AND (trace_id IN (SELECT trace_id FROM all_records WHERE " + cand + " AND span_id IS NOT NULL AND trace_id IS NOT NULL)" +
-		" OR span_id IN (SELECT parent_span_id FROM all_records WHERE " + cand + " AND parent_span_id IS NOT NULL))"
+	// The candidates are of the focus's mode; their traces are read whole.
+	roots := duckstore.RecordsView(f.Mode())
+	where += " AND (trace_id IN (SELECT trace_id FROM " + roots + " WHERE " + cand + " AND span_id IS NOT NULL AND trace_id IS NOT NULL)" +
+		" OR span_id IN (SELECT parent_span_id FROM " + roots + " WHERE " + cand + " AND parent_span_id IS NOT NULL))"
 	return where, append(append(outer, args...), args...), nil
 }
 
