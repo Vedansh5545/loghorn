@@ -307,7 +307,17 @@ float64 math.
   (`.app.`: `_test` false, `.test.`: true; `archiveName`), and `commit`
   refuses an untagged name; untagged (mixed) files come only from earlier
   versions and are superseded once a higher-gen tagged file contains their
-  range (rule 4).
+  range (rule 4). A current mixed file blocks its week's merges until the
+  v5 finish splits it.
+- Each mode reads its own view: `all_app_records` / `all_test_records`
+  (`recordsView(tests)`, `RecordsView` from package store) over the hot
+  tables and that tag's archives (`archiveSelects(tag)`), with mixed files
+  filtered by `_test` (app side `_test IS NOT TRUE`, so a NULL row stays
+  visible). `all_records` is their union, for store-wide work only. A new
+  record query goes through `Engine.Relation(source, app, tests, …)`, or it
+  reads both modes. The cap evicts superseded files, then test files, then
+  app and mixed ones, oldest first, keeping the newest of each class
+  (`capVictim`).
 - A Parquet fixture of wide rows needs a small `ROW_GROUP_SIZE` (about
   1024 rows of 3 KB, as `exportParquet` writes under a low memory limit),
   or a test engine with a 256 MB limit runs out of memory reading it.

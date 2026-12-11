@@ -386,14 +386,16 @@ logs can carry tokens and auth headers, and a lock in it keeps a second `serve` 
 
 Inside it, `loghorn.duckdb` holds every record, logs and spans, in one `records`
 table, and is the only copy: `serve` writes no text logs. Each finished day moves to
-a Parquet file in `duckdb-archive/`; days older than `keep-days` (60) are deleted. A
-producer (an app and service) with a million records in a day gets that day in a file of
-its own; small days of the rest merge into weekly files. When the archive grows past
-`archive-cap` (10 GiB), `serve` deletes whole files until it fits: first the oldest file
-of the producer with the most bytes in files of its own, never a producer's newest; with
-none left, the oldest shared file, never the newest. Each deletion is logged, and
-`loghorn status` shows the archive's size and the producers the cap cut short
-(`GET /api/storage` on the socket has the same as JSON). Text logs an older
+Parquet files in `duckdb-archive/`, one for app data and one for test data
+(`records-<day>.app.g<n>.parquet`, `….test.…`); days older than `keep-days` (60) are
+deleted. Small days merge into weekly files, app with app and test with test. When the
+archive grows past `archive-cap` (10 GiB), `serve` deletes whole files until it fits:
+test files first, oldest first, never the newest; then app files the same way. Each
+deletion is logged, and `loghorn status` shows the archive's size, with each kind's
+bytes, its oldest day and whether the cap cut it short (`GET /api/storage` on the socket
+has the same as JSON). The first start after upgrading from a version without test mode
+marks the rows of test processes already stored and splits the older archive files into
+app and test files; its progress is on `serve`'s log. Text logs an older
 `serve` left in the folder (`loghorn.log`, `loghorn.traces.jsonl` and their dated
 copies) are imported if the database lacks them, then deleted, at the first start.
 
