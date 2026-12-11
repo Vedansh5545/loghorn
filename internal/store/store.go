@@ -350,18 +350,19 @@ type Count struct {
 	Count int
 }
 
-// Apps counts the records of source ("" is log) per app whose time is in
-// [from, to). A zero bound is unbounded; a record with no time counts only
+// Apps counts the records of source ("" is log) of one mode (tests: the
+// test records; else the app records) per app whose time is in [from, to).
+// A zero bound is unbounded; a record with no time counts only
 // when from is zero. The counts sort by count descending, then name, and
 // are never nil.
-func (s *Store) Apps(source string, from, to time.Time) ([]Count, error) {
+func (s *Store) Apps(source string, tests bool, from, to time.Time) ([]Count, error) {
 	src, ok := record.ParseSource(source)
 	if !ok {
 		return []Count{}, nil
 	}
 	defer s.read()()
-	cond := "_source = ?"
-	args := []any{src}
+	cond := "_source = ? AND _test = ?"
+	args := []any{src, tests}
 	if !from.IsZero() {
 		cond += " AND _time >= make_timestamp_ns(CAST(? AS BIGINT))"
 		args = append(args, from.UnixNano())

@@ -349,8 +349,8 @@ func (s *server) rangeParam(w http.ResponseWriter, r *http.Request) (from, to ti
 	return from, to, true
 }
 
-// apps counts the records of every app, for one source, within the
-// ?from=&to= range.
+// apps counts the records of every app, for one source, in the mode
+// ?tests=1 names (else app mode), within the ?from=&to= range.
 func (s *server) apps(w http.ResponseWriter, r *http.Request) {
 	src, ok := sourceParam(w, r)
 	if !ok {
@@ -360,7 +360,7 @@ func (s *server) apps(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sc, err := s.o.Store.Apps(src, from, to)
+	sc, err := s.o.Store.Apps(src, r.URL.Query().Get("tests") == "1", from, to)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -942,8 +942,8 @@ type listedJSON struct {
 }
 
 // listFavorites lists the favorites of ?source= for ?app= (every app's for
-// allApps) in the mode ?tests=1 or the focus names, each counted within ?from=&to= by one Store.Counts call over the
-// app's effective schema, narrowed by ?focus=<focus JSON> for a single app
+// allApps) in the mode ?tests=1 or the focus names, each counted within
+// ?from=&to= by one Store.Counts call over the app's effective schema, narrowed by ?focus=<focus JSON> for a single app
 // (with none, the app's default focus: see focusFor), the page's focus.
 // Hidden built-ins are listed and not counted.
 func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {

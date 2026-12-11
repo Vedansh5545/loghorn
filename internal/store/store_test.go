@@ -123,7 +123,7 @@ func TestConcurrentAddAndRead(t *testing.T) {
 				default:
 				}
 				s.Records()
-				s.Apps(record.SourceLog, time.Time{}, time.Time{})
+				s.Apps(record.SourceLog, false, time.Time{}, time.Time{})
 				s.Info()
 			}
 		}()
@@ -154,11 +154,11 @@ func TestAppsRangeEdges(t *testing.T) {
 	s.Add(svcRec("a", t10), time.Time{})
 	s.Add(svcRec("a", t10.Add(5*time.Minute)), time.Time{})
 	s.Add(svcRec("b", t10.Add(10*time.Minute)), time.Time{})
-	a, _ := s.Apps("otel", t10, t10.Add(10*time.Minute))
+	a, _ := s.Apps("otel", false, t10, t10.Add(10*time.Minute))
 	if !reflect.DeepEqual(a, []Count{{"a", 2}}) {
 		t.Fatalf("bounded: %v", a)
 	}
-	a, _ = s.Apps("otel", time.Time{}, time.Time{})
+	a, _ = s.Apps("otel", false, time.Time{}, time.Time{})
 	if !reflect.DeepEqual(a, []Count{{"a", 2}, {"b", 1}}) {
 		t.Fatalf("unbounded: %v", a)
 	}
@@ -167,10 +167,10 @@ func TestAppsRangeEdges(t *testing.T) {
 func TestAppsZeroTime(t *testing.T) {
 	s := New(ModeHistorical)
 	s.Add(svcRec("a", time.Time{}), time.Time{})
-	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); len(a) != 1 {
+	if a, _ := s.Apps("otel", false, time.Time{}, time.Time{}); len(a) != 1 {
 		t.Fatalf("zero from should count: %v", a)
 	}
-	if a, _ := s.Apps("otel", t0, time.Time{}); len(a) != 0 {
+	if a, _ := s.Apps("otel", false, t0, time.Time{}); len(a) != 0 {
 		t.Fatalf("bounded from should skip: %v", a)
 	}
 }
@@ -182,21 +182,21 @@ func TestAppsCountEveryKind(t *testing.T) {
 	s.Add(svcRec("a", t0), time.Time{})
 	s.Add(svcRec("a", t0), time.Time{})
 	s.Add(svcRec("b", t0), time.Time{})
-	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); !reflect.DeepEqual(a, []Count{{"a", 3}, {"b", 1}}) {
+	if a, _ := s.Apps("otel", false, time.Time{}, time.Time{}); !reflect.DeepEqual(a, []Count{{"a", 3}, {"b", 1}}) {
 		t.Fatalf("apps: %v", a)
 	}
-	if a, _ := s.Apps("", time.Time{}, time.Time{}); a == nil || len(a) != 0 {
+	if a, _ := s.Apps("", false, time.Time{}, time.Time{}); a == nil || len(a) != 0 {
 		t.Fatalf("log source should be empty: %#v", a)
 	}
 }
 
 func TestAppsEmpty(t *testing.T) {
 	s := New(ModeHistorical)
-	if a, _ := s.Apps("otel", time.Time{}, time.Time{}); a == nil || len(a) != 0 {
+	if a, _ := s.Apps("otel", false, time.Time{}, time.Time{}); a == nil || len(a) != 0 {
 		t.Fatalf("empty store: %#v", a)
 	}
 	s.Add(svcRec("a", t0), time.Time{})
-	if a, _ := s.Apps("bogus", time.Time{}, time.Time{}); a == nil || len(a) != 0 {
+	if a, _ := s.Apps("bogus", false, time.Time{}, time.Time{}); a == nil || len(a) != 0 {
 		t.Fatalf("bogus source: %#v", a)
 	}
 }
@@ -221,7 +221,7 @@ func TestAppsBudget(t *testing.T) {
 	best := time.Hour
 	for i := 0; i < 5; i++ {
 		start := time.Now()
-		s.Apps("otel", from, to)
+		s.Apps("otel", false, from, to)
 		if d := time.Since(start); d < best {
 			best = d
 		}
@@ -241,13 +241,13 @@ func TestAppsConcurrentAdd(t *testing.T) {
 		}
 	}()
 	for {
-		s.Apps("otel", time.Time{}, time.Time{})
+		s.Apps("otel", false, time.Time{}, time.Time{})
 		select {
 		case <-done:
 			// A read waits only briefly for the writer (catchUp), so the
 			// final count must flush first or it may see a partial table.
 			s.Flush()
-			if a, _ := s.Apps("otel", time.Time{}, time.Time{}); a[0].Count != 10000 {
+			if a, _ := s.Apps("otel", false, time.Time{}, time.Time{}); a[0].Count != 10000 {
 				t.Fatalf("final count %v", a)
 			}
 			return
@@ -278,7 +278,7 @@ func TestReadsWaitOnceWhileWriterIsBehind(t *testing.T) {
 	waits := 0
 	s.waitFor = func(d time.Duration) bool { waits++; time.Sleep(d); return false }
 	start := time.Now()
-	s.Apps(record.SourceLog, time.Time{}, time.Time{})
+	s.Apps(record.SourceLog, false, time.Time{}, time.Time{})
 	s.Info()
 	if waits != 1 {
 		t.Errorf("waited %d times for a writer that is behind, want 1", waits)

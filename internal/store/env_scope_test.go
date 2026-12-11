@@ -179,3 +179,24 @@ func TestTraceShowsBothModes(t *testing.T) {
 		t.Errorf("trace = %v, %v; want %v", got, err, ids)
 	}
 }
+
+// TestAppsByMode: Apps counts one mode's records: an app with only test
+// records is absent in app mode, and test mode counts only test records.
+func TestAppsByMode(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	base := focusBase()
+	addAll(s, []record.Record{
+		modeSpan(t, "shop", "b1", "1", "", base, false),
+		modeSpan(t, "shop", "b2", "2", "", base.Add(time.Minute), false),
+		modeSpan(t, "shop", "b3", "3", "", base.Add(2*time.Minute), true),
+		modeSpan(t, "runner", "b4", "4", "", base.Add(3*time.Minute), true),
+		modeSpan(t, "runner", "b5", "5", "", base.Add(4*time.Minute), true),
+	})
+	if a, err := s.Apps("otel", false, time.Time{}, time.Time{}); err != nil || !reflect.DeepEqual(a, []Count{{"shop", 2}}) {
+		t.Errorf("app mode = %v, %v; want shop's 2 app spans alone", a, err)
+	}
+	if a, err := s.Apps("otel", true, time.Time{}, time.Time{}); err != nil || !reflect.DeepEqual(a, []Count{{"runner", 2}, {"shop", 1}}) {
+		t.Errorf("test mode = %v, %v; want runner 2, shop 1", a, err)
+	}
+}

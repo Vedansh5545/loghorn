@@ -571,3 +571,23 @@ func TestFavoritesByMode(t *testing.T) {
 		t.Errorf("app mode all_spans count = %d, want 2", n)
 	}
 }
+
+// TestAppsByMode: /api/apps counts the app records, or with ?tests=1 the
+// test records: an app with only test records is absent in app mode.
+func TestAppsByMode(t *testing.T) {
+	runner := `{"trace_id":"000000000000000000000000000e0004","span_id":"00000000000e0004","name":"TestCart","kind":"internal","start":"2026-11-17T16:00:03.000Z","end":"2026-11-17T16:00:03.002Z","duration_ms":2,"attributes":{"test.case.name":"TestCart"},"service.name":"shop-runner","otel.resource.service.instance.id":"I-runner"}` + "\n"
+	p := filepath.Join(t.TempDir(), "spans.jsonl")
+	if err := os.WriteFile(p, []byte(modeSpans+runner), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, p)
+	var app, tests appsResp
+	f.getJSON(t, "/api/apps?source=otel&from=all", &app)
+	if fmt.Sprint(app.Apps) != "[{shop-api 2}]" {
+		t.Errorf("app mode apps = %+v; want shop-api's 2 app spans alone", app.Apps)
+	}
+	f.getJSON(t, "/api/apps?source=otel&from=all&tests=1", &tests)
+	if fmt.Sprint(tests.Apps) != "[{shop-api 1} {shop-runner 1}]" {
+		t.Errorf("test mode apps = %+v; want shop-api 1, shop-runner 1", tests.Apps)
+	}
+}

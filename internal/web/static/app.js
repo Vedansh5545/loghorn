@@ -467,8 +467,8 @@ let restoredFav = null;
 
 // rememberState writes the state under stateKey(app, source, mode), so that
 // the next load, or a switch of app, source or mode (App / Tests), can
-// restore it (restoreState). Nothing is written before the app is chosen or while openDefault is replacing the
-// state.
+// restore it (restoreState). Nothing is written before the app is chosen,
+// or while openDefault is replacing the state.
 function rememberState() {
   if (!state.app || (pendingDefault !== 0 && pendingDefault === defaultSeq)) return;
   try {
@@ -1165,13 +1165,19 @@ function rangeQuery(source = state.source) {
     "&from=" + encodeURIComponent(state.range.from || DEFAULT_FROM) + "&to=" + encodeURIComponent(state.range.to || "now");
 }
 
-// chooseApp picks the app when the URL named none: with exactly one
-// app in the interval, that one; else the last one used in this browser;
-// else the one with the most records. With no records and nothing stored the
-// choice waits for the next refresh.
+// testsParam is "&tests=1" in test mode: the URL's mode until the first app
+// takes the URL's focus (syncFocusApp), then the focus's.
+function testsParam() {
+  return (urlFocus ? urlFocus.tests : focus.tests) ? "&tests=1" : "";
+}
+
+// chooseApp picks the app when the URL named none, from the apps of the
+// mode (testsParam): with exactly one app in the interval, that one; else
+// the last one used in this browser; else the one with the most records.
+// With no records and nothing stored the choice waits for the next refresh.
 async function chooseApp() {
   if (state.app) return;
-  const data = await api("GET", "/api/apps?" + rangeQuery());
+  const data = await api("GET", "/api/apps?" + rangeQuery() + testsParam());
   const appList = Array.isArray(data.apps) ? data.apps : [];
   if (appList.length === 1) {
     state.app = appList[0].key;
@@ -1209,8 +1215,8 @@ async function loadLists() {
     adopted = adoptDefault(app, w0);
   }
   const [a, f, w] = await Promise.all([
-    api("GET", "/api/apps?" + rangeQuery()),
-    api("GET", "/api/favorites?" + rangeQuery() + appParam() + focusQuery() + (focus.tests ? "&tests=1" : "")),
+    api("GET", "/api/apps?" + rangeQuery() + testsParam()),
+    api("GET", "/api/favorites?" + rangeQuery() + appParam() + focusQuery() + testsParam()),
     w0 || loadWorktrees(app, mine),
   ]);
   if (mine !== listsSeq || w === null) return false;

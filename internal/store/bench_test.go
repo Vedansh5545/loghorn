@@ -109,7 +109,7 @@ func TestSpeedAtScale(t *testing.T) {
 		run("table p95 by status", query.Query{App: "*", View: "table", GroupBy: []string{"httpRequest.status"}, Aggregates: []query.Aggregate{{Op: "p95", Field: "httpRequest.latency"}, {Op: "error_rate"}}})
 		run("graph auto by severity", query.Query{App: "*", View: "graph", GroupBy: []string{"severity"}})
 		run("heatmap spans", query.Query{Source: "otel", App: "*", View: "heatmap"})
-		measure(label+" apps", func() error { s.Apps("log", time.Time{}, time.Time{}); return nil })
+		measure(label+" apps", func() error { s.Apps("log", false, time.Time{}, time.Time{}); return nil })
 		measure(label+" schema (cache cold)", func() error { s.cache = map[[2]string]cached{}; _, err := s.Schema("*", "log"); return err })
 		measure(label+" trace", func() error { s.TraceRecords(fmt.Sprintf("%032x", 1000)); return nil })
 		agg := func(name, service string, from, to time.Time) {
