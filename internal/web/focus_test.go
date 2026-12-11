@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
@@ -233,4 +234,35 @@ func TestSessionHost(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || got.Host != "laptop" {
 		t.Errorf("host = %q, %v", got.Host, err)
 	}
+}
+
+// TestFocusURL: the page URL of a test-mode focus carries mode=tests after
+// its facets, and /api/focus/locate?tests=1 locates in test mode (here no
+// test rows: step none, the mode kept in the focus and the URL).
+func TestFocusURL(t *testing.T) {
+	f := query.Focus{Tests: true, Constraints: map[query.Facet]*string{query.FacetBranch: nil}}
+	if got, want := focusURL("shop", f), "/?app=shop&branch=&mode=tests"; got != want {
+		t.Errorf("focusURL = %s; want %s", got, want)
+	}
+	if got := focusURL("shop", query.Focus{}); strings.Contains(got, "mode=") {
+		t.Errorf("app mode focusURL = %s", got)
+	}
+	fx := newRunsFixture(t)
+	var got struct {
+		Step  string
+		App   string
+		Focus map[string]any
+		URL   string
+	}
+	fx.getJSON(t, "/api/focus/locate?repo="+url.QueryEscape("git@github.com:me/shop.git")+"&branch=main&host=laptop&app=shop&tests=1", &got)
+	if got.Step != "none" || got.Focus["tests"] != true || !strings.HasSuffix(got.URL, "&mode=tests") {
+		t.Errorf("tests=1: %+v", got)
+	}
+	got.Focus = nil
+	fx.getJSON(t, "/api/focus/locate?repo="+url.QueryEscape("git@github.com:me/shop.git")+"&branch=main&host=laptop&app=shop", &got)
+	if got.Step != "branch" || got.Focus["tests"] != nil || strings.Contains(got.URL, "mode=") {
+		t.Errorf("app mode: %+v", got)
+	}
+	code, b := fx.do(t, http.MethodGet, "/api/focus/locate?branch=x&tests=maybe", "", "")
+	wantError(t, code, 400, b)
 }

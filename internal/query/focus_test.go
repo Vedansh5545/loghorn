@@ -12,13 +12,13 @@ func sp(s string) *string { return &s }
 
 func TestFocusJSON(t *testing.T) {
 	f := Focus{App: "shop", Constraints: map[Facet]*string{
-		FacetBranch: nil, FacetEnv: sp("dev/app"), FacetRepo: sp("https://x/shop.git"),
+		FacetBranch: nil, FacetEnv: sp("local/dev"), FacetRepo: sp("https://x/shop.git"),
 	}}
 	b, err := json.Marshal(f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"env":"dev/app","repo":"https://x/shop.git","branch":null}`
+	want := `{"env":"local/dev","repo":"https://x/shop.git","branch":null}`
 	if string(b) != want {
 		t.Errorf("Marshal = %s; want %s", b, want)
 	}
@@ -159,11 +159,11 @@ func TestFocusValuesAndFlag(t *testing.T) {
 		t.Errorf("service with a branch = %+v; want the branch only", f)
 	}
 
-	flag, err := ParseFocusFlag("env=dev/app,repo=git@github.com:me/shop.git")
+	flag, err := ParseFocusFlag("env=local/dev,repo=git@github.com:me/shop.git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, _ = url.ParseQuery("env=dev/app&repo=git@github.com:me/shop.git")
+	v, _ = url.ParseQuery("env=local/dev&repo=git@github.com:me/shop.git")
 	fv, _ := FocusFromValues(v)
 	if !reflect.DeepEqual(flag, *fv) {
 		t.Errorf("flag = %+v; values = %+v", flag, *fv)
@@ -205,34 +205,34 @@ func TestFocusValuesAndFlag(t *testing.T) {
 }
 
 // TestFocusBound: the record condition is the constraints in Facets order
-// over all_records' columns, NULL as IS NULL, values bound.
+// over all_records' columns, NULL as IS NULL, values bound, then the mode.
 func TestFocusBound(t *testing.T) {
-	f := &Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: nil, FacetEnv: sp("dev/test")}}
+	f := &Focus{App: "shop", Constraints: map[Facet]*string{FacetBranch: nil, FacetEnv: sp("gcp/staging")}}
 	c, args := f.Bound()
-	if want := `_env = ? AND "vcs.ref.head.name" IS NULL`; c != want || !reflect.DeepEqual(args, []any{"dev/test"}) {
-		t.Errorf("Bound = %q %v; want %q [dev/test]", c, args, want)
+	if want := `_env = ? AND "vcs.ref.head.name" IS NULL AND _test = ?`; c != want || !reflect.DeepEqual(args, []any{"gcp/staging", false}) {
+		t.Errorf("Bound = %q %v; want %q [gcp/staging false]", c, args, want)
 	}
 	for _, f := range []*Focus{nil, {App: "shop"}, {App: "shop", Constraints: map[Facet]*string{}}} {
-		if c, args := f.Bound(); c != "" || args != nil {
-			t.Errorf("Bound(%+v) = %q %v; want none", f, c, args)
+		if c, args := f.Bound(); c != "_test = ?" || !reflect.DeepEqual(args, []any{false}) {
+			t.Errorf("Bound(%+v) = %q %v; want the app mode only", f, c, args)
 		}
 	}
 }
 
 // TestFocusModelCond: the generated SQL's condition is the constraints over
-// the model views' columns, values quoted literals.
+// the model views' columns, values quoted literals, then the mode.
 func TestFocusModelCond(t *testing.T) {
 	f := &Focus{App: "shop", Constraints: map[Facet]*string{
-		FacetEnv: sp("dev/app"), FacetRepo: sp("https://x/shop.git"), FacetBranch: sp("it's")}}
+		FacetEnv: sp("local/dev"), FacetRepo: sp("https://x/shop.git"), FacetBranch: sp("it's")}}
 	got, err := f.ModelCond()
-	want := `env_key = 'dev/app' AND "vcs.repository.url.full" = 'https://x/shop.git' AND "vcs.ref.head.name" = 'it''s'`
+	want := `env_key = 'local/dev' AND "vcs.repository.url.full" = 'https://x/shop.git' AND "vcs.ref.head.name" = 'it''s' AND test = false`
 	if err != nil || got != want {
 		t.Errorf("ModelCond = %q, %v; want %q", got, err, want)
 	}
-	if got, err := (&Focus{Constraints: map[Facet]*string{FacetRepo: nil}}).ModelCond(); got != `"vcs.repository.url.full" IS NULL` || err != nil {
+	if got, err := (&Focus{Constraints: map[Facet]*string{FacetRepo: nil}}).ModelCond(); got != `"vcs.repository.url.full" IS NULL AND test = false` || err != nil {
 		t.Errorf("NULL repo = %q, %v", got, err)
 	}
-	if got, err := (*Focus)(nil).ModelCond(); got != "" || err != nil {
+	if got, err := (*Focus)(nil).ModelCond(); got != "test = false" || err != nil {
 		t.Errorf("nil = %q, %v", got, err)
 	}
 	if _, err := (&Focus{Constraints: map[Facet]*string{FacetBranch: sp("a\x00b")}}).ModelCond(); err == nil {
@@ -243,7 +243,7 @@ func TestFocusModelCond(t *testing.T) {
 // TestFocusCondReadsNoJSON: neither condition reads attributes or _raw (nor
 // the instance index).
 func TestFocusCondReadsNoJSON(t *testing.T) {
-	f := &Focus{App: "shop", Constraints: map[Facet]*string{FacetEnv: sp("dev/app"), FacetRepo: nil, FacetBranch: sp("main")}}
+	f := &Focus{App: "shop", Constraints: map[Facet]*string{FacetEnv: sp("local/dev"), FacetRepo: nil, FacetBranch: sp("main")}}
 	b, _ := f.Bound()
 	m, _ := f.ModelCond()
 	for _, c := range []string{b, m} {
@@ -258,11 +258,11 @@ func TestFocusCondReadsNoJSON(t *testing.T) {
 // TestWorktreeFocus: a worktree constrains repo and branch (nil is NULL);
 // both nil is no worktree; a nil env is All environments.
 func TestWorktreeFocus(t *testing.T) {
-	f := WorktreeFocus("shop", sp("dev/app"), nil, sp("main"))
-	if f.App != "shop" || f.Env() != "dev/app" || len(f.Constraints) != 3 || f.Constraints[FacetRepo] != nil || *f.Constraints[FacetBranch] != "main" {
+	f := WorktreeFocus("shop", sp("local/dev"), nil, sp("main"))
+	if f.App != "shop" || f.Env() != "local/dev" || len(f.Constraints) != 3 || f.Constraints[FacetRepo] != nil || *f.Constraints[FacetBranch] != "main" {
 		t.Errorf("worktree = %+v", f)
 	}
-	if f := WorktreeFocus("shop", sp("dev/app"), nil, nil); len(f.Constraints) != 1 {
+	if f := WorktreeFocus("shop", sp("local/dev"), nil, nil); len(f.Constraints) != 1 {
 		t.Errorf("no worktree = %+v; want env only", f)
 	}
 	if f := WorktreeFocus("shop", nil, sp("r"), nil); f.Env() != "" || len(f.Constraints) != 2 {

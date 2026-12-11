@@ -80,7 +80,19 @@ func pushdownDay(day int) []record.Record {
 		pushdownLog(day<<32+3, mid, "I-mid", mf),
 		pushdownSpan(day<<32+4, mid.Add(time.Second), 4),
 		pushdownSpan(day<<32+5, mid.Add(2*time.Second), 5),
+		pushdownTestSpan(day<<32+7, mid.Add(3*time.Second)),
 	}
+}
+
+// pushdownTestSpan is a span of a test process (I-test, marked by its
+// test.* key): every day has one, so every part holds both _test values and
+// DuckDB's statistics drop neither mode's scan.
+func pushdownTestSpan(seq int, ts time.Time) record.Record {
+	r := pushdownSpan(seq, ts, 7)
+	r.Fields["service.instance.id"] = "I-test"
+	r.Fields["test.case.name"] = "case"
+	r.Raw, _ = json.Marshal(r.Fields)
+	return r
 }
 
 // PushdownRecords are the fixture's records, Seq set (day<<32 + n). The late

@@ -8,24 +8,13 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/query"
 )
 
-// focusOf is f with App set to app, when f is set and app is a single app
-// (not "" or "*"); ok is false otherwise, and the request is not narrowed.
-// f itself is not changed: a focus is a request value.
-func focusOf(f *query.Focus, app string) (query.Focus, bool) {
-	if f == nil || app == "" || app == "*" {
-		return query.Focus{}, false
-	}
-	out := *f
-	out.App = app
-	return out, true
-}
-
 // focusWhere is the WHERE clause (and its arguments) on all_instances that
-// keeps f's app and its constraints (NULL as IS NULL; env is env_key, never
-// NULL). Values are always bound.
+// keeps f's app, its mode (test: the process is a test) and its constraints
+// (NULL as IS NULL; env is env_key, never NULL), so the env and worktree
+// lists are per mode. Values are always bound.
 func focusWhere(f query.Focus) (string, []any) {
-	where := []string{"app_key = ?"}
-	args := []any{f.App}
+	where := []string{"app_key = ?", "test = ?"}
+	args := []any{f.App, f.Tests}
 	for _, fc := range query.Facets {
 		v, ok := f.Constraints[fc]
 		if !ok {

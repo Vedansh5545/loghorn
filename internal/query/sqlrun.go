@@ -26,9 +26,9 @@ func singleApp(app string) bool { return app != "" && app != "*" }
 
 // RunSQL answers q, with SQL deciding which records match, their order,
 // groups and metrics; what is shown is built from the records rebuilt from
-// their raw lines. When q.App is a single app, q.Focus narrows every
-// statement to its records (Focus.Bound inside the relation, which keeps
-// the app).
+// their raw lines. q.Focus narrows every statement to its records
+// (Focus.Bound inside the relation, which keeps the app): its facets when
+// q.App is a single app, its mode always (a nil focus is app mode).
 func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time) (Result, error) {
 	x, res, err := newSQLRun(ctx, b, s, q, now)
 	if err != nil {
@@ -94,11 +94,9 @@ func newSQLRun(ctx context.Context, b Backend, s schema.Schema, q Query, now tim
 			x.sort = x.need(sf)
 		}
 	}
-	var cond string
-	var condArgs []any
-	if singleApp(q.App) {
-		cond, condArgs = q.Focus.Bound()
-	}
+	// The focus's facets narrow only a single app; its mode holds for every
+	// app (ForApp), so the condition is never empty.
+	cond, condArgs := q.Focus.ForApp(q.App).Bound()
 	rel, args := b.Relation(src, q.App, x.cols, cond, condArgs)
 	x.with = "WITH r AS (" + rel + "), m AS (SELECT * FROM r WHERE " + conds() + ") "
 	x.args = append(args, x.args...)

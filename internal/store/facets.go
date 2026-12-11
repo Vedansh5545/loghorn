@@ -213,31 +213,94 @@ func (s *Store) FacetPairs(ctx context.Context, f query.Focus, facets []query.Fa
 	return sorted, nil
 }
 
-// DefaultFocus is the worktree focus (WorktreeFocus) of the index row of
-// app with the latest last_time, preferring rows in record.EnvDefault, in
-// that row's environment (none when its env_key is empty): the focus of a
-// request that names none. It is nil when app has no rows.
-func (s *Store) DefaultFocus(ctx context.Context, app string) (*query.Focus, error) {
+// DefaultFocus is the focus of a request for app in a mode (tests) that
+// names none: among app's index rows in that mode, the default environment
+// (defaultEnvOf) and the worktree (WorktreeFocus) of that environment's
+// latest row. It is nil in app mode when app has no rows; in test mode it
+// is then the bare test-mode focus, so the mode still holds.
+func (s *Store) DefaultFocus(ctx context.Context, app string, tests bool) (*query.Focus, error) {
 	defer s.read()()
-	rows, err := s.e.QueryContext(ctx, `SELECT env_key, repo, branch FROM `+sessionInstances+
-		` WHERE app_key = ? ORDER BY env_key IS DISTINCT FROM '`+record.EnvDefault+`', last_time DESC NULLS LAST, last_id DESC LIMIT 1`, app)
+	rows, err := s.e.QueryContext(ctx, `SELECT env_key, max(last_time) FROM `+sessionInstances+
+		` WHERE app_key = ? AND test = ? GROUP BY env_key`, app, tests)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	if !rows.Next() {
-		return nil, rows.Err()
+	var envs []envRow
+	for rows.Next() {
+		var env sql.NullString
+		var last sql.NullTime
+		if err := rows.Scan(&env, &last); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		envs = append(envs, envRow{env: env.String, last: nullTime(last)})
 	}
-	var env, repo, branch sql.NullString
-	if err := rows.Scan(&env, &repo, &branch); err != nil {
+	rows.Close()
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	var e *string
-	if env.String != "" {
-		e = &env.String
+	if len(envs) == 0 {
+		if tests {
+			return &query.Focus{App: app, Tests: true}, nil
+		}
+		return nil, nil
 	}
-	f := query.WorktreeFocus(app, e, nullStr(repo), nullStr(branch))
+	e := defaultEnvOf(envs)
+	wt, err := s.e.QueryContext(ctx, `SELECT repo, branch FROM `+sessionInstances+
+		` WHERE app_key = ? AND test = ? AND env_key IS NOT DISTINCT FROM ? ORDER BY last_time DESC NULLS LAST, last_id DESC LIMIT 1`,
+		app, tests, e)
+	if err != nil {
+		return nil, err
+	}
+	defer wt.Close()
+	var repo, branch sql.NullString
+	if wt.Next() {
+		if err := wt.Scan(&repo, &branch); err != nil {
+			return nil, err
+		}
+	}
+	if err := wt.Err(); err != nil {
+		return nil, err
+	}
+	var ep *string
+	if e != "" {
+		ep = &e
+	}
+	f := query.WorktreeFocus(app, ep, nullStr(repo), nullStr(branch))
+	f.Tests = tests
 	return &f, nil
+}
+
+// envRow is an environment and its latest activity.
+type envRow struct {
+	env  string
+	last time.Time
+}
+
+// defaultEnvOf is the environment a focus opens on among rows: the newest
+// one starting "local/" (a developer's own machine), else the newest; ""
+// with none. Equal times pick by text, so the choice is stable.
+func defaultEnvOf(rows []envRow) string {
+	var local, newest *envRow
+	for i := range rows {
+		r := &rows[i]
+		later := func(b *envRow) bool {
+			return b == nil || laterFirst(r.last, b.last, []*string{&r.env}, []*string{&b.env})
+		}
+		if strings.HasPrefix(r.env, "local/") && later(local) {
+			local = r
+		}
+		if later(newest) {
+			newest = r
+		}
+	}
+	switch {
+	case local != nil:
+		return local.env
+	case newest != nil:
+		return newest.env
+	}
+	return ""
 }
 
 // LocateRequest is a checkout to find in the index: its origin repo ("" when
@@ -245,6 +308,9 @@ func (s *Store) DefaultFocus(ctx context.Context, app string) (*query.Focus, err
 // preferred host, and the app to fall back on when nothing matches.
 type LocateRequest struct {
 	Repo, Branch, Commit, Host, App string
+	// Tests is the mode: Locate reads only the index rows of test
+	// processes when set, of app processes otherwise.
+	Tests bool
 }
 
 // Steps of Locate, in the order they are tried.
@@ -284,6 +350,7 @@ const maxCandidates = 10
 type locRow struct {
 	app, env                   string
 	host, repo, branch, commit *string
+	test                       bool
 	last                       time.Time
 }
 
@@ -302,12 +369,19 @@ func eq(p *string, s string) bool { return p != nil && *p == s }
 // "none": the app the checkout's records will most likely reach (noneApp)
 // and r's own worktree (an empty repo or branch is NULL; both empty, none). Every step's
 // focus takes an environment (locEnv): the matched worktree's (for none,
-// the app's), none when the app has no rows.
+// the app's), none when the app has no rows. Every step reads only the rows
+// of r's mode (r.Tests), and the focus carries that mode.
 func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, error) {
 	now := s.now()
-	all, err := s.locRows(ctx)
+	rows, err := s.locRows(ctx)
 	if err != nil {
 		return LocateResult{}, err
+	}
+	var all []locRow
+	for _, l := range rows {
+		if l.test == r.Tests {
+			all = append(all, l)
+		}
 	}
 	type step struct {
 		name  string
@@ -363,6 +437,7 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 			env = &e
 		}
 		res.Focus = query.WorktreeFocus(best.app, env, best.repo, best.branch)
+		res.Focus.Tests = r.Tests
 		res.Candidates = candidates(all, best.app, e, best, now)
 		return res, nil
 	}
@@ -379,6 +454,7 @@ func (s *Store) Locate(ctx context.Context, r LocateRequest) (LocateResult, erro
 		env = &e
 	}
 	res.Focus = query.WorktreeFocus(app, env, nonEmpty(r.Repo), nonEmpty(r.Branch))
+	res.Focus.Tests = r.Tests
 	res.Candidates = candidates(all, "", "", nil, now)
 	return res, nil
 }
@@ -391,26 +467,23 @@ func eqp(a, b *string) bool {
 	return *a == *b
 }
 
-// locEnv is the environment of the index rows match keeps: record.EnvDefault
-// when one of them has it, else the newest one's; "" when it keeps none.
+// locEnv is the default environment (defaultEnvOf) of the index rows match
+// keeps; "" when it keeps none.
 func locEnv(all []locRow, match func(l locRow) bool) string {
-	var newest *locRow
-	for i := range all {
-		l := &all[i]
-		if !match(*l) {
+	latest := map[string]time.Time{}
+	for _, l := range all {
+		if !match(l) {
 			continue
 		}
-		if l.env == record.EnvDefault {
-			return l.env
-		}
-		if newest == nil || laterFirst(l.last, newest.last, []*string{&l.env}, []*string{&newest.env}) {
-			newest = l
+		if t, ok := latest[l.env]; !ok || l.last.After(t) {
+			latest[l.env] = l.last
 		}
 	}
-	if newest == nil {
-		return ""
+	envs := make([]envRow, 0, len(latest))
+	for e, t := range latest {
+		envs = append(envs, envRow{env: e, last: t})
 	}
-	return newest.env
+	return defaultEnvOf(envs)
 }
 
 // relatedApp reports whether l's app belongs to r's checkout: named r.App
@@ -524,12 +597,12 @@ func candidates(all []locRow, app, env string, skip *locRow, now time.Time) []Ca
 	return out
 }
 
-// locRows is every (app, env, host, repo, branch, commit) of the index with
-// its latest activity.
+// locRows is every (app, env, host, repo, branch, commit, test) of the
+// index with its latest activity.
 func (s *Store) locRows(ctx context.Context) ([]locRow, error) {
 	defer s.read()()
-	rows, err := s.e.QueryContext(ctx, `SELECT app_key, env_key, host, repo, branch, "commit", max(last_time) FROM `+sessionInstances+
-		` GROUP BY app_key, env_key, host, repo, branch, "commit"`)
+	rows, err := s.e.QueryContext(ctx, `SELECT app_key, env_key, host, repo, branch, "commit", test, max(last_time) FROM `+sessionInstances+
+		` GROUP BY app_key, env_key, host, repo, branch, "commit", test`)
 	if err != nil {
 		return nil, err
 	}
@@ -537,12 +610,13 @@ func (s *Store) locRows(ctx context.Context) ([]locRow, error) {
 	var out []locRow
 	for rows.Next() {
 		var app, env, host, repo, branch, commit sql.NullString
+		var test sql.NullBool
 		var last sql.NullTime
-		if err := rows.Scan(&app, &env, &host, &repo, &branch, &commit, &last); err != nil {
+		if err := rows.Scan(&app, &env, &host, &repo, &branch, &commit, &test, &last); err != nil {
 			return nil, err
 		}
 		out = append(out, locRow{app: app.String, env: env.String, host: nullStr(host), repo: nullStr(repo), branch: nullStr(branch),
-			commit: nullStr(commit), last: nullTime(last)})
+			commit: nullStr(commit), test: test.Bool, last: nullTime(last)})
 	}
 	return out, rows.Err()
 }

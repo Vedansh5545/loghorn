@@ -71,6 +71,7 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 		{"focus and range", record.SourceLog, query.Query{Range: rng, Focus: focus, Limit: 20}},
 		{"focus env", record.SourceLog, query.Query{Range: rng, Focus: &query.Focus{App: "shop",
 			Constraints: map[query.Facet]*string{query.FacetEnv: &devApp}}, Limit: 20}},
+		{"focus tests", record.SourceOtel, query.Query{Range: rng, Focus: &query.Focus{App: "shop", Tests: true}, Limit: 20}},
 		{"search", record.SourceLog, query.Query{Range: rng, Search: "m", Limit: 20}},
 		{"table", record.SourceLog, query.Query{Range: rng, View: "table", GroupBy: []string{"message"}}},
 		{"graph", record.SourceLog, query.Query{Range: rng, View: "graph", Bucket: "1h"}},

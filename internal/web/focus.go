@@ -12,19 +12,21 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
-// focusFor is the focus a request applies: under All apps none, whatever
-// it sent; with no focus for a single app, that app's default (its most
-// recently active environment and worktree; nil when the app has no
-// records); otherwise f. An app of "" is the default app.
+// focusFor is the focus a request applies: under All apps only the mode it
+// sent (Focus.ForApp); with no focus for a single app, that app's app-mode
+// default (store.DefaultFocus: its default environment and that
+// environment's latest worktree; nil when the app has no records);
+// otherwise f, whose mode holds even with no constraints (All environments
+// of that mode). An app of "" is the default app.
 func (s *server) focusFor(ctx context.Context, app string, f *query.Focus) (*query.Focus, error) {
 	app = orDefault(app)
 	if app == allApps {
-		return nil, nil
+		return f.ForApp(app), nil
 	}
 	if f != nil {
 		return f, nil
 	}
-	return s.o.Store.DefaultFocus(ctx, app)
+	return s.o.Store.DefaultFocus(ctx, app, f.Mode())
 }
 
 // focusApp is the single app a focus endpoint reads (?app=, "" the default
@@ -144,9 +146,10 @@ type locatedJSON struct {
 	URL string `json:"url"`
 }
 
-// focusLocate answers GET /api/focus/locate?repo=&branch=&commit=&host=&app=:
+// focusLocate answers GET /api/focus/locate?repo=&branch=&commit=&host=&app=&tests=:
 // where a checkout's records are (store.Locate). host defaults to serve's
-// own; app is the one to open when nothing matches.
+// own; app is the one to open when nothing matches; tests=1 (or true)
+// locates among test processes' records instead of app ones.
 func (s *server) focusLocate(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	for _, k := range []string{"repo", "branch", "commit", "host", "app"} {
@@ -156,6 +159,14 @@ func (s *server) focusLocate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	req := store.LocateRequest{Repo: q.Get("repo"), Branch: q.Get("branch"), Commit: q.Get("commit"), Host: q.Get("host"), App: q.Get("app")}
+	if t := q.Get("tests"); t != "" {
+		on, err := strconv.ParseBool(t)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "tests: want 1 or 0")
+			return
+		}
+		req.Tests = on
+	}
 	if !q.Has("host") {
 		req.Host = s.o.Host
 	}
@@ -175,7 +186,7 @@ func (s *server) focusLocate(w http.ResponseWriter, r *http.Request) {
 }
 
 // focusURL is the page's host-less URL for app and f: app, then f's facets
-// in query.Facets order (NULL empty).
+// in query.Facets order (NULL empty), then mode=tests in test mode.
 func focusURL(app string, f query.Focus) string {
 	v := f.Values()
 	var b strings.Builder
@@ -184,6 +195,9 @@ func focusURL(app string, f query.Focus) string {
 		if k := string(fc); v.Has(k) {
 			b.WriteString("&" + k + "=" + url.QueryEscape(v.Get(k)))
 		}
+	}
+	if f.Tests {
+		b.WriteString("&mode=tests")
 	}
 	return b.String()
 }

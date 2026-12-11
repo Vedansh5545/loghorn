@@ -629,16 +629,17 @@ func (b *sqlBuilder) where(q Query, s schema.Schema) ([]string, error) {
 		}
 		conds = append(conds, "app_key = "+lit)
 	}
-	if singleApp(q.App) {
-		fc, err := q.Focus.ModelCond()
-		if err != nil {
-			return nil, err
-		}
-		if fc != "" {
-			b.note(focusNote(q.App, *q.Focus))
-			conds = append(conds, fc)
-		}
+	// The focus's facets narrow only a single app; its mode holds for every
+	// app (ForApp), so the condition is never empty.
+	f := q.Focus.ForApp(q.App)
+	mc, err := f.ModelCond()
+	if err != nil {
+		return nil, err
 	}
+	if f != nil && f.String() != "" {
+		b.note(focusNote(q.App, *f))
+	}
+	conds = append(conds, mc)
 	rc, err := b.rangeConds(q.Range)
 	if err != nil {
 		return nil, err

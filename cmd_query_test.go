@@ -409,11 +409,11 @@ func TestQueryFocusFlag(t *testing.T) {
 		return rec.body()
 	}
 	u := qURL(srv.URL, allQuery)
-	if b := send(opts{url: u, focus: "env=dev/test,branch="}); !strings.Contains(b, `"focus":{"env":"dev/test","branch":null}`) {
+	if b := send(opts{url: u, focus: "env=gcp/staging,branch="}); !strings.Contains(b, `"focus":{"env":"gcp/staging","branch":null}`) {
 		t.Errorf("-focus: request %s", b)
 	}
 	// An old link's run=, at=, host= and commit= are dropped.
-	if b := send(opts{url: u + "&env=dev/test&host=laptop&commit=abc&run=this&at=2026-01-01T00:00:00Z"}); !strings.Contains(b, `"focus":{"env":"dev/test"}`) {
+	if b := send(opts{url: u + "&env=gcp/staging&host=laptop&commit=abc&run=this&at=2026-01-01T00:00:00Z"}); !strings.Contains(b, `"focus":{"env":"gcp/staging"}`) {
 		t.Errorf("URL focus: request %s", b)
 	}
 	if b := send(opts{url: u + "&repo=r", focus: "branch=main"}); !strings.Contains(b, `"focus":{"branch":"main"}`) {

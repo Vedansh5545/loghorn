@@ -122,19 +122,19 @@ func TestFacetValuesUnconstrained(t *testing.T) {
 func TestDefaultFocusStore(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
-	if f, err := s.DefaultFocus(context.Background(), "shop"); f != nil || err != nil {
+	if f, err := s.DefaultFocus(context.Background(), "shop", false); f != nil || err != nil {
 		t.Errorf("empty store: %+v %v", f, err)
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	addAll(s, threeWorkspaces(now))
-	f, err := s.DefaultFocus(context.Background(), "shop")
+	f, err := s.DefaultFocus(context.Background(), "shop", false)
 	if err != nil || f == nil {
 		t.Fatalf("%+v %v", f, err)
 	}
 	if got := f.Key(); got != devApp(query.WorktreeFocus("shop", nil, sp(shopRepo), sp("main"))).Key() {
 		t.Errorf("default = %s; want main's worktree", got)
 	}
-	f, err = s.DefaultFocus(context.Background(), "nope")
+	f, err = s.DefaultFocus(context.Background(), "nope", false)
 	if f != nil || err != nil {
 		t.Errorf("unknown app: %+v %v", f, err)
 	}
@@ -335,11 +335,15 @@ func TestLocateNothingStore(t *testing.T) {
 	}
 }
 
+// envGCP is the _env of a record of cloud.provider gcp whose
+// deployment.environment.name is staging.
+const envGCP = "gcp/staging"
+
 // envWorkspaces: shop's main@laptop has local/dev (M1, an hour ago) and a
-// newer local/staging (M2); its fix-bids@laptop only local/staging (F1); cart
-// has only local/staging.
+// newer gcp/staging (M2); its fix-bids@laptop only gcp/staging (F1); cart
+// has only gcp/staging.
 func envWorkspaces(now time.Time) []record.Record {
-	test := []string{"deployment.environment.name", "staging"}
+	test := []string{record.AttrCloudProvider, "gcp", "deployment.environment.name", "staging"}
 	return []record.Record{
 		wsRec("shop", "laptop", shopRepo, "main", "M1", now.Add(-time.Hour)),
 		wsRec("shop", "laptop", shopRepo, "main", "M2", now.Add(-2*time.Minute), test...),
@@ -349,19 +353,19 @@ func envWorkspaces(now time.Time) []record.Record {
 }
 
 // TestDefaultFocusPrefersLocalDev: the default focus takes the newest local/dev
-// row's workspace and env over a newer local/staging row; an app with only
-// local/staging rows gets local/staging.
+// row's workspace and env over a newer gcp/staging row; an app with only
+// gcp/staging rows gets gcp/staging.
 func TestDefaultFocusPrefersLocalDev(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	addAll(s, envWorkspaces(time.Now().UTC().Truncate(time.Second)))
-	f, err := s.DefaultFocus(context.Background(), "shop")
+	f, err := s.DefaultFocus(context.Background(), "shop", false)
 	if err != nil || f == nil || f.Env() != record.EnvDefault || strOf(f.Constraints[query.FacetBranch]) != "main" {
 		t.Errorf("shop default %+v, %v; want main, local/dev", f, err)
 	}
-	f, err = s.DefaultFocus(context.Background(), "cart")
-	if err != nil || f == nil || f.Env() != envStaging {
-		t.Errorf("cart default %+v, %v; want local/staging", f, err)
+	f, err = s.DefaultFocus(context.Background(), "cart", false)
+	if err != nil || f == nil || f.Env() != envGCP {
+		t.Errorf("cart default %+v, %v; want gcp/staging", f, err)
 	}
 }
 
@@ -377,7 +381,7 @@ func TestLocateEnv(t *testing.T) {
 		step, env string
 	}{
 		{LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop", App: "shop"}, StepRepoBranch, record.EnvDefault},
-		{LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"}, StepRepoBranch, envStaging},
+		{LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"}, StepRepoBranch, envGCP},
 		{LocateRequest{Repo: "git@github.com:me/else.git", Branch: "new", Host: "laptop", App: "shop"}, StepNone, record.EnvDefault},
 		{LocateRequest{Repo: "git@github.com:me/else.git", Branch: "new", Host: "laptop", App: "zzz"}, StepNone, ""},
 	} {
@@ -406,13 +410,13 @@ func TestLocateCandidatesEnv(t *testing.T) {
 		return out
 	}
 	// main is located in local/dev, where shop has no other worktree:
-	// fix-bids is local/staging only, and N1 names none.
+	// fix-bids is gcp/staging only, and N1 names none.
 	if got := names(locate(t, s, LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop", App: "shop"})); len(got) != 0 {
 		t.Errorf("main (local/dev): others %v; want none", got)
 	}
-	// fix-bids is located in local/staging, where main has M2.
+	// fix-bids is located in gcp/staging, where main has M2.
 	if got := names(locate(t, s, LocateRequest{Repo: shopRepo, Branch: "fix-bids", Host: "laptop", App: "shop"})); !reflect.DeepEqual(got, []string{"main@" + shopRepo}) {
-		t.Errorf("fix-bids (local/staging): others %v; want main", got)
+		t.Errorf("fix-bids (gcp/staging): others %v; want main", got)
 	}
 }
 
@@ -428,7 +432,7 @@ func TestFacetValuesEnv(t *testing.T) {
 	for _, v := range vals[query.FacetEnv] {
 		envs = append(envs, strOf(v.Value))
 	}
-	if err != nil || !reflect.DeepEqual(envs, []string{envStaging, record.EnvDefault}) {
+	if err != nil || !reflect.DeepEqual(envs, []string{envGCP, record.EnvDefault}) {
 		t.Errorf("envs %v, %v", envs, err)
 	}
 	f := query.Focus{App: "shop", Constraints: map[query.Facet]*string{query.FacetEnv: sp(record.EnvDefault)}}
@@ -441,3 +445,124 @@ func TestFacetValuesEnv(t *testing.T) {
 // devApp is f with env local/dev, as Locate and DefaultFocus set it for an
 // app whose records name no environment.
 func devApp(f query.Focus) query.Focus { return envFocus(f, record.EnvDefault) }
+
+// modeWorkspaces: shop's app rows in local/dev (M1, an hour ago) and a newer
+// gcp/staging (M2), and a test process on fix-bids in local/test (T1,
+// newest, marked by its env name test); cart has only gcp/staging.
+func modeWorkspaces(now time.Time) []record.Record {
+	gcp := []string{record.AttrCloudProvider, "gcp", "deployment.environment.name", "staging"}
+	return []record.Record{
+		wsRec("shop", "laptop", shopRepo, "main", "M1", now.Add(-time.Hour)),
+		wsRec("shop", "laptop", shopRepo, "main", "M2", now.Add(-2*time.Minute), gcp...),
+		wsRec("shop", "laptop", shopRepo, "fix-bids", "T1", now.Add(-time.Minute), "deployment.environment.name", "test"),
+		wsRec("cart", "laptop", "git@github.com:me/cart.git", "main", "C1", now.Add(-time.Minute), gcp...),
+	}
+}
+
+// TestDefaultFocusByMode: each mode's default reads only that mode's rows:
+// app mode takes local/dev over a newer gcp/staging, an app with only
+// gcp/staging gets it, and test mode takes the test process's local/test.
+func TestDefaultFocusByMode(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	addAll(s, modeWorkspaces(time.Now().UTC().Truncate(time.Second)))
+	ctx := context.Background()
+	f, err := s.DefaultFocus(ctx, "shop", false)
+	if err != nil || f == nil || f.Tests || f.Env() != record.EnvDefault || strOf(f.Constraints[query.FacetBranch]) != "main" {
+		t.Errorf("shop app default %+v, %v; want main, local/dev", f, err)
+	}
+	f, err = s.DefaultFocus(ctx, "cart", false)
+	if err != nil || f == nil || f.Env() != envGCP {
+		t.Errorf("cart app default %+v, %v; want gcp/staging", f, err)
+	}
+	f, err = s.DefaultFocus(ctx, "shop", true)
+	if err != nil || f == nil || !f.Tests || f.Env() != "local/test" || strOf(f.Constraints[query.FacetBranch]) != "fix-bids" {
+		t.Errorf("shop test default %+v, %v; want fix-bids, local/test, tests", f, err)
+	}
+	// No test rows: the bare test mode, never app mode.
+	f, err = s.DefaultFocus(ctx, "cart", true)
+	if err != nil || f == nil || !f.Tests || len(f.Constraints) != 0 {
+		t.Errorf("cart test default %+v, %v; want tests only", f, err)
+	}
+}
+
+// TestDefaultEnvOf: the newest local/ env, else the newest, else none.
+func TestDefaultEnvOf(t *testing.T) {
+	now := time.Now()
+	for _, c := range []struct {
+		rows []envRow
+		want string
+	}{
+		{nil, ""},
+		{[]envRow{{"gcp/prod", now}, {"local/dev", now.Add(-time.Hour)}, {"local/x", now.Add(-2 * time.Hour)}}, "local/dev"},
+		{[]envRow{{"gcp/prod", now.Add(-time.Hour)}, {"aws/qa", now}}, "aws/qa"},
+		{[]envRow{{"local/b", now}, {"local/a", now}}, "local/a"},
+	} {
+		if got := defaultEnvOf(c.rows); got != c.want {
+			t.Errorf("defaultEnvOf(%v) = %q; want %q", c.rows, got, c.want)
+		}
+	}
+}
+
+// TestLocateByMode: a server app and its test app on one checkout: app mode
+// locates the server, test mode the test app (newer), and test mode on a
+// store with no test rows is step none on the checkout's own app.
+func TestLocateByMode(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, []record.Record{
+		wsRec("srv", "laptop", shopRepo, "main", "S1", now.Add(-time.Minute)),
+		wsRec("srv-test", "laptop", shopRepo, "main", "T1", now, "test.run.id", "R1"),
+	})
+	r := LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop", App: "shop"}
+	if res := locate(t, s, r); res.Step != StepRepoBranch || res.App != "srv" || res.Focus.Tests {
+		t.Errorf("app mode: %+v", res)
+	}
+	r.Tests = true
+	res := locate(t, s, r)
+	if res.Step != StepRepoBranch || res.App != "srv-test" || !res.Focus.Tests || res.Focus.Env() != record.EnvDefault {
+		t.Errorf("test mode: %+v", res)
+	}
+	for _, c := range res.Candidates {
+		if c.App == "srv" {
+			t.Errorf("test mode offers app rows: %+v", res.Candidates)
+		}
+	}
+	none := New(ModeHistorical)
+	defer none.Close()
+	addAll(none, []record.Record{wsRec("srv", "laptop", shopRepo, "main", "S1", now)})
+	if res := locate(t, none, r); res.Step != StepNone || res.App != "shop" || !res.Focus.Tests || res.Focus.Env() != "" {
+		t.Errorf("no test rows: %+v", res)
+	}
+}
+
+// TestFacetValuesByMode: the env list of a mode lists only its rows' envs.
+func TestFacetValuesByMode(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	addAll(s, modeWorkspaces(time.Now().UTC().Truncate(time.Second)))
+	ctx := context.Background()
+	envs := func(f query.Focus) []string {
+		t.Helper()
+		vals, err := s.FacetValues(ctx, f, []query.Facet{query.FacetEnv})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, v := range vals[query.FacetEnv] {
+			out = append(out, strOf(v.Value))
+		}
+		return out
+	}
+	if got := envs(query.Focus{App: "shop", Tests: true}); !reflect.DeepEqual(got, []string{"local/test"}) {
+		t.Errorf("test envs %v", got)
+	}
+	if got := envs(query.Focus{App: "shop"}); !reflect.DeepEqual(got, []string{envGCP, record.EnvDefault}) {
+		t.Errorf("app envs %v", got)
+	}
+	pairs, err := s.FacetPairs(ctx, query.Focus{App: "shop", Tests: true}, wtFacets)
+	if err != nil || len(pairs) != 1 || strOf(pairs[0].Values[query.FacetBranch]) != "fix-bids" {
+		t.Errorf("test worktrees %+v, %v", pairs, err)
+	}
+}

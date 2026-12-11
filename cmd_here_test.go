@@ -27,7 +27,7 @@ func withCands(f *fakeServe) {
 func TestHereText(t *testing.T) {
 	f := newFakeServe(t)
 	f.step = "repo+branch"
-	f.env = "dev/app"
+	f.env = "local/dev"
 	withCands(f)
 	dir := namedRepo(t, "shop", "fix-bids")
 	code, out, errs := hereRunCmd(t, f.path, dir, false)
@@ -46,10 +46,10 @@ func TestHereText(t *testing.T) {
 	}
 	for _, s := range []string{
 		"app      shop\n",
-		"env      dev/app\n",
+		"env      local/dev\n",
 		"match    repo + branch\n",
 		"others   main · shop (active 5m ago)\n",
-		"url      http://127.0.0.1:4380/?app=shop&env=dev%2Fapp&branch=fix-bids\n",
+		"url      http://127.0.0.1:4380/?app=shop&env=local%2Fdev&branch=fix-bids\n",
 		"         branch fix-bids\n",
 	} {
 		if !strings.Contains(out, s) {
@@ -101,11 +101,11 @@ func TestHereJSON(t *testing.T) {
 func TestHereTextShowsEnvAndWorktree(t *testing.T) {
 	f := newFakeServe(t)
 	f.step = "repo+branch"
-	f.env = "dev/app"
+	f.env = "local/dev"
 	dir := namedRepo(t, "shop", "main")
 	gitIn(t, dir, "remote", "add", "origin", "https://example.com/acme/shop.git")
 	_, out, _ := hereRunCmd(t, f.path, dir, false)
-	for _, s := range []string{"env      dev/app\n", "worktree main · shop\n"} {
+	for _, s := range []string{"env      local/dev\n", "worktree main · shop\n"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("missing %q in\n%s", s, out)
 		}
@@ -120,7 +120,7 @@ func TestHereTextShowsEnvAndWorktree(t *testing.T) {
 // TestHereNoWorktree: a focus with no branch says so.
 func TestHereNoWorktree(t *testing.T) {
 	f := newFakeServe(t)
-	f.env = "dev/app"
+	f.env = "local/dev"
 	dir := namedRepo(t, "shop", "main")
 	gitIn(t, dir, "checkout", "-q", "--detach")
 	_, out, _ := hereRunCmd(t, f.path, dir, false)
@@ -132,14 +132,14 @@ func TestHereNoWorktree(t *testing.T) {
 // TestHereJSONNoRunsOrHost: -json has app and env, and no host or thisRun.
 func TestHereJSONNoRunsOrHost(t *testing.T) {
 	f := newFakeServe(t)
-	f.env = "dev/app"
+	f.env = "local/dev"
 	dir := namedRepo(t, "shop", "main")
 	_, out, _ := hereRunCmd(t, f.path, dir, true)
 	var got map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if string(got["app"]) != `"shop"` || string(got["env"]) != `"dev/app"` {
+	if string(got["app"]) != `"shop"` || string(got["env"]) != `"local/dev"` {
 		t.Errorf("app %s env %s", got["app"], got["env"])
 	}
 	for _, k := range []string{"host", "thisRun"} {

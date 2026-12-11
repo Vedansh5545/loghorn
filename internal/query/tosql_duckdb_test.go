@@ -95,7 +95,7 @@ func duckLoad(t *testing.T, recs []record.Record) string {
 		{"spans", record.SourceOtel, duckSpanSchema},
 	} {
 		name := tbl.name
-		cols := []string{"seq BIGINT", `"time" TIMESTAMPTZ`, "app_key VARCHAR", "raw VARCHAR"}
+		cols := []string{"seq BIGINT", `"time" TIMESTAMPTZ`, "app_key VARCHAR", "test BOOLEAN", "raw VARCHAR"}
 		for _, f := range tbl.s.Fields {
 			typ, _ := schema.SQLType(f.Type)
 			fid, _ := quoteIdent(f.Path)
@@ -112,7 +112,7 @@ func duckLoad(t *testing.T, recs []record.Record) string {
 				tm, _ = timestampLit(r.Time)
 			}
 			raw, _ := quoteString(string(r.Raw))
-			vals := []string{strconv.Itoa(r.Seq), tm, "NULL", raw}
+			vals := []string{strconv.Itoa(r.Seq), tm, "NULL", "false", raw}
 			for _, f := range tbl.s.Fields {
 				vals = append(vals, duckValue(t, r.Fields[f.Path], f))
 			}

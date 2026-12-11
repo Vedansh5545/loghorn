@@ -64,6 +64,7 @@ func TestToSQLTable(t *testing.T) {
   list_sort(list("duration_ms") FILTER (WHERE "duration_ms" IS NOT NULL))[CAST(ceil(CAST(0.95 AS DOUBLE) * count("duration_ms")) AS BIGINT)] AS "p95(duration_ms)",
   CAST(printf('%.14e', CAST(count(*) FILTER (WHERE regexp_full_match(upper("severity"), '[\t-\r\x{85}\p{Z}]*(ERROR|CRITICAL|ALERT|EMERGENCY|FATAL)[\t-\r\x{85}\p{Z}]*')) AS DOUBLE) / nullif(count(*), 0)) AS DOUBLE) AS "error_rate"
 FROM logs
+WHERE test = false
 GROUP BY "message"
 ORDER BY count(*) DESC NULLS LAST, "message" NULLS FIRST
 LIMIT 10;
@@ -83,7 +84,9 @@ func TestToSQLTableShapes(t *testing.T) {
   CAST(sum("code") AS BIGINT) AS "sum(code)",
   CAST(printf('%.14e', sum("latency")) AS DOUBLE) AS "sum(latency)"
 FROM logs
-WHERE "time" >= now() - INTERVAL '1 hours';
+WHERE
+  test = false
+  AND "time" >= now() - INTERVAL '1 hours';
 `},
 		{"int and bool groups rank ties by text, metric order ascending",
 			Query{View: "table", GroupBy: []string{"code", "ok"}, Aggregates: []Aggregate{{Op: "p50", Field: "latency"}, {Op: "min", Field: "ratio"}},
@@ -95,6 +98,7 @@ WHERE "time" >= now() - INTERVAL '1 hours';
   list_sort(list("latency") FILTER (WHERE "latency" IS NOT NULL))[CAST(ceil(CAST(0.5 AS DOUBLE) * count("latency")) AS BIGINT)] AS "p50(latency)",
   min("ratio") AS "min(ratio)"
 FROM logs
+WHERE test = false
 GROUP BY "code", "ok"
 ORDER BY list_sort(list("latency") FILTER (WHERE "latency" IS NOT NULL))[CAST(ceil(CAST(0.5 AS DOUBLE) * count("latency")) AS BIGINT)] ASC NULLS LAST, count(*) DESC, CAST("code" AS VARCHAR) NULLS FIRST, CAST("ok" AS VARCHAR) NULLS FIRST
 LIMIT 3;
@@ -103,6 +107,7 @@ LIMIT 3;
 			Query{View: "table", GroupBy: []string{`a"b`}},
 			`SELECT "a""b", count(*) AS "count"
 FROM logs
+WHERE test = false
 GROUP BY "a""b"
 ORDER BY count(*) DESC NULLS LAST, "a""b" NULLS FIRST
 LIMIT 10;
@@ -139,7 +144,8 @@ func TestToSQLGraph(t *testing.T) {
   SELECT *
   FROM logs
   WHERE
-    raw ILIKE '%50\%%' ESCAPE '\'
+    test = false
+    AND raw ILIKE '%50\%%' ESCAPE '\'
     AND "time" IS NOT NULL
 ),
 ranked AS (
@@ -171,7 +177,9 @@ func TestToSQLGraphNoGroup(t *testing.T) {
 	wantBody(t, body, `WITH matched AS (
   SELECT *
   FROM logs
-  WHERE "time" IS NOT NULL
+  WHERE
+    test = false
+    AND "time" IS NOT NULL
 ),
 tagged AS (
   SELECT
@@ -232,7 +240,8 @@ cells AS (
     END AS band
   FROM spans
   WHERE
-    "message" = 'it''s'
+    test = false
+    AND "message" = 'it''s'
     AND "time" IS NOT NULL
     AND "duration_ms" IS NOT NULL
 )

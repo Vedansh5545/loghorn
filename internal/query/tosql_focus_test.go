@@ -46,7 +46,9 @@ const (
 // worktreeFixture is app shop's records over two branches, no branch, the
 // awkward branches a'b"c and x\ny, another repo, envs local/dev and
 // local/staging (deployment.environment.name), an untimed record, a top-level (not resource) branch,
-// records with an instance id and a pid, and one record of another app.
+// records with an instance id and a pid, one record of another app, and
+// test records (no process: each marks itself, with a test.* key or env name
+// test) on main, feature, no worktree and in local/test.
 func worktreeFixture() []record.Record {
 	wt := func(repo, branch string, kv ...any) []any {
 		out := []any{resAttr + "host.name", "laptop"}
@@ -74,7 +76,12 @@ func worktreeFixture() []record.Record {
 	}
 	other := condRec(13, 10, 11, wt(wtRepo, "main")...)
 	other.AppKey = "other"
-	return append(recs, other)
+	return append(recs, other,
+		condRec(14, 10, 12, wt(wtRepo, "main", "test.case.name", "t1")...),
+		condRec(15, 10, 13, wt(wtRepo, "feature", resAttr+"test.suite.name", "s")...),
+		condRec(16, 10, 14, wt("", "", "test.case.name", "t3")...),
+		condRec(17, 10, 15, wt(wtRepo, "main", resAttr+"deployment.environment.name", "test")...),
+	)
 }
 
 // focusCase is a focus over worktreeFixture and the seqs it selects.
@@ -92,6 +99,11 @@ func worktreeFocuses() []focusCase {
 		}
 		return f
 	}
+	t := func(kv ...any) Focus {
+		f := c(kv...)
+		f.Tests = true
+		return f
+	}
 	return []focusCase{
 		{"main", c(FacetBranch, sp("main")), []int{1, 6, 8, 9, 10}},
 		{"feature", c(FacetBranch, sp("feature")), []int{2, 11, 12}},
@@ -101,6 +113,12 @@ func worktreeFocuses() []focusCase {
 		{"env only", c(FacetEnv, sp("local/staging")), []int{6, 7}},
 		{"repo and branch", c(FacetEnv, sp(record.EnvDefault), FacetRepo, sp(wtRepo), FacetBranch, sp("main")), []int{1, 9, 10}},
 		{"no worktree", c(FacetEnv, sp(record.EnvDefault), FacetRepo, nil, FacetBranch, nil), []int{3}},
+		{"tests", t(), []int{14, 15, 16, 17}},
+		{"tests main", t(FacetBranch, sp("main")), []int{14, 17}},
+		{"tests feature", t(FacetBranch, sp("feature")), []int{15}},
+		{"tests no worktree", t(FacetRepo, nil, FacetBranch, nil), []int{16}},
+		{"tests env", t(FacetEnv, sp("local/test")), []int{17}},
+		{"tests repo and branch", t(FacetEnv, sp(record.EnvDefault), FacetRepo, sp(wtRepo), FacetBranch, sp("main")), []int{14}},
 	}
 }
 
@@ -142,10 +160,14 @@ func TestToSQLFocus(t *testing.T) {
 			t.Errorf("%q in the statement:\n%s", not, stmt)
 		}
 	}
-	// Under All apps the focus selects nothing.
+	// Under All apps the focus selects only its mode.
 	q.App = "*"
-	if all, err := ToSQL(q, duckLogSchema, &Result{}); err != nil || strings.Contains(all, "-- focus:") || strings.Contains(all, "env_key =") {
+	if all, err := ToSQL(q, duckLogSchema, &Result{}); err != nil || strings.Contains(all, "-- focus:") || strings.Contains(all, "env_key =") || !strings.Contains(all, "test = false") {
 		t.Errorf("All apps: %v\n%s", err, all)
+	}
+	q.Focus.Tests = true
+	if all, err := ToSQL(q, duckLogSchema, &Result{}); err != nil || !strings.Contains(all, "-- focus: app=* (tests)\n") || strings.Contains(all, "env_key =") || !strings.Contains(all, "test = true") {
+		t.Errorf("All apps, tests: %v\n%s", err, all)
 	}
 }
 

@@ -3,11 +3,13 @@ package store
 import (
 	"context"
 	"reflect"
+	"sort"
 	"testing"
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
 // envStaging is the _env of a record whose deployment.environment.name is
@@ -45,22 +47,28 @@ func envRecs(base time.Time) []record.Record {
 
 // TestQueryFocusEnvSplitProcess: a process whose records split shows only
 // its staging records under local/staging, only the others under local/dev, and both
-// with no env; facet values follow the env.
+// with no env; facet values follow the env. The test processes show only in
+// test mode.
 func TestQueryFocusEnvSplitProcess(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	ids := addAll(s, envRecs(focusBase()))
 	ctx := context.Background()
 	f := query.WorktreeFocus("", nil, sp("git@github.com:me/shop.git"), sp("fix-bids"))
-	if got := rowSeqs(focusQuery(t, s, "shop", &f)); !reflect.DeepEqual(got, ids) {
-		t.Errorf("no env = %v; want %v", got, ids)
+	if got := rowSeqs(focusQuery(t, s, "shop", &f)); !reflect.DeepEqual(got, ids[:2]) {
+		t.Errorf("no env = %v; want %v", got, ids[:2])
+	}
+	tf := f
+	tf.Tests = true
+	if got := rowSeqs(focusQuery(t, s, "shop", &tf)); !reflect.DeepEqual(got, ids[2:]) {
+		t.Errorf("tests, no env = %v; want %v", got, ids[2:])
 	}
 	for _, c := range []struct {
 		env  string
 		want []int
 	}{
 		{record.EnvDefault, ids[:1]},
-		{envStaging, ids[1:]},
+		{envStaging, ids[1:2]},
 	} {
 		ef := envFocus(f, c.env)
 		if got := rowSeqs(focusQuery(t, s, "shop", &ef)); !reflect.DeepEqual(got, c.want) {
@@ -70,5 +78,104 @@ func TestQueryFocusEnvSplitProcess(t *testing.T) {
 	vals, err := s.FacetValues(ctx, envFocus(query.Focus{App: "shop"}, record.EnvDefault), []query.Facet{query.FacetBranch})
 	if err != nil || len(vals[query.FacetBranch]) != 1 || vals[query.FacetBranch][0].N != 1 {
 		t.Errorf("local/dev branch values %+v, %v", vals, err)
+	}
+}
+
+// modeSpan is a span (no process: it marks only itself) of app in trace
+// tid; test gives it a test.* key, so it is a test record.
+func modeSpan(t *testing.T, app, tid, sid, parent string, at time.Time, test bool) record.Record {
+	t.Helper()
+	r := span(t, tid, sid, parent, "op", app, at)
+	r.AppKey = app
+	if test {
+		r.Fields["test.case.name"] = "case"
+	}
+	return r
+}
+
+// TestAllAppsKeepsMode: under All apps a test-mode focus keeps only the test
+// spans of every app and app mode (no focus) only the app spans, in the page
+// query, the favorites' counts and the aggregate's roots.
+func TestAllAppsKeepsMode(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	base := focusBase()
+	ids := addAll(s, []record.Record{
+		modeSpan(t, "shop", "a1", "1", "", base, false),
+		modeSpan(t, "shop", "a2", "2", "", base.Add(time.Minute), true),
+		modeSpan(t, "cart", "a3", "3", "", base.Add(2*time.Minute), false),
+		modeSpan(t, "cart", "a4", "4", "", base.Add(3*time.Minute), true),
+	})
+	ctx := context.Background()
+	sch, err := s.Schema("*", record.SourceOtel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sch = schema.Effective(sch, nil)
+	run := func(f *query.Focus) []int {
+		t.Helper()
+		q := query.Query{Source: record.SourceOtel, App: "*", Range: query.Range{From: "all"}, Limit: query.MaxLimit, Focus: f}
+		r, err := s.Query(ctx, sch, q, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rowSeqs(r)
+	}
+	tests, apps := []int{ids[1], ids[3]}, []int{ids[0], ids[2]}
+	if got := run(&query.Focus{Tests: true}); !reflect.DeepEqual(got, tests) {
+		t.Errorf("tests = %v; want %v", got, tests)
+	}
+	// A single app's facets don't apply under All apps; its mode does.
+	env := envFocus(query.Focus{App: "shop", Tests: true}, record.EnvDefault)
+	if got := run(&env); !reflect.DeepEqual(got, tests) {
+		t.Errorf("tests with an env = %v; want %v", got, tests)
+	}
+	if got := run(nil); !reflect.DeepEqual(got, apps) {
+		t.Errorf("no focus = %v; want %v", got, apps)
+	}
+	if got := run(&query.Focus{}); !reflect.DeepEqual(got, apps) {
+		t.Errorf("app mode = %v; want %v", got, apps)
+	}
+	for _, c := range []struct {
+		f    *query.Focus
+		want int
+	}{{nil, 2}, {&query.Focus{App: "*", Tests: true}, 2}, {&query.Focus{App: "shop", Tests: true}, 1}} {
+		res, err := s.Counts(ctx, sch, record.SourceOtel, []query.CountSpec{{App: "*"}}, time.Time{}, time.Time{}, c.f)
+		if err != nil || len(res) != 1 || res[0].N != c.want {
+			t.Errorf("counts %+v = %+v, %v; want %d", c.f, res, err, c.want)
+		}
+	}
+	for _, c := range []struct {
+		f    *query.Focus
+		want []int
+	}{{nil, apps}, {&query.Focus{Tests: true}, tests}} {
+		recs, err := s.AggregateRecords("op", "", time.Time{}, time.Time{}, c.f)
+		var got []int
+		for _, r := range recs {
+			got = append(got, r.Seq)
+		}
+		sort.Ints(got)
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("aggregate %+v = %v, %v; want %v", c.f, got, err, c.want)
+		}
+	}
+}
+
+// TestTraceShowsBothModes: a trace is shown whole, its app and test spans
+// alike.
+func TestTraceShowsBothModes(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	base := focusBase()
+	root := modeSpan(t, "shop", "b1", "1", "", base, false)
+	ids := addAll(s, []record.Record{root, modeSpan(t, "shop", "b1", "2", "1", base.Add(time.Millisecond), true)})
+	recs, err := s.TraceRecords(root.Fields["trace_id"].(string))
+	var got []int
+	for _, r := range recs {
+		got = append(got, r.Seq)
+	}
+	sort.Ints(got)
+	if err != nil || !reflect.DeepEqual(got, ids) {
+		t.Errorf("trace = %v, %v; want %v", got, err, ids)
 	}
 }
