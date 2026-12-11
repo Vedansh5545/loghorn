@@ -943,9 +943,10 @@ type listedJSON struct {
 
 // listFavorites lists the favorites of ?source= for ?app= (every app's for
 // allApps) in the mode ?tests=1 or the focus names, each counted within
-// ?from=&to= by one Store.Counts call over the app's effective schema, narrowed by ?focus=<focus JSON> for a single app
-// (with none, the app's default focus: see focusFor), the page's focus.
-// Hidden built-ins are listed and not counted.
+// ?from=&to= by one Store.Counts call over the app's effective schema,
+// narrowed by ?focus=<focus JSON> for a single app (with none, the app's
+// default focus: see focusFor), the page's focus. Hidden built-ins are
+// listed and not counted.
 func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 	src, ok := sourceParam(w, r)
 	if !ok {
