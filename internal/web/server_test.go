@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/query"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/store"
 	"github.com/jimbeveridge/loghorn/internal/svcconf"
 )
@@ -1311,5 +1313,94 @@ func TestQueryFilterErrorLocates(t *testing.T) {
 	}
 	if got.Filter != 1 || got.Alt != 0 || !strings.Contains(got.Error, "duration_ms") {
 		t.Errorf("= %s, want filter 1, alt 0 and a message on duration_ms", b)
+	}
+}
+
+// modeServer serves, on a unix socket, a store of app shop holding one span
+// from a test process when test is set, else one from an app process.
+func modeServer(t *testing.T, test bool) *http.Client {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	st := store.New(store.ModeLive)
+	t.Cleanup(func() { st.Close() })
+	attrs := `{"http.route":"/cart"}`
+	if test {
+		attrs = `{"test.case.name":"TestCart"}`
+	}
+	t0 := time.Now().Add(-10 * time.Minute)
+	line := fmt.Sprintf(`{"trace_id":"%032d","span_id":"%016d","parent_span_id":"","name":"op","kind":"server","start":%q,"end":%q,"duration_ms":5,"service.name":"shop","service.instance.id":"i1","attributes":%s}`,
+		1, 1, t0.Format(time.RFC3339Nano), t0.Add(time.Second).Format(time.RFC3339Nano), attrs)
+	r, ok := record.NormalizeSpan([]byte(line))
+	if !ok {
+		t.Fatal(line)
+	}
+	r.AppKey = "shop"
+	st.Add(r, time.Time{})
+	st.Flush()
+	path := filepath.Join(shortTemp(t), "s.sock")
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: New(Options{Store: st, ConfigBase: t.TempDir()})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return unixClient(path)
+}
+
+// TestNoResultsHint: a query in one mode that finds nothing says so in
+// X-Loghorn-Note when the other mode has records, in /api/query (the page's
+// JSON and an export format) and /api/sql; never when the other mode is
+// empty, and never when the query found rows.
+func TestNoResultsHint(t *testing.T) {
+	const addTests = "no app records matched; test records are separate: add -tests"
+	const dropTests = "no test records matched; app records are separate: drop -tests"
+	note := func(c *http.Client, path, body string) string {
+		t.Helper()
+		resp, b := postSQL(t, c, "http://loghorn"+path, body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s: %d %s", path, body, resp.StatusCode, b)
+		}
+		return resp.Header.Get("X-Loghorn-Note")
+	}
+	q := func(app, format string, tests bool) string {
+		f := ""
+		if tests {
+			f = `,"focus":{"tests":true}`
+		}
+		return `{"source":"otel","app":"` + app + `","range":{"from":"all"},"format":"` + format + `"` + f + `}`
+	}
+	sqlBody := func(tests bool) string {
+		return fmt.Sprintf(`{"sql":"SELECT * FROM spans","tests":%v}`, tests)
+	}
+	testsOnly := modeServer(t, true)
+	for _, format := range []string{"", "tsv"} {
+		if got := note(testsOnly, "/api/query", q("shop", format, false)); got != addTests {
+			t.Errorf("tests only, app mode, format %q: note %q", format, got)
+		}
+		if got := note(testsOnly, "/api/query", q("shop", format, true)); got != "" {
+			t.Errorf("tests only, test mode with rows, format %q: note %q", format, got)
+		}
+	}
+	if got := note(testsOnly, "/api/sql", sqlBody(false)); got != addTests {
+		t.Errorf("tests only, /api/sql app mode: note %q", got)
+	}
+	if got := note(testsOnly, "/api/sql", sqlBody(true)); got != "" {
+		t.Errorf("tests only, /api/sql test mode: note %q", got)
+	}
+	appsOnly := modeServer(t, false)
+	for _, format := range []string{"", "tsv"} {
+		if got := note(appsOnly, "/api/query", q("cart", format, false)); got != "" {
+			t.Errorf("apps only, app mode no rows, format %q: note %q", format, got)
+		}
+		if got := note(appsOnly, "/api/query", q("shop", format, true)); got != dropTests {
+			t.Errorf("apps only, test mode, format %q: note %q", format, got)
+		}
+	}
+	if got := note(appsOnly, "/api/sql", `{"sql":"SELECT * FROM spans WHERE name = 'none'"}`); got != "" {
+		t.Errorf("apps only, /api/sql app mode no rows: note %q", got)
+	}
+	if got := note(appsOnly, "/api/sql", sqlBody(true)); got != dropTests {
+		t.Errorf("apps only, /api/sql test mode: note %q", got)
 	}
 }

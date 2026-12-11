@@ -44,7 +44,8 @@ type opts struct {
 	timeoutSet              bool
 	toSQL                   bool
 	sql                     string // -sql: SQL text, @file or @-
-	focus                   string // -focus: a focus like host=laptop,branch=main,run=this
+	focus                   string // -focus: a focus like env=local/dev,branch=main
+	tests                   bool   // -tests: test data instead of app data
 
 	args []string
 }

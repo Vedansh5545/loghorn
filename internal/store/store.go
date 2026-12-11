@@ -225,6 +225,23 @@ func (s *Store) readSeq(day int) {
 // Flush waits until everything added is written.
 func (s *Store) Flush() { s.e.Sync(time.Hour) }
 
+// HasMode reports whether the store holds a record of a process in the mode
+// (tests: a test process; else an app one), by the instance index. An error
+// reads as false: it only decides whether to hint at the other mode.
+func (s *Store) HasMode(ctx context.Context, tests bool) bool {
+	defer s.read()()
+	rows, err := s.e.QueryContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+sessionInstances+` WHERE test = ?)`, tests)
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	var ok bool
+	if !rows.Next() || rows.Scan(&ok) != nil {
+		return false
+	}
+	return ok
+}
+
 // Close flushes and closes the store.
 func (s *Store) Close() error {
 	s.Flush()

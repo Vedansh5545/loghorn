@@ -11,7 +11,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
-const uiUsage = `Usage: loghorn ui [-print]
+const uiUsage = `Usage: loghorn ui [-print] [-tests]
 
 Open the running serve's web explorer in your default browser. -print only
 prints its URL. Exits 1 when serve isn't running; it never starts serve.
@@ -20,6 +20,9 @@ Inside a git repo it opens the page on that checkout: its app, its environment,
 this worktree. Before the checkout has sent anything it opens the
 app its records will most likely reach; one that sends under a new name (a
 new worktree's first run) needs ui again once its records arrive.
+
+-tests opens the page in test mode: the test processes' records (see
+'loghorn help tests').
 `
 
 // openBrowser is browser.Open, replaceable in tests.
@@ -28,6 +31,7 @@ var openBrowser = browser.Open
 func cmdUI(args []string, env cliEnv) int {
 	fs := newFlagSet("ui", uiUsage, env)
 	printOnly := fs.Bool("print", false, "print the URL instead of opening it")
+	tests := fs.Bool("tests", false, "open the page in test mode (see 'loghorn help tests')")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {
 		return code
@@ -36,12 +40,12 @@ func cmdUI(args []string, env cliEnv) int {
 		return usageError(env, "ui takes no arguments")
 	}
 	cwd, _ := os.Getwd()
-	return runUI(*printOnly, env, cwd)
+	return runUI(*printOnly, *tests, env, cwd)
 }
 
-// runUI opens (or prints) the page for serve's socket. cwd is where the
-// command ran; "" skips the repo lookup.
-func runUI(printOnly bool, env cliEnv, cwd string) int {
+// runUI opens (or prints) the page for serve's socket, in test mode when
+// tests is set. cwd is where the command ran; "" skips the repo lookup.
+func runUI(printOnly, tests bool, env cliEnv, cwd string) int {
 	path := sock.DefaultPath()
 	sess, err := sock.Probe(path)
 	if err != nil {
@@ -53,17 +57,23 @@ func runUI(printOnly bool, env cliEnv, cwd string) int {
 		return 1
 	}
 	u := sess.WebURL()
+	located := false
 	if cwd != "" {
-		l, _, inGit, err := repoFocus(sock.Client(path), "http://loghorn", sess, cwd)
+		l, _, inGit, err := repoFocus(sock.Client(path), "http://loghorn", sess, cwd, tests)
 		switch {
 		case err != nil:
 			fmt.Fprintf(env.stderr, "loghorn: can't place %s on its checkout (%v); opening the page without a focus\n", cwd, err)
 		case inGit:
 			u += strings.TrimPrefix(l.URL, "/")
+			located = true
 			if l.Step == store.StepNone {
 				fmt.Fprintf(env.stderr, "loghorn: nothing from this checkout yet; opening %s (run ui again if its records arrive under another app)\n", l.App)
 			}
 		}
+	}
+	// The located URL carries the mode; without one, only the mode.
+	if tests && !located {
+		u += "?mode=tests"
 	}
 	if printOnly {
 		fmt.Fprintln(env.stdout, u)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
@@ -35,7 +36,7 @@ func sqlStore(t *testing.T, n int) *Store {
 
 func sqlRows(t *testing.T, s *Store, q string, max int) SQLResult {
 	t.Helper()
-	res, err := s.SQL(context.Background(), q, max, nil)
+	res, err := s.SQL(context.Background(), q, max, nil, SQLOptions{})
 	if err != nil {
 		t.Fatalf("%s: %v", q, err)
 	}
@@ -70,7 +71,7 @@ func TestStoreSQLCapsRows(t *testing.T) {
 
 func TestStoreSQLRefusesWrites(t *testing.T) {
 	s := sqlStore(t, 2)
-	if _, err := s.SQL(context.Background(), `DELETE FROM loghorn_db.main.records`, 10, nil); err == nil {
+	if _, err := s.SQL(context.Background(), `DELETE FROM loghorn_db.main.records`, 10, nil, SQLOptions{}); err == nil {
 		t.Fatal("DELETE allowed")
 	}
 	if n := sqlRows(t, s, `SELECT count(*) FROM logs`, 10).Rows[0][0]; n != int64(2) {
@@ -104,7 +105,7 @@ func TestStoreSQLSeesNewFields(t *testing.T) {
 func TestModelNoMacros(t *testing.T) {
 	s := sqlStore(t, 1)
 	for _, q := range []string{`SELECT loghorn.this_run_id()`, `SELECT loghorn.this_run_start()`} {
-		_, err := s.SQL(context.Background(), q, 10, nil)
+		_, err := s.SQL(context.Background(), q, 10, nil, SQLOptions{})
 		if err == nil || !strings.Contains(err.Error(), "this_run") {
 			t.Errorf("%s: err = %v; want an unknown function", q, err)
 		}
@@ -123,7 +124,7 @@ func TestStoreSQLConcurrent(t *testing.T) {
 		}(i)
 		go func() {
 			defer wg.Done()
-			if _, err := s.SQL(context.Background(), `SELECT count(*) FROM logs`, 10, nil); err != nil {
+			if _, err := s.SQL(context.Background(), `SELECT count(*) FROM logs`, 10, nil, SQLOptions{}); err != nil {
 				errs <- err
 			}
 		}()
@@ -180,7 +181,7 @@ func TestStoreSQLReviewAttacks(t *testing.T) {
 		`SELECT * FROM (SELECT (WITH "` + secret + `" AS (SELECT 1 a) SELECT a FROM "` + secret + `") AS x), '` + secret + `'`,
 		`SELECT * FROM read_csv('` + secret + `')`,
 	} {
-		res, err := s.SQL(context.Background(), q, 10, nil)
+		res, err := s.SQL(context.Background(), q, 10, nil, SQLOptions{})
 		if err == nil {
 			t.Errorf("answered %v: %s", res.Rows, q)
 		} else if strings.Contains(err.Error(), "hunter2") {
@@ -198,7 +199,7 @@ func TestStoreSQLCapStopsTheQuery(t *testing.T) {
 	s := sqlStore(t, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	res, err := s.SQL(ctx, `SELECT range AS n FROM range(10000000000)`, 3, nil)
+	res, err := s.SQL(ctx, `SELECT range AS n FROM range(10000000000)`, 3, nil, SQLOptions{})
 	if err != nil || len(res.Rows) != 3 || !res.Truncated {
 		t.Fatalf("%v rows, truncated %v, err %v", len(res.Rows), res.Truncated, err)
 	}
@@ -215,7 +216,7 @@ func TestSQLTrailingSemicolonKeepsCap(t *testing.T) {
 		"SELECT range FROM range(10000000000) -- a comment",
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		res, err := s.SQL(ctx, q, 10, nil)
+		res, err := s.SQL(ctx, q, 10, nil, SQLOptions{})
 		cancel()
 		if err != nil || len(res.Rows) != 10 || !res.Truncated {
 			t.Errorf("%q: %d rows, truncated %v, err %v", q, len(res.Rows), res.Truncated, err)
@@ -232,11 +233,11 @@ func TestSQLTrailingTextRefused(t *testing.T) {
 		`SELECT range FROM range(1000000); -- trailing`,
 		`SELECT range FROM range(1000000) /*`,
 	} {
-		if res, err := s.SQL(context.Background(), q, 10, nil); err == nil {
+		if res, err := s.SQL(context.Background(), q, 10, nil, SQLOptions{}); err == nil {
 			t.Errorf("%q: answered %d rows", q, len(res.Rows))
 		}
 	}
-	_, err := s.SQL(context.Background(), `SELECT range FROM range(1000000); -- trailing`, 10, nil)
+	_, err := s.SQL(context.Background(), `SELECT range FROM range(1000000); -- trailing`, 10, nil, SQLOptions{})
 	if err == nil || err != errTrailingText {
 		t.Errorf("error %v", err)
 	}
@@ -341,14 +342,14 @@ func TestAttrMacro(t *testing.T) {
 func TestStoreSQLServiceNameTrap(t *testing.T) {
 	s := viewStore(t)
 	sqlRows(t, s, `SELECT "service.name" FROM spans`, 5)
-	if _, err := s.SQL(context.Background(), `SELECT service.name FROM spans`, 5, nil); err == nil || !strings.Contains(err.Error(), "service") {
+	if _, err := s.SQL(context.Background(), `SELECT service.name FROM spans`, 5, nil, SQLOptions{}); err == nil || !strings.Contains(err.Error(), "service") {
 		t.Fatalf("unquoted service.name: err = %v; want DuckDB's error naming service", err)
 	}
 }
 
 func sqlErrText(t *testing.T, s *Store, q string) string {
 	t.Helper()
-	_, err := s.SQL(context.Background(), q, 5, nil)
+	_, err := s.SQL(context.Background(), q, 5, nil, SQLOptions{})
 	if err == nil {
 		t.Fatalf("%s: no error", q)
 	}
@@ -393,5 +394,50 @@ func TestModelSpanFixedColumns(t *testing.T) {
 	}
 	if got := sqlErrText(t, s, `SELECT status FROM logs`); !strings.Contains(got, `"status"`) {
 		t.Fatalf("logs.status: %s", got)
+	}
+}
+
+// TestSQLByMode: the tables hold one mode: spans and loghorn.instances only
+// app records and processes by default, only test ones with Tests, and a
+// favorite's view follows spans; loghorn.fields counts both modes.
+func TestSQLByMode(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	base := focusBase()
+	// One process each, so each has its own instance row.
+	recs := []record.Record{
+		modeSpan(t, "shop", "a1", "1", "", base, false),
+		modeSpan(t, "shop", "a2", "2", "", base.Add(time.Minute), true),
+		modeSpan(t, "cart", "a3", "3", "", base.Add(2*time.Minute), true),
+	}
+	for i := range recs {
+		recs[i].Fields["service.instance.id"] = fmt.Sprintf("i%d", i)
+	}
+	addAll(s, recs)
+	favs := []SQLFavorite{{ID: "names", Name: "Names", Scope: "global",
+		Query: query.Query{Source: record.SourceOtel, Columns: []string{"name"}}}}
+	run := func(q string, tests bool) string {
+		t.Helper()
+		res, err := s.SQL(context.Background(), q, 100, favs, SQLOptions{Tests: tests})
+		if err != nil {
+			t.Fatalf("%s (tests %v): %v", q, tests, err)
+		}
+		return fmt.Sprint(res.Rows)
+	}
+	for _, c := range []struct {
+		q          string
+		app, tests string
+	}{
+		{`SELECT app_key, test FROM spans ORDER BY seq`, "[[shop false]]", "[[shop true] [cart true]]"},
+		{`SELECT DISTINCT app_key, test FROM loghorn.instances ORDER BY app_key`, "[[shop false]]", "[[cart true] [shop true]]"},
+		{`SELECT count(*) FROM favorites.names`, "[[1]]", "[[2]]"},
+		{`SELECT sum(n) FROM loghorn.fields WHERE source = 'spans' AND path = 'test.case.name'`, "[[2]]", "[[2]]"},
+	} {
+		if got := run(c.q, false); got != c.app {
+			t.Errorf("%s: app mode %s, want %s", c.q, got, c.app)
+		}
+		if got := run(c.q, true); got != c.tests {
+			t.Errorf("%s: test mode %s, want %s", c.q, got, c.tests)
+		}
 	}
 }

@@ -173,7 +173,7 @@ func TestPlainTextRecordCarriesRunID(t *testing.T) {
 	g.r.Line([]byte(`{"message":"j","loghorn.run.id":"r0"}`))
 	g.r.Line([]byte(`{"message":"no run"}`))
 	g.st.Flush()
-	res, err := g.st.SQL(context.Background(), `SELECT message, "loghorn.run.id" FROM logs ORDER BY seq`, 10, nil)
+	res, err := g.st.SQL(context.Background(), `SELECT message, "loghorn.run.id" FROM logs ORDER BY seq`, 10, nil, store.SQLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestRecorderAttrsPlainText(t *testing.T) {
 	g.r.Line([]byte(`{"message":"j"}`))
 	g.st.Flush()
 	res, err := g.st.SQL(context.Background(),
-		`SELECT message, "host.name" FROM logs ORDER BY seq`, 10, nil)
+		`SELECT message, "host.name" FROM logs ORDER BY seq`, 10, nil, store.SQLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestRecorderSetIdentity(t *testing.T) {
 	g.r.Line([]byte("after"))
 	g.st.Flush()
 	res, err := g.st.SQL(context.Background(),
-		`SELECT message, app_key, "host.name" FROM logs ORDER BY seq`, 10, nil)
+		`SELECT message, app_key, "host.name" FROM logs ORDER BY seq`, 10, nil, store.SQLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

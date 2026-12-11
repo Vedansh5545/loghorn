@@ -45,12 +45,21 @@ type SQLFavorite struct {
 	URL                               string
 }
 
-// SQL runs a read-only query over the table model of query.SQLHeader:
+// SQLOptions is how SQL builds the table model: Tests picks the mode (test
+// records and processes in logs, spans and loghorn.instances, else app
+// ones); BaseBranch is the repo's base branch, "" for "main".
+type SQLOptions struct {
+	Tests      bool
+	BaseBranch string
+}
+
+// SQL runs a read-only query over the table model of query.SQLHeader, in
+// opt's mode:
 // logs and spans, built from the stored records and the schema inferred now,
 // and loghorn.favorites, one row per favorite of favs (of logs or spans). Anything but one
 // query over those tables is refused. At most max rows are read: the row cap
 // is part of the query, and a query it cannot wrap is refused.
-func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) (SQLResult, error) {
+func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite, opt SQLOptions) (SQLResult, error) {
 	q = strings.TrimRight(q, "; \t\r\n\f\v")
 	// A favorite whose text no literal can hold is left out before its
 	// paths can reach the tables' DDL. One of a source no table holds (the
@@ -74,7 +83,11 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite) 
 	for _, t := range tables {
 		fields[t.Source] = t.Fields
 	}
-	model := duckstore.Model{Tables: tables}
+	base := opt.BaseBranch
+	if base == "" {
+		base = "main"
+	}
+	model := duckstore.Model{Tables: tables, Tests: opt.Tests, BaseBranch: base}
 	bodies := map[string]string{} // by id: the body of each favorite view
 	owner := map[string]int{}     // by id: the row whose view it is
 	for _, f := range valid {

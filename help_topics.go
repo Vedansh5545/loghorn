@@ -15,6 +15,7 @@ type helpTopic struct {
 var helpTopics = []helpTopic{
 	{"sql", "the tables and columns, quoting, wide columns and the output caps", sqlHelp},
 	{"focus", "the focus: app, environment, worktree; one process or one run as a filter", focusHelp},
+	{"tests", "test data: a mode apart from app data, -tests on query, ui and here", testsHelp},
 	{"favorites", "favorites and field statistics as SQL", favoritesHelp},
 	{"incident", "investigating an incident in SQL, step by step", incidentHelp},
 }
@@ -138,25 +139,28 @@ const focusHelp = `loghorn help focus: the focus: app, environment, worktree; on
 A focus narrows a query to one app's records in one environment and, within
 it, one worktree (a repo and a branch). ui, query and here fill it from the
 git checkout they run in: the app whose records came from that checkout,
-environment dev/app, and the checkout's repo and branch; query notes it on
-stderr. 'loghorn here' shows the focus of the current directory.
+its most recently active environment, and the checkout's repo and branch;
+query notes it on stderr. 'loghorn here' shows the focus of the current
+directory. A focus is always in one mode, app data or test data (-tests;
+loghorn help tests).
 
 query's -focus sets the focus of a URL's query, winning over the URL's own:
-  -focus env=dev/test,repo=https://github.com/acme/shop,branch=main
+  -focus env=local/dev,repo=https://github.com/acme/shop,branch=main
 An empty value is NULL (branch= reads records with no branch), and env=* is
 every environment. -focus no longer takes run=, at=, host=, service= or
 commit=: filter on the columns below instead, or set the range.
 
-Environments: a record is in dev/test when it carries a test.* key (it came
-from a test process), else in dev/app. logs and spans have its env_key, and
-loghorn.instances has one row per instance and environment, so a process
-that wrote both has a row in each:
+Environments: a record's environment is <provider>/<name>, its
+cloud.provider and its deployment.environment.name as sent (local and dev
+when it sends none), such as local/dev or gcp/staging. logs and spans have
+it as env_key, and loghorn.instances has one row per instance and
+environment, so a process that wrote two has a row in each:
   loghorn query -sql 'SELECT app_key, env_key, count(*) AS n FROM spans GROUP BY ALL ORDER BY ALL'
 
 A worktree's records in SQL (-to-sql prints this condition for a focus):
   loghorn query -sql @- <<'SQL'
   SELECT "time", name, duration_ms FROM spans
-  WHERE app_key = 'shop' AND env_key = 'dev/app' AND "vcs.ref.head.name" = 'main'
+  WHERE app_key = 'shop' AND env_key = 'local/dev' AND "vcs.ref.head.name" = 'main'
   ORDER BY "time" DESC LIMIT 20
   SQL
 
@@ -224,7 +228,41 @@ app records by joining spans on seq (loghorn help focus):
   SELECT f."time", f."http.route", f.duration_ms FROM favorites.slow_cart f
   JOIN spans s ON s.seq = f.seq
   WHERE f."time" >= now() - INTERVAL 1 DAY AND s."time" >= now() - INTERVAL 1 DAY
-    AND s.env_key = 'dev/app' AND s."vcs.ref.head.name" = 'fix-bids'
+    AND s.env_key = 'local/dev' AND s."vcs.ref.head.name" = 'fix-bids'
   ORDER BY f.duration_ms DESC
   SQL
+`
+
+const testsHelp = `loghorn help tests: test data, a mode apart from app data
+
+loghorn keeps two kinds of records apart: app records, sent while an app
+ran, and test records, sent by test processes. Every page, query and table
+reads one mode, never both. App data is the default; -tests switches
+query, ui and here to test data:
+  loghorn ui -tests
+  loghorn here -tests
+  loghorn query -tests 'http://127.0.0.1:4380/?app=shop&mode=tests&q=…'
+A page link carries its mode (mode=tests), and query refuses a link whose
+mode -tests contradicts, naming the fix. A query that finds nothing says
+on stderr when the other mode has records.
+
+What makes a test: a record marks one when it has a key starting test.
+(test.case.name, test.suite.name, or the resource's otel.resource.test.*),
+or its deployment.environment.name is test. The process is the unit: once
+one record of a process (its service.instance.id, else its pid, else its
+loghorn run) marks a test, all of that process's records are test
+records, those it sent before the mark included.
+
+The environment stays a facet in either mode (loghorn help focus):
+  loghorn query -tests -focus env=gcp/staging '…'
+
+With -sql, logs, spans and loghorn.instances hold the mode's records and
+processes only, and the favorites' views follow them; loghorn.fields counts
+the fields of both modes. Traces opened by id show both. The SQL that
+query -tests -to-sql prints runs under -tests -sql.
+  loghorn query -tests -sql 'SELECT app_key, env_key, count(*) AS n FROM spans GROUP BY ALL ORDER BY ALL'
+  loghorn query -tests -sql 'SELECT app_key, kind, key, last_time FROM loghorn.instances ORDER BY last_time DESC LIMIT 10'
+
+Older links named the mode as an environment: env=dev/test reads as test
+mode and env=dev/app as app mode, for one more release. -focus refuses both.
 `

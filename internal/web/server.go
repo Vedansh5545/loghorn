@@ -618,13 +618,21 @@ func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// A query that matched nothing says when the other mode has records.
+	hint := ""
+	if format != export.SQL && res.Matched == 0 {
+		hint = s.modeHint(r.Context(), q.Focus.Mode())
+	}
 	switch format {
 	case "":
+		if hint != "" {
+			w.Header().Set("X-Loghorn-Note", hint)
+		}
 		writeJSON(w, http.StatusOK, res)
 	case export.SQL:
 		writeSQL(w, q, sch, &res)
 	default:
-		writeExport(w, format, &res, sch, q)
+		writeExport(w, format, &res, sch, q, hint)
 	}
 }
 
@@ -644,8 +652,9 @@ func writeSQL(w http.ResponseWriter, q query.Query, sch schema.Schema, res *quer
 }
 
 // writeExport answers a query in an export format: the text with the format's
-// Content-Type, and what the result left out in X-Loghorn-Note.
-func writeExport(w http.ResponseWriter, f export.Format, res *query.Result, sch schema.Schema, q query.Query) {
+// Content-Type, and what the result left out in X-Loghorn-Note, followed by
+// hint (modeHint) when it is not "".
+func writeExport(w http.ResponseWriter, f export.Format, res *query.Result, sch schema.Schema, q query.Query, hint string) {
 	var b bytes.Buffer
 	if err := export.Write(&b, f, res, sch); err != nil {
 		code := http.StatusInternalServerError
@@ -657,8 +666,15 @@ func writeExport(w http.ResponseWriter, f export.Format, res *query.Result, sch 
 	}
 	w.Header().Set("Content-Type", f.ContentType())
 	w.Header().Set("Cache-Control", "no-store")
+	var notes []string
 	if note := export.Note(res, q); note != "" {
-		w.Header().Set("X-Loghorn-Note", note)
+		notes = append(notes, note)
+	}
+	if hint != "" {
+		notes = append(notes, hint)
+	}
+	if len(notes) > 0 {
+		w.Header().Set("X-Loghorn-Note", strings.Join(notes, "; "))
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(b.Bytes())

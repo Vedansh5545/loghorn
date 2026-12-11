@@ -18,7 +18,7 @@ import (
 // favSQL runs q over s's model with favs.
 func favSQL(t *testing.T, s *Store, q string, favs []SQLFavorite) SQLResult {
 	t.Helper()
-	res, err := s.SQL(context.Background(), q, 1000, favs)
+	res, err := s.SQL(context.Background(), q, 1000, favs, SQLOptions{})
 	if err != nil {
 		t.Fatalf("%s: %v", q, err)
 	}
@@ -365,7 +365,7 @@ func slowCart() SQLFavorite {
 // sqlErr is the error s.SQL gives q, failing the test when there is none.
 func sqlErr(t *testing.T, s *Store, q string, favs []SQLFavorite) error {
 	t.Helper()
-	_, err := s.SQL(context.Background(), q, 10, favs)
+	_, err := s.SQL(context.Background(), q, 10, favs, SQLOptions{})
 	if err == nil {
 		t.Fatalf("%s: no error", q)
 	}

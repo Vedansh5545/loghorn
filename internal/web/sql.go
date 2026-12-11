@@ -44,6 +44,11 @@ type sqlRequest struct {
 	// TimeoutMS bounds the query: 0 is store.SQLTimeout, at most
 	// store.MaxSQLTimeout.
 	TimeoutMS int64 `json:"timeout_ms"`
+	// Tests is the mode: logs, spans and loghorn.instances hold test
+	// records and processes when set, app ones otherwise.
+	Tests bool `json:"tests"`
+	// BaseBranch is the repo's base branch ("" for main).
+	BaseBranch string `json:"base_branch"`
 }
 
 // sql answers POST /api/sql: one read-only query over the table model (see
@@ -51,6 +56,8 @@ type sqlRequest struct {
 // (default DefaultSQLLimit) with X-Loghorn-Note saying so when more matched.
 // Each text value is cut to max_cell bytes and rows past about max_bytes of
 // answer are left out (capCells, capBytes), with a note for each.
+// The tables hold the request's mode (tests) only; a query with no rows
+// gets a note when the other mode has records (modeHint).
 // It is served on serve's unix socket only: the page never sends SQL.
 func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	if !onUnixSocket(r) {
@@ -106,7 +113,7 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	favs, favNote := s.sqlFavorites()
-	res, err := s.o.Store.SQL(ctx, req.SQL, req.Limit, favs)
+	res, err := s.o.Store.SQL(ctx, req.SQL, req.Limit, favs, store.SQLOptions{Tests: req.Tests, BaseBranch: req.BaseBranch})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
 			// Both bound what is read: seq is _id itself, and "time" is the
@@ -155,11 +162,29 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	if favNote != "" {
 		notes = append(notes, favNote)
 	}
+	if len(res.Rows) == 0 {
+		if h := s.modeHint(r.Context(), req.Tests); h != "" {
+			notes = append(notes, h)
+		}
+	}
 	if len(notes) > 0 {
 		w.Header().Set("X-Loghorn-Note", strings.Join(notes, "; "))
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(b.Bytes())
+}
+
+// modeHint is the note for an answer with no rows in mode tests when the
+// other mode has records ("" when it has none): app and test records are
+// kept apart, so a query in the wrong mode finds nothing.
+func (s *server) modeHint(ctx context.Context, tests bool) string {
+	if !s.o.Store.HasMode(ctx, !tests) {
+		return ""
+	}
+	if tests {
+		return "no test records matched; app records are separate: drop -tests"
+	}
+	return "no app records matched; test records are separate: add -tests"
 }
 
 // capCells cuts every text value of rows (a string, or JSON text) longer

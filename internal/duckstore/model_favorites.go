@@ -10,6 +10,12 @@ import (
 type Model struct {
 	Tables    []ModelTable
 	Favorites []ModelFavorite
+	// Tests is the mode: logs, spans and loghorn.instances hold only test
+	// records (and test processes) when set, only app ones otherwise.
+	// loghorn.fields covers both.
+	Tests bool
+	// BaseBranch is the repo's base branch, "" for "main".
+	BaseBranch string
 }
 
 // ModelFavorite is one row of loghorn.favorites. An empty string and a nil

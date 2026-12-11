@@ -14,18 +14,20 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
-const hereUsage = `Usage: loghorn here [-json]
+const hereUsage = `Usage: loghorn here [-json] [-tests]
 
 Show the focus that 'loghorn ui' and 'loghorn query' use in this directory:
 the git checkout, its app, environment and worktree, how it matched, the
 other worktrees of the app in that environment, and the page's URL. -json
-prints the same as one JSON object. Exits 1 when serve isn't running; it
-never starts serve.
+prints the same as one JSON object. -tests shows the test-mode focus (see
+'loghorn help tests'). Exits 1 when serve isn't running; it never starts
+serve.
 `
 
 func cmdHere(args []string, env cliEnv) int {
 	fs := newFlagSet("here", hereUsage, env)
 	asJSON := fs.Bool("json", false, "print JSON instead of text")
+	tests := fs.Bool("tests", false, "the test-mode focus (see 'loghorn help tests')")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {
 		return code
@@ -34,7 +36,7 @@ func cmdHere(args []string, env cliEnv) int {
 		return usageError(env, "here takes no arguments")
 	}
 	cwd, _ := os.Getwd()
-	return runHere(*asJSON, env, cwd)
+	return runHere(*asJSON, *tests, env, cwd)
 }
 
 // hereCandidate is one of locate's candidates, as the text view reads it.
@@ -44,8 +46,9 @@ type hereCandidate struct {
 	Last   time.Time `json:"last"`
 }
 
-// runHere prints the focus for cwd against serve's socket.
-func runHere(asJSON bool, env cliEnv, cwd string) int {
+// runHere prints the focus for cwd against serve's socket, the test-mode
+// one when tests is set.
+func runHere(asJSON, tests bool, env cliEnv, cwd string) int {
 	path := sock.DefaultPath()
 	sess, err := sock.Probe(path)
 	if err != nil {
@@ -64,7 +67,7 @@ func runHere(asJSON bool, env cliEnv, cwd string) int {
 		inGit bool
 	)
 	if cwd != "" {
-		l, g, inGit, err = repoFocus(client, base, sess, cwd)
+		l, g, inGit, err = repoFocus(client, base, sess, cwd, tests)
 		if err != nil {
 			fmt.Fprintf(env.stderr, "loghorn: can't place %s on its checkout: %v\n", cwd, err)
 			return 1
@@ -80,17 +83,20 @@ func runHere(asJSON bool, env cliEnv, cwd string) int {
 			}
 		}
 	}
-	if asJSON {
-		return hereJSON(env, g, inGit, l, u)
+	if tests && !inGit {
+		u += "?mode=tests"
 	}
-	hereText(env, g, inGit, l, cands, u, time.Now())
+	if asJSON {
+		return hereJSON(env, g, inGit, tests, l, u)
+	}
+	hereText(env, g, inGit, tests, l, cands, u, time.Now())
 	return 0
 }
 
-func hereJSON(env cliEnv, g gitInfo, inGit bool, l located, u string) int {
+func hereJSON(env cliEnv, g gitInfo, inGit, tests bool, l located, u string) int {
 	out := map[string]any{
 		"git": nil, "app": nil, "env": nil, "match": map[string]any{"step": nil, "app": nil},
-		"focus": nil, "others": []json.RawMessage{}, "url": u,
+		"focus": nil, "others": []json.RawMessage{}, "url": u, "tests": tests,
 	}
 	if inGit {
 		out["git"] = map[string]any{
@@ -120,7 +126,7 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-func hereText(env cliEnv, g gitInfo, inGit bool, l located, cands []hereCandidate, u string, now time.Time) {
+func hereText(env cliEnv, g gitInfo, inGit, tests bool, l located, cands []hereCandidate, u string, now time.Time) {
 	w := env.stdout
 	line := func(label, format string, a ...any) {
 		fmt.Fprintf(w, "%-9s%s\n", label, fmt.Sprintf(format, a...))
@@ -147,11 +153,19 @@ func hereText(env cliEnv, g gitInfo, inGit bool, l located, cands []hereCandidat
 		line("", "commit %s (HEAD)", short(g.Commit))
 	}
 	if !inGit {
-		line("focus", "default: most recently active environment and worktree")
+		if tests {
+			line("focus", "default: most recently active test environment and worktree (tests)")
+		} else {
+			line("focus", "default: most recently active environment and worktree")
+		}
 		line("url", "%s", u)
 		return
 	}
-	line("app", "%s", l.App)
+	if tests {
+		line("app", "%s (tests)", l.App)
+	} else {
+		line("app", "%s", l.App)
+	}
 	line("env", "%s", ptrOr(l.Focus.Constraints[query.FacetEnv], "(any)"))
 	if b := l.Focus.Constraints[query.FacetBranch]; b != nil && *b != "" {
 		line("worktree", "%s · %s", *b, repoName(l.Focus.Constraints[query.FacetRepo]))

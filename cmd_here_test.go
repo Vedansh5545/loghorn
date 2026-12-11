@@ -13,7 +13,7 @@ func hereRunCmd(t *testing.T, path, cwd string, asJSON bool) (int, string, strin
 	t.Helper()
 	t.Setenv("LOGHORN_SOCKET", path)
 	var out, errb bytes.Buffer
-	code := runHere(asJSON, cliEnv{stdout: &out, stderr: &errb}, cwd)
+	code := runHere(asJSON, false, cliEnv{stdout: &out, stderr: &errb}, cwd)
 	return code, out.String(), errb.String()
 }
 
@@ -185,5 +185,44 @@ func TestHereUsageError(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := cmdHere([]string{"extra"}, cliEnv{stdout: &out, stderr: &errb}); code != 2 {
 		t.Errorf("exit %d, want 2", code)
+	}
+}
+
+// TestHereTests: here -tests shows the test-mode focus: the locate asks for
+// it, the app line says (tests), the URL carries mode=tests and -json has
+// "tests": true.
+func TestHereTests(t *testing.T) {
+	f := newFakeServe(t)
+	f.env = "local/dev"
+	dir := namedRepo(t, "shop", "fix-bids")
+	t.Setenv("LOGHORN_SOCKET", f.path)
+	var out, errb bytes.Buffer
+	if code := runHere(false, true, cliEnv{stdout: &out, stderr: &errb}, dir); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, errb.String())
+	}
+	for _, s := range []string{"app      shop (tests)\n", "&mode=tests\n"} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("missing %q in\n%s", s, out.String())
+		}
+	}
+	if ls := f.locates(); len(ls) != 1 || ls[0].Get("tests") != "1" {
+		t.Errorf("locates %v", ls)
+	}
+	out.Reset()
+	if code := runHere(true, true, cliEnv{stdout: &out, stderr: &errb}, dir); code != 0 {
+		t.Fatalf("-json: exit %d, stderr %q", code, errb.String())
+	}
+	var m struct {
+		Tests bool `json:"tests"`
+		Focus struct {
+			Tests bool `json:"tests"`
+		} `json:"focus"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil || !m.Tests || !m.Focus.Tests {
+		t.Errorf("-json %v: %s", err, out.String())
+	}
+	out.Reset()
+	if code := runHere(false, true, cliEnv{stdout: &out, stderr: &errb}, nonGitDir(t)); code != 0 || !strings.Contains(out.String(), "?mode=tests\n") {
+		t.Errorf("outside git: exit %d\n%s", code, out.String())
 	}
 }

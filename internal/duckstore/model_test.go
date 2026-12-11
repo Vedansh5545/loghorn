@@ -35,7 +35,13 @@ func spanTable() ModelTable {
 // withModel applies the model of tables and runs fn under it.
 func withModel(t *testing.T, g *rig, fn func(), tables ...ModelTable) {
 	t.Helper()
-	core, views := ModelDDL(Model{Tables: tables})
+	withModelOf(t, g, Model{Tables: tables}, fn)
+}
+
+// withModelOf runs fn with the model m applied.
+func withModelOf(t *testing.T, g *rig, m Model, fn func()) {
+	t.Helper()
+	core, views := ModelDDL(m)
 	err := g.e.WithModel(context.Background(), core, views, func() error { fn(); return nil })
 	if err != nil {
 		t.Fatal(err)
@@ -391,20 +397,29 @@ func TestFavoriteViewBindFailure(t *testing.T) {
 }
 
 // TestModelViewsEnvKey: env_key is the record's _env and test its _test,
-// in logs.
+// in logs, and the model holds one mode: app records, or with Tests only
+// test ones.
 func TestModelViewsEnvKey(t *testing.T) {
 	g := newRig(t)
 	g.add(
 		logRec(t, "api", "app", `,"test.case.name":"TestX"`),
 		logRec(t, "api", "app", `,"deployment.environment.name":"staging"`),
 	)
-	withModel(t, g, func() {
-		var tests, staging int
-		if err := g.e.DB().QueryRow(`SELECT count(*) FILTER (WHERE env_key = 'local/dev' AND test), count(*) FILTER (WHERE env_key = 'local/staging' AND NOT test) FROM logs`).Scan(&tests, &staging); err != nil {
-			t.Fatal(err)
-		}
-		if tests != 1 || staging != 1 {
-			t.Errorf("local/dev test %d, local/staging app %d, want 1 and 1", tests, staging)
-		}
-	}, appTable())
+	for _, tests := range []bool{false, true} {
+		withModelOf(t, g, Model{Tables: []ModelTable{appTable()}, Tests: tests}, func() {
+			var n int
+			var env string
+			var test bool
+			if err := g.e.DB().QueryRow(`SELECT count(*) OVER (), env_key, test FROM logs`).Scan(&n, &env, &test); err != nil {
+				t.Fatal(err)
+			}
+			want := "local/staging"
+			if tests {
+				want = "local/dev"
+			}
+			if n != 1 || env != want || test != tests {
+				t.Errorf("tests %v: %d rows, env %s, test %v; want 1, %s", tests, n, env, test, want)
+			}
+		})
+	}
 }

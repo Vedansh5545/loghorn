@@ -69,7 +69,8 @@ func WithFixed(s schema.Schema) schema.Schema {
 // the records and their archives (one per table of m.Tables); and the schema
 // loghorn with the macro loghorn.attr and the views loghorn.tables,
 // loghorn.fields, loghorn.instances and loghorn.favorites (m.Favorites). Everything is dropped and made again, so
-// a table that is gone loses its view. views makes favorites."<id>" for each
+// a table that is gone loses its view. logs, spans and loghorn.instances
+// hold only m.Tests's mode; loghorn.fields covers both. views makes favorites."<id>" for each
 // favorite with a View body; WithModel applies them after core, one by one.
 //
 // A view added to the loghorn schema changes the loghorn.tables list that
@@ -83,7 +84,7 @@ func ModelDDL(m Model) (core, views []string) {
 		"DROP VIEW IF EXISTS memory.main.spans",
 		"DROP SCHEMA IF EXISTS memory.loghorn CASCADE",
 		"CREATE SCHEMA memory.loghorn",
-		instancesView,
+		instancesView(m.Tests),
 		attrMacro,
 	}
 	seen := map[string]bool{}
@@ -91,7 +92,7 @@ func ModelDDL(m Model) (core, views []string) {
 		name := ModelTableName(t.Source)
 		if !seen[name] {
 			seen[name] = true
-			core = append(core, "CREATE VIEW memory.main."+name+" AS "+modelSelect(t))
+			core = append(core, "CREATE VIEW memory.main."+name+" AS "+modelSelect(t, m.Tests))
 		}
 	}
 	for _, f := range m.Favorites {
@@ -119,12 +120,23 @@ const runKeySQL = `CASE WHEN run_value IS NOT NULL THEN 'run:' || run_value WHEN
 // instancesView is loghorn.instances: the instance index as the model shows
 // it, times as TIMESTAMPTZ, run_key the key of the instance's run
 // (runKeySQL), test whether any of its records is a test record and
-// test_run its test run's id.
-const instancesView = `CREATE VIEW memory.loghorn.instances AS
+// test_run its test run's id. It lists only the processes of the mode:
+// test ones when tests is set, app ones otherwise.
+func instancesView(tests bool) string {
+	return `CREATE VIEW memory.loghorn.instances AS
 SELECT kind, key, ` + runKeySQL + ` AS run_key, app_key, env_key, host, repo, branch, env, service, "commit", pid, day,
   CAST(timezone('UTC', first_time) AS TIMESTAMPTZ) AS first_time, CAST(timezone('UTC', last_time) AS TIMESTAMPTZ) AS last_time,
   first_id, last_id, n, test, test_run
-FROM ` + sessionSchema + `all_instances`
+FROM ` + sessionSchema + `all_instances WHERE test = ` + boolLit(tests)
+}
+
+// boolLit is b as a SQL literal.
+func boolLit(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
 
 // attrMacro is loghorn.attr(j, key): the string at the flat key of the JSON
 // object j, read as a JSON pointer so any key (one starting with $ or /, or
@@ -282,9 +294,11 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 	return append(cols, rest...)
 }
 
-// modelSelect is the body of t's view. Its "time" is the stored _ts (tsExpr),
-// not a cast of _time, so a filter on it reaches the scans and prunes.
-func modelSelect(t ModelTable) string {
+// modelSelect is the body of t's view, of the records of one mode (_test
+// equal to tests, a literal in the relation's innermost WHERE). Its "time"
+// is the stored _ts (tsExpr), not a cast of _time, so a filter on it
+// reaches the scans and prunes.
+func modelSelect(t ModelTable, tests bool) string {
 	cols := modelColumnsOf(t)
 	out := []string{"_id AS seq", `_ts AS "time"`, "_app_key AS app_key", "_env AS env_key", "_test AS test", "_text AS raw"}
 	for _, a := range record.IdentityColumns {
@@ -294,7 +308,7 @@ func modelSelect(t ModelTable) string {
 		out = append(out, modelValue("v"+itoa(i), f.Type)+" AS "+ident(f.Path))
 	}
 	out = append(out, "attributes")
-	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "", append(promotedIdentity(), "_ts", "_env", "_test"), lit) + ")"
+	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", cols, "_test = "+boolLit(tests), append(promotedIdentity(), "_ts", "_env", "_test"), lit) + ")"
 }
 
 // modelValue is the model's value of v, Relation's value of a field of type

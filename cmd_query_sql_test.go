@@ -113,7 +113,7 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 		"query": {
 			`SELECT * FROM loghorn.tables`, // discovery, not a stream that may not exist
 			"a note on stderr says when rows or values were cut", "-max-cell", "-max-bytes", "-timeout",
-			"loghorn help <topic>", "sql ", "focus ", "favorites ", "incident ",
+			"loghorn help <topic>", "sql ", "focus ", "tests ", "favorites ", "incident ", "-tests",
 		},
 		"sql": {
 			`-sql @- <<'SQL'`, // quoting: SQL literals need single quotes
@@ -122,6 +122,7 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 			"instead of SELECT *", "unnest(json_keys(attributes))", "-max-cell", "-max-bytes",
 		},
 		"focus":     {"env_key", "loghorn.instances", "-focus env=", "env=*", `"vcs.ref.head.name" = 'main'`, `"service.instance.id"`, `"loghorn.run.id"`, "run=, at=, host=, service= or\ncommit="},
+		"tests":     {"-tests", "test", "loghorn.fields", "mode=tests", "test.case.name", "env=gcp/staging", "dev/test"},
 		"favorites": {"loghorn.favorites", "where_sql", `favorites."`, "loghorn.fields"},
 		"incident":  {"favorites.slow_cart", "baseline"},
 	} {
@@ -172,24 +173,36 @@ func TestQuerySQLFavorites(t *testing.T) {
 	}
 }
 
+// helpExample is one SQL statement the help teaches, and whether it is
+// taught with -tests.
+type helpExample struct {
+	sql   string
+	tests bool
+}
+
 // helpExamples are the SQL statements query's help and the topics teach: each -sql '...'
-// one-liner (its '\” quoting undone) and each -sql @- heredoc block.
-func helpExamples(t *testing.T) []string {
+// one-liner (its '\” quoting undone) and each -sql @- heredoc block, with
+// or without -tests before -sql.
+func helpExamples(t *testing.T) []helpExample {
 	t.Helper()
-	var out []string
+	var out []helpExample
 	lines := strings.Split(strings.Join(helpTexts(), "\n"), "\n")
 	for i := 0; i < len(lines); i++ {
 		l := strings.TrimSpace(lines[i])
+		tests := strings.HasPrefix(l, "loghorn query -tests -sql ")
+		if tests {
+			l = "loghorn query -sql " + strings.TrimPrefix(l, "loghorn query -tests -sql ")
+		}
 		switch {
 		case strings.HasPrefix(l, "loghorn query -sql '") && strings.HasSuffix(l, "'"):
 			q := strings.TrimSuffix(strings.TrimPrefix(l, "loghorn query -sql '"), "'")
-			out = append(out, strings.ReplaceAll(q, `'\''`, "'"))
+			out = append(out, helpExample{strings.ReplaceAll(q, `'\''`, "'"), tests})
 		case strings.HasPrefix(l, "loghorn query -sql @- <<'SQL'"):
 			var b []string
 			for i++; i < len(lines) && strings.TrimSpace(lines[i]) != "SQL"; i++ {
 				b = append(b, lines[i])
 			}
-			out = append(out, strings.Join(b, "\n"))
+			out = append(out, helpExample{strings.Join(b, "\n"), tests})
 		}
 	}
 	return out
@@ -216,6 +229,15 @@ func TestQueryUsageExamplesRun(t *testing.T) {
 		}
 		st.Add(r, time.Time{})
 	}
+	// A test process's slow span, for the -tests examples: app mode (and
+	// so favorites.slow_cart) never sees it.
+	tl := fmt.Sprintf(`{"trace_id":"%032d","span_id":"%016d","parent_span_id":"","name":"test-op","kind":"server","start":%q,"end":%q,"duration_ms":900,"service.name":"shop-api","service.instance.id":"i-test","attributes":{"http.route":"/cart","test.case.name":"TestCart"}}`,
+		9, 9, at.Format(time.RFC3339Nano), at.Add(time.Second).Format(time.RFC3339Nano))
+	tr, ok := record.NormalizeSpan([]byte(tl))
+	if !ok {
+		t.Fatalf("bad span %s", tl)
+	}
+	st.Add(tr, time.Time{})
 	st.Flush()
 	now := time.Now()
 	h := web.New(web.Options{Store: st, ConfigBase: base, Now: func() time.Time { return now }, PID: 4001, Port: 5001, Started: now})
@@ -232,13 +254,24 @@ func TestQueryUsageExamplesRun(t *testing.T) {
 	if len(ex) < 8 {
 		t.Fatalf("found only %d examples in the help", len(ex))
 	}
+	tests := 0
 	for _, q := range ex {
-		if r := runCLI(t, opts{sql: "@-"}, strings.NewReader(q), path); r.code != 0 {
-			t.Errorf("exit %d for\n%s\nstderr %q", r.code, q, r.stderr)
+		if q.tests {
+			tests++
 		}
+		if r := runCLI(t, opts{sql: "@-", tests: q.tests}, strings.NewReader(q.sql), path); r.code != 0 {
+			t.Errorf("exit %d for (tests %v)\n%s\nstderr %q", r.code, q.tests, q.sql, r.stderr)
+		}
+	}
+	if tests == 0 {
+		t.Error("found no -tests -sql examples in the help")
 	}
 	if r := runCLI(t, opts{sql: `SELECT count(*) AS n FROM favorites.slow_cart`}, nil, path); r.stdout != "n\n3\n" {
 		t.Errorf("slow_cart view: %q %q", r.stdout, r.stderr)
+	}
+	// In test mode the favorite's view reads the test span only.
+	if r := runCLI(t, opts{sql: `SELECT count(*) AS n FROM favorites.slow_cart`, tests: true}, nil, path); r.stdout != "n\n1\n" {
+		t.Errorf("slow_cart view -tests: %q %q", r.stdout, r.stderr)
 	}
 }
 

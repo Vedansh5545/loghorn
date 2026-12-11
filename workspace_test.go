@@ -176,6 +176,10 @@ func newFakeServe(t *testing.T) *fakeServe {
 				u += "&" + k + "=" + url.QueryEscape(q.Get(k))
 			}
 		}
+		if q.Get("tests") == "1" {
+			focus["tests"] = true
+			u += "&mode=tests"
+		}
 		step := "branch"
 		f.mu.Lock()
 		if f.step != "" {
@@ -244,7 +248,7 @@ func repoFocusOf(t *testing.T, f *fakeServe, cwd string) (located, gitInfo, bool
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, g, ok, err := repoFocus(sock.Client(f.path), "http://loghorn", sess, cwd)
+	l, g, ok, err := repoFocus(sock.Client(f.path), "http://loghorn", sess, cwd, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,5 +337,22 @@ func TestRepoFocusOutsideGit(t *testing.T) {
 	}
 	if n := len(f.locates()); n != 0 {
 		t.Errorf("%d locate requests", n)
+	}
+}
+
+// TestDefaultBranch: origin's HEAD names the base branch; with none it is
+// main.
+func TestDefaultBranch(t *testing.T) {
+	dir := namedRepo(t, "shop", "fix-bids")
+	if got := defaultBranch(dir); got != "main" {
+		t.Errorf("no origin: %q", got)
+	}
+	gitIn(t, dir, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+	gitIn(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk")
+	if got := defaultBranch(dir); got != "trunk" {
+		t.Errorf("origin/HEAD -> trunk: %q", got)
+	}
+	if got := defaultBranch(nonGitDir(t)); got != "main" {
+		t.Errorf("outside git: %q", got)
 	}
 }

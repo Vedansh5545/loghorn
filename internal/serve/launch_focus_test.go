@@ -10,6 +10,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
 // TestRunLinesJoinedFocus: a launch's captured lines before and after they
@@ -25,7 +26,7 @@ func TestRunLinesJoinedFocus(t *testing.T) {
 
 	ctx := context.Background()
 	seqOf := map[string]int{}
-	res, err := s.st.SQL(ctx, `SELECT message, seq FROM logs WHERE message LIKE 'line %'`, 10, nil)
+	res, err := s.st.SQL(ctx, `SELECT message, seq FROM logs WHERE message LIKE 'line %'`, 10, nil, store.SQLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func TestRunLinesJoinedFocus(t *testing.T) {
 	}
 
 	res, err = s.st.SQL(ctx, `SELECT app_key, coalesce(service, '-'), n FROM loghorn.instances
-		WHERE kind = 'launch' AND app_key = 'shop'`, 10, nil)
+		WHERE kind = 'launch' AND app_key = 'shop'`, 10, nil, store.SQLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

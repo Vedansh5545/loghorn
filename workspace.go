@@ -124,8 +124,10 @@ const locateTimeout = 10 * time.Second
 // repoFocus asks serve (at base, through client) which focus opens the
 // checkout holding cwd: the checkout's repo and branch (its commit when
 // detached) on serve's host, with the checkout's directory name as the app.
-// It is false, with no request, when cwd is not in git.
-func repoFocus(client *http.Client, base string, sess sock.Session, cwd string) (located, gitInfo, bool, error) {
+// The match is among the records of the mode: test processes' when tests is
+// set, app ones otherwise. It is false, with no request, when cwd is not in
+// git.
+func repoFocus(client *http.Client, base string, sess sock.Session, cwd string, tests bool) (located, gitInfo, bool, error) {
 	g, ok := readGit(cwd)
 	if !ok {
 		return located{}, gitInfo{}, false, nil
@@ -143,6 +145,9 @@ func repoFocus(client *http.Client, base string, sess sock.Session, cwd string) 
 		v.Set("host", sess.Host)
 	}
 	v.Set("app", filepath.Base(g.Root))
+	if tests {
+		v.Set("tests", "1")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), locateTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/focus/locate?"+v.Encode(), nil)
@@ -163,5 +168,26 @@ func repoFocus(client *http.Client, base string, sess sock.Session, cwd string) 
 		return located{}, g, true, fmt.Errorf("locate: %w", err)
 	}
 	l.Focus.App = l.App
+	l.Focus.Tests = tests
 	return l, g, true, nil
+}
+
+// defaultBranch is the base branch of the repo at root: origin's HEAD
+// (refs/remotes/origin/HEAD, without "origin/"), else "main".
+func defaultBranch(root string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "GIT_DIR=") || strings.HasPrefix(kv, "GIT_WORK_TREE=")
+	})
+	cmd.WaitDelay = time.Second
+	b, err := cmd.Output()
+	if err != nil {
+		return "main"
+	}
+	if s := strings.TrimPrefix(strings.TrimSpace(string(b)), "origin/"); s != "" {
+		return s
+	}
+	return "main"
 }

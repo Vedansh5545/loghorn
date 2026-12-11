@@ -12,7 +12,7 @@ func uiRun(t *testing.T, path, cwd string) (int, string, string) {
 	t.Helper()
 	t.Setenv("LOGHORN_SOCKET", path)
 	var out, errb bytes.Buffer
-	code := runUI(true, cliEnv{stdout: &out, stderr: &errb}, cwd)
+	code := runUI(true, false, cliEnv{stdout: &out, stderr: &errb}, cwd)
 	return code, out.String(), errb.String()
 }
 
@@ -77,5 +77,27 @@ func TestUIHelp(t *testing.T) {
 		if strings.Contains(uiUsage, bad) {
 			t.Errorf("ui help still says %q", bad)
 		}
+	}
+}
+
+// TestUITests: ui -tests asks locate for the test-mode focus and opens a
+// page URL in test mode; outside git it opens the page in test mode alone.
+func TestUITests(t *testing.T) {
+	f := newFakeServe(t)
+	dir := namedRepo(t, "shop", "fix-bids")
+	t.Setenv("LOGHORN_SOCKET", f.path)
+	var out, errb bytes.Buffer
+	code := runUI(true, true, cliEnv{stdout: &out, stderr: &errb}, dir)
+	want := "http://127.0.0.1:4380/?app=shop&branch=fix-bids&mode=tests\n"
+	if code != 0 || out.String() != want {
+		t.Errorf("exit %d, out %q, want %q; stderr %q", code, out.String(), want, errb.String())
+	}
+	if ls := f.locates(); len(ls) != 1 || ls[0].Get("tests") != "1" {
+		t.Errorf("locates %v", ls)
+	}
+	out.Reset()
+	code = runUI(true, true, cliEnv{stdout: &out, stderr: &errb}, nonGitDir(t))
+	if code != 0 || out.String() != "http://127.0.0.1:4380/?mode=tests\n" {
+		t.Errorf("outside git: exit %d, out %q", code, out.String())
 	}
 }

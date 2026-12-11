@@ -195,15 +195,16 @@ func TestToSQLRefusesAttributesField(t *testing.T) {
 }
 
 // TestToSQLFocusOverModel: the focus SQL over the real model views (identity
-// columns read from the records, resource first) selects what RunSQL does.
+// columns read from the records, resource first) selects what RunSQL does,
+// over the model of the focus's mode (query -sql's -tests).
 func TestToSQLFocusOverModel(t *testing.T) {
 	recs := worktreeFixture()
 	b := openKeptBackend(t, recs)
 	defer b.Close()
-	ddl, views := duckstore.ModelDDL(duckstore.Model{Tables: []duckstore.ModelTable{{Source: record.SourceLog}}})
 	for _, c := range worktreeFocuses() {
 		t.Run(c.name, func(t *testing.T) {
 			f := c.f
+			ddl, views := duckstore.ModelDDL(duckstore.Model{Tables: []duckstore.ModelTable{{Source: record.SourceLog}}, Tests: f.Tests})
 			q := Query{App: "shop", Range: Range{From: "all"}, Limit: 100, Focus: &f}
 			res, err := RunSQL(context.Background(), b, schema.Schema{}, q, hm(40, 0))
 			if err != nil {

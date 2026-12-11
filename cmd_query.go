@@ -41,6 +41,8 @@ value cut to 500 bytes (-max-cell), about 64 KiB in all (-max-bytes), and
   loghorn query -sql 'SELECT * FROM loghorn.tables'
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
 
+-tests  test data instead of app data (loghorn help tests)
+
 ` + topicList()
 
 func cmdQuery(args []string, env cliEnv) int {
@@ -50,7 +52,8 @@ func cmdQuery(args []string, env cliEnv) int {
 	fs.StringVar(&o.format, "format", "", "output format: csv, tsv, md, json, jsonl, yaml, toon or sql (default tsv, or -o's extension)")
 	fs.IntVar(&o.limit, "limit", 0, "rows: overrides the URL's limit (samples) or top (table, graph)")
 	fs.BoolVar(&o.toSQL, "to-sql", false, "print the DuckDB SQL of the URL's query instead of its data")
-	fs.StringVar(&o.focus, "focus", "", "narrow the URL's query to a focus, e.g. env=dev/test,branch=main (wins over the URL's own focus)")
+	fs.StringVar(&o.focus, "focus", "", "narrow the URL's query to a focus, e.g. env=local/dev,branch=main (wins over the URL's own focus)")
+	fs.BoolVar(&o.tests, "tests", false, "test data instead of app data: the URL's query, or -sql's tables (see 'loghorn help tests')")
 	fs.StringVar(&o.sql, "sql", "", "run this read-only DuckDB query (or @file, @-) over serve's records instead of a URL")
 	fs.IntVar(&o.maxCell, "max-cell", web.DefaultSQLMaxCell, "-sql: cut each value to this many bytes (0: whole; default none with -o)")
 	fs.DurationVar(&o.timeout, "timeout", store.SQLTimeout, fmt.Sprintf("-sql: stop the query after this long (at most %v; a long query holds up archiving and the page)", store.MaxSQLTimeout))
@@ -174,20 +177,31 @@ func runQuery(o opts, env queryEnv) int {
 	if err != nil {
 		return usage("%v", err)
 	}
-	if o.focus != "" {
+	// A URL that names a focus names its mode too, and -tests must agree:
+	// a query never silently reads the other mode's records.
+	urlFocus, err := query.FocusFromValues(params)
+	if err != nil {
+		return usage("%v", err)
+	}
+	if urlFocus == nil {
+		urlFocus = q.Focus // a focus in q's JSON
+	}
+	if urlFocus != nil && urlFocus.Tests != o.tests {
+		if urlFocus.Tests {
+			return usage("this link is in test mode: add -tests")
+		}
+		return usage("this link is in app mode: drop -tests")
+	}
+	switch {
+	case o.focus != "":
 		f, err := query.ParseFocusFlag(o.focus)
 		if err != nil {
 			return usage("%v", err)
 		}
+		f.Tests = o.tests
 		q.Focus = &f
-	} else {
-		f, err := query.FocusFromValues(params)
-		if err != nil {
-			return usage("%v", err)
-		}
-		if f != nil {
-			q.Focus = f
-		}
+	case urlFocus != nil:
+		q.Focus = urlFocus
 	}
 
 	f, err := queryFormat(o)
@@ -236,7 +250,7 @@ func runQuery(o opts, env queryEnv) int {
 	// The focus belongs to the located app: a query for another app, or for
 	// All apps, keeps no focus; one naming no app is for the located one.
 	if q.Focus == nil && env.cwd != "" && q.App != "*" {
-		l, _, inGit, err := repoFocus(client, base, sess, env.cwd)
+		l, _, inGit, err := repoFocus(client, base, sess, env.cwd, o.tests)
 		switch {
 		case err != nil:
 			fmt.Fprintf(env.stderr, "loghorn: can't place %s on its checkout (%v); querying without a focus\n", env.cwd, err)
@@ -245,6 +259,11 @@ func runQuery(o opts, env queryEnv) int {
 			q.Focus = &l.Focus
 			fmt.Fprintf(env.stderr, "loghorn: focus %s (this checkout)\n", l.Focus)
 		}
+	}
+	// Still no focus: the mode alone (all environments of the test mode;
+	// none is the app mode).
+	if q.Focus == nil && o.tests {
+		q.Focus = &query.Focus{Tests: true}
 	}
 	body, err := json.Marshal(q)
 	if err != nil {
@@ -353,7 +372,8 @@ func runSQL(o opts, env queryEnv) int {
 		MaxCell  *int   `json:"max_cell,omitempty"`
 		MaxBytes *int   `json:"max_bytes,omitempty"`
 		Timeout  int64  `json:"timeout_ms,omitempty"`
-	}{SQL: text, Format: string(f)}
+		Tests    bool   `json:"tests,omitempty"`
+	}{SQL: text, Format: string(f), Tests: o.tests}
 	wait := sock.ResponseTimeout
 	if o.timeoutSet {
 		req.Timeout = o.timeout.Milliseconds()

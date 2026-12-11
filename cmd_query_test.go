@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/store"
 	"github.com/jimbeveridge/loghorn/internal/web"
@@ -513,5 +515,111 @@ func TestQueryFocusFlagHelp(t *testing.T) {
 	}
 	if strings.Contains(help, "run=") {
 		t.Errorf("query help mentions run=:\n%s", help)
+	}
+}
+
+// modeSocket serves, on a socket, a store holding one app span ("app-op",
+// process i-app) and one test span ("test-op", process i-test, marked by
+// test.case.name), both of app shop.
+func modeSocket(t *testing.T) string {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	st := store.New(store.ModeLive)
+	at := time.Now().Add(-10 * time.Minute)
+	for i, s := range []struct{ name, inst, attrs string }{
+		{"app-op", "i-app", `{"http.route":"/cart"}`},
+		{"test-op", "i-test", `{"test.case.name":"TestCart"}`},
+	} {
+		t0 := at.Add(time.Duration(i) * time.Second)
+		line := fmt.Sprintf(`{"trace_id":"%032d","span_id":"%016d","parent_span_id":"","name":%q,"kind":"server","start":%q,"end":%q,"duration_ms":1000,"service.name":"shop","service.instance.id":%q,"attributes":%s}`,
+			i+1, i+1, s.name, t0.Format(time.RFC3339Nano), t0.Add(time.Second).Format(time.RFC3339Nano), s.inst, s.attrs)
+		r, ok := record.NormalizeSpan([]byte(line))
+		if !ok {
+			t.Fatalf("bad span %s", line)
+		}
+		r.AppKey = "shop"
+		st.Add(r, time.Time{})
+	}
+	st.Flush()
+	t.Cleanup(func() { st.Close() })
+	now := time.Now()
+	h := web.New(web.Options{Store: st, ConfigBase: t.TempDir(), Now: func() time.Time { return now }, PID: 4001, Port: 5001, Started: now})
+	path := sockPath(t)
+	ln, err := sock.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: h}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+	return path
+}
+
+// modeQ is a host-less page URL of shop's spans' names over all time, with
+// the extra URL parameters.
+func modeQ(extra string) string {
+	return "/?q=" + url.QueryEscape(`{"source":"otel","app":"shop","range":{"from":"all"},"columns":["name"]}`) + extra
+}
+
+// TestQueryTestsFlag: query reads app data, and -tests test data only, in a
+// URL's query and in -sql's tables alike.
+func TestQueryTestsFlag(t *testing.T) {
+	path := modeSocket(t)
+	for _, c := range []struct {
+		tests      bool
+		want, lose string
+	}{{false, "app-op", "test-op"}, {true, "test-op", "app-op"}} {
+		r := runCLI(t, opts{url: modeQ(""), tests: c.tests}, nil, path)
+		if r.code != 0 || !strings.Contains(r.stdout, c.want) || strings.Contains(r.stdout, c.lose) {
+			t.Errorf("tests=%v: exit %d; stdout %q; stderr %q", c.tests, r.code, r.stdout, r.stderr)
+		}
+		r = runCLI(t, opts{sql: `SELECT name FROM spans`, tests: c.tests}, nil, path)
+		if r.code != 0 || r.stdout != "name\n"+c.want+"\n" {
+			t.Errorf("-sql tests=%v: exit %d; stdout %q; stderr %q", c.tests, r.code, r.stdout, r.stderr)
+		}
+		r = runCLI(t, opts{sql: `SELECT count(*) AS n FROM spans`, tests: c.tests}, nil, path)
+		if r.code != 0 || r.stdout != "n\n1\n" {
+			t.Errorf("-sql count tests=%v: exit %d; stdout %q; stderr %q", c.tests, r.code, r.stdout, r.stderr)
+		}
+		r = runCLI(t, opts{sql: `SELECT key FROM loghorn.instances WHERE kind = 'instance'`, tests: c.tests}, nil, path)
+		wantKey := map[bool]string{false: "i-app", true: "i-test"}[c.tests]
+		if r.code != 0 || !strings.Contains(r.stdout, wantKey) || tsvRows(r.stdout) != 1 {
+			t.Errorf("-sql instances tests=%v: exit %d; stdout %q; stderr %q", c.tests, r.code, r.stdout, r.stderr)
+		}
+	}
+	// -focus takes the mode of -tests.
+	r := runCLI(t, opts{url: modeQ(""), focus: "env=*", tests: true}, nil, path)
+	if r.code != 0 || !strings.Contains(r.stdout, "test-op") || strings.Contains(r.stdout, "app-op") {
+		t.Errorf("-focus -tests: exit %d; stdout %q; stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+// TestQueryURLModeMismatch: a URL whose focus names a mode runs only with
+// the matching -tests; the other exits 2 naming the fix.
+func TestQueryURLModeMismatch(t *testing.T) {
+	path := modeSocket(t)
+	for _, c := range []struct {
+		extra string
+		tests bool
+		want  string // "" runs
+	}{
+		{"&env=dev/test", false, "this link is in test mode: add -tests"},
+		{"&env=dev/test", true, ""},
+		{"&mode=tests", false, "this link is in test mode: add -tests"},
+		{"&mode=tests", true, ""},
+		{"&env=dev/app", true, "this link is in app mode: drop -tests"},
+		{"&env=local/dev", true, "this link is in app mode: drop -tests"},
+		{"&env=dev/app", false, ""},
+	} {
+		r := runCLI(t, opts{url: modeQ(c.extra), tests: c.tests}, nil, path)
+		if c.want == "" {
+			if r.code != 0 {
+				t.Errorf("%s tests=%v: exit %d; stderr %q", c.extra, c.tests, r.code, r.stderr)
+			}
+			continue
+		}
+		if r.code != 2 || !strings.Contains(r.stderr, "loghorn: "+c.want) {
+			t.Errorf("%s tests=%v: exit %d; stderr %q", c.extra, c.tests, r.code, r.stderr)
+		}
 	}
 }

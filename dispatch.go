@@ -40,7 +40,7 @@ Read
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, focus, favorites, incident, or all of them.
+topic: sql, focus, tests, favorites, incident, or all of them.
 `
 
 // pipeHint follows the help when bare loghorn has input waiting on stdin,

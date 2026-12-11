@@ -95,7 +95,7 @@ func TestHelpExit0(t *testing.T) {
 	}
 	for _, name := range []string{"nope", "runs"} {
 		_, stderr, code := dispatchIn(t, devNull(t), "help", name)
-		if code != 2 || !strings.Contains(stderr, `unknown command or topic "`+name+`"`) || !strings.Contains(stderr, "sql, focus, favorites") {
+		if code != 2 || !strings.Contains(stderr, `unknown command or topic "`+name+`"`) || !strings.Contains(stderr, "sql, focus, tests, favorites") {
 			t.Fatalf("help %s: code %d stderr %q", name, code, stderr)
 		}
 	}

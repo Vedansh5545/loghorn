@@ -123,7 +123,7 @@ Read
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, focus, favorites, incident, or all of them.
+topic: sql, focus, tests, favorites, incident, or all of them.
 ```
 <!-- /loghorn help -->
 
@@ -416,16 +416,25 @@ are, and `loghorn open` reads them.
 The page, `ui` and `query` show one focus at a time: an **app**, an **environment**
 and, within it, a **worktree** (one checkout's repo and branch). The page's header
 shows the focus as a path after the title, `<app> › <environment> › <worktree>`, and
-each box picks its part. The environment box picks which records to read, in Spans
-and Logs alike: `dev/test` is the records with a `test.*` attribute (such as
-`test.case.name`, or `otel.resource.test.*`), `dev/app` (the default when the app has
-any) every other record, and All environments both. A process with records of each
-kind is in both. The worktree box lists the worktrees that sent records in the
+each box picks its part. A record's environment is `<provider>/<name>`: its
+`cloud.provider` and `deployment.environment.name` as sent, `local` and `dev` when it
+sends none (`local/dev`, `gcp/staging`). The environment box picks one, or All
+environments; the default is the app's most recently active one, preferring a `local/`
+one.
+
+App data and test data are two **modes**, never mixed: a test process (one whose
+records carry a `test.*` key such as `test.case.name` or `otel.resource.test.*`, or
+`deployment.environment.name` `test`) has all its records in test data, everything else
+is app data. App data is the default; `-tests` on `query`, `ui` and `here` reads test
+data, and a page link in test mode carries `mode=tests`. A query that finds nothing
+says on stderr when the other mode has records. `loghorn help tests` has the details.
+
+The worktree box lists the worktrees that sent records in the
 environment (empty under All environments); the From box's "since this checkout
 began" reads the chosen worktree's records from its first one. Narrow to one process
 or one `loghorn run` with a filter on `"service.instance.id"` or `"loghorn.run.id"`.
-The focus is in the URL (`env=dev/test&repo=…&branch=main`) and in `-focus` for
-`query` (`-focus env=dev/test,branch=main`; `env=*` for every environment). The first
+The focus is in the URL (`env=local/dev&repo=…&branch=main`) and in `-focus` for
+`query` (`-focus env=local/dev,branch=main`; `env=*` for every environment). The first
 time the page opens it picks the most recently active worktree; after that it
 remembers each app's focus. Old links with `run`, `at`, `host`, `service` or `commit`
 open without those keys.
@@ -580,9 +589,10 @@ loghorn query '/?q=…'                            # no host: the running serve,
   (built-ins included) is also a view, `favorites."<id>"`, holding those columns, with
   both names where OTel renamed an attribute. `loghorn.fields` lists field paths with their SQL names
   and counts per day, and `loghorn.attr(attributes, 'key')` reads a flat dotted key.
-  `logs` and `spans` carry each record's environment as `env_key` (`dev/app`, or
-  `dev/test` for a record with a `test.*` key); one worktree's records are
-  `WHERE app_key = 'shop' AND env_key = 'dev/app' AND "vcs.ref.head.name" = 'main'`,
+  `logs`, `spans` and `loghorn.instances` hold app data only, or test data only with
+  `-tests`. `logs` and `spans` carry each record's environment as `env_key`
+  (`local/dev`); one worktree's records are
+  `WHERE app_key = 'shop' AND env_key = 'local/dev' AND "vcs.ref.head.name" = 'main'`,
   and one process or one `loghorn run` is a filter on `"service.instance.id"` or
   `"loghorn.run.id"`.
   `loghorn help sql` describes the tables, `loghorn help focus` the focus, and
@@ -601,7 +611,7 @@ loghorn query '/?q=…'                            # no host: the running serve,
 ### Commands and flags
 
 `loghorn help <command>` lists a command's flags, and `loghorn help <topic>` (sql,
-focus, favorites, incident) covers a topic, and `loghorn help all` prints `query`'s help and
+focus, tests, favorites, incident) covers a topic, and `loghorn help all` prints `query`'s help and
 every topic. Help prints on stdout. Flags take one dash or two.
 
 | Command | Flags |

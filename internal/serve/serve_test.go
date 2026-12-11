@@ -38,6 +38,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/shipper"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
 // syncBuf is a goroutine-safe log writer for Options.Log.
@@ -809,7 +810,7 @@ func TestAdoptKeepsAttrs(t *testing.T) {
 	// has only what the line says, and a plain-text line's attrs are on
 	// the row.
 	s.st.Flush()
-	res, err := s.st.SQL(context.Background(), `SELECT message, "host.name", "vcs.ref.head.name" FROM logs`, 10, nil)
+	res, err := s.st.SQL(context.Background(), `SELECT message, "host.name", "vcs.ref.head.name" FROM logs`, 10, nil, store.SQLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -885,7 +886,7 @@ func runLineApps(t *testing.T, s *Server, n int, svc ...bool) map[string]string 
 	var got map[string]string
 	waitFor(t, fmt.Sprintf("%d stored lines", n), func() bool {
 		s.st.Flush()
-		res, err := s.st.SQL(context.Background(), `SELECT message, `+cols+` FROM logs WHERE message LIKE 'line %'`, 50, nil)
+		res, err := s.st.SQL(context.Background(), `SELECT message, `+cols+` FROM logs WHERE message LIKE 'line %'`, 50, nil, store.SQLOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -967,7 +968,7 @@ func TestRunLinesJoinKeepsIdentityAndFirstWins(t *testing.T) {
 	}, nil)
 	line("line 2")
 	runLineApps(t, s, 2)
-	res, err := s.st.SQL(context.Background(), `SELECT message, app_key, "service.name", "host.name" FROM logs WHERE message LIKE 'line %' ORDER BY message`, 10, nil)
+	res, err := s.st.SQL(context.Background(), `SELECT message, app_key, "service.name", "host.name" FROM logs WHERE message LIKE 'line %' ORDER BY message`, 10, nil, store.SQLOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
