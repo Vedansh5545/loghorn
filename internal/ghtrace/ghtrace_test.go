@@ -163,6 +163,24 @@ func TestIDsAreStableAndPerAttempt(t *testing.T) {
 	}
 }
 
+// The repository's spelling comes from GitHub's URLs, not from how the run
+// was named, so the trace is the same whatever case the user typed.
+func TestRepoComesFromTheJobURLs(t *testing.T) {
+	a, _, _ := Spans(testJobs(), nil, Options{Repo: "O/R"})
+	b, _, _ := Spans(testJobs(), nil, Options{})
+	if string(a[0]) != string(b[0]) || decode(t, a)[0]["service.name"] != "o/r" {
+		t.Fatalf("root spans differ:\n%s\n%s", a[0], b[0])
+	}
+	jobs := testJobs()
+	for i := range jobs {
+		jobs[i].HTMLURL = ""
+	}
+	c, _, _ := Spans(jobs, nil, Options{Repo: "O/R"})
+	if decode(t, c)[0]["service.name"] != "O/R" {
+		t.Fatalf("with no URLs the option should name the repo: %s", c[0])
+	}
+}
+
 func TestNoStartedJobsMeansNoSpans(t *testing.T) {
 	jobs := []ghjob.Job{{ID: 1, Name: "queued", RunID: 5, Status: "queued"}}
 	if lines, _, _ := Spans(jobs, nil, Options{}); lines != nil {

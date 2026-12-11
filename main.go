@@ -41,8 +41,8 @@ Usage:
   loghorn -web|-filter -historical         replay the stored logs
   loghorn -web|-filter -gh-job <id|url>    replay a GitHub Actions job
   loghorn -web|-filter -gh-run <id|url>    replay one job of a GitHub Actions run
-  loghorn -web -gh-run <id|url> -gh-all-jobs   replay every job of the run
-  loghorn -web -gh-run <id|url> -gh-trace      the run as a trace of jobs and steps
+  loghorn -web|-filter -gh-run <id|url> -gh-all-jobs   replay every job of the run
+  loghorn -web|-filter -gh-run <id|url> -gh-trace      the run as a trace of jobs and steps
 
 With a command after --, loghorn is a transparent wrapper: the command's
 stdout and stderr reach the terminal unchanged (through a pty when stdout is a

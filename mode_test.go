@@ -148,6 +148,21 @@ func TestDescribeJobs(t *testing.T) {
 	}
 }
 
+func TestDescribeAllJobs(t *testing.T) {
+	jobs := []ghjob.Job{
+		{ID: 11, Name: "lint", Conclusion: "success"},
+		{ID: 22, Name: "test-linux", Conclusion: "failure"},
+	}
+	var b strings.Builder
+	describeAllJobs(&b, "900", jobs)
+	want := "loghorn: run 900 has 2 jobs; replaying all of them:\n" +
+		"    11  lint        success\n" +
+		"    22  test-linux  failure\n"
+	if b.String() != want {
+		t.Errorf("describeAllJobs =\n%s\nwant\n%s", b.String(), want)
+	}
+}
+
 func TestModeCheckOtel(t *testing.T) {
 	for _, tc := range []struct {
 		m    mode

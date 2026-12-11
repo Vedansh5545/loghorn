@@ -2,6 +2,7 @@ package ghjob
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -149,7 +150,7 @@ func TestJobsListsTheRunSortedByName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := (*calls)[0]; !reflect.DeepEqual(got, []string{"api", "repos/o/r/actions/runs/5/jobs?per_page=100"}) {
+	if got := (*calls)[0]; !reflect.DeepEqual(got, []string{"api", "repos/o/r/actions/runs/5/jobs?per_page=100&page=1"}) {
 		t.Fatalf("gh call = %v", got)
 	}
 	var names []string
@@ -161,6 +162,53 @@ func TestJobsListsTheRunSortedByName(t *testing.T) {
 	}
 	if ref := (RunRef{Repo: "o/r", Run: "5"}).JobRef(jobs[0].ID); ref != (Ref{Repo: "o/r", Job: "1"}) {
 		t.Fatalf("JobRef = %+v", ref)
+	}
+}
+
+// A run with more jobs than one page holds is read page by page until
+// total_count is reached, and no further.
+func TestJobsFollowsPages(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		var b strings.Builder
+		b.WriteString(`{"total_count":205,"jobs":[`)
+		n, first := 100, 1
+		switch {
+		case strings.HasSuffix(args[1], "&page=2"):
+			first = 101
+		case strings.HasSuffix(args[1], "&page=3"):
+			n, first = 5, 201
+		}
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"id":%d,"name":"job %04d"}`, first+i, first+i)
+		}
+		b.WriteString("]}")
+		return []byte(b.String()), nil
+	})
+	jobs, err := Jobs(RunRef{Repo: "o/r", Run: "5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 205 || len(*calls) != 3 {
+		t.Fatalf("jobs = %d over %d calls, want 205 over 3", len(jobs), len(*calls))
+	}
+	if jobs[0].Name != "job 0001" || jobs[204].Name != "job 0205" {
+		t.Fatalf("first, last = %q, %q", jobs[0].Name, jobs[204].Name)
+	}
+}
+
+// A total_count that never stops growing can't keep the list fetching.
+func TestJobsStopsAtThePageLimit(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		return []byte(`{"total_count":999999,"jobs":[{"id":1,"name":"a"}]}`), nil
+	})
+	if _, err := Jobs(RunRef{Repo: "o/r", Run: "5"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != maxJobPages {
+		t.Fatalf("calls = %d, want %d", len(*calls), maxJobPages)
 	}
 }
 

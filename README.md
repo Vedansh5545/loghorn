@@ -135,6 +135,13 @@ job, and `-filter` prints a `job <id> "<name>":` line on stderr before each job'
 failures. A job whose log can't be fetched (still running, say) is skipped with a
 warning.
 
+In `-web`, a GitHub log's plain-text lines (build and test output, which the web view
+would otherwise skip) are shown too, in the `github-actions` stream: each keeps
+GitHub's timestamp, `##[error]` and `##[warning]` lines get ERROR and WARNING
+severity, and `gh.group` names the `##[group]` (such as a step's `Run …` line) it
+ran under. Lines that are already JSON records are read as before. With `-filter`
+as well, the filtered lines print in that JSON form.
+
 Add `-gh-trace` to see a run as a trace instead of a log. Each job becomes a span under
 one root span for the run, and each step a span under its job, timed from the jobs API:
 the waterfall shows which step was slow or failed, and the Spans views compare steps

@@ -99,3 +99,16 @@ git root (`.git` may be a file in a worktree), and outside git must not walk
 above its start directory, or it picks up the user-level `~/.config/loghorn`.
 Test it with no `.git` and with `HOME` as an ancestor of the start directory
 (see `schema.FindConfigDir`).
+
+## GitHub imports (`internal/ghjob`, `internal/ghtrace`)
+
+- `ghtrace` writes span lines in the `-otel` receiver's format by hand (its
+  `span` struct mirrors `internal/otlp` `spanLine`). A key added to or renamed
+  in `spanLine` must be mirrored there, or GitHub traces and OTLP traces
+  disagree in the Spans views. `accept_test.go` feeds every line through
+  `record.NormalizeSpan`.
+- Both packages use only the standard library, so they build and test
+  without module downloads. Keep it that way.
+- Job and step names and log lines are written by whoever edits the workflow,
+  on a public repository anyone opening a pull request: strip control
+  characters before they reach the terminal (`Job.sanitize`, `ghtrace.clean`).

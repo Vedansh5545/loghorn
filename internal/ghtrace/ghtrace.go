@@ -34,8 +34,10 @@ const maxMessage = 512
 
 // Options configures Spans.
 type Options struct {
-	// Repo is "owner/name", used as the spans' service and in their trace ID;
-	// "" reads it from the jobs' page URLs.
+	// Repo is "owner/name", used as the spans' service and in their trace ID
+	// when the jobs' page URLs don't name it. GitHub's spelling from those URLs
+	// wins, so a run named by a URL typed in another letter case is still the
+	// same trace.
 	Repo string
 	// MaxEvents caps the annotations kept per span; the rest are counted in
 	// gh.events_dropped. Zero means DefaultMaxEvents.
@@ -106,13 +108,14 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 	if maxEvents <= 0 {
 		maxEvents = DefaultMaxEvents
 	}
-	repo := o.Repo
-	if repo == "" {
-		for _, j := range jobs {
-			if repo = j.Repo(); repo != "" {
-				break
-			}
+	repo := ""
+	for _, j := range jobs {
+		if repo = j.Repo(); repo != "" {
+			break
 		}
+	}
+	if repo == "" {
+		repo = o.Repo
 	}
 	first := jobs[0]
 	attempt := first.RunAttempt

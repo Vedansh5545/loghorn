@@ -258,27 +258,39 @@ func repoPath(repo string) string {
 // Jobs lists the jobs of a run's latest attempt, sorted by name so matrix
 // legs like "integration (1)…(4)" sit together in order.
 func Jobs(r RunRef) ([]Job, error) {
-	// 100 is the API's page maximum; a run with more jobs than that is rare
-	// enough that only the first page is offered.
-	body, err := api(r.Host, repoPath(r.Repo)+"/actions/runs/"+r.Run+"/jobs?per_page=100")
-	if err != nil {
-		return nil, err
+	// 100 is the API's page maximum, so a large matrix run takes several
+	// pages; total_count says when every job is in.
+	var jobs []Job
+	for page := 1; page <= maxJobPages; page++ {
+		body, err := api(r.Host, fmt.Sprintf("%s/actions/runs/%s/jobs?per_page=100&page=%d", repoPath(r.Repo), r.Run, page))
+		if err != nil {
+			return nil, err
+		}
+		var p struct {
+			Total int   `json:"total_count"`
+			Jobs  []Job `json:"jobs"`
+		}
+		if err := json.Unmarshal(body, &p); err != nil {
+			return nil, fmt.Errorf("reading the jobs of run %s: %w", r.Run, err)
+		}
+		jobs = append(jobs, p.Jobs...)
+		if len(p.Jobs) == 0 || len(jobs) >= p.Total {
+			break
+		}
 	}
-	var page struct {
-		Jobs []Job `json:"jobs"`
-	}
-	if err := json.Unmarshal(body, &page); err != nil {
-		return nil, fmt.Errorf("reading the jobs of run %s: %w", r.Run, err)
-	}
-	if len(page.Jobs) == 0 {
+	if len(jobs) == 0 {
 		return nil, fmt.Errorf("run %s has no jobs", r.Run)
 	}
-	for i := range page.Jobs {
-		page.Jobs[i].sanitize()
+	for i := range jobs {
+		jobs[i].sanitize()
 	}
-	sort.SliceStable(page.Jobs, func(i, k int) bool { return page.Jobs[i].Name < page.Jobs[k].Name })
-	return page.Jobs, nil
+	sort.SliceStable(jobs, func(i, k int) bool { return jobs[i].Name < jobs[k].Name })
+	return jobs, nil
 }
+
+// maxJobPages bounds the job list at 1,000 jobs, so a wrong total_count
+// can't keep it fetching.
+const maxJobPages = 10
 
 // Fetch looks the job up and downloads its whole log. Both calls go through
 // gh, so a missing gh, a failed login or an unknown job is an error here,

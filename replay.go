@@ -57,7 +57,13 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 			ghLogs = fetchGHLogs(o)
 		}
 		for _, l := range ghLogs {
-			sources = append(sources, bytes.NewReader(l.data))
+			data := l.data
+			if m.web {
+				// The web view keeps only JSON records with a stream, so plain
+				// CI output becomes LogEntry lines first.
+				data = ghjob.LogEntries(data)
+			}
+			sources = append(sources, bytes.NewReader(data))
 		}
 	case kindFile:
 		sources = []io.Reader{os.Stdin}
@@ -182,8 +188,9 @@ func fetchGHTrace(o opts) ([]ghLog, [][]byte, []ghtrace.Failure) {
 		fmt.Fprintf(os.Stderr, "loghorn: no job of run %s has started\n", run.Run)
 		os.Exit(1)
 	}
-	fmt.Fprintf(os.Stderr, "loghorn: run %s as a trace: %d spans (%s) for %d jobs and %d steps; %d errors and warnings kept from %d job logs (%d lines, %s)\n",
-		run.Run, st.Spans, size(st.SpanBytes), st.Jobs, st.Steps, st.Events, st.LogJobs, st.LogLines, size(st.LogBytes))
+	fmt.Fprintf(os.Stderr, "loghorn: run %s as a trace: %s (%s) for %s and %s; kept %s from %s (%s, %s)\n",
+		run.Run, plural(st.Spans, "span"), byteSize(st.SpanBytes), plural(st.Jobs, "job"), plural(st.Steps, "step"),
+		plural(st.Events, "error or warning line"), plural(st.LogJobs, "job log"), plural(st.LogLines, "line"), byteSize(st.LogBytes))
 	return replay, spans, failures
 }
 
@@ -237,8 +244,16 @@ func printFailures(w io.Writer, failures []ghtrace.Failure) {
 	}
 }
 
-// size formats a byte count for a person.
-func size(n int) string {
+// plural is n and word, with an s unless n is 1.
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// byteSize formats a byte count for a person.
+func byteSize(n int) string {
 	switch {
 	case n >= 1<<20:
 		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
