@@ -111,8 +111,10 @@ func (e *Engine) EnsureInstances(progress io.Writer) error {
 		e.exec("ROLLBACK") // fails harmlessly when DuckDB already aborted it
 		return err
 	}
-	// The rebuild rewrote the pid sessions' keys: reload them on demand.
+	// The rebuild rewrote the pid sessions' keys (and their marks): reload
+	// both on demand.
 	e.ix.sessions = map[pidKey]pidSession{}
+	e.ix.tests = map[procKey]bool{}
 	if progress != nil {
 		fmt.Fprintf(progress, "loghorn: indexed runs in %v\n", time.Since(start).Round(time.Millisecond))
 	}

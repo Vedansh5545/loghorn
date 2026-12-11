@@ -176,7 +176,7 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 	e := &Engine{connector: c, db: db, wc: wc, in: in, parser: adapter.New(in), warn: warn,
 		warned: map[string]bool{}}
 	e.cond = sync.NewCond(&e.mu)
-	e.ix = newIndexer(e.loadSession)
+	e.ix = newIndexer(e.loadSession, e.loadTest)
 	e.maxQueue = MaxQueue
 	if err := e.exec("SET memory_limit = " + lit(strconv.FormatInt(memoryLimit>>20, 10)+"MiB")); err != nil {
 		e.closeDB()

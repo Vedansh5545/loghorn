@@ -21,7 +21,8 @@ const PidGap = 30 * time.Minute
 // instancesDDL is the instance index: one row per service.instance.id, pid
 // session, launch (loghorn.run.id) and per-day group of records with no
 // identity, with its bounds, count and identity facets, and test: whether
-// the process is a test (any of its records' _test; isTestMark), and test_run: its
+// the process is a test (any of its records marks one, isTestMark, even
+// in a later batch; for a group, any of its own records' _test), and test_run: its
 // test run's id (testRunOf; NULL for a group). "commit" is a SQL keyword,
 // so it is always quoted.
 //
@@ -159,32 +160,89 @@ type pidSession struct {
 	last time.Time
 }
 
+// procKey names a process: an _instances row's kind and key (instance,
+// pid session or launch).
+type procKey struct{ kind, key string }
+
+// markedProc is a process that a batch made a test, with what relabel needs
+// to find its earlier rows: its app, service, and its launch's run id or
+// pid session's host and pid.
+type markedProc struct {
+	procKey
+	app, service, host, runID string
+	pid                       int64
+}
+
+// batchIndex is what assign makes of a batch: rows, one per (kind, key,
+// env_key); test, each record's _test (aligned with the batch); and marked,
+// the processes this batch made a test.
+type batchIndex struct {
+	rows   []instRow
+	test   []bool
+	marked []markedProc
+}
+
 // indexer assigns records to _instances rows. It is writer state, touched
-// only under wmu. sessions holds each pid's open session as committed: it
-// changes only after the batch that moved it commits, so a rolled-back
-// batch leaves it as it was.
+// only under wmu. sessions holds each pid's open session and tests each
+// process's test mark as committed: both change only after the batch that
+// moved them commits, so a rolled-back batch leaves them as they were.
 type indexer struct {
 	sessions map[pidKey]pidSession
+	// tests caches whether a process is a test, true or false: only this
+	// writer marks one, so a cached false stays right until it does.
+	tests map[procKey]bool
 	// runAttrs maps an app to the attribute that names its runs.
 	runAttrs map[string]string
 	// load finds a pid's latest stored session when the cache has none
 	// (after a restart); ok is false when there is none.
 	load func(pidKey) (s pidSession, ok bool)
+	// loadTest reads whether a process is a stored test, when the cache
+	// doesn't know.
+	loadTest func(procKey) bool
 }
 
-func newIndexer(load func(pidKey) (pidSession, bool)) *indexer {
-	return &indexer{sessions: map[pidKey]pidSession{}, load: load}
+func newIndexer(load func(pidKey) (pidSession, bool), loadTest func(procKey) bool) *indexer {
+	return &indexer{sessions: map[pidKey]pidSession{}, tests: map[procKey]bool{}, load: load, loadTest: loadTest}
 }
 
-// assign aggregates recs, in order, to one row per (kind, key, env_key), without
-// changing the session cache. commit applies the batch's pid sessions to
-// the cache; call it only once the rows are committed.
-func (x *indexer) assign(recs []record.Record) (rows []instRow, commit func()) {
+// known is whether process k is a test as committed: the cache, else
+// loadTest (cached, as the stored answer).
+func (x *indexer) known(k procKey) bool {
+	t, ok := x.tests[k]
+	if !ok {
+		if x.loadTest != nil {
+			t = x.loadTest(k)
+		}
+		x.tests[k] = t
+	}
+	return t
+}
+
+// assign aggregates recs, in order, to one row per (kind, key, env_key),
+// without changing the caches. A process (any kind but group) is a test
+// when any of its records in the batch marks one (isTestMark) or it already
+// is one; then every record and row of it is a test. A group keeps the
+// per-record rule: a group row is a test when one of its own records marks
+// one. commit applies the batch's pid sessions and marks to the caches;
+// call it only once the batch is committed.
+func (x *indexer) assign(recs []record.Record) (b batchIndex, commit func()) {
 	byKey := map[[3]string]*instRow{}
 	var order [][3]string
 	open := map[pidKey]pidSession{} // this batch's sessions
-	for _, r := range recs {
+	procs := make([]procKey, len(recs))
+	marks := make([]bool, len(recs))
+	inBatch := map[procKey]bool{} // a process's marks in this batch, ORed
+	first := map[procKey]int{}    // a process's first record in the batch
+	for i, r := range recs {
 		row := x.row(r, open)
+		procs[i] = procKey{row.kind, row.key}
+		marks[i] = row.test
+		if row.kind != record.IndexGroup {
+			if _, ok := first[procs[i]]; !ok {
+				first[procs[i]] = i
+			}
+			inBatch[procs[i]] = inBatch[procs[i]] || row.test
+		}
 		k := [3]string{row.kind, row.key, row.envKey}
 		if have := byKey[k]; have != nil {
 			have.merge(&row)
@@ -193,13 +251,49 @@ func (x *indexer) assign(recs []record.Record) (rows []instRow, commit func()) {
 		byKey[k] = &row
 		order = append(order, k)
 	}
-	rows = make([]instRow, len(order))
-	for i, k := range order {
-		rows[i] = *byKey[k]
+	isTest := map[procKey]bool{}
+	var pk []procKey // in first-record order, so marked is deterministic
+	for k := range first {
+		pk = append(pk, k)
 	}
-	return rows, func() {
+	sort.Slice(pk, func(i, j int) bool { return first[pk[i]] < first[pk[j]] })
+	for _, k := range pk {
+		was := x.known(k)
+		isTest[k] = was || inBatch[k]
+		if inBatch[k] && !was {
+			r := recs[first[k]]
+			pr := record.PromotedOf(r)
+			m := markedProc{procKey: k, app: r.AppKey, service: pr.ServiceName}
+			switch k.kind {
+			case record.IndexPid:
+				m.host, m.pid = record.Identity(r.Fields, record.AttrHost), *pr.ProcessPID
+			case record.IndexLaunch:
+				m.runID = record.Identity(r.Fields, record.RunIDField)
+			}
+			b.marked = append(b.marked, m)
+		}
+	}
+	b.test = make([]bool, len(recs))
+	for i := range recs {
+		if procs[i].kind == record.IndexGroup {
+			b.test[i] = marks[i]
+		} else {
+			b.test[i] = isTest[procs[i]]
+		}
+	}
+	b.rows = make([]instRow, len(order))
+	for i, k := range order {
+		b.rows[i] = *byKey[k]
+		if pkey := (procKey{k[0], k[1]}); k[0] != record.IndexGroup {
+			b.rows[i].test = isTest[pkey]
+		}
+	}
+	return b, func() {
 		for k, s := range open {
 			x.sessions[k] = s
+		}
+		for _, m := range b.marked {
+			x.tests[m.procKey] = true
 		}
 	}
 }
@@ -273,7 +367,7 @@ func (x *indexer) session(k pidKey, t time.Time, seq int, open map[pidKey]pidSes
 // isTestRecord reports whether a record's flat fields hold a key in OTel's
 // test.* namespace (test.suite.name, test.case.name, …), as a record or a
 // resource attribute. An app's own keys (<app>.test.file) don't count.
-// rebuildSQL's test column is the same rule.
+// markSQL is the same rule (with isTestMark's) over the stored columns.
 func isTestRecord(fields map[string]any) bool {
 	for k := range fields {
 		if strings.HasPrefix(k, "test.") || strings.HasPrefix(k, "otel.resource.test.") {
@@ -345,6 +439,64 @@ func (e *Engine) loadSession(k pidKey) (pidSession, bool) {
 		s.last = last.Time.UTC()
 	}
 	return s, true
+}
+
+// loadTest reads whether process k is a stored test, from all_instances on
+// the writer's connection. A failed read counts as not a test, with a
+// warning: the process's records are then written as app records until one
+// marks it again, rather than losing the batch.
+func (e *Engine) loadTest(k procKey) bool {
+	var t bool
+	err := e.wc.QueryRowContext(bg, `SELECT coalesce(bool_or(test), false) FROM `+sessionSchema+`all_instances
+		WHERE kind = ? AND key = ?`, k.kind, k.key).Scan(&t)
+	if err != nil {
+		e.warnOnce("loghorn: DuckDB: reading test marks: " + firstLine(err))
+		return false
+	}
+	return t
+}
+
+// relabel makes each process of m a test in p, in the writer's open
+// transaction, after saveInstances: its earlier rows in p's records, within
+// the process's _id bounds in p's _instances and matching its identity (the
+// one its kind was assigned by, and no earlier kind's), get _test = true,
+// and every _instances row of it test = true. Only p: DuckDB refuses writes
+// to two catalogs in one transaction, so rows already archived, or in the
+// other part, keep their own marks.
+func (e *Engine) relabel(p *part, m []markedProc) error {
+	for _, pr := range m {
+		var lo, hi sql.NullInt64
+		if err := e.wc.QueryRowContext(bg, "SELECT min(first_id), max(last_id) FROM "+p.instancesRef()+
+			" WHERE kind = ? AND key = ?", pr.kind, pr.key).Scan(&lo, &hi); err != nil {
+			return err
+		}
+		if lo.Valid {
+			var cond string
+			args := []any{lo.Int64, hi.Int64}
+			switch pr.kind {
+			case record.IndexInstance:
+				cond = `"service.instance.id" = ?`
+				args = append(args, pr.key)
+			case record.IndexPid:
+				cond = `"service.instance.id" IS NULL AND _app_key = ? AND "service.name" IS NOT DISTINCT FROM ? AND "process.pid" = ? AND ` +
+					attrIdentitySQL(record.AttrHost) + " IS NOT DISTINCT FROM ?"
+				args = append(args, pr.app, nullStr(pr.service), pr.pid, nullStr(pr.host))
+			case record.IndexLaunch:
+				cond = `"service.instance.id" IS NULL AND "process.pid" IS NULL AND _app_key = ? AND "service.name" IS NOT DISTINCT FROM ? AND ` +
+					attrIdentitySQL(record.RunIDField) + " = ?"
+				args = append(args, pr.app, nullStr(pr.service), pr.runID)
+			default:
+				continue
+			}
+			if err := e.exec("UPDATE "+p.ref()+" SET _test = true WHERE _test = false AND _id BETWEEN ? AND ? AND "+cond, args...); err != nil {
+				return err
+			}
+		}
+		if err := e.exec("UPDATE "+p.instancesRef()+" SET test = true WHERE kind = ? AND key = ?", pr.kind, pr.key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SetRunAttrs sets, per app, the attribute that names its runs; records

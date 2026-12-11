@@ -415,6 +415,13 @@ func TestRebuildMatchesLive(t *testing.T) {
 	at(d2, t2(2), "shop", pid(101)...)
 	at(d2, time.Time{}, "shop", pid(101)...) // untimed, after its session's timed records
 	addSync(t, e, recs...)
+	// A process whose test mark comes in a later batch than its first
+	// record: relabel makes both rows tests, as the rebuild reads them.
+	n := len(recs)
+	at(d2, t2(3), "shop", "otel.resource.service.instance.id", "L")
+	addSync(t, e, recs[n:]...)
+	at(d2, t2(4), "shop", "otel.resource.service.instance.id", "L", "test.case.name", "TestL")
+	addSync(t, e, recs[n+1:]...)
 	if err := e.Archive(d2); err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +430,7 @@ func TestRebuildMatchesLive(t *testing.T) {
 	}
 	const table = "loghorn_db.main._instances"
 	live := ixRows(t, e, table, "true")
-	if len(live) != 15 {
+	if len(live) != 16 {
 		t.Errorf("%d live rows: %+v", len(live), live)
 	}
 	if _, err := e.DB().Exec("DELETE FROM loghorn_db.main._meta WHERE key = 'instances_config'"); err != nil {
@@ -438,7 +445,7 @@ func TestRebuildMatchesLive(t *testing.T) {
 	if err := e.EnsureInstances(&progress); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(progress.String(), "indexing runs in 20 records") {
+	if !strings.Contains(progress.String(), "indexing runs in 22 records") {
 		t.Errorf("progress %q", progress.String())
 	}
 	rebuilt := ixRows(t, e, table, "true")
