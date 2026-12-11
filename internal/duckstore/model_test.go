@@ -553,7 +553,8 @@ func TestTestViews(t *testing.T) {
 }
 
 // TestTestCasesTimePushdown: a "time" filter on loghorn.test_cases reaches
-// both records scans (spans and logs) as a filter on _ts. A view that checks
+// both records scans (spans and logs) as a filter on _ts, and the view reads
+// the records view, not the model's logs and spans. A view that checks
 // across a trace (a self-join, or a CTE it reads twice) scans every test
 // record whatever the range, and ran out of memory on a large store.
 func TestTestCasesTimePushdown(t *testing.T) {
@@ -568,6 +569,12 @@ func TestTestCasesTimePushdown(t *testing.T) {
 		// Strictly inside the records' times (the plantest statistics trap).
 		from := time.Date(2026, 11, 20, 10, 2, 0, 0, time.UTC)
 		plantest.TimeFilters(t, g.e.DB(), `SELECT test FROM loghorn.test_cases WHERE "time" >= ?`, []any{from}, "_ts", plantest.Scans{Tables: 2})
+		// A model column of logs or spans comes from one extraction of every
+		// field the model has: the view reads the records view instead.
+		def, _ := g.one(`SELECT sql FROM duckdb_views() WHERE schema_name = 'loghorn' AND view_name = 'test_cases'`).(string)
+		if def == "" || strings.Contains(def, "main.spans") || strings.Contains(def, "main.logs") {
+			t.Errorf("test_cases reads a model view (or has no definition):\n%s", def)
+		}
 	})
 }
 
