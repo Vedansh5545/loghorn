@@ -25,7 +25,7 @@ const cliPino = "testdata/web/pino.log"
 
 // allQuery names the pino fixture's 3 database records (those with
 // databaseContext.metadata.operation).
-const allQuery = `{"range":{"from":"all"},"filters":[{"field":"databaseContext.metadata.operation","op":"not-empty"}]}`
+const allQuery = `{"source":"log","range":{"from":"all"},"filters":[{"field":"databaseContext.metadata.operation","op":"not-empty"}]}`
 
 // cliHandler is a web handler over the pino fixture, with instance identity.
 func cliHandler(t *testing.T, pid, port int, cwd string) http.Handler {
@@ -276,7 +276,7 @@ func TestQueryLimit(t *testing.T) {
 		t.Fatalf("no truncation note on stderr: %q", r.stderr)
 	}
 
-	table := `{"stream":"db","range":{"from":"all"},"view":"table","groupBy":["message"]}`
+	table := `{"stream":"db","source":"log","range":{"from":"all"},"view":"table","groupBy":["message"]}`
 	// Two messages ("query ok", "slow query"); -limit 1 keeps one group.
 	r = runCLI(t, opts{url: qURL(srv.URL, table), limit: 1, limitSet: true}, nil, "")
 	if r.code != 0 || tsvRows(r.stdout) != 1 {
@@ -286,7 +286,7 @@ func TestQueryLimit(t *testing.T) {
 		t.Fatalf("table request %s; want top 1", b)
 	}
 
-	heat := `{"stream":"db","range":{"from":"all"},"view":"heatmap"}`
+	heat := `{"stream":"db","source":"log","range":{"from":"all"},"view":"heatmap"}`
 	r = runCLI(t, opts{url: qURL(srv.URL, heat), limit: 1, limitSet: true}, nil, "")
 	if r.code != 2 {
 		t.Fatalf("heatmap -limit 1: exit %d; want 2", r.code)
@@ -451,6 +451,24 @@ func TestDecodeQDefaultAll(t *testing.T) {
 	}
 }
 
+// TestDecodeQSource: a q that names no source is Spans, as the page reads
+// it (the page writes only a log source); a log source stays log.
+func TestDecodeQSource(t *testing.T) {
+	for in, want := range map[string]string{
+		`{}`:                record.SourceOtel,
+		`{"source":"otel"}`: record.SourceOtel,
+		`{"source":"log"}`:  record.SourceLog,
+	} {
+		q, err := decodeQ(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if q.Source != want {
+			t.Errorf("decodeQ(%s).Source = %q; want %q", in, q.Source, want)
+		}
+	}
+}
+
 // TestQueryUsesRepoFocus: with no focus in the URL and no -focus, a query run
 // inside a repo carries the located focus; any given focus skips the lookup.
 func TestQueryUsesRepoFocus(t *testing.T) {
@@ -493,7 +511,7 @@ func TestQueryUsesRepoFocus(t *testing.T) {
 	}
 	// A query for another app, or All apps, gets no focus.
 	for _, app := range []string{"billing", "*"} {
-		q := `{"app":"` + app + `","range":{"from":"all"}}`
+		q := `{"source":"log","app":"` + app + `","range":{"from":"all"}}`
 		if r := run(opts{url: "/?q=" + url.QueryEscape(q)}, dir); r.code != 0 || strings.Contains(f.queryBody(), `"focus"`) {
 			t.Errorf("app %s: exit %d, request %s", app, r.code, f.queryBody())
 		}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/export"
 	"github.com/jimbeveridge/loghorn/internal/query"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/store"
 	"github.com/jimbeveridge/loghorn/internal/web"
@@ -420,8 +421,8 @@ func runSQL(o opts, env queryEnv) int {
 }
 
 // decodeQ decodes the URL's q parameter as the page does: JSON, unknown
-// fields ignored, a missing range end defaulting as in the page, and no
-// batch offset.
+// fields ignored, a missing source meaning Spans and a missing range end
+// defaulting as in the page, and no batch offset.
 func decodeQ(s string) (query.Query, error) {
 	var q query.Query
 	if s == "" {
@@ -435,6 +436,11 @@ func decodeQ(s string) (query.Query, error) {
 	}
 	if q.Range.To == "" {
 		q.Range.To = "now"
+	}
+	// The page writes only a log source: a q that names none is Spans, as
+	// applyQuery in app.js reads it. Elsewhere "" still means log.
+	if q.Source == "" {
+		q.Source = record.SourceOtel
 	}
 	q.Offset = 0
 	return q, nil

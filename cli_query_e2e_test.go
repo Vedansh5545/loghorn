@@ -81,7 +81,7 @@ func TestCLIQueryE2E(t *testing.T) {
 		t.Fatalf("no URL in %q", srvErr.String())
 	}
 	base := m[1]
-	q := `/?q=` + `%7B%22range%22%3A%7B%22from%22%3A%22all%22%7D%7D`
+	q := `/?q=` + `%7B%22source%22%3A%22log%22%2C%22range%22%3A%7B%22from%22%3A%22all%22%7D%7D`
 
 	// Positional URL, stdin /dev/null: TSV with a header and 3 rows.
 	r := cliRun(t, clientDir, env, nil, base+q) // the shortcut for query
@@ -161,7 +161,7 @@ func TestQueryHostlessThroughServe(t *testing.T) {
 	}
 	// Records a run sends carry its app; "*" asks for every app, as the
 	// page's All does.
-	q := "/?q=" + url.QueryEscape(`{"app":"*","range":{"from":"all"}}`)
+	q := "/?q=" + url.QueryEscape(`{"source":"log","app":"*","range":{"from":"all"}}`)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		r := e.run(t, nil, nil, "query", q)
