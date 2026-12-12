@@ -45,9 +45,12 @@ func Summarize(raw []byte) Summary {
 			continue
 		}
 		if !indented(l) {
-			s.Headline, s.Withheld = headline(l)
-			i++
+			if s.Headline, s.Withheld = headline(l); s.Headline != "" {
+				i++
+			}
 		}
+		// Otherwise l may be the goroutine header (the runtime wrote the
+		// headline to stderr alone): the next loop reads it.
 		break
 	}
 	// A signal line, and the start of the first goroutine.
@@ -84,8 +87,12 @@ func indented(l string) bool { return l != "" && (l[0] == ' ' || l[0] == '\t') }
 // maxHeadline bounds a headline: it goes into an issue's title and URL.
 const maxHeadline = 160
 
-// typeName is a Go type as the runtime prints it, with no path in it.
-const typeName = `[A-Za-z0-9_.*\[\]{}(), ]+`
+// typeName is a Go type as the runtime prints it, tight enough that no
+// phrase passes for one: a builtin, a package-qualified name (main.T,
+// pkg.T[int]) or an empty interface or struct, after any * and [] or [N].
+const typeName = `(?:\*|\[\d*\])*(?:interface \{\}|struct \{\}|` +
+	`(?:bool|string|u?int(?:8|16|32|64)?|uintptr|float(?:32|64)|complex(?:64|128)|byte|rune|error|any)|` +
+	`[A-Za-z_]\w*\.[A-Za-z_]\w*(?:\[[\w.*\[\],]+\])?)`
 
 // runtimeErrors are the runtime's own panic texts, the only ones a summary
 // keeps whole: a "runtime error: " prefix alone proves nothing, as any
@@ -106,6 +113,10 @@ var runtimeErrors = regexp.MustCompile(`^(?:` + strings.Join([]string{
 	`send on closed channel`,
 }, "|") + `)$`)
 
+// printingPanic starts the fatal error the runtime throws when printing a
+// panic value panicked; the rest of its line is that second panic's value.
+const printingPanic = "panic while printing panic value"
+
 // headline returns what a crash output's first line may say, and whether a
 // message was withheld; "" when the line isn't a headline it knows.
 func headline(l string) (string, bool) {
@@ -119,6 +130,10 @@ func headline(l string) (string, bool) {
 			return "panic: " + msg, false
 		}
 		return "panic", true
+	case strings.HasPrefix(l, "fatal error: "+printingPanic):
+		// The runtime adds the panic that a panic value's Error or String
+		// method raised: that text is the program's, not the runtime's.
+		return "fatal error: " + printingPanic, true
 	case strings.HasPrefix(l, "fatal error: "):
 		// Only the runtime writes this at column 0 ("concurrent map writes",
 		// "out of memory"); a panic's message can't, being on "panic: …".

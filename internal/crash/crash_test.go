@@ -34,6 +34,8 @@ func crashNow(how, dir string) {
 	case "nil":
 		var m map[string]*int
 		println(*m["x"]) // nil pointer dereference: a runtime error
+	case "printing":
+		panic(panickyErr{})
 	case "clean":
 		w, _, _ := Watch(dir) // a second Watch replaces the first's file
 		w.Stop()
@@ -43,6 +45,12 @@ func crashNow(how, dir string) {
 
 //go:noinline
 func panicWithSecret() { panic(secret) }
+
+// panickyErr's Error panics while the runtime prints it, and the runtime
+// then throws a fatal error that carries this second panic's value.
+type panickyErr struct{}
+
+func (panickyErr) Error() string { panic(secret) }
 
 // crashChild runs the test binary as a child that crashes, and returns its
 // data folder.
@@ -238,6 +246,11 @@ func TestSummaryResistsCraftedMessages(t *testing.T) {
 		"fake type":           "panic: runtime error: hash of unhashable type /Users/jim/secret\n" + real,
 		"unknown first line":  "jim secret\n" + real,
 		"indented first line": "\tfatal error: /Users/jim/secret\n" + real,
+		"sentence as type":    "panic: runtime error: hash of unhashable type jim secret, card 4111 1111\n" + real,
+		"sentence as types":   "panic: interface conversion: jim secret is jim, not secret\n" + real,
+		"word as type":        "panic: interface conversion: jim is secret, not main.T\n" + real,
+		"printing panic":      "fatal error: panic while printing panic value: jim secret /Users/jim\n" + real,
+		"no headline":         real,
 	}
 	for name, raw := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -263,6 +276,8 @@ func TestSummaryKeepsTheRuntimesOwnTexts(t *testing.T) {
 		"runtime error: integer divide by zero",
 		"runtime error: hash of unhashable type []int",
 		"interface conversion: interface {} is string, not int",
+		"interface conversion: interface {} is *main.T, not []main.U[int]",
+		"runtime error: comparing uncomparable type map.T",
 		"assignment to entry in nil map",
 	} {
 		s := Summarize([]byte("panic: " + msg + " [recovered]\n\ngoroutine 1 [running]:\nmain.f()\n\t/a.go:1 +0x1\n"))
@@ -307,5 +322,29 @@ func TestStoppingAnOlderWatcherKeepsTheNewer(t *testing.T) {
 	newer.Stop()
 	if current != nil {
 		t.Error("crash output still on after the last Stop")
+	}
+}
+
+func TestPanicWhilePrintingHidesTheValue(t *testing.T) {
+	dir := crashChild(t, "printing")
+	r, ok, err := Latest(dir)
+	if err != nil || !ok {
+		t.Fatalf("Latest: %v %v", ok, err)
+	}
+	raw, _ := os.ReadFile(r.Path)
+	s := Summarize(raw)
+	// Go 1.27 writes this throw's headline to stderr but not to the crash
+	// output; a Go that writes it there must have it withheld.
+	if strings.Contains(string(raw), "fatal error: "+printingPanic) &&
+		(s.Headline != "fatal error: "+printingPanic || !s.Withheld) {
+		t.Errorf("headline %q withheld %v", s.Headline, s.Withheld)
+	}
+	if len(s.Frames) == 0 || s.Frames[0].Func != "runtime.throw" {
+		t.Errorf("frames %+v, want the throw's stack", s.Frames)
+	}
+	for _, leak := range []string{"someone", "customers"} {
+		if strings.Contains(s.String(), leak) {
+			t.Errorf("summary leaks %q:\n%s", leak, s)
+		}
 	}
 }
