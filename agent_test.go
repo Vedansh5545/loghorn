@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
-
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
@@ -96,15 +94,4 @@ func TestRunServeNoTerminalDoesNotWait(t *testing.T) {
 	if !strings.Contains(e.stored(t), `"message":"no-tty"`) {
 		t.Fatal("the run was not recorded")
 	}
-}
-
-// ttyStdin gives a command a terminal on stdin.
-func ttyStdin(t *testing.T) *os.File {
-	t.Helper()
-	ptmx, pts, err := pty.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ptmx.Close(); pts.Close() })
-	return pts
 }

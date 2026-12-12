@@ -74,6 +74,7 @@ func buildLoghorn(t *testing.T) string {
 func loghornCmd(t *testing.T, ctx context.Context, dir string, args ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, buildLoghorn(t), args...)
+	inGroup(cmd)
 	cmd.Dir = dir
 	cmd.Env = append(append(append(os.Environ(), noAgent...), testenv.HomeEnv(t.TempDir())...), "XDG_CONFIG_HOME="+t.TempDir(),
 		"LOGHORN_DATA_DIR="+t.TempDir(), "LOGHORN_SOCKET="+noSocket())
@@ -104,6 +105,14 @@ func runLoghorn(t *testing.T, dir string, stdin io.Reader, args ...string) resul
 		t.Fatalf("loghorn %q timed out; stderr:\n%s", args, stderr.String())
 	}
 	return result{stdout: stdout.String(), stderr: stderr.String(), code: cmd.ProcessState.ExitCode()}
+}
+
+// unixOnly skips a test of Unix signal behavior on Windows.
+func unixOnly(t *testing.T, why string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip(why)
+	}
 }
 
 // noAgent clears the variables that mark an AI coding agent (see agentEnv):
@@ -247,6 +256,7 @@ func TestWrapperPTY(t *testing.T) {
 }
 
 func TestWrapperSIGTERMEscalates(t *testing.T) {
+	unixOnly(t, "Windows has no SIGTERM to send")
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -266,6 +276,7 @@ func TestWrapperSIGTERMEscalates(t *testing.T) {
 }
 
 func TestWrapperIgnoresSIGINTToItself(t *testing.T) {
+	unixOnly(t, "a Windows console event reaches the whole group, never loghorn alone")
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

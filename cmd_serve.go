@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"syscall"
 
@@ -33,7 +34,7 @@ CODEX_SANDBOX set) unless LOGHORN_ALLOW_AGENT=1.
 func cmdServe(args []string, env cliEnv) int {
 	fs := newFlagSet("serve", serveUsage, env)
 	data := fs.String("data", "", "data folder (default $"+datadir.EnvVar+", else the per-user folder)")
-	socket := fs.String("socket", "", "unix socket clients find serve by (default $"+sock.EnvVar+", else /tmp/loghorn.sock)")
+	socket := fs.String("socket", "", "unix socket clients find serve by (default $"+sock.EnvVar+", else "+defaultSocketName()+")")
 	webPort := fs.Int("web-port", -1, fmt.Sprintf("web explorer port (default [serve] web-port, else %d; 0 picks a free one)", config.DefaultWebPort))
 	otlpPort := fs.Int("otlp-http-port", -1, fmt.Sprintf("OTLP/HTTP port (default [serve] otlp-http-port, else %d; 0 picks a free one)", config.DefaultOTLPHTTPPort))
 	grpcPort := fs.Int("otlp-grpc-port", -1, fmt.Sprintf("OTLP/gRPC port (default [serve] otlp-grpc-port, else %d; 0 picks a free one)", config.DefaultOTLPGRPCPort))
@@ -210,4 +211,12 @@ func loadRepoConfig(env cliEnv) (cfg config.Config, path, cwd string, code int, 
 		return config.Config{}, "", "", 2, false
 	}
 	return cfg, path, cwd, 0, true
+}
+
+// defaultSocketName is sock.DefaultPath's fallback as help shows it.
+func defaultSocketName() string {
+	if runtime.GOOS == "windows" {
+		return `%LOCALAPPDATA%\loghorn\loghorn.sock`
+	}
+	return "/tmp/loghorn.sock"
 }

@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -44,6 +43,7 @@ func (e serveEnv) environ() []string {
 func (e serveEnv) cmd(t *testing.T, ctx context.Context, args ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, buildLoghorn(t), args...)
+	inGroup(cmd)
 	cmd.Env = e.environ()
 	cmd.Dir = t.TempDir()
 	return cmd
@@ -61,8 +61,11 @@ func (e serveEnv) startServe(t *testing.T, extra ...string) (*exec.Cmd, *lockedB
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		cmd.Process.Signal(syscall.SIGTERM)
+		terminate(cmd)
+		// Never hang a run on a serve that didn't stop.
+		stopped := time.AfterFunc(15*time.Second, func() { cmd.Process.Kill() })
 		cmd.Wait()
+		stopped.Stop()
 	})
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -100,7 +103,9 @@ func TestServeCommand(t *testing.T) {
 	if !strings.Contains(stderr.String(), "loghorn serve: web http://127.0.0.1:") {
 		t.Errorf("stderr = %q", stderr.String())
 	}
-	cmd.Process.Signal(syscall.SIGTERM)
+	if err := terminate(cmd); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {

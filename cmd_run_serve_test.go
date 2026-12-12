@@ -69,7 +69,7 @@ func TestRunServeOneShot(t *testing.T) {
 	}
 	e.waitLog(t, `"message":"one-shot"`)
 
-	cmd.Process.Signal(syscall.SIGTERM)
+	terminate(cmd)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
@@ -125,6 +125,7 @@ func (e serveEnv) waitExit(t *testing.T, cmd *exec.Cmd, stderr *watchWriter) {
 }
 
 func TestRunServeTermDuringCommandStops(t *testing.T) {
+	unixOnly(t, "Windows has no SIGTERM to forward; TestRunServeOneCtrlCStopsAll covers Ctrl-Break")
 	e := newServeEnv(t)
 	e.userPorts(t, freePort(t), freePort(t), freePort(t))
 	cmd := e.cmd(t, context.Background(), "run", "-serve", "--", "sh", "-c", "echo started; sleep 30")
@@ -165,7 +166,7 @@ func TestRunServePipeSignalStops(t *testing.T) {
 	<-errw.seen
 	pw.WriteString("piped\n")
 	e.waitLog(t, "piped")
-	cmd.Process.Signal(syscall.SIGINT)
+	interrupt(cmd)
 	e.waitExit(t, cmd, errw)
 }
 
@@ -188,7 +189,7 @@ func TestRunServeOneCtrlCStopsAll(t *testing.T) {
 	if _, err := sock.Probe(e.socket); err != nil {
 		t.Fatalf("serve isn't up while the command runs: %v", err)
 	}
-	cmd.Process.Signal(syscall.SIGINT) // Ctrl-C (the shell child ignores it here; the grace kills it)
+	interrupt(cmd) // Ctrl-C (the shell child ignores it here; the grace kills it)
 	e.waitExit(t, cmd, errw)
 	if strings.Contains(errw.String(), "Ctrl-C to stop") {
 		t.Fatalf("run kept serving after Ctrl-C: %q", errw.String())
@@ -226,7 +227,7 @@ func TestRunWarnsOnOtherRunsOneShot(t *testing.T) {
 	if r := e.run(t, nil, nil, "status"); !strings.Contains(r.stdout, "serve: running inside 'loghorn run -serve'") {
 		t.Fatalf("status stdout %q", r.stdout)
 	}
-	cmd.Process.Signal(syscall.SIGTERM)
+	terminate(cmd)
 	e.waitExit(t, cmd, errw)
 }
 

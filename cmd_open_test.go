@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -145,7 +144,9 @@ func TestOpenFileServesViewWithoutSocket(t *testing.T) {
 	if _, err := os.Lstat(e.socket); err == nil {
 		t.Fatal("open listened on serve's socket")
 	}
-	cmd.Process.Signal(syscall.SIGTERM)
+	if err := terminate(cmd); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {

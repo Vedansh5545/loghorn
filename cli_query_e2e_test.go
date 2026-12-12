@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -25,6 +24,7 @@ func cliRun(t *testing.T, dir string, env []string, stdin io.Reader, args ...str
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, buildLoghorn(t), args...)
+	inGroup(cmd)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin = stdin
@@ -61,6 +61,7 @@ func TestCLIQueryE2E(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	srv := exec.CommandContext(ctx, buildLoghorn(t), "open", fixture)
+	inGroup(srv)
 	srv.Dir = serverDir
 	srv.Env = append(os.Environ(), env...)
 	srvErr := newWatchWriter("web view at http://127.0.0.1:")
@@ -138,7 +139,7 @@ func TestCLIQueryE2E(t *testing.T) {
 		t.Fatalf("-to-sql: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 	}
 
-	if err := srv.Process.Signal(syscall.SIGINT); err != nil {
+	if err := interrupt(srv); err != nil {
 		t.Fatal(err)
 	}
 	select {
