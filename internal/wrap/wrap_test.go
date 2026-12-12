@@ -207,6 +207,10 @@ func TestSIGINTDropped(t *testing.T) {
 	}
 }
 
+// killedStatus is the exit status of a child that loghorn killed: 128 +
+// SIGKILL on Unix, and on Windows the code runner ends the child's job with.
+const killedStatus = 137
+
 func TestSIGTERMEscalates(t *testing.T) {
 	rec, _ := newRec(t)
 	var out, errb lockedBuf

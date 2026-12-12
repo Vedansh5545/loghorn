@@ -79,6 +79,3 @@ func TestSIGHUPForwarded(t *testing.T) {
 		t.Fatalf("status %d, want 9", got)
 	}
 }
-
-// killedStatus is the exit status of a child that loghorn killed.
-const killedStatus = 128 + int(syscall.SIGKILL)
