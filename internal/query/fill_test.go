@@ -287,3 +287,24 @@ func TestSamplesTallyNewest(t *testing.T) {
 		t.Errorf("filtered: tallied %d, counts %v", res.FieldCountsOf, res.FieldCounts)
 	}
 }
+
+// With more records matched than tallied, a pin no tallied record holds
+// stays (an untallied one may), and an oldest-first page tallies the
+// oldest records: the fields of the rows it shows.
+func TestSamplesTallyPinsAndOrder(t *testing.T) {
+	defer func(n int) { tallyRows = n }(tallyRows)
+	tallyRows = 3
+	recs := varied(6, "b")
+	for i := range 3 { // the three oldest
+		recs[i].Fields["old"] = fmt.Sprint(i)
+	}
+	s := inferred(t, recs, record.SourceLog)
+	res := run(t, recs, s, Query{Range: allTime, Columns: []string{"old"}, Fill: off()})
+	if cols := colPaths(res); !slices.Contains(cols, "old") {
+		t.Errorf("newest first, pinned old: columns %v; want old kept", cols)
+	}
+	res = run(t, recs, s, Query{Range: allTime, Sort: Sort{Field: "timestamp"}, Limit: 2})
+	if res.FieldCountsOf != 3 || res.FieldCounts["old"] != 3 || !slices.Contains(colPaths(res), "old") {
+		t.Errorf("oldest first: tallied %d, counts %v, columns %v; want old from the oldest", res.FieldCountsOf, res.FieldCounts, colPaths(res))
+	}
+}

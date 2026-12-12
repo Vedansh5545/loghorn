@@ -365,8 +365,9 @@ func (x *sqlRun) samples(res *Result) error {
 	}
 	// Counts for every query, pinned or not: they drop absent pins, rank
 	// fill's candidates and are the page's per-field percentages. They
-	// cover the tally (the newest matched records, at most tallyRows).
-	if err := x.setTally(res.Matched); err != nil {
+	// cover the tally: at most tallyRows records, the first in the page's
+	// time order (the newest when it is sorted by a field).
+	if err := x.setTally(res.Matched, byTime && asc); err != nil {
 		return err
 	}
 	counts, err := x.fieldCounts()
@@ -374,7 +375,7 @@ func (x *sqlRun) samples(res *Result) error {
 		return err
 	}
 	res.FieldCounts, res.FieldCountsOf = counts, x.tallied
-	picked, err := samplesColumns(counts, x.tallied, x.s, x.q, x.constant)
+	picked, err := samplesColumns(counts, x.tallied, res.Matched, x.s, x.q, x.constant)
 	if err != nil {
 		return err
 	}
@@ -458,19 +459,23 @@ func (x *sqlRun) timeBound(n int, asc bool) (string, []any, error) {
 
 // setTally sets the tally's source, x.tallySrc (over m, with x.tallyArgs),
 // and x.tallied, how many records it holds: m itself when at most tallyRows
-// matched, else its newest tallyRows (as Samples orders), read through
-// timeBound.
-func (x *sqlRun) setTally(matched int) error {
+// matched, else its first tallyRows in time order, newest first or (asc)
+// oldest first, read through timeBound.
+func (x *sqlRun) setTally(matched int, asc bool) error {
 	x.tallySrc, x.tallyArgs, x.tallied = "m", nil, matched
 	if matched <= tallyRows {
 		return nil
 	}
 	x.tallied = tallyRows
-	where, args, err := x.timeBound(tallyRows, false)
+	where, args, err := x.timeBound(tallyRows, asc)
 	if err != nil {
 		return err
 	}
-	x.tallySrc = "(SELECT * FROM m" + where + " ORDER BY " + newestFirst + " LIMIT " + strconv.Itoa(tallyRows) + ")"
+	order := newestFirst
+	if asc {
+		order = oldestFirst
+	}
+	x.tallySrc = "(SELECT * FROM m" + where + " ORDER BY " + order + " LIMIT " + strconv.Itoa(tallyRows) + ")"
 	x.tallyArgs = args
 	return nil
 }

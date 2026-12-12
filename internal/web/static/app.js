@@ -1263,12 +1263,15 @@ async function loadLists() {
 // start before they run anyway.
 let favCountsFor = 0;
 const FAV_COUNTS_DELAY = 300;
+// holdFavCounts counts the refresh calls whose query has not run yet: they
+// hold the counts however long the schema takes to load.
+let holdFavCounts = 0;
 
 // maybeFavCounts starts the pending favorites' counts once no query is in
 // flight; a newer loadLists call drops them (it has its own).
 function maybeFavCounts() {
   const mine = favCountsFor;
-  if (mine === 0 || resultsInFlight > 0) return;
+  if (mine === 0 || resultsInFlight > 0 || holdFavCounts > 0) return;
   favCountsFor = 0;
   if (mine === listsSeq) loadFavCounts(mine);
 }
@@ -1277,6 +1280,10 @@ function maybeFavCounts() {
 function favQuery() {
   return rangeQuery() + appParam() + focusQuery() + testsParam();
 }
+
+// favRowKey is a favorite row's data-fav: scope, the app of an app
+// favorite, and id.
+const favRowKey = (f) => f.scope + ":" + (f.scope === "app" ? (f.app || state.app) + ":" : "") + f.id;
 
 // favKey names a listed favorite: its scope, app and id.
 const favKey = (f) => f.scope + ":" + (f.app || "") + ":" + f.id;
@@ -1299,6 +1306,20 @@ async function loadFavCounts(mine) {
       x.count = c.count;
       x.countError = c.countError;
     }
+  }
+  // An open ⋯ menu or focus in the list stays: the counts go into the rows
+  // as they are, and the list is redrawn (hiding empty built-ins) on the
+  // next load.
+  const list = $("fav-list");
+  if (favMenu || list.contains(document.activeElement)) {
+    for (const x of favs) {
+      const row = list.querySelector('[data-fav="' + CSS.escape(favRowKey(x)) + '"]');
+      const span = row && row.querySelector(".fav-count");
+      if (!span) continue;
+      span.textContent = x.count == null ? "—" : x.count.toLocaleString();
+      span.title = x.count == null ? x.countError || (x.hidden ? "hidden" : "not counted") : "";
+    }
+    return;
   }
   renderFavList();
 }
@@ -1445,7 +1466,7 @@ function favRow(f, sep) {
   const zero = f.count === 0;
   const row = el("div", "fav-row" + (zero ? " fav-zero" : "") + (on ? " selected" : "") + (sep ? " fav-sep" : "") +
     (f.pin ? " fav-pinned" : "") + (f.hidden ? " fav-hidden" : ""));
-  row.dataset.fav = f.scope + ":" + (f.scope === "app" ? (f.app || state.app) + ":" : "") + f.id;
+  row.dataset.fav = favRowKey(f);
   row.setAttribute("role", "option");
   row.setAttribute("aria-selected", String(on));
   row.tabIndex = 0;
@@ -2771,19 +2792,25 @@ function filterRefused(err, owners) {
 }
 
 async function refresh() {
+  holdFavCounts++;
   try {
-    await loadSession();
-    if (!(await loadLists())) return; // a newer load took over
-    syncBar();
-    if (!(await loadSchema())) return; // a newer selection took over
-    rebuildExplore();
-  } catch (err) {
-    showError(err.message);
-    return;
+    try {
+      await loadSession();
+      if (!(await loadLists())) return; // a newer load took over
+      syncBar();
+      if (!(await loadSchema())) return; // a newer selection took over
+      rebuildExplore();
+    } catch (err) {
+      showError(err.message);
+      return;
+    }
+    // Awaited so init opens a deep-linked trace after the query's answer,
+    // which would otherwise clear the trace's error banner.
+    await runQuery();
+  } finally {
+    holdFavCounts--;
+    maybeFavCounts();
   }
-  // Awaited so init opens a deep-linked trace after the query's answer, which
-  // would otherwise clear the trace's error banner.
-  await runQuery();
 }
 
 // ---- schema of the mode and app ----

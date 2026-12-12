@@ -131,15 +131,17 @@ func asPicked(paths []string, adaptive bool) []pickedColumn {
 }
 
 // samplesColumns picks the samples view's columns from counts, how many of
-// the matched records hold each field path: the pins (q.Columns) some
-// matched record holds, in order and never cut by the limit; then, when
+// the tallied records (tallied of the matched ones) hold each field path:
+// the pins (q.Columns) some tallied record holds, or every pin when the
+// tally left records out (one of those may hold it), in order and never cut
+// by the limit; then, when
 // q.FillOn() or no pin is held, fill's picks from schema.FillRanking until
 // maxColumns are shown. Fill skips pinned and hidden (q.Hide) paths, and a
 // non-basic field every matched record holds with one value (constant),
 // unless that would leave no column at all.
 // When nothing matched, the pins as given, or the schema's own default
 // columns without any, so the table keeps its headings.
-func samplesColumns(counts map[string]int, matched int, s schema.Schema, q Query, constant constantFunc) ([]pickedColumn, error) {
+func samplesColumns(counts map[string]int, tallied, matched int, s schema.Schema, q Query, constant constantFunc) ([]pickedColumn, error) {
 	if matched == 0 || len(counts) == 0 {
 		if len(q.Columns) > 0 {
 			return asPicked(q.Columns, false), nil
@@ -150,7 +152,7 @@ func samplesColumns(counts map[string]int, matched int, s schema.Schema, q Query
 	skip := map[string]bool{}
 	for _, p := range q.Columns {
 		skip[p] = true
-		if counts[p] > 0 {
+		if counts[p] > 0 || tallied < matched {
 			cols = append(cols, pickedColumn{p, false})
 		}
 	}
@@ -161,14 +163,14 @@ func samplesColumns(counts map[string]int, matched int, s schema.Schema, q Query
 		skip[p] = true
 	}
 	var cands []schema.FillCandidate
-	for _, c := range schema.FillRanking(s.Source, intervalFields(counts, s), matched) {
+	for _, c := range schema.FillRanking(s.Source, intervalFields(counts, s), tallied) {
 		if !skip[c.Path] {
 			cands = append(cands, c)
 		}
 	}
-	// Only a non-basic field every matched record holds can be constant; one
+	// Only a non-basic field every tallied record holds can be constant; one
 	// record proves nothing (every field would be).
-	check := func(c schema.FillCandidate) bool { return matched > 1 && !c.Basic && counts[c.Path] == matched }
+	check := func(c schema.FillCandidate) bool { return tallied > 1 && !c.Basic && counts[c.Path] == tallied }
 	isConst := map[string]bool{}
 	checked := map[string]bool{}
 	batches := 0
