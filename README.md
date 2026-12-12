@@ -30,7 +30,22 @@ off on its own.
 
 ## Quick start
 
-Requires Go 1.25 or newer.
+On Linux (x86_64, glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later),
+install the latest release into `~/.local/bin`:
+
+```sh
+curl -fsSL https://github.com/jimbeveridge/loghorn/releases/latest/download/install.sh | sh
+```
+
+The script checks the download against the release's `checksums.txt`. Set
+`LOGHORN_INSTALL_DIR` to install elsewhere, or `LOGHORN_VERSION=v0.3.0` for a particular
+release. Run it again to upgrade, then run `loghorn service install` again (or restart
+`serve`) so serve runs the new binary. You can also download
+`loghorn_linux_amd64.tar.gz` from the
+[releases page](https://github.com/jimbeveridge/loghorn/releases) and put `loghorn`
+on your `PATH` yourself.
+
+Elsewhere, build it with Go 1.26.1 or newer:
 
 ```sh
 go install -trimpath -ldflags="-s -w" github.com/jimbeveridge/loghorn@latest
@@ -42,7 +57,7 @@ loghorn ui                    # open the explorer in your browser
 
 From a checkout, `go build -trimpath -ldflags="-s -w" -o loghorn .` instead of
 `go install`. The flags drop debug information and cut the binary from about 99 MB to
-76 MB; leave them off for a debug build.
+76 MB on macOS; leave them off for a debug build.
 
 Working on loghorn itself, run [air](https://github.com/air-verse/air) from the checkout
 (`go install github.com/air-verse/air@latest`, then `air`): `.air.toml` rebuilds and

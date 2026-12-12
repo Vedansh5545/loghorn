@@ -1,0 +1,70 @@
+name: release
+
+# Pushing a tag such as v0.3.0 tests that commit, builds the Linux binary and
+# publishes a GitHub release with it, install.sh and their checksums.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # The oldest supported runner: the binary needs the glibc it was built
+    # against (2.35 here) or newer, so an older image runs on more systems.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Go stamps the version from the tag only when it can see it.
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: test
+        run: go test ./...
+      - name: build
+        # DuckDB's cgo flags name -lstdc++ explicitly, which -static-libstdc++
+        # doesn't rewrite. A search folder holding only libstdc++.a, ahead of
+        # the system's, makes the linker take the static library, so the
+        # binary needs no particular libstdc++ on the user's system.
+        run: |
+          mkdir -p "$RUNNER_TEMP/static" dist
+          ln -s "$(g++ -print-file-name=libstdc++.a)" "$RUNNER_TEMP/static/libstdc++.a"
+          CGO_ENABLED=1 CGO_LDFLAGS="-L$RUNNER_TEMP/static" \
+            go build -trimpath -ldflags="-s -w -extldflags '-static-libgcc'" -o dist/loghorn .
+      - name: check the binary
+        run: |
+          set -x
+          # Only the C library: no libstdc++ or libgcc_s.
+          ldd dist/loghorn
+          if ldd dist/loghorn | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
+          # The version serve reports is the tag.
+          go version -m dist/loghorn | grep -E "^\s+mod\s+\S+\s+${GITHUB_REF_NAME}\s"
+          # serve starts (DuckDB loads) and answers a query.
+          tmp=$(mktemp -d /tmp/lh.XXXXXX)
+          export HOME=$tmp LOGHORN_DATA_DIR=$tmp/data LOGHORN_SOCKET=$tmp/sock
+          dist/loghorn serve > "$tmp/serve.log" 2>&1 &
+          for i in $(seq 100); do [ -S "$tmp/sock" ] && break; sleep 0.2; done
+          dist/loghorn status
+          dist/loghorn query -sql 'select 42 as answer' | grep -x 42
+          kill %1
+          wait %1 || true
+          cat "$tmp/serve.log"
+      - name: package
+        run: |
+          cp LICENSE README.md dist/
+          tar -czf loghorn_linux_amd64.tar.gz -C dist loghorn LICENSE README.md
+          sha256sum loghorn_linux_amd64.tar.gz install.sh > checksums.txt
+          cat checksums.txt
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            loghorn_linux_amd64.tar.gz install.sh checksums.txt
