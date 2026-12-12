@@ -243,6 +243,11 @@ func boolLit(b bool) string {
 // attrMacro is loghorn.attr(j, key): the string at the flat key of the JSON
 // object j, read as a JSON pointer so any key (one starting with $ or /, or
 // holding a dot) is the key itself.
+//
+// attributes is stored flat: a nested object becomes dotted keys (a clash
+// goes under _nested.<key>), so attributes->>'$.a.b' finds nothing. Read a
+// dotted key with this macro or ->>'a.b'. A macro body can't name a column,
+// so the JSON is the first argument.
 const attrMacro = `CREATE MACRO memory.loghorn.attr(j, key) AS json_extract_string(j, '/' || replace(replace(key, '~', '~0'), '/', '~1'))`
 
 // modelSQLType is the SQL type of the view column for a field of type t, as
@@ -365,7 +370,10 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 	for _, c := range modelColumns {
 		delete(best, c)
 	}
-	// A fixed path wins a case clash with a tallied field, whatever the counts.
+	// A fixed path wins a case clash with a tallied field, whatever the counts:
+	// it overrides the most-counted variant's entry, never deletes it, or the
+	// column is lost. DuckDB names are case-insensitive, and query.fieldIdent
+	// doesn't refuse a case variant, so a filter on Severity reads severity.
 	for _, fx := range FixedFields {
 		for _, f := range t.Fields {
 			if f.Path == fx.Path {

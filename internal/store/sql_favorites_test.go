@@ -447,6 +447,9 @@ func TestFavoriteViewBodyChecked(t *testing.T) {
 	}
 }
 
+// TestTablesListsModel pins every name loghorn.tables lists: a new view of
+// memory.loghorn or memory.favorites must be added here, in byte order
+// (loghorn.* sorts before logs).
 func TestTablesListsModel(t *testing.T) {
 	s := viewStore(t)
 	favs := []SQLFavorite{

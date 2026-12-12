@@ -72,6 +72,11 @@ func listOrNull(l []string) string {
 
 // FavoriteText reports whether s can be a literal in the model's DDL: valid
 // UTF-8 with no NUL byte.
+//
+// Every favorite text that reaches the DDL must pass it before the tables
+// are built: filter fields and saved columns become model columns, not only
+// literals, and one bad text would fail the whole core transaction and so
+// every -sql query.
 func FavoriteText(s string) bool {
 	return utf8.ValidString(s) && strings.IndexByte(s, 0) < 0
 }

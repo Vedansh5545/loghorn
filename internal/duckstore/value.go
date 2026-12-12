@@ -18,6 +18,10 @@ import (
 // UBIGINT, DECIMAL) or json.RawMessage (LIST, STRUCT, MAP). Times are RFC
 // 3339 in UTC, BLOBs are text (bytes that are not UTF-8 as \xHH), and
 // INTERVAL and UUID are written as DuckDB writes them.
+//
+// A test of Store.SQL therefore sees a VARCHAR[] column as JSON text
+// (["message","code"]), not a Go slice; check a column's type with
+// typeof() in the query.
 func SQLValue(v any) any {
 	switch x := v.(type) {
 	case nil, string, int64, float64, bool:
