@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -142,6 +144,35 @@ func (s Session) OTLPEndpoint() string { return "http://127.0.0.1:" + strconv.It
 // takes it with OTEL_EXPORTER_OTLP_PROTOCOL=grpc.
 func (s Session) OTLPGRPCEndpoint() string {
 	return "http://127.0.0.1:" + strconv.Itoa(s.OTLPGRPCPort)
+}
+
+// StopPath is serve's stop request, taken on the socket only (POST).
+const StopPath = "/api/stop"
+
+// RequestStop asks the serve answering on path to stop, and returns once it
+// has taken the request: serve then closes as on Ctrl-C. A serve inside
+// 'loghorn run -serve' refuses, with an error naming why.
+func RequestStop(path string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://loghorn"+StopPath, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := Client(path).Do(req)
+	if err != nil {
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return fmt.Errorf("%w (no answer on %s)", ErrNotRunning, path)
+		}
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("%s: serve refused to stop: %s", path, strings.TrimSpace(string(msg)))
+	}
+	return nil
 }
 
 // Probe asks the serve on path for its session. Nothing answering is

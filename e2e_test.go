@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 )
 
 // These tests run the built binary. Each one works in its own t.TempDir(),
@@ -106,7 +108,7 @@ var noAgent = []string{"CLAUDECODE=", "AI_AGENT=", "CODEX_SANDBOX=", "CODEX_SAND
 // noSocket is a socket path nothing listens on, so a test never reaches a
 // real serve on /tmp/loghorn.sock.
 func noSocket() string {
-	return fmt.Sprintf("/tmp/lh-none-%d-%d.sock", os.Getpid(), time.Now().UnixNano())
+	return filepath.Join(socktest.Base(), fmt.Sprintf("lh-none-%d-%d.sock", os.Getpid(), time.Now().UnixNano()))
 }
 
 // watchWriter collects writes and closes seen once they contain want.

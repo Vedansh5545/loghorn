@@ -2,9 +2,10 @@ package main
 
 import (
 	"bytes"
-	"os"
 	"strings"
 	"testing"
+
+	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 )
 
 // uiRun runs ui -print against serve's socket at path, from cwd.
@@ -59,12 +60,7 @@ func TestUIServeDownInRepo(t *testing.T) {
 // nonGitDir is an existing directory outside any repository.
 func nonGitDir(t *testing.T) string {
 	t.Helper()
-	d, err := os.MkdirTemp("/tmp", "nogit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(d) })
-	return d
+	return socktest.Dir(t, "nogit")
 }
 
 // TestUIHelp: ui's help names the app, the environment and the worktree, and

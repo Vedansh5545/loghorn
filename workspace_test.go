@@ -16,6 +16,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/otlp"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 )
 
 // gitRepo makes a git repository with one commit in a temp dir, on branch,
@@ -327,11 +328,7 @@ func TestRepoFocusSubdir(t *testing.T) {
 
 func TestRepoFocusOutsideGit(t *testing.T) {
 	f := newFakeServe(t)
-	dir, err := os.MkdirTemp("/tmp", "nogit")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := socktest.Dir(t, "nogit")
 	if _, _, ok := repoFocusOf(t, f, dir); ok {
 		t.Error("outside git: ok")
 	}

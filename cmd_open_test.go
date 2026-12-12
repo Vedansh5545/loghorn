@@ -16,6 +16,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
@@ -104,11 +105,7 @@ func TestOpenStdinFilterNotRecorded(t *testing.T) {
 
 func TestOpenFileServesViewWithoutSocket(t *testing.T) {
 	e := newServeEnv(t)
-	tmp, err := os.MkdirTemp("/tmp", "lht")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmp)
+	tmp := socktest.Dir(t, "lht")
 	cmd := e.cmd(t, context.Background(), "open", openFixture(t))
 	cmd.Env = append(cmd.Env, "TMPDIR="+tmp)
 	out := newWatchWriter("web view at http://127.0.0.1:")

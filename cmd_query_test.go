@@ -17,6 +17,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 	"github.com/jimbeveridge/loghorn/internal/store"
 	"github.com/jimbeveridge/loghorn/internal/web"
 )
@@ -370,12 +371,7 @@ func TestQueryCrumbsIgnored(t *testing.T) {
 // sockPath is a short socket path in a fresh /tmp dir.
 func sockPath(t *testing.T) string {
 	t.Helper()
-	d, err := os.MkdirTemp("/tmp", "lh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(d) })
-	return filepath.Join(d, "s.sock")
+	return filepath.Join(socktest.Dir(t, "lh"), "s.sock")
 }
 
 func TestQueryViaSocket(t *testing.T) {

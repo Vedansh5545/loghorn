@@ -109,7 +109,10 @@ func cmdServe(args []string, env cliEnv) int {
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-srv.StopRequested(): // 'loghorn service stop'
+	}
 	stop()
 	if err := srv.Close(); err != nil {
 		fmt.Fprintln(log, "loghorn serve: closing:", err)

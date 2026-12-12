@@ -38,6 +38,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/shipper"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
@@ -64,11 +65,7 @@ func (s *syncBuf) String() string {
 func testOpts(t *testing.T) Options {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	sdir, err := os.MkdirTemp("/tmp", "lh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(sdir) })
+	sdir := socktest.Dir(t, "lh")
 	return Options{
 		DataDir:          t.TempDir(),
 		Socket:           filepath.Join(sdir, "s.sock"),
@@ -395,9 +392,7 @@ func TestServeLockStillRefusesSecondServe(t *testing.T) {
 	o := testOpts(t)
 	start(t, o)
 	o2 := o
-	sdir, _ := os.MkdirTemp("/tmp", "lh")
-	defer os.RemoveAll(sdir)
-	o2.Socket = filepath.Join(sdir, "s.sock")
+	o2.Socket = filepath.Join(socktest.Dir(t, "lh"), "s.sock")
 	_, err := Start(o2)
 	var locked *logfile.LockedError
 	if !errors.As(err, &locked) {
@@ -418,9 +413,11 @@ func TestSecondServeFailsOnLiveSocket(t *testing.T) {
 	if !errors.As(err, &live) {
 		t.Fatalf("second Start = %v; want *sock.LiveError", err)
 	}
-	if _, err := logfile.TryLock(o2.DataDir); err != nil {
+	release, err := logfile.TryLock(o2.DataDir)
+	if err != nil {
 		t.Fatalf("failed Start kept the lock: %v", err)
 	}
+	release() // Windows can't remove the folder of an open file
 	if _, err := sock.Probe(o.Socket); err != nil {
 		t.Fatalf("first serve stopped answering: %v", err)
 	}
@@ -1042,5 +1039,51 @@ func TestMemoryStoreLeavesIncoming(t *testing.T) {
 	}
 	if list, _ := incoming.List(o.DataDir); len(list) != 1 {
 		t.Errorf("incoming = %+v, want the run left in place", list)
+	}
+}
+
+func TestStopRequestOverTheSocket(t *testing.T) {
+	o := testOpts(t)
+	s := start(t, o)
+	sess := s.Session()
+	// The web port doesn't take a stop: only the user's own socket does.
+	resp, err := http.Post(sess.WebURL()+strings.TrimPrefix(sock.StopPath, "/"), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusAccepted {
+		t.Fatal("the web port took a stop request")
+	}
+	select {
+	case <-s.StopRequested():
+		t.Fatal("stop requested before any request on the socket")
+	default:
+	}
+	if err := sock.RequestStop(o.Socket); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.StopRequested():
+	case <-time.After(3 * time.Second):
+		t.Fatal("StopRequested not closed")
+	}
+	if err := sock.RequestStop(o.Socket); err != nil {
+		t.Fatalf("second request: %v", err)
+	}
+}
+
+func TestOneShotRefusesAStop(t *testing.T) {
+	o := testOpts(t)
+	o.OneShot = true
+	s := start(t, o)
+	err := sock.RequestStop(o.Socket)
+	if err == nil || !strings.Contains(err.Error(), "run -serve") {
+		t.Fatalf("err = %v", err)
+	}
+	select {
+	case <-s.StopRequested():
+		t.Fatal("a one-shot serve took a stop")
+	default:
 	}
 }

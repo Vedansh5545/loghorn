@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 )
 
 // serveEnv is an isolated environment for a serve and its clients: HOME,
@@ -26,11 +27,7 @@ type serveEnv struct {
 
 func newServeEnv(t *testing.T) serveEnv {
 	t.Helper()
-	sdir, err := os.MkdirTemp("/tmp", "lh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(sdir) })
+	sdir := socktest.Dir(t, "lh")
 	return serveEnv{home: t.TempDir(), data: t.TempDir(), socket: filepath.Join(sdir, "s.sock")}
 }
 
