@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // repoWith makes a temp git repo whose .config/loghorn holds the named files
@@ -32,7 +34,7 @@ func repoWith(t *testing.T, names ...string) string {
 }
 
 func TestRepoConfigNotice(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	base := filepath.Join(t.TempDir(), "loghorn") // not yet created
 	repo := repoWith(t, "queries.toml")
@@ -77,7 +79,7 @@ func TestRepoConfigNotice(t *testing.T) {
 }
 
 func TestRepoConfigNoticeSwallowsErrors(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	// The base is a file, so notified-repos cannot be written.
 	base := filepath.Join(t.TempDir(), "file")

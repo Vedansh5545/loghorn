@@ -40,6 +40,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // syncBuf is a goroutine-safe log writer for Options.Log.
@@ -64,7 +65,7 @@ func (s *syncBuf) String() string {
 // path, ephemeral ports and fast timers.
 func testOpts(t *testing.T) Options {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	sdir := socktest.Dir(t, "lh")
 	return Options{
 		DataDir:          t.TempDir(),

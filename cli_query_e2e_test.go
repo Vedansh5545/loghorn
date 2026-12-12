@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // cliRun runs the built binary to completion in dir with the given env and
@@ -46,7 +48,7 @@ func TestCLIQueryE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(tmp) })
-	env := []string{"HOME=" + t.TempDir(), "TMPDIR=" + tmp}
+	env := append(testenv.HomeEnv(t.TempDir()), "TMPDIR="+tmp)
 	// Remove inherited variables that would move the config or socket dirs.
 	env = append(env, "XDG_CONFIG_HOME="+t.TempDir(), "XDG_RUNTIME_DIR="+t.TempDir())
 	serverDir, clientDir := t.TempDir(), t.TempDir()

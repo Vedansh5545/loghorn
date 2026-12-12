@@ -16,13 +16,14 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 	"github.com/jimbeveridge/loghorn/internal/web"
 )
 
 // sqlSocket serves the pino fixture on a fresh socket and returns its path.
 func sqlSocket(t *testing.T) string {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	path := sockPath(t)
 	ln, err := sock.Listen(path)
 	if err != nil {
@@ -211,7 +212,7 @@ func helpExamples(t *testing.T) []helpExample {
 }
 
 func TestQueryUsageExamplesRun(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	base := t.TempDir()
 	book := &favorites.Book{Base: base}
 	if _, err := book.Create("*", favorites.ScopeGlobal, favorites.Favorite{Name: "Slow cart",

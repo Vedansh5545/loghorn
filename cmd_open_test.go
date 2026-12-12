@@ -18,6 +18,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 func TestOpenSource(t *testing.T) {
@@ -164,7 +165,7 @@ func TestOpenFileServesViewWithoutSocket(t *testing.T) {
 // display with the input config the recorder normalized them with, so a
 // shown record matches its stored fields (review §5.3).
 func TestOpenViewUsesTheInputConfig(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	in := config.Input{Severity: config.SeverityNumeric}
 	ws := startView(0, t.TempDir(), "", store.ModeHistorical, in)
 	defer ws.srv.Close()

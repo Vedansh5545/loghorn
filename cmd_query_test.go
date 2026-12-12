@@ -19,6 +19,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 	"github.com/jimbeveridge/loghorn/internal/web"
 )
 
@@ -70,7 +71,7 @@ func (r *bodyRecorder) body() string {
 // recorder.
 func cliTCP(t *testing.T) (*httptest.Server, *bodyRecorder) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	rec := &bodyRecorder{h: cliHandler(t, 4001, 0, "/work/a")}
 	srv := httptest.NewServer(rec)
 	t.Cleanup(srv.Close)
@@ -375,7 +376,7 @@ func sockPath(t *testing.T) string {
 }
 
 func TestQueryViaSocket(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	path := sockPath(t)
 	hostless := "/?q=" + url.QueryEscape(allQuery)
 
@@ -468,7 +469,7 @@ func TestDecodeQSource(t *testing.T) {
 // TestQueryUsesRepoFocus: with no focus in the URL and no -focus, a query run
 // inside a repo carries the located focus; any given focus skips the lookup.
 func TestQueryUsesRepoFocus(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	f := newFakeServe(t)
 	dir := namedRepo(t, "shop", "fix-bids")
 	run := func(o opts, cwd string) cliResult {
@@ -537,7 +538,7 @@ func TestQueryFocusFlagHelp(t *testing.T) {
 // test.case.name), both of app shop.
 func modeSocket(t *testing.T) string {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st := store.New(store.ModeLive)
 	at := time.Now().Add(-10 * time.Minute)
 	for i, s := range []struct{ name, inst, attrs string }{

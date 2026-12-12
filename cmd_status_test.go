@@ -16,6 +16,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/incoming"
 	"github.com/jimbeveridge/loghorn/internal/serve"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 const wantEnv4318 = `# OpenTelemetry clients: send logs and traces to loghorn
@@ -48,7 +49,7 @@ func TestOtelEnvText(t *testing.T) {
 func inProcessServe(t *testing.T) *serve.Server {
 	t.Helper()
 	e := newServeEnv(t)
-	t.Setenv("HOME", e.home)
+	testenv.SetHome(t, e.home)
 	t.Setenv("LOGHORN_DATA_DIR", e.data)
 	t.Setenv("LOGHORN_SOCKET", e.socket)
 	s, err := serve.Start(serve.Options{
@@ -92,7 +93,7 @@ func TestStatusUp(t *testing.T) {
 
 func TestStatusDown(t *testing.T) {
 	e := newServeEnv(t)
-	t.Setenv("HOME", e.home)
+	testenv.SetHome(t, e.home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("LOGHORN_DATA_DIR", e.data)
 	t.Setenv("LOGHORN_SOCKET", e.socket)
@@ -171,7 +172,7 @@ func TestUIServeDown(t *testing.T) {
 // is ignored.
 func TestStatusReportsMigration(t *testing.T) {
 	e := newServeEnv(t)
-	t.Setenv("HOME", e.home)
+	testenv.SetHome(t, e.home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("LOGHORN_DATA_DIR", e.data)
 	t.Setenv("LOGHORN_SOCKET", e.socket)

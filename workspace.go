@@ -52,7 +52,8 @@ func readGit(dir string) (gitInfo, bool) {
 	if !ok {
 		return gitInfo{}, false
 	}
-	g := gitInfo{Root: root}
+	// Git for Windows prints the root with forward slashes.
+	g := gitInfo{Root: filepath.FromSlash(root)}
 	if repo, ok := out("remote", "get-url", "origin"); ok {
 		g.Repo = record.RepoURL(repo)
 	}

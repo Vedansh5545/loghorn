@@ -17,6 +17,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // serveEnv is an isolated environment for a serve and its clients: HOME,
@@ -35,7 +36,8 @@ func newServeEnv(t *testing.T) serveEnv {
 // may run under one), with this env's HOME, LOGHORN_DATA_DIR and
 // LOGHORN_SOCKET appended, so they win.
 func (e serveEnv) environ() []string {
-	return append(append(os.Environ(), noAgent...), "HOME="+e.home, "LOGHORN_DATA_DIR="+e.data, "LOGHORN_SOCKET="+e.socket)
+	env := append(append(os.Environ(), noAgent...), testenv.HomeEnv(e.home)...)
+	return append(env, "LOGHORN_DATA_DIR="+e.data, "LOGHORN_SOCKET="+e.socket)
 }
 
 // cmd returns the binary's command in this environment.

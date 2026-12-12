@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // devNull opens /dev/null for a test's stdin.
@@ -33,7 +35,7 @@ func dispatchIn(t *testing.T, stdin *os.File, args ...string) (string, string, i
 func isolate(t *testing.T) (home, data string) {
 	t.Helper()
 	home, data = t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 	t.Setenv("LOGHORN_DATA_DIR", data)
 	return home, data
 }

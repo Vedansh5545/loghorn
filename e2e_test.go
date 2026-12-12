@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -18,6 +19,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // These tests run the built binary. Each one works in its own t.TempDir(),
@@ -53,6 +55,9 @@ func buildLoghorn(t *testing.T) string {
 			return
 		}
 		buildPath = filepath.Join(buildDir, "loghorn")
+		if runtime.GOOS == "windows" {
+			buildPath += ".exe" // or Windows won't run it
+		}
 		out, err := exec.Command("go", "build", "-o", buildPath, ".").CombinedOutput()
 		if err != nil {
 			buildErr = errors.New(err.Error() + "\n" + string(out))
@@ -70,7 +75,7 @@ func loghornCmd(t *testing.T, ctx context.Context, dir string, args ...string) *
 	t.Helper()
 	cmd := exec.CommandContext(ctx, buildLoghorn(t), args...)
 	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), noAgent...), "HOME="+t.TempDir(), "XDG_CONFIG_HOME="+t.TempDir(),
+	cmd.Env = append(append(append(os.Environ(), noAgent...), testenv.HomeEnv(t.TempDir())...), "XDG_CONFIG_HOME="+t.TempDir(),
 		"LOGHORN_DATA_DIR="+t.TempDir(), "LOGHORN_SOCKET="+noSocket())
 	return cmd
 }
