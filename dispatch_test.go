@@ -217,6 +217,7 @@ func TestReadmeUsageMatchesHelp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")) // a Windows checkout has CRLF
 	m := regexp.MustCompile("(?s)<!-- loghorn help -->\n```\n(.*?)```\n<!-- /loghorn help -->").FindSubmatch(b)
 	if m == nil {
 		t.Fatal("README has no <!-- loghorn help --> block")
