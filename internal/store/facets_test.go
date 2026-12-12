@@ -486,17 +486,16 @@ func TestDefaultFocusByMode(t *testing.T) {
 	}
 }
 
-// TestDefaultEnvOf: the newest local/ env, else the newest, else none.
+// TestDefaultEnvOf: the latest-arriving local/ env, else the latest, else none.
 func TestDefaultEnvOf(t *testing.T) {
-	now := time.Now()
 	for _, c := range []struct {
 		rows []envRow
 		want string
 	}{
 		{nil, ""},
-		{[]envRow{{"gcp/prod", now}, {"local/dev", now.Add(-time.Hour)}, {"local/x", now.Add(-2 * time.Hour)}}, "local/dev"},
-		{[]envRow{{"gcp/prod", now.Add(-time.Hour)}, {"aws/qa", now}}, "aws/qa"},
-		{[]envRow{{"local/b", now}, {"local/a", now}}, "local/a"},
+		{[]envRow{{"gcp/prod", 30}, {"local/dev", 20}, {"local/x", 10}}, "local/dev"},
+		{[]envRow{{"gcp/prod", 10}, {"aws/qa", 20}}, "aws/qa"},
+		{[]envRow{{"local/b", 5}, {"local/a", 5}}, "local/a"},
 	} {
 		if got := defaultEnvOf(c.rows); got != c.want {
 			t.Errorf("defaultEnvOf(%v) = %q; want %q", c.rows, got, c.want)
@@ -564,5 +563,33 @@ func TestFacetValuesByMode(t *testing.T) {
 	pairs, err := s.FacetPairs(ctx, query.Focus{App: "shop", Tests: true}, wtFacets)
 	if err != nil || len(pairs) != 1 || strOf(pairs[0].Values[query.FacetBranch]) != "fix-bids" {
 		t.Errorf("test worktrees %+v, %v", pairs, err)
+	}
+}
+
+// TestDefaultsRankByArrival: a retired environment whose records were
+// stamped weeks ahead (a test on a fake clock) loses to the environment that
+// arrived later: the default focus, Locate and the env list all rank by
+// arrival, not by record time.
+func TestDefaultsRankByArrival(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	now := time.Now().UTC().Truncate(time.Second)
+	addAll(s, []record.Record{
+		wsRec("shop", "laptop", shopRepo, "main", "F1", now.Add(30*24*time.Hour), "deployment.environment.name", "old"),
+		wsRec("shop", "laptop", shopRepo, "main", "M1", now),
+	})
+	ctx := context.Background()
+	f, err := s.DefaultFocus(ctx, "shop", false)
+	if err != nil || f == nil || f.Env() != record.EnvDefault {
+		t.Errorf("default focus %+v, %v; want %s", f, err, record.EnvDefault)
+	}
+	res, err := s.Locate(ctx, LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop", App: "shop"})
+	if err != nil || res.Focus.Env() != record.EnvDefault {
+		t.Errorf("Locate %+v, %v; want %s", res, err, record.EnvDefault)
+	}
+	vals, err := s.FacetValues(ctx, query.Focus{App: "shop"}, []query.Facet{query.FacetEnv})
+	envs := vals[query.FacetEnv]
+	if err != nil || len(envs) != 2 || strOf(envs[0].Value) != record.EnvDefault || envs[0].Seq <= envs[1].Seq {
+		t.Errorf("env list %+v, %v; want %s first", envs, err, record.EnvDefault)
 	}
 }

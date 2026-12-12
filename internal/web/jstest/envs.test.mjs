@@ -8,11 +8,16 @@ test("constants", () => {
   assert.equal(DEV_TEST, "dev/test");
   assert.equal(ENV_FILTER_MIN, 6);
 });
-test("envList orders newest first", () => {
-  assert.deepEqual(envList([{ value: "dev/app", last: "2026-12-08T10:00:00Z" }, { value: "dev/test", last: "2026-12-08T11:00:00Z" }, { value: null, last: "2026-12-08T12:00:00Z" }]), ["dev/test", "dev/app"]);
+test("envList orders latest arrival first", () => {
+  assert.deepEqual(envList([{ value: "dev/app", seq: 10 }, { value: "dev/test", seq: 20 }, { value: null, seq: 30 }]), ["dev/test", "dev/app"]);
+});
+test("envList ranks by arrival, not by a future record time", () => {
+  const vs = [{ value: "local/local", last: "2027-01-04T19:39:24Z", seq: 10 }, { value: "local/dev", last: "2026-12-12T00:21:04Z", seq: 20 }];
+  assert.deepEqual(envList(vs), ["local/dev", "local/local"]);
+  assert.equal(defaultEnv(envList(vs)), "local/dev");
 });
 test("envList breaks ties by text and survives junk", () => {
-  assert.deepEqual(envList([{ value: "b", last: "2026-12-08T10:00:00Z" }, { value: "a", last: "2026-12-08T10:00:00Z" }, null, { value: "" }]), ["a", "b"]);
+  assert.deepEqual(envList([{ value: "b", seq: 5 }, { value: "a", seq: 5 }, null, { value: "" }]), ["a", "b"]);
   assert.deepEqual(envList(null), []);
 });
 test("defaultEnv prefers the newest local env", () => {

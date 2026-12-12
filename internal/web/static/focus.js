@@ -15,7 +15,7 @@
 // ordered: a pick keeps only what still holds below it (nextFocus). Every
 // value reaches the DOM through textContent or attributes.
 
-import { ALL_ENVS, ENV_FILTER_MIN, FOCUS_FACETS, dropLegacyFocus, envFromParams, envList, filterEnvs, isWorktree, lastMs, namesMode, nextFocus, pickEnv, repoName, testsFromParams, worktreeLabels } from "./envs.js";
+import { ALL_ENVS, ENV_FILTER_MIN, FOCUS_FACETS, dropLegacyFocus, envFromParams, envList, filterEnvs, isWorktree, arrival, namesMode, nextFocus, pickEnv, repoName, testsFromParams, worktreeLabels } from "./envs.js";
 
 const $ = (id) => document.getElementById(id);
 const enc = encodeURIComponent;
@@ -203,7 +203,7 @@ async function fetchWorktrees(app, env) {
     data = null;
   }
   const pairs = data && Array.isArray(data.pairs) ? data.pairs.filter((p) => p && isWorktree(p.values)) : [];
-  return pairs.sort((a, b) => lastMs(b) - lastMs(a));
+  return pairs.sort((a, b) => arrival(b) - arrival(a));
 }
 
 // loadWorktrees fetches app's worktrees in the focus's environment (with no

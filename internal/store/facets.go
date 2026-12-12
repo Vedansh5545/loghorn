@@ -14,21 +14,26 @@ import (
 
 // FacetValue is one value of a facet among a focus's index rows: nil is
 // NULL. Active is set when its records reach within query.ActiveWithin of
-// now.
+// now. Seq is the latest arrival (store order, _id) of its records: lists
+// rank by it, never by Last, because a record's own time can lie (a test
+// on a fake clock writes times weeks ahead).
 type FacetValue struct {
 	Value  *string   `json:"value"`
 	N      int64     `json:"n"`
 	First  time.Time `json:"first"`
 	Last   time.Time `json:"last"`
+	Seq    int64     `json:"seq"`
 	Active bool      `json:"active"`
 }
 
 // FacetPair is one combination of several facets' values (nil is NULL).
+// Seq ranks it, as FacetValue's does.
 type FacetPair struct {
 	Values map[query.Facet]*string `json:"values"`
 	N      int64                   `json:"n"`
 	First  time.Time               `json:"first"`
 	Last   time.Time               `json:"last"`
+	Seq    int64                   `json:"seq"`
 	Active bool                    `json:"active"`
 }
 
@@ -78,7 +83,7 @@ func (s *Store) FacetValues(ctx context.Context, f query.Focus, facets []query.F
 		grp[i] = "GROUPING(" + fc.Column() + ")"
 	}
 	q := `SELECT ` + strings.Join(cols, ", ") + `, ` + strings.Join(grp, ", ") +
-		`, sum(n), min(first_time), max(last_time) FROM ` + sessionInstances + ` WHERE ` + where +
+		`, sum(n), min(first_time), max(last_time), max(last_id) FROM ` + sessionInstances + ` WHERE ` + where +
 		` GROUP BY GROUPING SETS (` + strings.Join(sets, ", ") + `)`
 	defer s.read()()
 	rows, err := s.e.QueryContext(ctx, q, args...)
@@ -93,16 +98,16 @@ func (s *Store) FacetValues(ctx context.Context, f query.Focus, facets []query.F
 	for rows.Next() {
 		vals := make([]sql.NullString, len(facets))
 		grouping := make([]int64, len(facets))
-		dest := make([]any, 0, 2*len(facets)+3)
+		dest := make([]any, 0, 2*len(facets)+4)
 		for i := range vals {
 			dest = append(dest, &vals[i])
 		}
 		for i := range grouping {
 			dest = append(dest, &grouping[i])
 		}
-		var n sql.NullInt64
+		var n, seq sql.NullInt64
 		var first, last sql.NullTime
-		dest = append(dest, &n, &first, &last)
+		dest = append(dest, &n, &first, &last, &seq)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
@@ -110,7 +115,7 @@ func (s *Store) FacetValues(ctx context.Context, f query.Focus, facets []query.F
 			if grouping[i] != 0 { // not this row's grouping set
 				continue
 			}
-			v := FacetValue{Value: nullStr(vals[i]), N: n.Int64, First: nullTime(first), Last: nullTime(last)}
+			v := FacetValue{Value: nullStr(vals[i]), N: n.Int64, First: nullTime(first), Last: nullTime(last), Seq: seq.Int64}
 			v.Active = active(v.Last, now)
 			out[fc] = append(out[fc], v)
 			break
@@ -121,17 +126,17 @@ func (s *Store) FacetValues(ctx context.Context, f query.Focus, facets []query.F
 	}
 	for _, vs := range out {
 		sort.SliceStable(vs, func(i, j int) bool {
-			return laterFirst(vs[i].Last, vs[j].Last, []*string{vs[i].Value}, []*string{vs[j].Value})
+			return laterFirst(vs[i].Seq, vs[j].Seq, []*string{vs[i].Value}, []*string{vs[j].Value})
 		})
 	}
 	return out, nil
 }
 
-// laterFirst orders by last descending, then by the values' text (NULL
-// first), so equal times list in a stable order.
-func laterFirst(a, b time.Time, av, bv []*string) bool {
-	if !a.Equal(b) {
-		return a.After(b)
+// laterFirst orders by arrival (seq: store order, _id) descending, then by
+// the values' text (NULL first), so equal arrivals list in a stable order.
+func laterFirst(a, b int64, av, bv []*string) bool {
+	if a != b {
+		return a > b
 	}
 	for i := range av {
 		x, y := av[i], bv[i]
@@ -163,7 +168,7 @@ func (s *Store) FacetPairs(ctx context.Context, f query.Focus, facets []query.Fa
 		cols[i] = fc.Column()
 	}
 	list := strings.Join(cols, ", ")
-	q := `SELECT ` + list + `, sum(n), min(first_time), max(last_time) FROM ` + sessionInstances +
+	q := `SELECT ` + list + `, sum(n), min(first_time), max(last_time), max(last_id) FROM ` + sessionInstances +
 		` WHERE ` + where + ` GROUP BY ` + list
 	defer s.read()()
 	rows, err := s.e.QueryContext(ctx, q, args...)
@@ -175,17 +180,17 @@ func (s *Store) FacetPairs(ctx context.Context, f query.Focus, facets []query.Fa
 	var keys [][]*string
 	for rows.Next() {
 		vals := make([]sql.NullString, len(facets))
-		dest := make([]any, 0, len(facets)+3)
+		dest := make([]any, 0, len(facets)+4)
 		for i := range vals {
 			dest = append(dest, &vals[i])
 		}
-		var n sql.NullInt64
+		var n, seq sql.NullInt64
 		var first, last sql.NullTime
-		dest = append(dest, &n, &first, &last)
+		dest = append(dest, &n, &first, &last, &seq)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		p := FacetPair{Values: make(map[query.Facet]*string, len(facets)), N: n.Int64, First: nullTime(first), Last: nullTime(last)}
+		p := FacetPair{Values: make(map[query.Facet]*string, len(facets)), N: n.Int64, First: nullTime(first), Last: nullTime(last), Seq: seq.Int64}
 		key := make([]*string, len(facets))
 		for i, fc := range facets {
 			key[i] = nullStr(vals[i])
@@ -204,7 +209,7 @@ func (s *Store) FacetPairs(ctx context.Context, f query.Focus, facets []query.Fa
 	}
 	sort.SliceStable(idx, func(i, j int) bool {
 		a, b := idx[i], idx[j]
-		return laterFirst(out[a].Last, out[b].Last, keys[a], keys[b])
+		return laterFirst(out[a].Seq, out[b].Seq, keys[a], keys[b])
 	})
 	sorted := make([]FacetPair, len(out))
 	for i, k := range idx {
@@ -220,7 +225,7 @@ func (s *Store) FacetPairs(ctx context.Context, f query.Focus, facets []query.Fa
 // is then the bare test-mode focus, so the mode still holds.
 func (s *Store) DefaultFocus(ctx context.Context, app string, tests bool) (*query.Focus, error) {
 	defer s.read()()
-	rows, err := s.e.QueryContext(ctx, `SELECT env_key, max(last_time) FROM `+sessionInstances+
+	rows, err := s.e.QueryContext(ctx, `SELECT env_key, max(last_id) FROM `+sessionInstances+
 		` WHERE app_key = ? AND test = ? GROUP BY env_key`, app, tests)
 	if err != nil {
 		return nil, err
@@ -228,12 +233,12 @@ func (s *Store) DefaultFocus(ctx context.Context, app string, tests bool) (*quer
 	var envs []envRow
 	for rows.Next() {
 		var env sql.NullString
-		var last sql.NullTime
-		if err := rows.Scan(&env, &last); err != nil {
+		var seq sql.NullInt64
+		if err := rows.Scan(&env, &seq); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		envs = append(envs, envRow{env: env.String, last: nullTime(last)})
+		envs = append(envs, envRow{env: env.String, seq: seq.Int64})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -247,7 +252,7 @@ func (s *Store) DefaultFocus(ctx context.Context, app string, tests bool) (*quer
 	}
 	e := defaultEnvOf(envs)
 	wt, err := s.e.QueryContext(ctx, `SELECT repo, branch FROM `+sessionInstances+
-		` WHERE app_key = ? AND test = ? AND env_key IS NOT DISTINCT FROM ? ORDER BY last_time DESC NULLS LAST, last_id DESC LIMIT 1`,
+		` WHERE app_key = ? AND test = ? AND env_key IS NOT DISTINCT FROM ? ORDER BY last_id DESC LIMIT 1`,
 		app, tests, e)
 	if err != nil {
 		return nil, err
@@ -271,21 +276,23 @@ func (s *Store) DefaultFocus(ctx context.Context, app string, tests bool) (*quer
 	return &f, nil
 }
 
-// envRow is an environment and its latest activity.
+// envRow is an environment and its latest arrival (max last_id).
 type envRow struct {
-	env  string
-	last time.Time
+	env string
+	seq int64
 }
 
-// defaultEnvOf is the environment a focus opens on among rows: the newest
-// one starting "local/" (a developer's own machine), else the newest; ""
-// with none. Equal times pick by text, so the choice is stable.
+// defaultEnvOf is the environment a focus opens on among rows: the latest
+// to arrive starting "local/" (a developer's own machine), else the latest;
+// "" with none. Arrival, not record time: a test on a fake clock stamps
+// records weeks ahead, and its retired environment would win for weeks.
+// Equal arrivals pick by text, so the choice is stable.
 func defaultEnvOf(rows []envRow) string {
 	var local, newest *envRow
 	for i := range rows {
 		r := &rows[i]
 		later := func(b *envRow) bool {
-			return b == nil || laterFirst(r.last, b.last, []*string{&r.env}, []*string{&b.env})
+			return b == nil || laterFirst(r.seq, b.seq, []*string{&r.env}, []*string{&b.env})
 		}
 		if strings.HasPrefix(r.env, "local/") && later(local) {
 			local = r
@@ -345,13 +352,14 @@ type Candidate struct {
 // maxCandidates caps LocateResult.Candidates.
 const maxCandidates = 10
 
-// locRow is one (app, env, host, repo, branch, commit) of the index and its
-// latest activity.
+// locRow is one (app, env, host, repo, branch, commit) of the index, its
+// latest record time (last, shown) and its latest arrival (seq, ranked).
 type locRow struct {
 	app, env                   string
 	host, repo, branch, commit *string
 	test                       bool
 	last                       time.Time
+	seq                        int64
 }
 
 func eq(p *string, s string) bool { return p != nil && *p == s }
@@ -470,18 +478,18 @@ func eqp(a, b *string) bool {
 // locEnv is the default environment (defaultEnvOf) of the index rows match
 // keeps; "" when it keeps none.
 func locEnv(all []locRow, match func(l locRow) bool) string {
-	latest := map[string]time.Time{}
+	latest := map[string]int64{}
 	for _, l := range all {
 		if !match(l) {
 			continue
 		}
-		if t, ok := latest[l.env]; !ok || l.last.After(t) {
-			latest[l.env] = l.last
+		if s, ok := latest[l.env]; !ok || l.seq > s {
+			latest[l.env] = l.seq
 		}
 	}
 	envs := make([]envRow, 0, len(latest))
-	for e, t := range latest {
-		envs = append(envs, envRow{env: e, last: t})
+	for e, s := range latest {
+		envs = append(envs, envRow{env: e, seq: s})
 	}
 	return defaultEnvOf(envs)
 }
@@ -535,16 +543,16 @@ func noneApp(all []locRow, r LocateRequest) string {
 }
 
 // better reports whether a beats b within a step: on the preferred host,
-// then later, then by text for a stable choice.
+// then the later arrival, then by text for a stable choice.
 func better(a, b locRow, host string) bool {
 	if ah, bh := eq(a.host, host), eq(b.host, host); ah != bh {
 		return ah
 	}
-	return laterFirst(a.last, b.last, []*string{&a.app, a.host, a.repo, a.branch, a.commit}, []*string{&b.app, b.host, b.repo, b.branch, b.commit})
+	return laterFirst(a.seq, b.seq, []*string{&a.app, a.host, a.repo, a.branch, a.commit}, []*string{&b.app, b.host, b.repo, b.branch, b.commit})
 }
 
 // candidates is the worktrees of app (every app's for "") in env (every
-// env's for "") other than skip's, on any host, latest first, at most
+// env's for "") other than skip's, on any host, latest arrival first, at most
 // maxCandidates. A row naming neither repo nor branch is no worktree, as on
 // the page (isWorktree), and is left out.
 func candidates(all []locRow, app, env string, skip *locRow, now time.Time) []Candidate {
@@ -573,6 +581,9 @@ func candidates(all []locRow, app, env string, skip *locRow, now time.Time) []Ca
 			if l.last.After(cur.last) {
 				cur.last = l.last
 			}
+			if l.seq > cur.seq {
+				cur.seq = l.seq
+			}
 			continue
 		}
 		l.host, l.commit = nil, nil
@@ -585,7 +596,7 @@ func candidates(all []locRow, app, env string, skip *locRow, now time.Time) []Ca
 	}
 	sort.SliceStable(ws, func(i, j int) bool {
 		a, b := ws[i], ws[j]
-		return laterFirst(a.last, b.last, []*string{&a.app, a.repo, a.branch}, []*string{&b.app, b.repo, b.branch})
+		return laterFirst(a.seq, b.seq, []*string{&a.app, a.repo, a.branch}, []*string{&b.app, b.repo, b.branch})
 	})
 	if len(ws) > maxCandidates {
 		ws = ws[:maxCandidates]
@@ -598,10 +609,10 @@ func candidates(all []locRow, app, env string, skip *locRow, now time.Time) []Ca
 }
 
 // locRows is every (app, env, host, repo, branch, commit, test) of the
-// index with its latest activity.
+// index with its latest record time and arrival.
 func (s *Store) locRows(ctx context.Context) ([]locRow, error) {
 	defer s.read()()
-	rows, err := s.e.QueryContext(ctx, `SELECT app_key, env_key, host, repo, branch, "commit", test, max(last_time) FROM `+sessionInstances+
+	rows, err := s.e.QueryContext(ctx, `SELECT app_key, env_key, host, repo, branch, "commit", test, max(last_time), max(last_id) FROM `+sessionInstances+
 		` GROUP BY app_key, env_key, host, repo, branch, "commit", test`)
 	if err != nil {
 		return nil, err
@@ -612,11 +623,12 @@ func (s *Store) locRows(ctx context.Context) ([]locRow, error) {
 		var app, env, host, repo, branch, commit sql.NullString
 		var test sql.NullBool
 		var last sql.NullTime
-		if err := rows.Scan(&app, &env, &host, &repo, &branch, &commit, &test, &last); err != nil {
+		var seq sql.NullInt64
+		if err := rows.Scan(&app, &env, &host, &repo, &branch, &commit, &test, &last, &seq); err != nil {
 			return nil, err
 		}
 		out = append(out, locRow{app: app.String, env: env.String, host: nullStr(host), repo: nullStr(repo), branch: nullStr(branch),
-			commit: nullStr(commit), test: test.Bool, last: nullTime(last)})
+			commit: nullStr(commit), test: test.Bool, last: nullTime(last), seq: seq.Int64})
 	}
 	return out, rows.Err()
 }
