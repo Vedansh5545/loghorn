@@ -24,6 +24,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/store"
 	"github.com/jimbeveridge/loghorn/internal/svcconf"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 type fixture struct {
@@ -36,7 +37,7 @@ type fixture struct {
 
 func newFixture(t *testing.T, files ...string) *fixture {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	st := store.New(store.ModeHistorical)
 	if err := store.Preload(st, files, config.Input{}); err != nil {
@@ -1320,7 +1321,7 @@ func TestQueryFilterErrorLocates(t *testing.T) {
 // for each of modes: from a test process (true), from an app process (false).
 func modeServer(t *testing.T, modes ...bool) *http.Client {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st := store.New(store.ModeLive)
 	t.Cleanup(func() { st.Close() })
 	t0 := time.Now().Add(-10 * time.Minute)

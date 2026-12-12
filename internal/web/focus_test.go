@@ -12,6 +12,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // newRunsFixture serves shop-api spans on host laptop with no repo: branch
@@ -221,7 +222,7 @@ func TestLocateNothing(t *testing.T) {
 }
 
 func TestSessionHost(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st := store.New(store.ModeHistorical)
 	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir(), Host: "laptop"}))
 	defer srv.Close()

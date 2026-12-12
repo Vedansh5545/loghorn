@@ -7,10 +7,11 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 func TestStorageEndpoint(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st, err := store.Open(store.Options{Dir: t.TempDir(), KeepDays: 30, ArchiveCap: 5 << 30, Warn: func(string) {}})
 	if err != nil {
 		t.Fatal(err)

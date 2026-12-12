@@ -12,6 +12,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // TestQueryErrorsEchoTheQuery: every /api/query error, 400 or 500, carries
@@ -54,7 +55,7 @@ func TestQueryErrorsEchoTheQuery(t *testing.T) {
 // closed database; in life, DuckDB out of memory), the 500 carries the
 // query and the server logs it.
 func TestQueryEngineErrorEchoesAndLogsTheQuery(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	st := store.New(store.ModeHistorical)
 	if err := store.Preload(st, []string{pino}, config.Input{}); err != nil {
