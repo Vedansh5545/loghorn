@@ -109,6 +109,7 @@ Usage: loghorn <command> [flags] [args]
 
 Store
   serve            run the store: receive OTLP, serve the web explorer
+  service install  run serve in the background from login; uninstall removes it
 
 Capture
   run -- <cmd>     run a command, passing its output through, and record it
@@ -131,8 +132,16 @@ topic: sql, focus, tests, favorites, incident, or all of them.
 service:
 
 ```sh
-loghorn serve
+loghorn serve             # in the foreground, until Ctrl-C
+loghorn service install   # or in the background, from every login
 ```
+
+`service install` runs `serve` as you, with no administrator rights: a launchd agent on
+macOS (log in `~/Library/Logs/loghorn/serve.log`), a systemd user unit on Linux (log in
+`journalctl --user -u loghorn`; it stops at logout unless `loginctl enable-linger`), and
+an entry in your registry's `Run` key on Windows (log in
+`%LOCALAPPDATA%\loghorn\logs\serve.log`). It records this binary's path, so run it again
+after moving loghorn; `loghorn service uninstall` stops and removes it.
 
 `serve` receives OTLP/HTTP on `127.0.0.1:4318` and OTLP/gRPC on `127.0.0.1:4317`
 (and on `[::1]` at the same ports when IPv6 loopback is available, so an SDK that

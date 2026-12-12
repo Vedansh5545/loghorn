@@ -1,0 +1,215 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/datadir"
+	"github.com/jimbeveridge/loghorn/internal/service"
+	"github.com/jimbeveridge/loghorn/internal/sock"
+)
+
+const serviceUsage = `Usage: loghorn service install|uninstall|start
+
+Run 'loghorn serve' in the background as you, from login on, with no
+administrator rights:
+  macOS    a launchd agent (~/Library/LaunchAgents); log in ~/Library/Logs/loghorn
+  Linux    a systemd user unit (~/.config/systemd/user); log in the user journal
+  Windows  a Run entry in your registry (HKCU); log in %LOCALAPPDATA%\loghorn\logs
+
+  install    install the service and start it; again to update it (a new
+             binary, or LOGHORN_DATA_DIR or LOGHORN_SOCKET changed)
+  uninstall  stop the service and remove it
+  start      start the installed service now (on Windows, what login runs)
+
+install records this loghorn binary's path, and LOGHORN_DATA_DIR,
+LOGHORN_SOCKET, XDG_CONFIG_HOME and XDG_STATE_HOME when set. Like serve, it
+refuses to run from an AI coding agent's shell.
+`
+
+// serviceHost is the machine the service command changes; tests replace it.
+var serviceHost = service.DefaultHost
+
+// serviceWait is how long install and start wait for serve to answer.
+var serviceWait = 10 * time.Second
+
+// serviceExe finds the binary the service runs; tests replace it.
+var serviceExe = os.Executable
+
+func cmdService(args []string, env cliEnv) int {
+	var pos []string
+	if len(args) > 0 && args[0] == "start" {
+		// On Windows the Run entry records serve's flags after "start"
+		// (service.Start reads them back from the registry): not ours.
+		pos = args[:1]
+	} else {
+		fs := newFlagSet("service", serviceUsage, env)
+		p, code, ok := parseCmd(fs, args, true)
+		if !ok {
+			return code
+		}
+		pos = p
+	}
+	if len(pos) != 1 {
+		return usageError(env, "service takes one of install, uninstall, start; run 'loghorn help service'")
+	}
+	switch pos[0] {
+	case "install", "start":
+		if v := runningUnderAgent(); v != "" {
+			fmt.Fprint(env.stderr, agentServeMessage("loghorn service "+pos[0]+": not starting serve", v,
+				"Run 'loghorn service "+pos[0]+"' yourself in a terminal."))
+			return 2
+		}
+	case "uninstall":
+	default:
+		return usageError(env, "unknown service command %q; it takes install, uninstall or start", pos[0])
+	}
+	h, err := serviceHost()
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn service:", err)
+		return 1
+	}
+	switch pos[0] {
+	case "install":
+		return serviceInstall(h, env)
+	case "uninstall":
+		return serviceUninstall(h, env)
+	}
+	return serviceStart(h, env)
+}
+
+// serviceSpec is the serve the service runs: this binary, with the
+// environment's data folder, socket and XDG folders made explicit, since a
+// service doesn't start from the user's shell.
+func serviceSpec(goos string) (service.Spec, error) {
+	exe, err := serviceExe()
+	if err != nil {
+		return service.Spec{}, fmt.Errorf("finding loghorn's own path: %w", err)
+	}
+	if strings.Contains(exe, "go-build") {
+		return service.Spec{}, fmt.Errorf("%s is a temporary build ('go run'); install from a built loghorn", exe)
+	}
+	s := service.Spec{Exe: exe, Env: map[string]string{}}
+	if d := os.Getenv(datadir.EnvVar); d != "" {
+		if d, err = filepath.Abs(d); err != nil {
+			return service.Spec{}, err
+		}
+		s.Args = append(s.Args, "-data", d)
+	}
+	if p := os.Getenv(sock.EnvVar); p != "" {
+		if p, err = filepath.Abs(p); err != nil {
+			return service.Spec{}, err
+		}
+		s.Args = append(s.Args, "-socket", p)
+	}
+	if goos != "windows" {
+		for _, k := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+			if v := os.Getenv(k); v != "" {
+				s.Env[k] = v
+			}
+		}
+	}
+	return s, nil
+}
+
+func serviceInstall(h service.Host, env cliEnv) int {
+	spec, err := serviceSpec(h.GOOS)
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn service install:", err)
+		return 1
+	}
+	before, _ := sock.Probe(sock.DefaultPath())
+	res, err := service.Install(h, spec)
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn service install:", err)
+		return 1
+	}
+	fmt.Fprintln(env.stdout, "loghorn service install: installed "+res.Path)
+	if res.Log != "" {
+		fmt.Fprintln(env.stdout, "serve's log: "+res.Log)
+	}
+	for _, n := range res.Notes {
+		fmt.Fprintln(env.stdout, n)
+	}
+	if h.GOOS == "windows" {
+		// The Run key starts nothing now: start it here, unless a serve
+		// already holds the socket.
+		if before.PID != 0 {
+			fmt.Fprintf(env.stdout, "serve is already running (pid %d); the service starts it at your next login\n", before.PID)
+			return 0
+		}
+		if err := service.Start(h); err != nil {
+			fmt.Fprintln(env.stderr, "loghorn service install: starting serve:", err)
+			return 1
+		}
+	}
+	return reportStarted(env, before.PID)
+}
+
+// reportStarted waits for a serve other than pid old to answer and says
+// where it is. A serve with pid old still answering (one started by hand) is
+// told apart: the service's keeps retrying until it stops.
+func reportStarted(env cliEnv, old int) int {
+	path := sock.DefaultPath()
+	deadline := time.Now().Add(serviceWait)
+	var s sock.Session
+	for {
+		var err error
+		s, err = sock.Probe(path)
+		if err == nil && s.PID != old {
+			fmt.Fprintf(env.stdout, "serve is running (pid %d): %s\n", s.PID, s.WebURL())
+			return 0
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if s.PID != 0 && s.PID == old {
+		fmt.Fprintf(env.stdout, "another serve (pid %d) still holds %s; the service's serve starts once it stops\n", old, path)
+		return 0
+	}
+	fmt.Fprintf(env.stdout, "serve hasn't answered on %s yet; it may still be opening the store, or see its log\n", path)
+	return 0
+}
+
+func serviceUninstall(h service.Host, env cliEnv) int {
+	res, err := service.Uninstall(h)
+	if errors.Is(err, service.ErrNotInstalled) {
+		fmt.Fprintln(env.stdout, "loghorn service uninstall: the service isn't installed")
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn service uninstall:", err)
+		return 1
+	}
+	fmt.Fprintln(env.stdout, "loghorn service uninstall: removed "+res.Path)
+	if h.GOOS == "windows" {
+		if s, err := sock.Probe(sock.DefaultPath()); err == nil {
+			fmt.Fprintf(env.stdout, "serve (pid %d) keeps running until you log out or end it\n", s.PID)
+		}
+	}
+	return 0
+}
+
+func serviceStart(h service.Host, env cliEnv) int {
+	before, _ := sock.Probe(sock.DefaultPath())
+	if before.PID != 0 {
+		fmt.Fprintf(env.stdout, "loghorn service start: serve is already running (pid %d): %s\n", before.PID, before.WebURL())
+		return 0
+	}
+	err := service.Start(h)
+	if errors.Is(err, service.ErrNotInstalled) {
+		fmt.Fprintln(env.stderr, "loghorn service start: the service isn't installed; run 'loghorn service install'")
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn service start:", err)
+		return 1
+	}
+	return reportStarted(env, 0)
+}

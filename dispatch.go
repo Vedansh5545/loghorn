@@ -26,6 +26,7 @@ Usage: loghorn <command> [flags] [args]
 
 Store
   serve            run the store: receive OTLP, serve the web explorer
+  service install  run serve in the background from login; uninstall removes it
 
 Capture
   run -- <cmd>     run a command, passing its output through, and record it
@@ -51,15 +52,16 @@ const pipeHint = "to record piped input use 'loghorn run'; to view a file use 'l
 // and returns the process's exit status.
 func commands() map[string]func(args []string, env cliEnv) int {
 	return map[string]func([]string, cliEnv) int{
-		"serve":  cmdServe,
-		"run":    cmdRun,
-		"open":   cmdOpen,
-		"query":  cmdQuery,
-		"status": cmdStatus,
-		"ui":     cmdUI,
-		"here":   cmdHere,
-		"config": cmdConfig,
-		"help":   cmdHelp,
+		"serve":   cmdServe,
+		"run":     cmdRun,
+		"open":    cmdOpen,
+		"query":   cmdQuery,
+		"status":  cmdStatus,
+		"ui":      cmdUI,
+		"here":    cmdHere,
+		"config":  cmdConfig,
+		"service": cmdService,
+		"help":    cmdHelp,
 	}
 }
 
