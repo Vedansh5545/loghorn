@@ -227,6 +227,18 @@
   group key's text: a timestamp group sorts by its RFC 3339 string, not by
   time.
 
+## CI and releases
+
+- `.github/workflows/test.yml` builds and tests all five targets (darwin,
+  linux: amd64 and arm64; windows/amd64) on native runners, since cgo
+  rules out cross-compiling. Windows tests run there and nowhere else: a
+  test that needs `sh`, process groups, a PTY or Unix signals takes
+  `//go:build !windows` (see `internal/runner/child_test.go`).
+- `release.yml` (tag `vX.Y.Z`) and `nightly.yml` call `test.yml` with
+  `package: true`; steps are in `docs/RELEASING.md`. Keep `test.yml`'s build
+  step before the tests and its output outside the checkout: an untracked
+  file makes `go build` stamp `+dirty` on the version.
+
 ## Go modules
 
 After `go get` of a module with generated protobuf code (e.g.
