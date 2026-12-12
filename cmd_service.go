@@ -29,6 +29,8 @@ administrator rights:
 install records this loghorn binary's path, and LOGHORN_DATA_DIR,
 LOGHORN_SOCKET, XDG_CONFIG_HOME and XDG_STATE_HOME when set. Like serve, it
 refuses to run from an AI coding agent's shell.
+While a serve you started by hand holds the data folder, the service's serve
+retries (every 10 s on macOS, 5 s on Linux) and takes over when it stops.
 `
 
 // serviceHost is the machine the service command changes; tests replace it.
@@ -79,7 +81,25 @@ func cmdService(args []string, env cliEnv) int {
 	case "uninstall":
 		return serviceUninstall(h, env)
 	}
-	return serviceStart(h, env)
+	return serviceStart(h, env, socketIn(args[1:]))
+}
+
+// socketIn is the -socket a serve command line carries (the service's
+// spec, or the Run entry's flags after 'service start'), else the default.
+func socketIn(args []string) string {
+	for i, a := range args {
+		name := strings.TrimLeft(a, "-")
+		if !strings.HasPrefix(a, "-") {
+			continue
+		}
+		if name == "socket" && i+1 < len(args) {
+			return args[i+1]
+		}
+		if v, ok := strings.CutPrefix(name, "socket="); ok {
+			return v
+		}
+	}
+	return sock.DefaultPath()
 }
 
 // serviceSpec is the serve the service runs: this binary, with the
@@ -122,7 +142,8 @@ func serviceInstall(h service.Host, env cliEnv) int {
 		fmt.Fprintln(env.stderr, "loghorn service install:", err)
 		return 1
 	}
-	before, _ := sock.Probe(sock.DefaultPath())
+	path := socketIn(spec.Args)
+	before, _ := sock.Probe(path)
 	res, err := service.Install(h, spec)
 	if err != nil {
 		fmt.Fprintln(env.stderr, "loghorn service install:", err)
@@ -147,14 +168,13 @@ func serviceInstall(h service.Host, env cliEnv) int {
 			return 1
 		}
 	}
-	return reportStarted(env, before.PID)
+	return reportStarted(env, path, before.PID)
 }
 
 // reportStarted waits for a serve other than pid old to answer and says
 // where it is. A serve with pid old still answering (one started by hand) is
 // told apart: the service's keeps retrying until it stops.
-func reportStarted(env cliEnv, old int) int {
-	path := sock.DefaultPath()
+func reportStarted(env cliEnv, path string, old int) int {
 	deadline := time.Now().Add(serviceWait)
 	var s sock.Session
 	for {
@@ -196,8 +216,8 @@ func serviceUninstall(h service.Host, env cliEnv) int {
 	return 0
 }
 
-func serviceStart(h service.Host, env cliEnv) int {
-	before, _ := sock.Probe(sock.DefaultPath())
+func serviceStart(h service.Host, env cliEnv, path string) int {
+	before, _ := sock.Probe(path)
 	if before.PID != 0 {
 		fmt.Fprintf(env.stdout, "loghorn service start: serve is already running (pid %d): %s\n", before.PID, before.WebURL())
 		return 0
@@ -211,5 +231,5 @@ func serviceStart(h service.Host, env cliEnv) int {
 		fmt.Fprintln(env.stderr, "loghorn service start:", err)
 		return 1
 	}
-	return reportStarted(env, 0)
+	return reportStarted(env, path, 0)
 }

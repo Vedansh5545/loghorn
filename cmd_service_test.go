@@ -167,3 +167,17 @@ func TestServiceWindowsStartsServeNow(t *testing.T) {
 		t.Fatalf("start after uninstall: %d %q", code, errs)
 	}
 }
+
+func TestSocketIn(t *testing.T) {
+	t.Setenv("LOGHORN_SOCKET", "/tmp/default.sock")
+	for args, want := range map[string]string{
+		"-log x -socket /tmp/a.sock": "/tmp/a.sock",
+		"--socket=/tmp/b.sock":       "/tmp/b.sock",
+		"-data d":                    "/tmp/default.sock",
+		"-socket":                    "/tmp/default.sock",
+	} {
+		if got := socketIn(strings.Fields(args)); got != want {
+			t.Errorf("socketIn(%q) = %q, want %q", args, got, want)
+		}
+	}
+}

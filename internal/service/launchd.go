@@ -89,32 +89,65 @@ func launchdLoaded(h Host) bool {
 	return err == nil
 }
 
+// launchdBootout unloads the agent, stopping its serve, and waits until
+// launchd has let it go. bootout can fail while the teardown is still under
+// way ("Operation now in progress", 36), so its answer counts only if the
+// agent is still loaded after the wait.
+func launchdBootout(h Host) error {
+	err := h.run("launchctl", "bootout", launchdTarget(h))
+	for try := 0; try < 25; try++ {
+		if !launchdLoaded(h) {
+			return nil
+		}
+		time.Sleep(launchdRetry)
+	}
+	if err == nil {
+		err = fmt.Errorf("launchctl bootout %s: the agent is still loaded", launchdTarget(h))
+	}
+	return err
+}
+
+// launchdBootstrap loads the plist, trying again for a moment: bootstrap
+// can fail right after a bootout while launchd finishes ("Bootstrap
+// failed: 5").
+func launchdBootstrap(h Host, plist string) error {
+	var err error
+	for try := 0; try < 5; try++ {
+		if err = h.run("launchctl", "bootstrap", launchdDomain(h), plist); err == nil {
+			return nil
+		}
+		time.Sleep(time.Duration(try+1) * launchdRetry)
+	}
+	return err
+}
+
 func launchdInstall(h Host, s Spec) (Result, error) {
 	plist, log := launchdPlistPath(h), launchdLogPath(h)
 	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil {
 		return Result{}, err
 	}
+	old, oldErr := os.ReadFile(plist)
 	// Unload an earlier install first: launchd keeps the plist it loaded,
 	// and bootout stops its serve so the new one can take the socket.
-	if launchdLoaded(h) {
-		if err := h.run("launchctl", "bootout", launchdTarget(h)); err != nil {
+	wasLoaded := launchdLoaded(h)
+	if wasLoaded {
+		if err := launchdBootout(h); err != nil {
 			return Result{}, err
 		}
 	}
 	if err := writeFile(plist, launchdPlist(s, log)); err != nil {
 		return Result{}, err
 	}
-	// bootstrap can fail for a moment right after a bootout while launchd
-	// finishes removing the old agent ("Bootstrap failed: 5").
-	var err error
-	for try := 0; try < 5; try++ {
-		if err = h.run("launchctl", "bootstrap", launchdDomain(h), plist); err == nil {
-			break
+	if err := launchdBootstrap(h, plist); err != nil {
+		// Leave things as they were: an earlier install back in place
+		// (and loaded, if it was), else nothing.
+		if oldErr == nil {
+			if werr := writeFile(plist, old); werr == nil && wasLoaded {
+				launchdBootstrap(h, plist)
+			}
+		} else {
+			os.Remove(plist)
 		}
-		time.Sleep(time.Duration(try+1) * launchdRetry)
-	}
-	if err != nil {
-		os.Remove(plist)
 		return Result{}, err
 	}
 	return Result{Path: plist, Log: log}, nil
@@ -127,7 +160,7 @@ func launchdUninstall(h Host) (Result, error) {
 		return Result{}, ErrNotInstalled
 	}
 	if loaded {
-		if err := h.run("launchctl", "bootout", launchdTarget(h)); err != nil {
+		if err := launchdBootout(h); err != nil {
 			return Result{}, err
 		}
 	}
@@ -144,7 +177,7 @@ func launchdStart(h Host) error {
 		}
 		// Installed but unloaded (booted out by hand): load it, which
 		// starts it (RunAtLoad).
-		return h.run("launchctl", "bootstrap", launchdDomain(h), launchdPlistPath(h))
+		return launchdBootstrap(h, launchdPlistPath(h))
 	}
 	if err := h.run("launchctl", "kickstart", launchdTarget(h)); err != nil {
 		return fmt.Errorf("starting the service: %w", err)

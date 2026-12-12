@@ -13,12 +13,22 @@ const systemdUnit = "loghorn.service"
 // systemdJournal is how to read the service's log.
 const systemdJournal = "journalctl --user -u loghorn"
 
-func systemdUnitPath(h Host) string {
-	base := h.Getenv("XDG_CONFIG_HOME")
-	if base == "" || !filepath.IsAbs(base) {
-		base = filepath.Join(h.Home, ".config")
+// systemdUnitPath is where the user manager looks for loghorn's unit:
+// under its own XDG_CONFIG_HOME, which needn't be the installing shell's.
+// err is the manager's failure to answer (no user manager); path is then
+// the default, ~/.config/systemd/user.
+func systemdUnitPath(h Host) (path string, err error) {
+	base := filepath.Join(h.Home, ".config")
+	out, err := h.Run("systemctl", "--user", "show-environment")
+	if err != nil {
+		err = errors.Join(errNoUserSystemd, commandError(err, out, "systemctl", "--user", "show-environment"))
 	}
-	return filepath.Join(base, "systemd", "user", systemdUnit)
+	for _, line := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(line, "XDG_CONFIG_HOME="); ok && err == nil && filepath.IsAbs(v) {
+			base = v
+		}
+	}
+	return filepath.Join(base, "systemd", "user", systemdUnit), err
 }
 
 // systemdQuote quotes one word of an ExecStart= or Environment= line:
@@ -62,7 +72,10 @@ var errNoUserSystemd = errors.New("systemd user services aren't available in thi
 	"start 'loghorn serve' from your session's startup instead")
 
 func systemdInstall(h Host, s Spec) (Result, error) {
-	unit := systemdUnitPath(h)
+	unit, err := systemdUnitPath(h)
+	if err != nil {
+		return Result{}, err
+	}
 	had := exists(unit)
 	if err := writeFile(unit, systemdUnitText(s)); err != nil {
 		return Result{}, err
@@ -71,7 +84,7 @@ func systemdInstall(h Host, s Spec) (Result, error) {
 		if !had {
 			os.Remove(unit)
 		}
-		return Result{}, errors.Join(errNoUserSystemd, err)
+		return Result{}, err
 	}
 	if err := h.run("systemctl", "--user", "enable", systemdUnit); err != nil {
 		return Result{}, err
@@ -87,7 +100,8 @@ func systemdInstall(h Host, s Spec) (Result, error) {
 }
 
 func systemdUninstall(h Host) (Result, error) {
-	unit := systemdUnitPath(h)
+	// Without a user manager the unit is looked for in the default place.
+	unit, _ := systemdUnitPath(h)
 	if !exists(unit) {
 		return Result{}, ErrNotInstalled
 	}
@@ -107,7 +121,11 @@ func systemdUninstall(h Host) (Result, error) {
 }
 
 func systemdStart(h Host) error {
-	if !exists(systemdUnitPath(h)) {
+	unit, err := systemdUnitPath(h)
+	if err != nil {
+		return err
+	}
+	if !exists(unit) {
 		return ErrNotInstalled
 	}
 	return h.run("systemctl", "--user", "start", systemdUnit)

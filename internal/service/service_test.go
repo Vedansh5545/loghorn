@@ -20,6 +20,8 @@ type fake struct {
 	loaded bool
 	reg    map[string]string
 	spawn  [][]string
+	// sdEnv is what systemctl --user show-environment prints.
+	sdEnv string
 }
 
 func (f *fake) run(name string, args ...string) (string, error) {
@@ -31,6 +33,8 @@ func (f *fake) run(name string, args ...string) (string, error) {
 		}
 	}
 	switch {
+	case line == "systemctl --user show-environment":
+		return f.sdEnv, nil
 	case strings.HasPrefix(line, "launchctl print"):
 		if !f.loaded {
 			return "", errors.New("exit status 113")
@@ -112,6 +116,7 @@ func TestLaunchdInstallUninstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	want = []string{"launchctl print gui/501/" + launchdLabel, "launchctl bootout gui/501/" + launchdLabel,
+		"launchctl print gui/501/" + launchdLabel,
 		"launchctl bootstrap gui/501 " + plist}
 	if !slices.Equal(f.cmds, want) {
 		t.Fatalf("reinstall commands %q, want %q", f.cmds, want)
@@ -165,7 +170,7 @@ func TestSystemdInstallUninstall(t *testing.T) {
 	if res.Path != unit {
 		t.Fatalf("path %s", res.Path)
 	}
-	want := []string{"systemctl --user daemon-reload", "systemctl --user enable loghorn.service",
+	want := []string{"systemctl --user show-environment", "systemctl --user daemon-reload", "systemctl --user enable loghorn.service",
 		"systemctl --user restart loghorn.service"}
 	if !slices.Equal(f.cmds, want) {
 		t.Fatalf("commands %q", f.cmds)
@@ -191,7 +196,7 @@ WantedBy=default.target
 	if _, err := Uninstall(h); err != nil {
 		t.Fatal(err)
 	}
-	if exists(unit) || !slices.Equal(f.cmds, []string{"systemctl --user disable --now loghorn.service", "systemctl --user daemon-reload"}) {
+	if exists(unit) || !slices.Equal(f.cmds, []string{"systemctl --user show-environment", "systemctl --user disable --now loghorn.service", "systemctl --user daemon-reload"}) {
 		t.Fatalf("uninstall: unit exists %v, commands %q", exists(unit), f.cmds)
 	}
 	if _, err := Uninstall(h); !errors.Is(err, ErrNotInstalled) {
@@ -199,29 +204,87 @@ WantedBy=default.target
 	}
 }
 
-func TestSystemdUnitFollowsXDGConfigHome(t *testing.T) {
-	h, _ := newHost(t, "linux")
+// The unit goes where the user manager looks, under its XDG_CONFIG_HOME,
+// not the installing shell's.
+func TestSystemdUnitFollowsTheManager(t *testing.T) {
+	h, f := newHost(t, "linux")
+	h.Getenv = func(k string) string { return "/shell/cfg" }
 	cfg := filepath.Join(h.Home, "cfg")
-	h.Getenv = func(k string) string {
-		if k == "XDG_CONFIG_HOME" {
-			return cfg
-		}
-		return ""
+	f.sdEnv = "HOME=" + h.Home + "\nXDG_CONFIG_HOME=" + cfg + "\nPATH=/bin\n"
+	res, err := Install(h, spec)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := systemdUnitPath(h); got != filepath.Join(cfg, "systemd", "user", "loghorn.service") {
-		t.Fatal(got)
+	if want := filepath.Join(cfg, "systemd", "user", "loghorn.service"); res.Path != want || !exists(want) {
+		t.Fatalf("unit at %s, want %s", res.Path, want)
 	}
 }
 
 func TestSystemdWithoutUserManager(t *testing.T) {
 	h, f := newHost(t, "linux")
-	f.fail = map[string]error{"systemctl --user daemon-reload": errors.New("exit status 1")}
-	_, err := Install(h, spec)
-	if !errors.Is(err, errNoUserSystemd) {
+	f.fail = map[string]error{"systemctl --user show-environment": errors.New("exit status 1")}
+	if _, err := Install(h, spec); !errors.Is(err, errNoUserSystemd) {
 		t.Fatalf("err %v", err)
 	}
-	if exists(systemdUnitPath(h)) {
+	if exists(filepath.Join(h.Home, ".config", "systemd")) {
+		t.Fatal("unit written")
+	}
+	// A manager that answers but can't reload: the new unit is removed.
+	f.fail = map[string]error{"systemctl --user daemon-reload": errors.New("exit status 1")}
+	if _, err := Install(h, spec); err == nil {
+		t.Fatal("no error")
+	}
+	if unit, _ := systemdUnitPath(h); exists(unit) {
 		t.Fatal("unit left behind")
+	}
+}
+
+func TestLaunchdFailedReinstallKeepsTheOld(t *testing.T) {
+	launchdRetry = 0
+	t.Cleanup(func() { launchdRetry = 200 * time.Millisecond })
+	h, f := newHost(t, "darwin")
+	if _, err := Install(h, spec); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := os.ReadFile(launchdPlistPath(h))
+	s := spec
+	s.Args = []string{"-socket", "/tmp/new.sock"}
+	calls := 0
+	f.fail = map[string]error{}
+	run := h.Run
+	h.Run = func(name string, args ...string) (string, error) {
+		if len(args) > 0 && args[0] == "bootstrap" {
+			calls++
+			if calls <= 5 { // every try for the new plist
+				return "Bootstrap failed: 5", errors.New("exit status 5")
+			}
+		}
+		return run(name, args...)
+	}
+	if _, err := Install(h, s); err == nil {
+		t.Fatal("no error")
+	}
+	now, _ := os.ReadFile(launchdPlistPath(h))
+	if string(now) != string(old) || !f.loaded {
+		t.Fatalf("old agent not restored: loaded %v, plist changed %v", f.loaded, string(now) != string(old))
+	}
+}
+
+func TestLaunchdBootoutInProgressCounts(t *testing.T) {
+	launchdRetry = 0
+	t.Cleanup(func() { launchdRetry = 200 * time.Millisecond })
+	h, f := newHost(t, "darwin")
+	f.loaded = true
+	run := h.Run
+	h.Run = func(name string, args ...string) (string, error) {
+		out, err := run(name, args...)
+		if len(args) > 0 && args[0] == "bootout" {
+			return "Boot-out failed: 36: Operation now in progress", errors.New("exit status 36")
+		}
+		return out, err
+	}
+	if _, err := Install(h, spec); err != nil {
+		t.Fatal(err)
 	}
 }
 
