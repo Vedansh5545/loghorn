@@ -1,3 +1,7 @@
+//go:build !windows
+
+// These tests drive children through sh, process groups and a PTY, none of
+// which Windows has.
 package runner
 
 import (
