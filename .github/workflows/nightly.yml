@@ -1,0 +1,80 @@
+name: nightly
+
+# Publishes main as the "nightly" prerelease, once a day when main has moved
+# since the last one (or on demand). The release and its tag are replaced
+# each time; GitHub's "latest" release stays the newest stable one.
+
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - id: check
+        run: |
+          built=$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq .object.sha 2>/dev/null || true)
+          echo "nightly: ${built:-none}, main: $GITHUB_SHA"
+          if [ "$built" = "$GITHUB_SHA" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    uses: ./.github/workflows/test.yml
+    with:
+      package: true
+      version: nightly
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: pkg
+          pattern: loghorn-*
+          merge-multiple: true
+      - name: checksums
+        working-directory: pkg
+        run: sha256sum loghorn_* > checksums.txt && cat checksums.txt
+      - name: release
+        run: |
+          short=${GITHUB_SHA::7}
+          {
+            echo "Built from main at $short on $(date -u +%Y-%m-%d). Untested beyond CI:"
+            echo "use the latest stable release unless you need what's on main."
+            echo
+            echo "**Can't go back:** a nightly may upgrade the data folder past what the"
+            echo "latest stable release can read. Once a nightly has run \`serve\` on your"
+            echo "data folder, a stable release may refuse to start on it until it catches up."
+            echo
+            echo "Each archive's SHA-256 is in \`checksums.txt\`."
+          } > notes.md
+          gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
+          gh release create nightly pkg/* --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Nightly $(date -u +%Y-%m-%d) ($short)" --notes-file notes.md

@@ -1,0 +1,82 @@
+name: release
+
+# Pushing a tag vX.Y.Z publishes a stable release: test.yml builds and tests
+# every target, this attaches the archives and checksums to a GitHub release
+# and, when the HOMEBREW_TAP_TOKEN secret is set, updates the Homebrew tap.
+# docs/RELEASING.md has the steps.
+
+on:
+  push:
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/test.yml
+    with:
+      package: true
+      version: ${{ github.ref_name }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          path: pkg
+          pattern: loghorn-*
+          merge-multiple: true
+      - name: checksums
+        working-directory: pkg
+        run: sha256sum loghorn_* > checksums.txt && cat checksums.txt
+      - name: release
+        # Commits land on main without pull requests, so the notes list the
+        # commits since the previous stable tag.
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$TAG^" 2>/dev/null || true)
+          {
+            cat .github/release-notes.md
+            echo
+            echo "## Changes"
+            echo
+            git log --no-merges --format='- %s (%h)' ${prev:+"$prev.."}"$TAG"
+          } > notes.md
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease --latest=false) ;; esac
+          gh release create "$TAG" pkg/* --verify-tag --title "$TAG" \
+            --notes-file notes.md "${prerelease[@]}"
+      - name: homebrew tap
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not set: the tap was not updated."
+            exit 0
+          fi
+          scripts/homebrew-formula.sh "$TAG" pkg/checksums.txt > loghorn.rb
+          cat loghorn.rb
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-loghorn.git" tap
+          mkdir -p tap/Formula
+          cp loghorn.rb tap/Formula/loghorn.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/loghorn.rb
+          git commit -m "loghorn $TAG"
+          git push

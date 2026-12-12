@@ -30,11 +30,18 @@ off on its own.
 
 ## Quick start
 
-Requires Go 1.25 or newer.
+Download `loghorn` for macOS, Linux or Windows from the
+[latest release](https://github.com/jimbeveridge/loghorn/releases/latest), or with
+Homebrew: `brew install jimbeveridge/loghorn/loghorn`. To build it yourself (Go 1.26 or
+newer, and a C compiler: loghorn uses cgo for DuckDB):
 
 ```sh
 go install -trimpath -ldflags="-s -w" github.com/jimbeveridge/loghorn@latest
+```
 
+Then:
+
+```sh
 loghorn serve                 # once, in its own terminal: the local store
 loghorn run -- npm run dev    # your dev server, output unchanged, everything recorded
 loghorn ui                    # open the explorer in your browser
@@ -410,6 +417,13 @@ copies) are imported if the database lacks them, then deleted, at the first star
 
 Runs recorded while `serve` was down wait in `incoming/<run id>/` until `serve`
 adopts them.
+
+**Upgrades can't be undone.** The first `serve` of a new version may upgrade the data
+folder in place, and an older loghorn then refuses to start on it. To go back to an
+older version, stop `serve` and move the data folder aside: the older version can't
+read the records in it. This holds for the [nightly](https://github.com/jimbeveridge/loghorn/releases/tag/nightly)
+build too: once a nightly has run `serve` on your data folder, a stable release may
+not start on it until it catches up.
 
 **A second instance** needs its own socket, data folder and ports, and its clients
 need `$LOGHORN_SOCKET`:
