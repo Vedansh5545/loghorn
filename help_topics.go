@@ -63,11 +63,11 @@ One read-only DuckDB query over the running serve's records; its rows print
 as TSV (-format csv, md, json or jsonl). SQL string literals take single
 quotes, so pass such SQL on stdin:
   loghorn query -sql @- <<'SQL'
-  SELECT "time", message FROM logs WHERE severity = 'ERROR' ORDER BY seq DESC LIMIT 20
+  SELECT time, message FROM logs WHERE severity = 'ERROR' ORDER BY seq DESC LIMIT 20
   SQL
 
 Tables: logs for log records and spans for spans. Each has seq (store
-order), "time" (TIMESTAMPTZ, printed in UTC), app_key, raw (the original
+order), time (TIMESTAMPTZ, printed in UTC), app_key, raw (the original
 line), then the fixed columns "service.namespace", "otel.scope.name",
 trace_id, span_id, parent_span_id, "span.kind", severity, message and
 duration_ms, then one typed column per other field, named by its path, and
@@ -84,14 +84,14 @@ Count each app's log records:
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
 
 Span columns: name (the span's name; message is NULL on spans), kind (as
-"span.kind"), start and end (TIMESTAMPTZ; start is "time"), duration_ms
+"span.kind"), start and end (TIMESTAMPTZ; start equals the time column), duration_ms
 (DOUBLE, milliseconds), status ('error', 'ok', or NULL when unset: use
 status IS DISTINCT FROM 'error' for the rest), status_message, trace_id, span_id,
 parent_span_id (NULL at the root), events (JSON array) and
 "span.event_count". severity on spans is made from status (ERROR or INFO),
 not logged. timestamp is a copy of start, as logs have their own timestamp;
-use "time" to line up logs and spans, and for time ranges: a "time" range
-skips archived records outside it unread, where start, end and timestamp
+use the time column to line up logs and spans and to bound a range: a range
+on time skips archived records outside it unread, where start, end and timestamp
 are read from every record. A log written inside a span carries
 its trace_id and span_id. One trace, root first:
   loghorn query -sql @- <<'SQL'
@@ -100,7 +100,7 @@ its trace_id and span_id. One trace, root first:
   SQL
 TSV prints NULL as NULL, so an empty cell is the empty string.
 
-Quote dotted names and keywords: "http.route", "time"; service.name unquoted
+Quote dotted names and reserved words: "http.route", "end"; service.name unquoted
 is table service. loghorn.attr(attributes, 'key') reads a flat dotted key of
 attributes; attributes->>'$.a.b' reads the nested form, which is not stored.
 
@@ -110,7 +110,7 @@ columns you need instead of SELECT *. To see which attribute paths a query's
 rows carry, in what share of rows, and how long their values run (biggest
 first):
   loghorn query -sql @- <<'SQL'
-  WITH r AS (SELECT attributes FROM spans WHERE "time" >= now() - INTERVAL 1 HOUR)
+  WITH r AS (SELECT attributes FROM spans WHERE time >= now() - INTERVAL 1 HOUR)
   SELECT k AS path, count(*) AS n, round(100.0 * count(*) / (SELECT count(*) FROM r), 1) AS pct,
          round(avg(length(CAST(loghorn.attr(attributes, k) AS VARCHAR)))) AS avg_len
   FROM (SELECT attributes, unnest(json_keys(attributes)) AS k FROM r)
@@ -131,7 +131,7 @@ bound seq, which skips older records unread. seq >> 32 is the day a record
 arrived (seq counts from 0 each day), so this reads today's spans only;
 subtract from the day to reach back further:
   loghorn query -sql 'SELECT name, count(*) AS n FROM spans WHERE seq >= ((SELECT max(seq) FROM spans) >> 32) << 32 GROUP BY ALL ORDER BY n DESC LIMIT 10'
-A "time" range skips older records unread too.
+A range on the time column skips older records unread too.
 `
 
 const focusHelp = `loghorn help focus: the focus: app, environment, worktree; one process or one run as a filter
@@ -159,9 +159,9 @@ environment, so a process that wrote two has a row in each:
 
 A worktree's records in SQL (-to-sql prints this condition for a focus):
   loghorn query -sql @- <<'SQL'
-  SELECT "time", name, duration_ms FROM spans
+  SELECT time, name, duration_ms FROM spans
   WHERE app_key = 'shop' AND env_key = 'local/dev' AND "vcs.ref.head.name" = 'main'
-  ORDER BY "time" DESC LIMIT 20
+  ORDER BY time DESC LIMIT 20
   SQL
 
 One process, or one 'loghorn run', is a filter rather than a focus: on
@@ -169,8 +169,8 @@ One process, or one 'loghorn run', is a filter rather than a focus: on
 with its UTC start time, so this lists the latest runs first:
   loghorn query -sql 'SELECT DISTINCT "loghorn.run.id" FROM spans WHERE "loghorn.run.id" IS NOT NULL ORDER BY "loghorn.run.id" DESC LIMIT 10'
   loghorn query -sql @- <<'SQL'
-  SELECT "time", name, duration_ms FROM spans
-  WHERE "loghorn.run.id" = '20261119T204012Z-3fa2' ORDER BY "time"
+  SELECT time, name, duration_ms FROM spans
+  WHERE "loghorn.run.id" = '20261119T204012Z-3fa2' ORDER BY time
   SQL
 `
 
@@ -184,7 +184,7 @@ it cannot be written for every app).
 favorites."<id>" is a view of each global favorite (built-ins included) with
 pinned columns, its source filtered and cut to those columns; where OTel
 renamed an attribute it holds both names, one of them empty. It has no range
-and no focus, so add WHERE "time" ….
+and no focus, so add WHERE time ….
 
 loghorn.fields counts each field path per arrival day, with its SQL name and
 type. The most common span fields:
@@ -201,8 +201,8 @@ then read samples. (loghorn help sql explains the tables.)
   loghorn query -sql 'SELECT id, name, source, where_sql FROM loghorn.favorites'
 2. The rate of what kind_server selects (its where_sql, pasted), per minute:
   loghorn query -sql @- <<'SQL'
-  SELECT time_bucket(INTERVAL 1 MINUTE, "time") AS minute, count(*) AS n FROM spans
-  WHERE "time" >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' GROUP BY ALL ORDER BY minute
+  SELECT time_bucket(INTERVAL 1 MINUTE, time) AS minute, count(*) AS n FROM spans
+  WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' GROUP BY ALL ORDER BY minute
   SQL
 3. Which fields can break it down, then the breakdown:
   loghorn query -sql @- <<'SQL'
@@ -210,24 +210,24 @@ then read samples. (loghorn help sql explains the tables.)
   SQL
   loghorn query -sql @- <<'SQL'
   SELECT "http.route", count(*) AS n, avg(duration_ms) AS avg_ms FROM spans
-  WHERE "time" >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' GROUP BY ALL ORDER BY n DESC
+  WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' GROUP BY ALL ORDER BY n DESC
   SQL
 4. The same breakdown for the hour a day earlier, as a baseline:
   loghorn query -sql @- <<'SQL'
   SELECT "http.route", count(*) AS n, avg(duration_ms) AS avg_ms FROM spans
-  WHERE "time" >= now() - INTERVAL 25 HOUR AND "time" < now() - INTERVAL 24 HOUR AND "span.kind" = 'server' GROUP BY ALL ORDER BY n DESC
+  WHERE time >= now() - INTERVAL 25 HOUR AND time < now() - INTERVAL 24 HOUR AND "span.kind" = 'server' GROUP BY ALL ORDER BY n DESC
   SQL
 5. The slowest samples of the hour:
   loghorn query -sql @- <<'SQL'
-  SELECT "time", trace_id, "http.route", duration_ms, message FROM spans
-  WHERE "time" >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 20
+  SELECT time, trace_id, "http.route", duration_ms, message FROM spans
+  WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 20
   SQL
 6. A favorite view (here favorites.slow_cart), narrowed to one worktree's
 app records by joining spans on seq (loghorn help focus):
   loghorn query -sql @- <<'SQL'
-  SELECT f."time", f."http.route", f.duration_ms FROM favorites.slow_cart f
+  SELECT f.time, f."http.route", f.duration_ms FROM favorites.slow_cart f
   JOIN spans s ON s.seq = f.seq
-  WHERE f."time" >= now() - INTERVAL 1 DAY AND s."time" >= now() - INTERVAL 1 DAY
+  WHERE f.time >= now() - INTERVAL 1 DAY AND s.time >= now() - INTERVAL 1 DAY
     AND s.env_key = 'local/dev' AND s."vcs.ref.head.name" = 'fix-bids'
   ORDER BY f.duration_ms DESC
   SQL
@@ -272,7 +272,7 @@ or as a log. Its test is test.case.name, else the span's name; its status
 is test.case.result.status lowercased (pass, fail, skip…), else fail at
 ERROR severity or worse; its error is status_message, else
 exception.message, else exception.type.
-  loghorn query -tests -sql 'SELECT test, status, error, branch FROM loghorn.test_cases WHERE status = '\''fail'\'' ORDER BY "time" DESC LIMIT 20'
+  loghorn query -tests -sql 'SELECT test, status, error, branch FROM loghorn.test_cases WHERE status = '\''fail'\'' ORDER BY time DESC LIMIT 20'
 loghorn.flaky_tests lists the tests that both passed and failed on one
 commit; loghorn.test_regressions the tests whose latest result on a branch
 failed while their latest on the base branch (origin's HEAD of the checkout

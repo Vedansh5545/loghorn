@@ -365,7 +365,7 @@ func (b *sqlBuilder) graphSQL(q Query, s schema.Schema, r *Result, from string, 
 	if r == nil || r.Graph == nil {
 		return "", errors.New("sql: a graph needs its run result")
 	}
-	bucket, err := b.bucketExpr(r.Graph.Bucket, r.Graph.Starts, `m."time"`)
+	bucket, err := b.bucketExpr(r.Graph.Bucket, r.Graph.Starts, `m.time`)
 	if err != nil {
 		return "", err
 	}
@@ -390,7 +390,7 @@ func (b *sqlBuilder) graphSQL(q Query, s schema.Schema, r *Result, from string, 
 
 	var out strings.Builder
 	out.WriteString("WITH matched AS (\n")
-	out.WriteString(indent("SELECT *\nFROM " + from + "\n" + whereClause(append(where, `"time" IS NOT NULL`))))
+	out.WriteString(indent("SELECT *\nFROM " + from + "\n" + whereClause(append(where, `time IS NOT NULL`))))
 	out.WriteString("),\n")
 	tagged := []string{bucket + " AS bucket"}
 	join := ""
@@ -454,7 +454,7 @@ func (b *sqlBuilder) heatmapSQL(q Query, s schema.Schema, r *Result, from string
 	default:
 		return "", fmt.Errorf("sql: a heatmap needs %s typed int or float", durationField.Path)
 	}
-	bucket, err := b.bucketExpr(r.Heatmap.Bucket, r.Heatmap.Starts, `"time"`)
+	bucket, err := b.bucketExpr(r.Heatmap.Bucket, r.Heatmap.Starts, `time`)
 	if err != nil {
 		return "", err
 	}
@@ -480,7 +480,7 @@ func (b *sqlBuilder) heatmapSQL(q Query, s schema.Schema, r *Result, from string
 -- exclusive). The lowest band has no lower bound; a duration at or past the
 -- top edge is skipped, as are spans with no time or duration.
 `)
-	conds := append(where, `"time" IS NOT NULL`, d+" IS NOT NULL")
+	conds := append(where, `time IS NOT NULL`, d+" IS NOT NULL")
 	var out strings.Builder
 	out.WriteString("WITH bands(band, lo, hi) AS (\n  VALUES\n    ")
 	out.WriteString(strings.Join(rows, ",\n    "))
@@ -718,7 +718,7 @@ func (b *sqlBuilder) rangeConds(rg Range) ([]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("range from %q: %w", rg.From, err)
 			}
-			conds = append(conds, `"time" >= now() - `+iv)
+			conds = append(conds, `time >= now() - `+iv)
 		} else {
 			t, err := time.Parse(time.RFC3339Nano, f)
 			if err != nil {
@@ -728,7 +728,7 @@ func (b *sqlBuilder) rangeConds(rg Range) ([]string, error) {
 			if err != nil {
 				return nil, fmt.Errorf("range from %q: %w", rg.From, err)
 			}
-			conds = append(conds, `"time" >= `+lit)
+			conds = append(conds, `time >= `+lit)
 		}
 	}
 	switch t := strings.TrimSpace(rg.To); t {
@@ -742,9 +742,9 @@ func (b *sqlBuilder) rangeConds(rg Range) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("range to %q: %w", rg.To, err)
 		}
-		c := `"time" <= ` + lit
+		c := `time <= ` + lit
 		if !hasFrom {
-			c = `("time" IS NULL OR ` + c + ")"
+			c = `(time IS NULL OR ` + c + ")"
 		}
 		conds = append(conds, c)
 	}
@@ -905,7 +905,7 @@ func cellConds(c *HeatCell, s schema.Schema) ([]string, error) {
 		return nil, err
 	}
 	id, _ := fieldIdent(durationField.Path)
-	conds := []string{`"time" >= ` + from, `"time" < ` + to}
+	conds := []string{`time >= ` + from, `time < ` + to}
 	if c.Lo != nil {
 		lo, err := floatLit(*c.Lo)
 		if err != nil {
@@ -935,9 +935,9 @@ func sqlOrder(so Sort) (string, error) {
 	if field == "timestamp" {
 		// RunSQL sorts a record with no time as the zero time: first ascending.
 		if desc {
-			return `"time" DESC NULLS LAST, seq DESC`, nil
+			return `time DESC NULLS LAST, seq DESC`, nil
 		}
-		return `"time" ASC NULLS FIRST, seq ASC`, nil
+		return `time ASC NULLS FIRST, seq ASC`, nil
 	}
 	id, err := fieldIdent(field)
 	if err != nil {

@@ -116,10 +116,10 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	res, err := s.o.Store.SQL(ctx, req.SQL, req.Limit, favs, store.SQLOptions{Tests: req.Tests, BaseBranch: req.BaseBranch})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
-			// Both bound what is read: seq is _id itself, and "time" is the
+			// Both bound what is read: seq is _id itself, and time is the
 			// stored _ts column, so a scan prunes by either.
 			err = fmt.Errorf("the query ran longer than %v and was stopped. Narrow it: name only the columns you need, and bound seq "+
-				"by arrival day (WHERE seq >= ((SELECT max(seq) FROM spans) >> 32) << 32 reads only today's records) or \"time\" (WHERE \"time\" >= now() - INTERVAL 1 HOUR). "+
+				"by arrival day (WHERE seq >= ((SELECT max(seq) FROM spans) >> 32) << 32 reads only today's records) or time (WHERE time >= now() - INTERVAL 1 HOUR). "+
 				"Or pass -timeout (at most %v)", timeout, store.MaxSQLTimeout)
 		}
 		writeError(w, http.StatusBadRequest, err.Error())

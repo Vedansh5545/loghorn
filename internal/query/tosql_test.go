@@ -62,7 +62,7 @@ func TestToSQLHeader(t *testing.T) {
 	want := SQLHeader + `SELECT "message"
 FROM logs
 WHERE test = false
-ORDER BY "time" DESC NULLS LAST, seq DESC
+ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `
 	if got != want {
@@ -83,35 +83,35 @@ FROM logs
 WHERE
   app_key = 'api'
   AND test = false
-ORDER BY "time" DESC NULLS LAST, seq DESC
+ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
 		{"all apps", Query{App: "*"}, samplesRes("message"),
 			`SELECT "message"
 FROM logs
 WHERE test = false
-ORDER BY "time" DESC NULLS LAST, seq DESC
+ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
 		{"spans all kinds", Query{Source: "otel"}, samplesRes("duration_ms"),
 			`SELECT "duration_ms"
 FROM spans
 WHERE test = false
-ORDER BY "time" DESC NULLS LAST, seq DESC
+ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
 		{"no columns", Query{Source: "otel"}, samplesRes(),
 			`SELECT *
 FROM spans
 WHERE test = false
-ORDER BY "time" DESC NULLS LAST, seq DESC
+ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
 		{"query columns without result", Query{Columns: []string{"ok"}}, nil,
 			`SELECT "ok"
 FROM logs
 WHERE test = false
-ORDER BY "time" DESC NULLS LAST, seq DESC
+ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
 		{"sort field asc offset", Query{Sort: Sort{Field: "code"}, Offset: 200}, samplesRes("code"),
@@ -133,7 +133,7 @@ LIMIT 10000;
 			`SELECT "code"
 FROM logs
 WHERE test = false
-ORDER BY "time" ASC NULLS FIRST, seq ASC
+ORDER BY time ASC NULLS FIRST, seq ASC
 LIMIT 5;
 `},
 		{"search", Query{Search: "Ab%"}, samplesRes("message"),
@@ -142,7 +142,7 @@ FROM logs
 WHERE
   test = false
   AND raw ILIKE '%ab\%%' ESCAPE '\'
-ORDER BY "time" DESC NULLS LAST, seq DESC
+ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
 		{"injection", Query{Filters: []Filter{{Field: "a\"b", Op: "=", Values: []string{"x' OR 1=1 --"}}}}, samplesRes("a\"b"),
@@ -151,7 +151,7 @@ FROM logs
 WHERE
   test = false
   AND "a""b" = 'x'' OR 1=1 --'
-ORDER BY "time" DESC NULLS LAST, seq DESC
+ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
 		{"long select list", Query{}, samplesRes("message", "code", "ratio", "latency", "ok", "at", "body", "duration_ms", "nope"),
@@ -167,7 +167,7 @@ LIMIT 100;
   "nope"
 FROM logs
 WHERE test = false
-ORDER BY "time" DESC NULLS LAST, seq DESC
+ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
 	}
@@ -198,14 +198,14 @@ func TestToSQLRange(t *testing.T) {
 		rg   Range
 		want string
 	}{
-		{"relative hours", Range{From: "24h"}, "WHERE\n  test = false\n  AND \"time\" >= now() - INTERVAL '24 hours'\n"},
-		{"relative fraction", Range{From: "3.7h"}, "WHERE\n  test = false\n  AND \"time\" >= now() - INTERVAL '13320 seconds'\n"},
-		{"days as hours", Range{From: "1d"}, "WHERE\n  test = false\n  AND \"time\" >= now() - INTERVAL '24 hours'\n"},
-		{"milliseconds", Range{From: "1500ms"}, "WHERE\n  test = false\n  AND \"time\" >= now() - INTERVAL '1500 milliseconds'\n"},
+		{"relative hours", Range{From: "24h"}, "WHERE\n  test = false\n  AND time >= now() - INTERVAL '24 hours'\n"},
+		{"relative fraction", Range{From: "3.7h"}, "WHERE\n  test = false\n  AND time >= now() - INTERVAL '13320 seconds'\n"},
+		{"days as hours", Range{From: "1d"}, "WHERE\n  test = false\n  AND time >= now() - INTERVAL '24 hours'\n"},
+		{"milliseconds", Range{From: "1500ms"}, "WHERE\n  test = false\n  AND time >= now() - INTERVAL '1500 milliseconds'\n"},
 		{"absolute", Range{From: "2026-11-23T10:00:00+02:00", To: "2026-11-23T12:00:00.5Z"},
-			"WHERE\n  test = false\n  AND \"time\" >= TIMESTAMPTZ '2026-11-23T08:00:00Z'\n  AND \"time\" <= TIMESTAMPTZ '2026-11-23T12:00:00.5Z'\n"},
+			"WHERE\n  test = false\n  AND time >= TIMESTAMPTZ '2026-11-23T08:00:00Z'\n  AND time <= TIMESTAMPTZ '2026-11-23T12:00:00.5Z'\n"},
 		{"to only keeps timeless", Range{To: "2026-11-23T12:00:00Z"},
-			"WHERE\n  test = false\n  AND (\"time\" IS NULL OR \"time\" <= TIMESTAMPTZ '2026-11-23T12:00:00Z')\n"},
+			"WHERE\n  test = false\n  AND (time IS NULL OR time <= TIMESTAMPTZ '2026-11-23T12:00:00Z')\n"},
 		{"all and now", Range{From: "all", To: "now"}, "WHERE test = false\n"},
 		{"empty", Range{}, "WHERE test = false\n"},
 	}
@@ -319,7 +319,7 @@ func TestToSQLCombined(t *testing.T) {
 	want := `WHERE
   app_key = 'api'
   AND test = false
-  AND "time" >= now() - INTERVAL '1 hours'
+  AND time >= now() - INTERVAL '1 hours'
   AND raw ILIKE '%boom%' ESCAPE '\'
   AND "code" >= 500
   AND ("message" IS NOT NULL AND "message" <> '')
@@ -335,8 +335,8 @@ func TestToSQLCell(t *testing.T) {
 	q := Query{Source: "otel", Cell: &HeatCell{From: from, To: from.Add(time.Minute), Lo: &lo, Hi: 2.5}}
 	want := `WHERE
   test = false
-  AND "time" >= TIMESTAMPTZ '2026-11-23T10:00:00Z'
-  AND "time" < TIMESTAMPTZ '2026-11-23T10:01:00Z'
+  AND time >= TIMESTAMPTZ '2026-11-23T10:00:00Z'
+  AND time < TIMESTAMPTZ '2026-11-23T10:01:00Z'
   AND "duration_ms" >= 1.5
   AND "duration_ms" < 2.5
 `

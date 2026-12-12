@@ -264,8 +264,8 @@ float64 math.
   `(_time, _id)` in bounded `_time` ranges and sizes row groups from
   `memoryLimit`. Likewise dedup or sort only narrow rows (`_id` and
   hashes, as `compareRows` does), never `_raw` or `attributes`.
-- `_ts` (TIMESTAMPTZ, µs) is `_time` as the model's `"time"` shows it,
-  stored so a `"time"` filter prunes. Every writer of `_time` sets `_ts`
+- `_ts` (TIMESTAMPTZ, µs) is `_time` as the model's `time` shows it,
+  stored so a `time` filter prunes. Every writer of `_time` sets `_ts`
   too: `row()` through `tsMicros` (half away from zero, as DuckDB casts),
   and SQL as `CAST(timezone('UTC', <new _time>) AS TIMESTAMPTZ)` — in an
   `UPDATE`, from the new value, not the column. `validateRows` and

@@ -86,7 +86,7 @@ func TestToSQLTableShapes(t *testing.T) {
 FROM logs
 WHERE
   test = false
-  AND "time" >= now() - INTERVAL '1 hours';
+  AND time >= now() - INTERVAL '1 hours';
 `},
 		{"int and bool groups rank ties by text, metric order ascending",
 			Query{View: "table", GroupBy: []string{"code", "ok"}, Aggregates: []Aggregate{{Op: "p50", Field: "latency"}, {Op: "min", Field: "ratio"}},
@@ -146,7 +146,7 @@ func TestToSQLGraph(t *testing.T) {
   WHERE
     test = false
     AND raw ILIKE '%50\%%' ESCAPE '\'
-    AND "time" IS NOT NULL
+    AND time IS NOT NULL
 ),
 ranked AS (
   SELECT
@@ -158,7 +158,7 @@ ranked AS (
 ),
 tagged AS (
   SELECT
-    time_bucket(INTERVAL '300 seconds', m."time") AS bucket,
+    time_bucket(INTERVAL '300 seconds', m.time) AS bucket,
     least(r.series_rank, 3) AS series_no,
     CASE WHEN r.series_rank <= 2 THEN r.series ELSE 'other' END AS series,
     m."latency" AS v
@@ -179,11 +179,11 @@ func TestToSQLGraphNoGroup(t *testing.T) {
   FROM logs
   WHERE
     test = false
-    AND "time" IS NOT NULL
+    AND time IS NOT NULL
 ),
 tagged AS (
   SELECT
-    time_bucket(INTERVAL '1 hours', m."time") AS bucket,
+    time_bucket(INTERVAL '1 hours', m.time) AS bucket,
     0 AS series_no,
     'all' AS series
   FROM matched m
@@ -201,8 +201,8 @@ func TestToSQLGraphLocalBuckets(t *testing.T) {
 	t.Cleanup(func() { sqlZone = old })
 	noon := time.Date(2026, 3, 7, 12, 0, 0, 0, time.Local)
 	for _, c := range []struct{ bucket, want string }{
-		{"1d", `timezone('America/New_York', date_trunc('day', timezone('America/New_York', m."time")))`},
-		{"6h", `timezone('America/New_York', date_trunc('day', timezone('America/New_York', m."time"))) + to_microseconds(least((epoch_us(m."time") - epoch_us(timezone('America/New_York', date_trunc('day', timezone('America/New_York', m."time"))))) // 21600000000, 3) * 21600000000)`},
+		{"1d", `timezone('America/New_York', date_trunc('day', timezone('America/New_York', m.time)))`},
+		{"6h", `timezone('America/New_York', date_trunc('day', timezone('America/New_York', m.time))) + to_microseconds(least((epoch_us(m.time) - epoch_us(timezone('America/New_York', date_trunc('day', timezone('America/New_York', m.time))))) // 21600000000, 3) * 21600000000)`},
 	} {
 		notes, body := viewBody(t, Query{View: "graph", Bucket: c.bucket}, &Result{View: "graph", Graph: &Graph{Bucket: c.bucket, Starts: []time.Time{noon}}})
 		if !strings.Contains(body, c.want+" AS bucket") {
@@ -232,7 +232,7 @@ func TestToSQLHeatmap(t *testing.T) {
 ),
 cells AS (
   SELECT
-    time_bucket(INTERVAL '60 seconds', "time") AS bucket,
+    time_bucket(INTERVAL '60 seconds', time) AS bucket,
     CASE
       WHEN "duration_ms" < DOUBLE '1.5848931924611136' THEN 0
       WHEN "duration_ms" < DOUBLE '2.51188643150958' THEN 1
@@ -242,7 +242,7 @@ cells AS (
   WHERE
     test = false
     AND "message" = 'it''s'
-    AND "time" IS NOT NULL
+    AND time IS NOT NULL
     AND "duration_ms" IS NOT NULL
 )
 SELECT bucket, band, lo, hi, count(*) AS "count"
