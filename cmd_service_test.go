@@ -61,7 +61,8 @@ func fakeService(t *testing.T, goos string) (*[]string, *[][]string) {
 				return "", nil
 			},
 			Registry: reg,
-			Spawn: func(exe string, args []string) error {
+			Spawn: func(exe string, args, env []string) error {
+				lastSpawnEnv = env
 				spawned = append(spawned, append([]string{exe}, args...))
 				return nil
 			},
@@ -76,20 +77,34 @@ func runSvc(args ...string) (int, string, string) {
 	return code, out.String(), errb.String()
 }
 
-func TestServiceRefusesUnderAgent(t *testing.T) {
-	cmds, _ := fakeService(t, "darwin")
+// lastSpawnEnv is the environment of the fake's last spawn.
+var lastSpawnEnv []string
+
+// install adds a login item, so it is kept for people; start and uninstall
+// work under an agent, and the serve start spawns carries no agent marks.
+func TestServiceUnderAgent(t *testing.T) {
+	cmds, spawned := fakeService(t, "windows")
+	if code, _, errs := runSvc("install"); code != 0 {
+		t.Fatalf("install: %d %q", code, errs)
+	}
 	t.Setenv("CLAUDECODE", "1")
-	for _, sub := range []string{"install", "start"} {
-		code, _, errs := runSvc(sub)
-		if code != 2 || !strings.Contains(errs, "not starting serve") {
-			t.Fatalf("%s: code %d, stderr %q", sub, code, errs)
-		}
+	t.Setenv("AI_AGENT", "x")
+	n := len(*cmds)
+	if code, _, errs := runSvc("install"); code != 2 || !strings.Contains(errs, "not installing") {
+		t.Fatalf("install under agent: code %d, stderr %q", code, errs)
 	}
-	if len(*cmds) != 0 {
-		t.Fatalf("ran %q", *cmds)
+	if len(*cmds) != n {
+		t.Fatalf("ran %q", (*cmds)[n:])
 	}
-	// Uninstall stops serve, so an agent may run it.
-	if code, out, _ := runSvc("uninstall"); code != 0 || !strings.Contains(out, "isn't installed") {
+	if code, _, errs := runSvc("start"); code != 0 || len(*spawned) != 2 {
+		t.Fatalf("start: %d %q, spawned %q", code, errs, *spawned)
+	}
+	if lastSpawnEnv == nil || slices.ContainsFunc(lastSpawnEnv, func(kv string) bool {
+		return strings.HasPrefix(kv, "CLAUDECODE=") || strings.HasPrefix(kv, "AI_AGENT=")
+	}) || !slices.ContainsFunc(lastSpawnEnv, func(kv string) bool { return strings.HasPrefix(kv, "LOGHORN_SOCKET=") }) {
+		t.Fatalf("spawn env %q", lastSpawnEnv)
+	}
+	if code, out, _ := runSvc("uninstall"); code != 0 || !strings.Contains(out, "removed") {
 		t.Fatalf("uninstall: %d %q", code, out)
 	}
 }

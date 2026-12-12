@@ -136,12 +136,30 @@ loghorn serve             # in the foreground, until Ctrl-C
 loghorn service install   # or in the background, from every login
 ```
 
-`service install` runs `serve` as you, with no administrator rights: a launchd agent on
-macOS (log in `~/Library/Logs/loghorn/serve.log`), a systemd user unit on Linux (log in
-`journalctl --user -u loghorn`; it stops at logout unless `loginctl enable-linger`), and
-an entry in your registry's `Run` key on Windows (log in
-`%LOCALAPPDATA%\loghorn\logs\serve.log`). It records this binary's path, so run it again
-after moving loghorn; `loghorn service uninstall` stops and removes it.
+`service install` runs `serve` as you, from every login, with no administrator rights:
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Installs | a launchd agent in `~/Library/LaunchAgents` | a systemd user unit in `~/.config/systemd/user` | a value under `HKCU\…\CurrentVersion\Run` |
+| serve's log | `~/Library/Logs/loghorn/serve.log` | `journalctl --user -u loghorn` | `%LOCALAPPDATA%\loghorn\logs\serve.log` |
+| After a crash | restarted after 10 s | restarted after 5 s | not restarted |
+
+- `loghorn service install` installs the service and starts serve now. It records this
+  binary's path and, when set, `LOGHORN_DATA_DIR`, `LOGHORN_SOCKET`, `XDG_CONFIG_HOME`
+  and `XDG_STATE_HOME`, since a service doesn't start from your shell. Run it again
+  after moving loghorn or changing those; it replaces the earlier install. Like `serve`,
+  it refuses to run from an AI coding agent's shell.
+- `loghorn service start` starts the installed service now (after a crash on Windows,
+  or a manual stop). On Windows it is also what login runs.
+- `loghorn service uninstall` stops serve and removes the service.
+
+While a `serve` you started by hand holds the data folder, the service's serve retries
+(every 10 s on macOS, 5 s on Linux, logging each failed try) and takes over when yours
+stops; uninstall the service while you run `serve` by hand for long. On Linux a user
+service stops at logout unless `loginctl enable-linger` is set. On Windows, a console
+window may flash at login, and `uninstall` removes the entry but leaves a running serve
+alone (end it in Task Manager or log out). Windows support is built and vetted but not
+yet tested on a Windows machine.
 
 `serve` receives OTLP/HTTP on `127.0.0.1:4318` and OTLP/gRPC on `127.0.0.1:4317`
 (and on `[::1]` at the same ports when IPv6 loopback is available, so an SDK that

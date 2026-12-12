@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 )
@@ -34,6 +36,19 @@ func agentEnv(getenv func(string) string) string {
 }
 
 func runningUnderAgent() string { return agentEnv(os.Getenv) }
+
+// withoutAgentVars is env (KEY=value entries) without agentVars: for a
+// process that runs for the user, not the agent, such as the service's serve.
+func withoutAgentVars(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(agentVars, k) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
 
 // agentServeMessage explains why serve isn't started from an agent's shell:
 // what was seen, why that matters, what happens instead, and the override.

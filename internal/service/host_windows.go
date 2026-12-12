@@ -51,8 +51,9 @@ func (userRun) Delete(name string) error {
 }
 
 // spawnDetached starts exe with no console window and doesn't wait for it.
-func spawnDetached(exe string, args []string) error {
+func spawnDetached(exe string, args, env []string) error {
 	cmd := exec.Command(exe, args...)
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
 		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,

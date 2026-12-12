@@ -37,9 +37,12 @@ type Host struct {
 	Run func(name string, args ...string) (string, error)
 	// Registry is the user's Run key (Windows only).
 	Registry Registry
-	// Spawn starts exe with args detached from this process, with no window
-	// (Windows only).
-	Spawn func(exe string, args []string) error
+	// Spawn starts exe with args and environment env (nil: this
+	// process's) detached from this process, with no window (Windows only).
+	Spawn func(exe string, args, env []string) error
+	// SpawnEnv is the environment Start gives the serve it spawns (Windows);
+	// nil passes this process's.
+	SpawnEnv []string
 }
 
 // Registry reads and writes values of

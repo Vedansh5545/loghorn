@@ -163,5 +163,5 @@ func windowsStart(h Host) error {
 	if err != nil {
 		return err
 	}
-	return h.Spawn(exe, args)
+	return h.Spawn(exe, args, h.SpawnEnv)
 }

@@ -28,7 +28,7 @@ administrator rights:
 
 install records this loghorn binary's path, and LOGHORN_DATA_DIR,
 LOGHORN_SOCKET, XDG_CONFIG_HOME and XDG_STATE_HOME when set. Like serve, it
-refuses to run from an AI coding agent's shell.
+refuses to run from an AI coding agent's shell; start and uninstall don't.
 While a serve you started by hand holds the data folder, the service's serve
 retries (every 10 s on macOS, 5 s on Linux) and takes over when it stops.
 `
@@ -60,13 +60,16 @@ func cmdService(args []string, env cliEnv) int {
 		return usageError(env, "service takes one of install, uninstall, start; run 'loghorn help service'")
 	}
 	switch pos[0] {
-	case "install", "start":
+	case "install":
+		// install adds a login item: kept for people, as serve is.
 		if v := runningUnderAgent(); v != "" {
-			fmt.Fprint(env.stderr, agentServeMessage("loghorn service "+pos[0]+": not starting serve", v,
-				"Run 'loghorn service "+pos[0]+"' yourself in a terminal."))
+			fmt.Fprint(env.stderr, agentServeMessage("loghorn service install: not installing", v,
+				"Run 'loghorn service install' yourself in a terminal."))
 			return 2
 		}
-	case "uninstall":
+	case "start", "uninstall":
+		// start hands serve to the service manager (or on Windows starts it
+		// detached, as the service's), so it outlives no agent's shell.
 	default:
 		return usageError(env, "unknown service command %q; it takes install, uninstall or start", pos[0])
 	}
@@ -75,6 +78,9 @@ func cmdService(args []string, env cliEnv) int {
 		fmt.Fprintln(env.stderr, "loghorn service:", err)
 		return 1
 	}
+	// The serve Start spawns (Windows) is the service's, not the shell's:
+	// without the agent variables, or it refuses to start.
+	h.SpawnEnv = withoutAgentVars(os.Environ())
 	switch pos[0] {
 	case "install":
 		return serviceInstall(h, env)

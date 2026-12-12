@@ -66,10 +66,12 @@
   Plan tests use `plantest.TimeFilters` over `duckstoretest.OpenPushdown`;
   their bounds must fall inside every part's time range, or DuckDB's
   statistics drop the filter (always true) or the scan (always false).
-- Only `serve`, `run -serve` and `service install|start` check for an AI
-  agent (`CLAUDECODE`, `AI_AGENT`, `CODEX_SANDBOX` set; see `agent.go`):
-  `serve` and `service install|start` refuse and `run -serve` is ignored
-  (`service uninstall` runs). Tests of `service` replace `serviceHost`
+- Only `serve`, `run -serve` and `service install` check for an AI agent
+  (`CLAUDECODE`, `AI_AGENT`, `CODEX_SANDBOX` set; see `agent.go`): `serve`
+  and `service install` refuse and `run -serve` is ignored. `service
+  start` and `uninstall` run: the service manager owns the serve they
+  start (on Windows `start` spawns it without the agent variables,
+  `withoutAgentVars`). Tests of `service` replace `serviceHost`
   with a fake (see `fakeService`): never let one reach launchctl,
   systemctl or the registry. Every client (`query`, `query -sql`,
   `ui`, `here`, `status`, plain `run`) works under an agent as it is, so
