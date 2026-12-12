@@ -156,6 +156,18 @@ it when it next starts. Apps sending OTLP on their own are not recorded until `s
 is back. `loghorn status` reports the runs waiting in `incoming/`. With `serve`
 running, `-spool` does nothing.
 
+## Crashes
+
+While `serve` runs, the Go runtime also writes any crash (an unrecovered
+panic or a fatal error) to `crash/` in the data folder. The next start keeps it as
+`crash-<time>-<pid>.txt` (the newest five are kept) and says so on its log, and
+`loghorn status` mentions a crash from the past week. `loghorn bug` opens a new
+GitHub issue in your browser, filled in with loghorn's version, your OS and the
+newest crash's stack. Nothing is sent until you submit it, and the stack carries only
+function names and `file:line`: a panic's own message, argument values and folder
+names, any of which can hold your data, are left out. The full output stays in
+`crash/` on your machine. `loghorn bug -print` shows the issue's text and URL instead.
+
 ## One shot, without a standing serve
 
 `run -serve` starts a `serve` inside `run`
