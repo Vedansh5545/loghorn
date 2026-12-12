@@ -166,14 +166,16 @@ loghorn service install   # or in the background, from every login
   it refuses to run from an AI coding agent's shell.
 - `loghorn service start` starts the installed service now (after a crash on Windows,
   or a manual stop). On Windows it is also what login runs.
+- `loghorn service stop` stops serve now and keeps the service: your next login or
+  `service start` runs it again. On Windows it asks the serve on the service's socket
+  to stop (or the default socket's, with no service installed) and waits for it to exit.
 - `loghorn service uninstall` stops serve and removes the service.
 
 While a `serve` you started by hand holds the data folder, the service's serve retries
 (every 10 s on macOS, 5 s on Linux, logging each failed try) and takes over when yours
 stops; uninstall the service while you run `serve` by hand for long. On Linux a user
 service stops at logout unless `loginctl enable-linger` is set. On Windows, a console
-window may flash at login, and `uninstall` removes the entry but leaves a running serve
-alone (end it in Task Manager or log out). Windows support is built and vetted but not
+window may flash at login. Windows support is built and vetted but not
 yet tested on a Windows machine.
 
 `serve` receives OTLP/HTTP on `127.0.0.1:4318` and OTLP/gRPC on `127.0.0.1:4317`

@@ -13,7 +13,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
-const serviceUsage = `Usage: loghorn service install|uninstall|start
+const serviceUsage = `Usage: loghorn service install|uninstall|start|stop
 
 Run 'loghorn serve' in the background as you, from login on, with no
 administrator rights:
@@ -25,10 +25,12 @@ administrator rights:
              binary, or LOGHORN_DATA_DIR or LOGHORN_SOCKET changed)
   uninstall  stop the service and remove it
   start      start the installed service now (on Windows, what login runs)
+  stop       stop the service's serve now; login or start runs it again (on
+             Windows, it stops the serve answering on the service's socket)
 
 install records this loghorn binary's path, and LOGHORN_DATA_DIR,
 LOGHORN_SOCKET, XDG_CONFIG_HOME and XDG_STATE_HOME when set. Like serve, it
-refuses to run from an AI coding agent's shell; start and uninstall don't.
+refuses to run from an AI coding agent's shell; the others don't.
 While a serve you started by hand holds the data folder, the service's serve
 retries (every 10 s on macOS, 5 s on Linux) and takes over when it stops.
 `
@@ -57,7 +59,7 @@ func cmdService(args []string, env cliEnv) int {
 		pos = p
 	}
 	if len(pos) != 1 {
-		return usageError(env, "service takes one of install, uninstall, start; run 'loghorn help service'")
+		return usageError(env, "service takes one of install, uninstall, start, stop; run 'loghorn help service'")
 	}
 	switch pos[0] {
 	case "install":
@@ -67,11 +69,11 @@ func cmdService(args []string, env cliEnv) int {
 				"Run 'loghorn service install' yourself in a terminal."))
 			return 2
 		}
-	case "start", "uninstall":
+	case "start", "uninstall", "stop":
 		// start hands serve to the service manager (or on Windows starts it
 		// detached, as the service's), so it outlives no agent's shell.
 	default:
-		return usageError(env, "unknown service command %q; it takes install, uninstall or start", pos[0])
+		return usageError(env, "unknown service command %q; it takes install, uninstall, start or stop", pos[0])
 	}
 	h, err := serviceHost()
 	if err != nil {
@@ -86,6 +88,8 @@ func cmdService(args []string, env cliEnv) int {
 		return serviceInstall(h, env)
 	case "uninstall":
 		return serviceUninstall(h, env)
+	case "stop":
+		return serviceStop(h, env)
 	}
 	return serviceStart(h, env, socketIn(args[1:]))
 }
@@ -204,6 +208,11 @@ func reportStarted(env cliEnv, path string, old int) int {
 }
 
 func serviceUninstall(h service.Host, env cliEnv) int {
+	// Windows: the Run entry names the socket; read it before it goes.
+	var args []string
+	if h.GOOS == "windows" {
+		args, _ = service.ServeArgs(h)
+	}
 	res, err := service.Uninstall(h)
 	if errors.Is(err, service.ErrNotInstalled) {
 		fmt.Fprintln(env.stdout, "loghorn service uninstall: the service isn't installed")
@@ -215,10 +224,62 @@ func serviceUninstall(h service.Host, env cliEnv) int {
 	}
 	fmt.Fprintln(env.stdout, "loghorn service uninstall: removed "+res.Path)
 	if h.GOOS == "windows" {
-		if s, err := sock.Probe(sock.DefaultPath()); err == nil {
-			fmt.Fprintf(env.stdout, "serve (pid %d) keeps running until you log out or end it\n", s.PID)
-		}
+		// No service manager stopped serve: ask it to.
+		return stopBySocket(h, env, "loghorn service uninstall", socketIn(args))
 	}
+	return 0
+}
+
+// serviceStopWait is how long stop waits for a Windows serve to exit after
+// taking the request: it drains OTLP and checkpoints the store first.
+var serviceStopWait = 30 * time.Second
+
+func serviceStop(h service.Host, env cliEnv) int {
+	const what = "loghorn service stop"
+	err := service.Stop(h)
+	switch {
+	case errors.Is(err, service.ErrStopBySocket):
+		// Stop the serve on the service's socket, or on the default one when
+		// no service is installed: an installer stops a serve run by hand
+		// from the files it replaces, too.
+		args, err := service.ServeArgs(h)
+		if err != nil && !errors.Is(err, service.ErrNotInstalled) {
+			fmt.Fprintln(env.stderr, what+":", err)
+			return 1
+		}
+		return stopBySocket(h, env, what, socketIn(args))
+	case errors.Is(err, service.ErrNotInstalled):
+		fmt.Fprintln(env.stdout, what+": the service isn't installed")
+		return 0
+	case err != nil:
+		fmt.Fprintln(env.stderr, what+":", err)
+		return 1
+	}
+	fmt.Fprintln(env.stdout, what+": stopped serve; your next login or 'loghorn service start' runs it again")
+	return 0
+}
+
+// stopBySocket asks the serve on path to stop and waits for its process to
+// exit, so its files (and the binary) are free when it returns 0.
+func stopBySocket(h service.Host, env cliEnv, what, path string) int {
+	s, err := sock.Probe(path)
+	if errors.Is(err, sock.ErrNotRunning) {
+		fmt.Fprintln(env.stdout, what+": serve isn't running")
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(env.stderr, what+":", err)
+		return 1
+	}
+	if err := sock.RequestStop(path); err != nil {
+		fmt.Fprintln(env.stderr, what+":", err)
+		return 1
+	}
+	if h.WaitExit != nil && !h.WaitExit(s.PID, serviceStopWait) {
+		fmt.Fprintf(env.stderr, "%s: serve (pid %d) took the stop but is still closing after %s; see its log\n", what, s.PID, serviceStopWait)
+		return 1
+	}
+	fmt.Fprintf(env.stdout, "%s: stopped serve (pid %d)\n", what, s.PID)
 	return 0
 }
 

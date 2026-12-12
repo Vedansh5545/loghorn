@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os/exec"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -64,7 +65,20 @@ func spawnDetached(exe string, args, env []string) error {
 	return cmd.Process.Release()
 }
 
+// waitExit waits for process pid to exit. A process that can't be opened
+// has exited (or was never there).
+func waitExit(pid int, d time.Duration) bool {
+	p, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return true
+	}
+	defer windows.CloseHandle(p)
+	ev, err := windows.WaitForSingleObject(p, uint32(d.Milliseconds()))
+	return err == nil && ev == windows.WAIT_OBJECT_0
+}
+
 func addWindows(h *Host) {
 	h.Registry = userRun{}
 	h.Spawn = spawnDetached
+	h.WaitExit = waitExit
 }

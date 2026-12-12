@@ -69,9 +69,10 @@
 - Only `serve`, `run -serve` and `service install` check for an AI agent
   (`CLAUDECODE`, `AI_AGENT`, `CODEX_SANDBOX` set; see `agent.go`): `serve`
   and `service install` refuse and `run -serve` is ignored. `service
-  start` and `uninstall` run: the service manager owns the serve they
-  start (on Windows `start` spawns it without the agent variables,
-  `withoutAgentVars`). Tests of `service` replace `serviceHost`
+  start`, `stop` and `uninstall` run: the service manager owns the serve
+  they start (on Windows `start` spawns it without the agent variables,
+  `withoutAgentVars`). On Windows `stop` and `uninstall` stop serve through
+  its socket (`POST /api/stop`, taken on the socket only). Tests of `service` replace `serviceHost`
   with a fake (see `fakeService`): never let one reach launchctl,
   systemctl or the registry. Every client (`query`, `query -sql`,
   `ui`, `here`, `status`, plain `run`) works under an agent as it is, so

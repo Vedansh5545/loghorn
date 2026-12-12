@@ -130,3 +130,15 @@ func systemdStart(h Host) error {
 	}
 	return h.run("systemctl", "--user", "start", systemdUnit)
 }
+
+// systemdStop stops serve; the unit stays enabled for the next login.
+func systemdStop(h Host) error {
+	unit, err := systemdUnitPath(h)
+	if err != nil {
+		return err
+	}
+	if !exists(unit) {
+		return ErrNotInstalled
+	}
+	return h.run("systemctl", "--user", "stop", systemdUnit)
+}

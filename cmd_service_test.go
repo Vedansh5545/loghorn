@@ -2,13 +2,18 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/service"
+	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
 type fakeRun struct{ m map[string]string }
@@ -66,10 +71,14 @@ func fakeService(t *testing.T, goos string) (*[]string, *[][]string) {
 				spawned = append(spawned, append([]string{exe}, args...))
 				return nil
 			},
+			WaitExit: func(pid int, d time.Duration) bool { return !serveHangs },
 		}, nil
 	}
 	return &cmds, &spawned
 }
+
+// serveHangs makes the fake's WaitExit report a serve that never exits.
+var serveHangs bool
 
 func runSvc(args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
@@ -117,7 +126,7 @@ func TestServiceUsage(t *testing.T) {
 		}
 	}
 	code, out, _ := runSvc("-h")
-	if code != 0 || !strings.Contains(out, "loghorn service install|uninstall|start") {
+	if code != 0 || !strings.Contains(out, "loghorn service install|uninstall|start|stop") {
 		t.Fatalf("help: %d %q", code, out)
 	}
 }
@@ -194,5 +203,85 @@ func TestSocketIn(t *testing.T) {
 		if got := socketIn(strings.Fields(args)); got != want {
 			t.Errorf("socketIn(%q) = %q, want %q", args, got, want)
 		}
+	}
+}
+
+// stoppableServe answers /api/session as serve pid 42 on a socket of its own,
+// which LOGHORN_SOCKET names, and counts stop requests.
+func stoppableServe(t *testing.T) *int {
+	t.Helper()
+	path := sockPath(t)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stops := new(int)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(sock.Session{PID: 42, Port: 4380})
+	})
+	mux.HandleFunc("POST "+sock.StopPath, func(w http.ResponseWriter, r *http.Request) {
+		*stops++
+		w.WriteHeader(http.StatusAccepted)
+	})
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	t.Setenv("LOGHORN_SOCKET", path)
+	return stops
+}
+
+func TestServiceStopWindows(t *testing.T) {
+	fakeService(t, "windows")
+	if code, out, errs := runSvc("stop"); code != 0 || !strings.Contains(out, "serve isn't running") {
+		t.Fatalf("nothing running: %d %q %q", code, out, errs)
+	}
+	stops := stoppableServe(t)
+	// Not installed: the serve on the default socket is stopped all the same.
+	if code, out, errs := runSvc("stop"); code != 0 || !strings.Contains(out, "stopped serve (pid 42)") || *stops != 1 {
+		t.Fatalf("stop: %d %q %q, %d stops", code, out, errs, *stops)
+	}
+	serveHangs = true
+	t.Cleanup(func() { serveHangs = false })
+	if code, _, errs := runSvc("stop"); code != 1 || !strings.Contains(errs, "still closing") {
+		t.Fatalf("hung serve: %d %q", code, errs)
+	}
+}
+
+func TestServiceUninstallStopsServeOnWindows(t *testing.T) {
+	fakeService(t, "windows")
+	stops := stoppableServe(t) // before install, which records its socket
+	if code, _, errs := runSvc("install"); code != 0 {
+		t.Fatalf("install: %d %q", code, errs)
+	}
+	t.Setenv("LOGHORN_SOCKET", noSocket()) // uninstall must use the recorded one
+	code, out, errs := runSvc("uninstall")
+	if code != 0 || !strings.Contains(out, "removed") || !strings.Contains(out, "stopped serve (pid 42)") || *stops != 1 {
+		t.Fatalf("uninstall: %d %q %q, %d stops", code, out, errs, *stops)
+	}
+}
+
+func TestServiceStopDarwinAndLinux(t *testing.T) {
+	for goos, want := range map[string]string{
+		"darwin": "launchctl bootout gui/501/com.github.jimbeveridge.loghorn",
+		"linux":  "systemctl --user stop loghorn.service",
+	} {
+		t.Run(goos, func(t *testing.T) {
+			cmds, _ := fakeService(t, goos)
+			if code, out, _ := runSvc("stop"); code != 0 || !strings.Contains(out, "isn't installed") {
+				t.Fatalf("not installed: %d %q", code, out)
+			}
+			if code, _, errs := runSvc("install"); code != 0 {
+				t.Fatalf("install: %d %q", code, errs)
+			}
+			n := len(*cmds)
+			code, out, errs := runSvc("stop")
+			if code != 0 || !strings.Contains(out, "stopped serve") {
+				t.Fatalf("stop: %d %q %q", code, out, errs)
+			}
+			if !slices.Contains((*cmds)[n:], want) {
+				t.Fatalf("ran %q; want %q", (*cmds)[n:], want)
+			}
+		})
 	}
 }

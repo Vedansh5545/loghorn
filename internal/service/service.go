@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Spec is the serve a service runs.
@@ -43,6 +44,9 @@ type Host struct {
 	// SpawnEnv is the environment Start gives the serve it spawns (Windows);
 	// nil passes this process's.
 	SpawnEnv []string
+	// WaitExit waits up to d for process pid to exit and reports whether it
+	// did (Windows only: a stopped serve's files are free only then).
+	WaitExit func(pid int, d time.Duration) bool
 }
 
 // Registry reads and writes values of
@@ -111,6 +115,47 @@ func Start(h Host) error {
 		return windowsStart(h)
 	}
 	return ErrUnsupported
+}
+
+// ErrStopBySocket is Stop's answer on Windows, which has no service manager
+// to stop serve: the caller asks the serve on the service's socket
+// (ServeArgs) to stop.
+var ErrStopBySocket = errors.New("on Windows, serve is stopped through its socket")
+
+// Stop stops the service's serve now, leaving the service installed: the next
+// login or Start runs it again. A service installed but not running is no
+// error.
+func Stop(h Host) error {
+	switch h.GOOS {
+	case "darwin":
+		return launchdStop(h)
+	case "linux":
+		return systemdStop(h)
+	case "windows":
+		return ErrStopBySocket
+	}
+	return ErrUnsupported
+}
+
+// ServeArgs is what the installed service passes serve after "serve" (on
+// Windows read back from the Run entry), for the caller to find its socket.
+// Only Windows needs it; elsewhere it returns ErrUnsupported.
+func ServeArgs(h Host) ([]string, error) {
+	if h.GOOS != "windows" {
+		return nil, ErrUnsupported
+	}
+	line, ok, err := h.Registry.Get(windowsRunValue)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrNotInstalled
+	}
+	_, args, err := windowsServeCommand(line)
+	if err != nil {
+		return nil, err
+	}
+	return args[1:], nil
 }
 
 // writeFile writes data to path through a temporary file in the same folder,
