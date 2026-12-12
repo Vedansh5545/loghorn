@@ -22,6 +22,15 @@ func rawEngine(t *testing.T) *Engine {
 	return e
 }
 
+// detach lets go of an attached file before another engine opens it: Linux
+// and macOS allow a second attach in one process, Windows does not.
+func detach(t *testing.T, e *Engine, alias string) {
+	t.Helper()
+	if err := e.exec("DETACH " + ident(alias)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // attachRO attaches dir's DuckDB file read-only as alias until the test ends.
 func attachRO(t *testing.T, e *Engine, dir, alias string) {
 	t.Helper()

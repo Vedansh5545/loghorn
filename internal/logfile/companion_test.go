@@ -3,6 +3,7 @@ package logfile
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -27,6 +28,9 @@ func TestSpanPruneSparesLogFiles(t *testing.T) {
 }
 
 func TestCompanionCreatesFileOnFirstWrite(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
 	dir := t.TempDir()
 	w, _ := openAt(t, dir, at(2026, 9, 15, 12, 0))
 	c, err := w.Companion(SpansBase, SpansSuffix)

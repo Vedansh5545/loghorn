@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +111,9 @@ func TestWriteFailureFallsBackToMemory(t *testing.T) {
 }
 
 func TestFilesAreOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
 	dir := t.TempDir()
 	e := openFiles(t, dir, nil)
 	addSync(t, e, withSeq(logRec(t, "s", "api", ``), 1))

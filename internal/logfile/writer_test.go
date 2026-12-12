@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 	_ "time/tzdata" // America/Los_Angeles without relying on the host's zoneinfo
@@ -75,6 +76,9 @@ func exists(path string) bool {
 // Both files hold days of dev-server output — auth headers, tokens — so they
 // must not be readable by other accounts on the box.
 func TestOpenCreatesLoghornLogOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
 	dir := t.TempDir()
 	openAt(t, dir, at(2026, 9, 15, 10, 0))
 
@@ -192,6 +196,9 @@ func TestOpenPrunesBeforeTodayMinusThree(t *testing.T) {
 // creates it — owner-only, with a self-ignoring .gitignore so a project's own
 // .gitignore need not mention it.
 func TestOpenCreatesDirAndSelfIgnoringGitignore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
 	dir := filepath.Join(t.TempDir(), ".loghorn")
 	openAt(t, dir, at(2026, 9, 15, 10, 0))
 
@@ -225,6 +232,9 @@ func TestOpenKeepsExistingGitignore(t *testing.T) {
 // A parent directory that forbids creating .loghorn must fail the open
 // itself, not be mistaken for another loghorn already holding the lock.
 func TestOpenFailsWhenLoghornDirCannotBeCreated(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod cannot stop a folder being created on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root can create files regardless of mode")
 	}

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -323,7 +324,8 @@ func signalNumber(sig os.Signal) int {
 // output, returning its exit status (127 when it can't be found).
 func runChild(o opts, cfg config.Config, rec *recorder.Recorder, target runTarget, env cliEnv, exited func()) int {
 	sigs, stop := wrap.NotifySignals()
-	usePTY := term.IsTerminal(int(os.Stdout.Fd()))
+	// creack/pty has no Windows support: there the child gets pipes.
+	usePTY := runtime.GOOS != "windows" && term.IsTerminal(int(os.Stdout.Fd()))
 	child, err := runner.StartChild(o.args, runner.Options{PTY: usePTY, Env: target.childEnv})
 	if err != nil {
 		stop()

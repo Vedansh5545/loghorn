@@ -67,6 +67,7 @@ func downgradeV4(t *testing.T, dir string) {
 			t.Fatalf("downgraded %s: columns %s", src, got)
 		}
 	}
+	detach(t, re, "f")
 }
 
 // markCase is a record's attributes and the _env and _test version 5 stores

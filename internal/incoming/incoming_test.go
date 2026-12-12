@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +143,9 @@ func TestCreateWaitsForABriefLock(t *testing.T) {
 }
 
 func TestAdoptMovesFolderFirst(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot move a folder with open files: Adopt reads it in place")
+	}
 	data := t.TempDir()
 	l, sp, err := Create(data, meta("r1", "api", time.Now()))
 	if err != nil {

@@ -67,6 +67,7 @@ func downgradeV3(t *testing.T, dir string) {
 			t.Fatalf("downgraded %s: columns %s", src, got)
 		}
 	}
+	detach(t, re, "f")
 }
 
 // envCase is a record's attributes and what the current version stores for

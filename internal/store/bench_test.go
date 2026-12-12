@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -162,13 +161,7 @@ func TestSpeedAtScale(t *testing.T) {
 		t.Fatalf("after archiving: %d records, want %d", got, n)
 	}
 	queries(s, "parquet")
-	var ru syscall.Rusage
-	syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
-	rss := ru.Maxrss // bytes on macOS, KiB on Linux
-	if runtime.GOOS == "linux" {
-		rss <<= 10
-	}
-	t.Logf("peak RSS of the test process: %d MB", rss>>20)
+	logPeakRSS(t)
 }
 
 func logRecordOK(line string) (record.Record, bool) {

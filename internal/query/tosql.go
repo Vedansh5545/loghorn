@@ -3,7 +3,6 @@ package query
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -540,29 +539,6 @@ func (b *sqlBuilder) bucketExpr(name string, starts []time.Time, t string) (stri
 	us := strconv.FormatInt(size.Microseconds(), 10)
 	last := strconv.FormatInt(int64(24*time.Hour/size)-1, 10)
 	return mid + " + to_microseconds(least((epoch_us(" + t + ") - epoch_us(" + mid + ")) // " + us + ", " + last + ") * " + us + ")", nil
-}
-
-// localZoneName is the IANA name of time.Local, found the way Go loads it:
-// from TZ, else the /etc/localtime link.
-func localZoneName() (string, error) {
-	if tz, ok := os.LookupEnv("TZ"); ok {
-		tz = strings.TrimPrefix(tz, ":")
-		switch {
-		case tz == "":
-			return "UTC", nil
-		case strings.HasPrefix(tz, "/"):
-			return zoneFromPath(tz)
-		}
-		if _, err := time.LoadLocation(tz); err == nil {
-			return tz, nil
-		}
-		return "UTC", nil // Go falls back to UTC for an unknown TZ
-	}
-	p, err := os.Readlink("/etc/localtime")
-	if err != nil {
-		return "", fmt.Errorf("cannot name the local time zone: %w", err)
-	}
-	return zoneFromPath(p)
 }
 
 // zoneFromPath is the zone name in a zoneinfo file path.

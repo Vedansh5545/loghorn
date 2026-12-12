@@ -472,16 +472,6 @@ func (e *Engine) compareRows(src, dst string, attrs, once bool) error {
 	return nil
 }
 
-// syncFile flushes a file or directory to disk.
-func syncFile(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
-
 // expireArchives deletes the archives whose days all fall before cutoff,
 // in one commit with no files. A merged file straddling the cutoff stays;
 // archiveSelects hides its expired days. Writer side, schemaMu not held.

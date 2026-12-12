@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -308,6 +309,9 @@ func TestWriterArchivesClosedDays(t *testing.T) {
 // open and keeps the text, unmarked, so the next writer imports again
 // (review: Important 3).
 func TestPartialImportIsNotMarked(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod can't make a file unreadable on Windows")
+	}
 	dir := textDir(t)
 	y := filepath.Join(dir, "loghorn-2026-11-22.log")
 	if err := os.Chmod(y, 0); err != nil {

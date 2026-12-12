@@ -9,10 +9,10 @@ import (
 var keys = []string{"shop-api", "a.b_c", "ns/svc", "..", ".", ".hidden", "%", "日本", "*", "../x", "a/../../b", strings.Repeat("k", 300), "a b\x00c"}
 
 func TestBase(t *testing.T) {
-	if got, err := Base("/x", "/h"); err != nil || got != "/x/loghorn" {
+	if got, err := Base("/x", "/h"); err != nil || got != filepath.FromSlash("/x/loghorn") {
 		t.Errorf("xdg: %q %v", got, err)
 	}
-	if got, err := Base("", "/h"); err != nil || got != "/h/.config/loghorn" {
+	if got, err := Base("", "/h"); err != nil || got != filepath.FromSlash("/h/.config/loghorn") {
 		t.Errorf("home: %q %v", got, err)
 	}
 	if _, err := Base("", ""); err == nil {
@@ -22,12 +22,13 @@ func TestBase(t *testing.T) {
 
 func TestBaseFromEnv(t *testing.T) {
 	t.Setenv("HOME", "/h")
+	t.Setenv("USERPROFILE", "/h") // the home folder on Windows
 	t.Setenv("XDG_CONFIG_HOME", "/x")
-	if got, err := BaseFromEnv(); err != nil || got != "/x/loghorn" {
+	if got, err := BaseFromEnv(); err != nil || got != filepath.FromSlash("/x/loghorn") {
 		t.Errorf("xdg: %q %v", got, err)
 	}
 	t.Setenv("XDG_CONFIG_HOME", "")
-	if got, err := BaseFromEnv(); err != nil || got != "/h/.config/loghorn" {
+	if got, err := BaseFromEnv(); err != nil || got != filepath.FromSlash("/h/.config/loghorn") {
 		t.Errorf("home: %q %v", got, err)
 	}
 }
