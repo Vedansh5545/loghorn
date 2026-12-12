@@ -149,6 +149,10 @@ func (s Session) OTLPGRPCEndpoint() string {
 // StopPath is serve's stop request, taken on the socket only (POST).
 const StopPath = "/api/stop"
 
+// ErrStopUnsupported is RequestStop's answer from a serve older than the
+// stop request: the caller can only end its process.
+var ErrStopUnsupported = errors.New("this serve predates the stop request")
+
 // RequestStop asks the serve answering on path to stop, and returns once it
 // has taken the request: serve then closes as on Ctrl-C. A serve inside
 // 'loghorn run -serve' refuses, with an error naming why.
@@ -168,6 +172,9 @@ func RequestStop(path string) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		return fmt.Errorf("%s: %w", path, ErrStopUnsupported)
+	}
 	if resp.StatusCode != http.StatusAccepted {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return fmt.Errorf("%s: serve refused to stop: %s", path, strings.TrimSpace(string(msg)))

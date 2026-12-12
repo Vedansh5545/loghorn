@@ -4,6 +4,7 @@ package service
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"syscall"
 	"time"
@@ -77,8 +78,18 @@ func waitExit(pid int, d time.Duration) bool {
 	return err == nil && ev == windows.WAIT_OBJECT_0
 }
 
+// killPID ends process pid.
+func killPID(pid int) error {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return p.Kill()
+}
+
 func addWindows(h *Host) {
 	h.Registry = userRun{}
 	h.Spawn = spawnDetached
 	h.WaitExit = waitExit
+	h.Kill = killPID
 }

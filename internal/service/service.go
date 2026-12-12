@@ -47,6 +47,9 @@ type Host struct {
 	// WaitExit waits up to d for process pid to exit and reports whether it
 	// did (Windows only: a stopped serve's files are free only then).
 	WaitExit func(pid int, d time.Duration) bool
+	// Kill ends process pid at once (Windows only): the last resort for a
+	// serve too old to take a stop request.
+	Kill func(pid int) error
 }
 
 // Registry reads and writes values of

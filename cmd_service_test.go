@@ -72,6 +72,10 @@ func fakeService(t *testing.T, goos string) (*[]string, *[][]string) {
 				return nil
 			},
 			WaitExit: func(pid int, d time.Duration) bool { return !serveHangs },
+			Kill: func(pid int) error {
+				killed = append(killed, pid)
+				return nil
+			},
 		}, nil
 	}
 	return &cmds, &spawned
@@ -79,6 +83,9 @@ func fakeService(t *testing.T, goos string) (*[]string, *[][]string) {
 
 // serveHangs makes the fake's WaitExit report a serve that never exits.
 var serveHangs bool
+
+// killed lists the pids the fake's Kill ended.
+var killed []int
 
 func runSvc(args ...string) (int, string, string) {
 	var out, errb bytes.Buffer
@@ -208,7 +215,11 @@ func TestSocketIn(t *testing.T) {
 
 // stoppableServe answers /api/session as serve pid 42 on a socket of its own,
 // which LOGHORN_SOCKET names, and counts stop requests.
-func stoppableServe(t *testing.T) *int {
+func stoppableServe(t *testing.T) *int { return fakeStopServe(t, true) }
+
+// fakeStopServe is stoppableServe, or with canStop false a serve from before
+// the stop request (404 on it).
+func fakeStopServe(t *testing.T, canStop bool) *int {
 	t.Helper()
 	path := sockPath(t)
 	ln, err := net.Listen("unix", path)
@@ -221,6 +232,10 @@ func stoppableServe(t *testing.T) *int {
 		_ = json.NewEncoder(w).Encode(sock.Session{PID: 42, Port: 4380})
 	})
 	mux.HandleFunc("POST "+sock.StopPath, func(w http.ResponseWriter, r *http.Request) {
+		if !canStop {
+			http.NotFound(w, r)
+			return
+		}
 		*stops++
 		w.WriteHeader(http.StatusAccepted)
 	})
@@ -283,5 +298,25 @@ func TestServiceStopDarwinAndLinux(t *testing.T) {
 				t.Fatalf("ran %q; want %q", (*cmds)[n:], want)
 			}
 		})
+	}
+}
+
+func TestServiceStopEndsAnOldServeOnWindows(t *testing.T) {
+	fakeService(t, "windows")
+	killed = nil
+	t.Cleanup(func() { killed = nil })
+	fakeStopServe(t, false)
+	code, out, errs := runSvc("stop")
+	if code != 0 || !strings.Contains(out, "ended serve (pid 42)") || !slices.Equal(killed, []int{42}) {
+		t.Fatalf("stop: %d %q %q, killed %v", code, out, errs, killed)
+	}
+}
+
+func TestServiceUninstallNotInstalledNamesARunningServe(t *testing.T) {
+	fakeService(t, "windows")
+	stoppableServe(t)
+	code, out, _ := runSvc("uninstall")
+	if code != 0 || !strings.Contains(out, "isn't installed") || !strings.Contains(out, "'loghorn service stop' stops it") {
+		t.Fatalf("uninstall: %d %q", code, out)
 	}
 }

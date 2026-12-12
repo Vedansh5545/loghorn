@@ -216,6 +216,11 @@ func serviceUninstall(h service.Host, env cliEnv) int {
 	res, err := service.Uninstall(h)
 	if errors.Is(err, service.ErrNotInstalled) {
 		fmt.Fprintln(env.stdout, "loghorn service uninstall: the service isn't installed")
+		if h.GOOS == "windows" {
+			if s, err := sock.Probe(sock.DefaultPath()); err == nil && !s.OneShot {
+				fmt.Fprintf(env.stdout, "serve (pid %d) is still running; 'loghorn service stop' stops it\n", s.PID)
+			}
+		}
 		return 0
 	}
 	if err != nil {
@@ -271,13 +276,27 @@ func stopBySocket(h service.Host, env cliEnv, what, path string) int {
 		fmt.Fprintln(env.stderr, what+":", err)
 		return 1
 	}
+	ended := false
 	if err := sock.RequestStop(path); err != nil {
-		fmt.Fprintln(env.stderr, what+":", err)
-		return 1
+		// A serve from before the stop request (an older loghorn) can only
+		// be ended: DuckDB replays its log at the next open.
+		if !errors.Is(err, sock.ErrStopUnsupported) || h.Kill == nil {
+			fmt.Fprintln(env.stderr, what+":", err)
+			return 1
+		}
+		if err := h.Kill(s.PID); err != nil {
+			fmt.Fprintf(env.stderr, "%s: serve (pid %d) is too old to take a stop, and ending it failed: %v\n", what, s.PID, err)
+			return 1
+		}
+		ended = true
 	}
 	if h.WaitExit != nil && !h.WaitExit(s.PID, serviceStopWait) {
 		fmt.Fprintf(env.stderr, "%s: serve (pid %d) took the stop but is still closing after %s; see its log\n", what, s.PID, serviceStopWait)
 		return 1
+	}
+	if ended {
+		fmt.Fprintf(env.stdout, "%s: ended serve (pid %d), which was too old to take a stop\n", what, s.PID)
+		return 0
 	}
 	fmt.Fprintf(env.stdout, "%s: stopped serve (pid %d)\n", what, s.PID)
 	return 0
