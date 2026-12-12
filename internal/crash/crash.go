@@ -18,6 +18,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -59,13 +60,25 @@ func Watch(dataDir string) (*Watcher, []Report, error) {
 	if err != nil {
 		return nil, found, err
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	if err := debug.SetCrashOutput(f, debug.CrashOptions{}); err != nil {
 		f.Close()
 		os.Remove(path)
 		return nil, found, err
 	}
-	return &Watcher{f: f, path: path}, found, nil
+	w := &Watcher{f: f, path: path}
+	current = w
+	return w, found, nil
 }
+
+// The runtime has one crash output per process, so with two watchers in one
+// process (tests start several serves) only the newest one's file receives
+// it, and stopping an older one must leave it on.
+var (
+	mu      sync.Mutex
+	current *Watcher
+)
 
 // Stop sends crash output back to stderr alone and removes this process's
 // file. Safe on a nil Watcher and to call twice.
@@ -73,7 +86,12 @@ func (w *Watcher) Stop() {
 	if w == nil || w.f == nil {
 		return
 	}
-	_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
+	mu.Lock()
+	if current == w {
+		_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
+		current = nil
+	}
+	mu.Unlock()
 	w.f.Close()
 	os.Remove(w.path)
 	w.f = nil
@@ -132,11 +150,14 @@ func collect(dir string) ([]Report, error) {
 // there is none.
 func Latest(dataDir string) (r Report, ok bool, err error) {
 	reports, err := list(filepath.Join(dataDir, Dir), true)
-	if errors.Is(err, fs.ErrNotExist) || len(reports) == 0 {
+	if errors.Is(err, fs.ErrNotExist) {
 		return Report{}, false, nil
 	}
 	if err != nil {
 		return Report{}, false, err
+	}
+	if len(reports) == 0 {
+		return Report{}, false, nil
 	}
 	return reports[0], true, nil
 }

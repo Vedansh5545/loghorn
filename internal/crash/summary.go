@@ -2,6 +2,7 @@ package crash
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -28,28 +29,33 @@ type Frame struct {
 const maxFrames = 60
 
 // Summarize reads a Go crash output (as debug.SetCrashOutput writes it).
+//
+// Only lines the runtime writes at column 0 are read: the runtime indents
+// every further line of a panic's message with a tab, so no message can pass
+// for a headline, a signal or a goroutine's stack.
 func Summarize(raw []byte) Summary {
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	var s Summary
 	i := 0
-	// The headline: the first line that says what happened.
+	// The headline is the first line at column 0, past the runtime's own
+	// "runtime: …" diagnostics (a stack overflow's sizes and addresses).
 	for ; i < len(lines); i++ {
-		l := strings.TrimSpace(lines[i])
-		if l == "" {
+		l := lines[i]
+		if l == "" || strings.HasPrefix(l, "runtime: ") {
 			continue
 		}
-		s.Headline, s.Withheld = headline(l)
-		if s.Headline != "" {
+		if !indented(l) {
+			s.Headline, s.Withheld = headline(l)
 			i++
-			break
 		}
+		break
 	}
 	// A signal line, and the start of the first goroutine.
 	for ; i < len(lines); i++ {
-		l := strings.TrimSpace(lines[i])
+		l := lines[i]
 		if strings.HasPrefix(l, "[signal ") && s.Signal == "" {
 			if f := strings.Fields(strings.TrimPrefix(l, "[signal ")); len(f) > 0 {
-				s.Signal = strings.TrimSuffix(strings.TrimSuffix(f[0], ":"), "]")
+				s.Signal = signalName(f[0])
 			}
 		}
 		if strings.HasPrefix(l, "goroutine ") && strings.HasSuffix(l, ":") {
@@ -57,11 +63,11 @@ func Summarize(raw []byte) Summary {
 			break
 		}
 	}
-	// Its frames: a function line, then a tab-indented file:line.
+	// Its frames: a function line at column 0, then a tab-indented file:line.
 	for ; i+1 < len(lines); i += 2 {
 		fn := strings.TrimRight(lines[i], " ")
 		loc := lines[i+1]
-		if fn == "" || strings.HasPrefix(fn, "goroutine ") || !strings.HasPrefix(loc, "\t") {
+		if fn == "" || indented(fn) || strings.HasPrefix(fn, "goroutine ") || !strings.HasPrefix(loc, "\t") {
 			break
 		}
 		if len(s.Frames) == maxFrames {
@@ -73,27 +79,71 @@ func Summarize(raw []byte) Summary {
 	return s
 }
 
+func indented(l string) bool { return l != "" && (l[0] == ' ' || l[0] == '\t') }
+
+// maxHeadline bounds a headline: it goes into an issue's title and URL.
+const maxHeadline = 160
+
+// typeName is a Go type as the runtime prints it, with no path in it.
+const typeName = `[A-Za-z0-9_.*\[\]{}(), ]+`
+
+// runtimeErrors are the runtime's own panic texts, the only ones a summary
+// keeps whole: a "runtime error: " prefix alone proves nothing, as any
+// error's text may start with it.
+var runtimeErrors = regexp.MustCompile(`^(?:` + strings.Join([]string{
+	`runtime error: index out of range \[-?\d+\] with length \d+`,
+	`runtime error: slice bounds out of range \[[-\d:]*\](?: with (?:length|capacity) \d+)?`,
+	`runtime error: invalid memory address or nil pointer dereference`,
+	`runtime error: integer divide by zero`,
+	`runtime error: integer overflow`,
+	`runtime error: negative shift amount`,
+	`runtime error: (?:makeslice|makechan|growslice): (?:len|cap|size) out of range`,
+	`runtime error: (?:hash of unhashable|comparing uncomparable) type ` + typeName,
+	`interface conversion: ` + typeName + ` is ` + typeName + `, not ` + typeName,
+	`interface conversion: ` + typeName + ` is not ` + typeName + `: missing method \w+`,
+	`assignment to entry in nil map`,
+	`close of (?:nil|closed) channel`,
+	`send on closed channel`,
+}, "|") + `)$`)
+
 // headline returns what a crash output's first line may say, and whether a
-// message was withheld; "" when the line isn't a headline.
+// message was withheld; "" when the line isn't a headline it knows.
 func headline(l string) (string, bool) {
 	switch {
-	case strings.HasPrefix(l, "panic: "):
-		msg := strings.TrimPrefix(l, "panic: ")
+	case l == "panic:" || strings.HasPrefix(l, "panic: "):
+		msg := strings.TrimPrefix(strings.TrimPrefix(l, "panic:"), " ")
 		if i := strings.Index(msg, " [recovered"); i >= 0 {
 			msg = msg[:i]
 		}
-		if strings.HasPrefix(msg, "runtime error: ") {
+		if len(msg) <= maxHeadline && runtimeErrors.MatchString(msg) {
 			return "panic: " + msg, false
 		}
 		return "panic", true
 	case strings.HasPrefix(l, "fatal error: "):
-		// The runtime's own text ("concurrent map writes", "out of memory").
-		return l, false
+		// Only the runtime writes this at column 0 ("concurrent map writes",
+		// "out of memory"); a panic's message can't, being on "panic: …".
+		return clip(l), false
 	case strings.HasPrefix(l, "SIG") && strings.Contains(l, ": "):
 		// A signal outside Go code, e.g. "SIGSEGV: segmentation violation".
-		return l, false
+		return clip(l), false
 	}
 	return "", false
+}
+
+func clip(l string) string {
+	if len(l) <= maxHeadline {
+		return l
+	}
+	return strings.ToValidUTF8(l[:maxHeadline], "") + "…"
+}
+
+// signalName is "SIGSEGV" from "SIGSEGV:" or "SIGSEGV]"; "" for anything else.
+func signalName(f string) string {
+	f = strings.TrimSuffix(strings.TrimSuffix(f, ":"), "]")
+	if !strings.HasPrefix(f, "SIG") || strings.TrimLeft(f[3:], "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != "" {
+		return ""
+	}
+	return f
 }
 
 // funcName drops a frame's argument values: "pkg.F(0x1, {0x2})" is "pkg.F".

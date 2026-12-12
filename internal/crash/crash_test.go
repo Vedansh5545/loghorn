@@ -224,3 +224,88 @@ func TestSummarizeShapes(t *testing.T) {
 		})
 	}
 }
+
+// A panic's message must never reach a summary, however it is shaped: the
+// runtime indents its further lines, and only column-0 lines are read.
+func TestSummaryResistsCraftedMessages(t *testing.T) {
+	const real = "\ngoroutine 1 [running]:\nmain.real()\n\t/a/real.go:2 +0x1\n"
+	cases := map[string]string{
+		"empty first line":    "panic: \n\tfatal error: /Users/jim/secret\n" + real,
+		"bare panic":          "panic:\n\tSIGTERM: user jim at /Users/jim/secret\n" + real,
+		"fake stack":          "panic: x\n\tgoroutine 9 [running]:\n\tsecret.Func()\n\t\tsecret.go:1\n\t[signal SIGSECRET: jim]\n" + real,
+		"runtime error text":  "panic: runtime error: bad record \"jim@secret.example\"\n" + real,
+		"runtime error path":  "panic: runtime error: open /Users/jim/secret.db [recovered]\n\tpanic: again\n" + real,
+		"fake type":           "panic: runtime error: hash of unhashable type /Users/jim/secret\n" + real,
+		"unknown first line":  "jim secret\n" + real,
+		"indented first line": "\tfatal error: /Users/jim/secret\n" + real,
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := Summarize([]byte(raw))
+			text := s.String()
+			for _, leak := range []string{"jim", "secret", "SIGTERM", "SIGSECRET"} {
+				if strings.Contains(text, leak) {
+					t.Errorf("summary leaks %q:\n%s", leak, text)
+				}
+			}
+			if len(s.Frames) != 1 || s.Frames[0].Func != "main.real" {
+				t.Errorf("frames %+v, want the real stack", s.Frames)
+			}
+		})
+	}
+}
+
+func TestSummaryKeepsTheRuntimesOwnTexts(t *testing.T) {
+	for _, msg := range []string{
+		"runtime error: index out of range [5] with length 3",
+		"runtime error: slice bounds out of range [:5] with capacity 3",
+		"runtime error: slice bounds out of range [3:2]",
+		"runtime error: integer divide by zero",
+		"runtime error: hash of unhashable type []int",
+		"interface conversion: interface {} is string, not int",
+		"assignment to entry in nil map",
+	} {
+		s := Summarize([]byte("panic: " + msg + " [recovered]\n\ngoroutine 1 [running]:\nmain.f()\n\t/a.go:1 +0x1\n"))
+		if s.Headline != "panic: "+msg || s.Withheld {
+			t.Errorf("%q: headline %q withheld %v", msg, s.Headline, s.Withheld)
+		}
+	}
+	overflow := "runtime: goroutine stack exceeds 1000000000-byte limit\nruntime: sp=0x14 stack=[0x1, 0x2]\n" +
+		"fatal error: stack overflow\n\nruntime stack:\nruntime.throw()\n\t/go/panic.go:1 +0x1\n\ngoroutine 1 [running]:\nmain.f()\n\t/a.go:1 +0x1\n"
+	if s := Summarize([]byte(overflow)); s.Headline != "fatal error: stack overflow" || len(s.Frames) != 1 {
+		t.Errorf("stack overflow: %q %+v", s.Headline, s.Frames)
+	}
+	long := "fatal error: " + strings.Repeat("x", 1000) + "\n"
+	if s := Summarize([]byte(long)); len(s.Headline) > maxHeadline+len("…") {
+		t.Errorf("headline is %d bytes", len(s.Headline))
+	}
+}
+
+func TestLatestReportsAnUnreadableFolder(t *testing.T) {
+	data := t.TempDir()
+	if err := os.WriteFile(filepath.Join(data, Dir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := Latest(data); ok || err == nil {
+		t.Errorf("Latest = %v, %v; want an error", ok, err)
+	}
+}
+
+func TestStoppingAnOlderWatcherKeepsTheNewer(t *testing.T) {
+	older, _, err := Watch(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, _, err := Watch(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	older.Stop()
+	if current != newer {
+		t.Error("stopping the older watcher turned off the newer one's crash output")
+	}
+	newer.Stop()
+	if current != nil {
+		t.Error("crash output still on after the last Stop")
+	}
+}
