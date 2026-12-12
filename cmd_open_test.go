@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/testtmp"
+
 	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
@@ -104,7 +106,7 @@ func TestOpenStdinFilterNotRecorded(t *testing.T) {
 
 func TestOpenFileServesViewWithoutSocket(t *testing.T) {
 	e := newServeEnv(t)
-	tmp, err := os.MkdirTemp("/tmp", "lht")
+	tmp, err := os.MkdirTemp(testtmp.Root(), "lht")
 	if err != nil {
 		t.Fatal(err)
 	}

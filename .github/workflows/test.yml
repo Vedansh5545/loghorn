@@ -70,11 +70,14 @@ jobs:
         if: matrix.goos == 'windows'
         env:
           MSYS2: ${{ steps.msys2.outputs.msys2-location }}
-        run: cygpath -u "$MSYS2\\ucrt64\\bin" >> "$GITHUB_PATH"
+        # The Windows form: go.exe reads PATH and can't resolve a /d/... path.
+        run: echo "$MSYS2\\ucrt64\\bin" >> "$GITHUB_PATH"
       - name: toolchain
         run: |
           go version
+          go env CC
           gcc --version | head -1
+          if [ "$RUNNER_OS" = Windows ]; then cmd //c where gcc; fi
       - name: gofmt
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
         run: |

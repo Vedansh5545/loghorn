@@ -13,7 +13,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  # One group per tag: a shared group keeps only one waiting run, so a third
+  # tag pushed quickly would cancel the second's.
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -58,17 +60,33 @@ jobs:
           } > notes.md
           prerelease=()
           case "$TAG" in *-*) prerelease=(--prerelease --latest=false) ;; esac
-          gh release create "$TAG" pkg/* --verify-tag --title "$TAG" \
-            --notes-file notes.md "${prerelease[@]}"
-      - name: homebrew tap
-        if: ${{ !contains(github.ref_name, '-') }}
-        env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          # A re-run finds the release made by the failed run: replace its files.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" pkg/* --clobber
+          else
+            gh release create "$TAG" pkg/* --verify-tag --title "$TAG" \
+              --notes-file notes.md "${prerelease[@]}"
+          fi
+
+  # Its own job, so a failed tap update re-runs without touching the release.
+  homebrew:
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: update the tap
         run: |
           if [ -z "$TAP_TOKEN" ]; then
             echo "::notice::HOMEBREW_TAP_TOKEN is not set: the tap was not updated."
             exit 0
           fi
+          gh release download "$TAG" --pattern checksums.txt --dir pkg
           scripts/homebrew-formula.sh "$TAG" pkg/checksums.txt > loghorn.rb
           cat loghorn.rb
           git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-loghorn.git" tap
@@ -78,5 +96,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Formula/loghorn.rb
+          if git diff --cached --quiet; then
+            echo "The tap already has loghorn $TAG."
+            exit 0
+          fi
           git commit -m "loghorn $TAG"
           git push

@@ -8,13 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jimbeveridge/loghorn/internal/testtmp"
 )
 
 // tmpSock returns a socket path short enough for sun_path: macOS t.TempDir()
 // paths are too long.
 func tmpSock(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "lh")
+	dir, err := os.MkdirTemp(testtmp.Root(), "lh")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,8 +1,7 @@
 ## Install
 
 Download the archive for your platform below and put `loghorn` (`loghorn.exe` on
-Windows) on your `PATH`; `checksums.txt` has each archive's SHA-256. On macOS, with
-Homebrew: `brew install jimbeveridge/loghorn/loghorn`.
+Windows) on your `PATH`; `checksums.txt` has each archive's SHA-256.
 
 ## Upgrading
 

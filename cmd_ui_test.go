@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/jimbeveridge/loghorn/internal/testtmp"
 )
 
 // uiRun runs ui -print against serve's socket at path, from cwd.
@@ -59,7 +61,7 @@ func TestUIServeDownInRepo(t *testing.T) {
 // nonGitDir is an existing directory outside any repository.
 func nonGitDir(t *testing.T) string {
 	t.Helper()
-	d, err := os.MkdirTemp("/tmp", "nogit")
+	d, err := os.MkdirTemp(testtmp.Root(), "nogit")
 	if err != nil {
 		t.Fatal(err)
 	}

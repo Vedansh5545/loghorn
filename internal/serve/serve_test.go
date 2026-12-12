@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/testtmp"
+
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -64,7 +66,7 @@ func (s *syncBuf) String() string {
 func testOpts(t *testing.T) Options {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
-	sdir, err := os.MkdirTemp("/tmp", "lh")
+	sdir, err := os.MkdirTemp(testtmp.Root(), "lh")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,7 +397,7 @@ func TestServeLockStillRefusesSecondServe(t *testing.T) {
 	o := testOpts(t)
 	start(t, o)
 	o2 := o
-	sdir, _ := os.MkdirTemp("/tmp", "lh")
+	sdir, _ := os.MkdirTemp(testtmp.Root(), "lh")
 	defer os.RemoveAll(sdir)
 	o2.Socket = filepath.Join(sdir, "s.sock")
 	_, err := Start(o2)

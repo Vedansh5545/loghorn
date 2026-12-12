@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/testtmp"
+
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
@@ -26,7 +28,7 @@ type serveEnv struct {
 
 func newServeEnv(t *testing.T) serveEnv {
 	t.Helper()
-	sdir, err := os.MkdirTemp("/tmp", "lh")
+	sdir, err := os.MkdirTemp(testtmp.Root(), "lh")
 	if err != nil {
 		t.Fatal(err)
 	}

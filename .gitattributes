@@ -1,0 +1,3 @@
+# The Windows runner checks out with core.autocrlf; tests compare text
+# (README help, golden files) with LF.
+* text=auto eol=lf

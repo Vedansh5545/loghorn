@@ -31,9 +31,8 @@ off on its own.
 ## Quick start
 
 Download `loghorn` for macOS, Linux or Windows from the
-[latest release](https://github.com/jimbeveridge/loghorn/releases/latest), or with
-Homebrew: `brew install jimbeveridge/loghorn/loghorn`. To build it yourself (Go 1.26 or
-newer, and a C compiler: loghorn uses cgo for DuckDB):
+[latest release](https://github.com/jimbeveridge/loghorn/releases/latest). To build it
+yourself (Go 1.26 or newer, and a C compiler: loghorn uses cgo for DuckDB):
 
 ```sh
 go install -trimpath -ldflags="-s -w" github.com/jimbeveridge/loghorn@latest

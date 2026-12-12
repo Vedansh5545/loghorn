@@ -21,6 +21,7 @@ publish is exactly what was just built and tested. Each archive is
 
 - **Stable**: a tag `vX.Y.Z`, cut by hand about once a week. It becomes GitHub's
   "latest" release, which the README's download link and the Homebrew tap follow.
+  Until the first stable tag, that link has nothing to show.
 - **Nightly**: `nightly.yml` publishes `main` as the `nightly` prerelease every day
   that `main` moved (or on demand from the Actions tab). The release and its tag are
   replaced each time and never marked latest.
@@ -40,7 +41,9 @@ nightly's notes say so.
    ```
 
 3. `release.yml` builds, tests and publishes the release with notes listing the
-   commits since the previous stable tag, then updates the Homebrew tap.
+   commits since the previous stable tag, then updates the Homebrew tap in a job of
+   its own. A failed run can be re-run: an existing release gets its files
+   replaced, and a tap that already has the formula is left alone.
 
 The binary's version comes from the tag: `go build` stamps it into the build info
 (`version()` in `cmd_serve.go`; `go version -m loghorn` shows it), so there are no
@@ -59,4 +62,6 @@ secret is set; without it the step is skipped with a notice. To set it up:
 2. Create a fine-grained token with Contents read and write on that repository only.
 3. Add it to this repository as the Actions secret `HOMEBREW_TAP_TOKEN`.
 
-Users then install with `brew install jimbeveridge/loghorn/loghorn`.
+Users then install with `brew install jimbeveridge/loghorn/loghorn`. Once the
+first release has reached the tap, add that line to the README's Quick start and to
+`.github/release-notes.md`; until then they don't mention Homebrew.

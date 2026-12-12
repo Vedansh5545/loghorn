@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jimbeveridge/loghorn/internal/testtmp"
+
 	"github.com/jimbeveridge/loghorn/internal/otlp"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
@@ -327,7 +329,7 @@ func TestRepoFocusSubdir(t *testing.T) {
 
 func TestRepoFocusOutsideGit(t *testing.T) {
 	f := newFakeServe(t)
-	dir, err := os.MkdirTemp("/tmp", "nogit")
+	dir, err := os.MkdirTemp(testtmp.Root(), "nogit")
 	if err != nil {
 		t.Fatal(err)
 	}

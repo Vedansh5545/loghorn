@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/testtmp"
+
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -370,7 +372,7 @@ func TestQueryCrumbsIgnored(t *testing.T) {
 // sockPath is a short socket path in a fresh /tmp dir.
 func sockPath(t *testing.T) string {
 	t.Helper()
-	d, err := os.MkdirTemp("/tmp", "lh")
+	d, err := os.MkdirTemp(testtmp.Root(), "lh")
 	if err != nil {
 		t.Fatal(err)
 	}
