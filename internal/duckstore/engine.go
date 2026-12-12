@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -34,9 +35,10 @@ const (
 )
 
 // memoryLimit caps DuckDB's buffer pool in bytes (its default is 80% of
-// RAM); past it DuckDB spills to temporary files. exportParquet sizes its
-// work from it. A variable so tests can lower it.
-var memoryLimit int64 = 2 << 30
+// RAM); past it DuckDB spills to temporary files. It comes from the RAM
+// (memoryFor), and the thread count from it (threadsFor). exportParquet
+// sizes its work from it. A variable so tests can lower it.
+var memoryLimit = memoryFor(physicalMemory())
 
 // item is one queued write: a record, or a time to give records already
 // queued or written.
@@ -147,7 +149,7 @@ func (e *Engine) harden() error {
 		"SET allowed_directories = ["+lit(dir)+"]",
 		"SET temp_directory = "+lit(tmp))
 	// Last: once the configuration is locked, no SQL can undo the above.
-	// Nothing may SET anything after this (open's memory_limit runs first).
+	// Nothing may SET anything after this (open's memory_limit and threads run first).
 	stmts = append(stmts, "SET enable_external_access = false", "SET lock_configuration = true")
 	for _, st := range stmts {
 		if err := e.exec(st); err != nil {
@@ -179,9 +181,14 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 	e.cond = sync.NewCond(&e.mu)
 	e.ix = newIndexer(e.loadSession, e.loadTest)
 	e.maxQueue = MaxQueue
-	if err := e.exec("SET memory_limit = " + lit(strconv.FormatInt(memoryLimit>>20, 10)+"MiB")); err != nil {
-		e.closeDB()
-		return nil, err
+	for _, st := range []string{
+		"SET memory_limit = " + lit(strconv.FormatInt(memoryLimit>>20, 10)+"MiB"),
+		"SET threads = " + strconv.Itoa(threadsFor(memoryLimit, runtime.NumCPU())),
+	} {
+		if err := e.exec(st); err != nil {
+			e.closeDB()
+			return nil, err
+		}
 	}
 	p := &part{alias: "memory", writable: true}
 	for _, ddl := range []string{tableDDL(p.ref()), fieldsDDL(p.fieldsRef()), instancesDDL(p.instancesRef())} {

@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/logfile"
 	"github.com/jimbeveridge/loghorn/internal/otlp"
 	"github.com/jimbeveridge/loghorn/internal/record"
@@ -329,6 +330,8 @@ func (s *Server) openStore() error {
 	})
 	if err == nil {
 		s.st = st
+		mem, threads := duckstore.Resources()
+		s.logf("DuckDB: %d MiB of memory, %d threads", mem>>20, threads)
 		return nil
 	}
 	if store.SchemaFailure(err) {

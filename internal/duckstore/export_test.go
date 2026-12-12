@@ -54,10 +54,13 @@ func wideDay(t *testing.T, n, first int, start time.Time, width int) []record.Re
 	return out
 }
 
+// lowMemory lowers the memory limit and keeps a thread per core, as
+// before threads came from the limit: memory that grows with the threads
+// still runs out here.
 func lowMemory(t *testing.T, limit int64) {
-	old := memoryLimit
-	memoryLimit = limit
-	t.Cleanup(func() { memoryLimit = old })
+	old, oldThread := memoryLimit, threadMemory
+	memoryLimit, threadMemory = limit, 1
+	t.Cleanup(func() { memoryLimit, threadMemory = old, oldThread })
 }
 
 // TestArchiveWideDayUnderLowMemory: a day of wide rows several times the
