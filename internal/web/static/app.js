@@ -1191,8 +1191,11 @@ let listsSeq = 0;
 
 // loadLists fetches the app's environments first and adopts one (so the
 // rest load in it), then the apps of the mode and range, the favorites of
-// the mode, app and range with their counts and the worktrees, and redraws the header and the favorites list. It returns false when a
-// newer call superseded this one (its answer is dropped).
+// the mode, app and range (uncounted) and the worktrees, and redraws the
+// header and the favorites list; the favorites' counts follow once no
+// query is in flight (maybeFavCounts), so a query never waits for them nor
+// shares DuckDB with them. It returns false when
+// a newer call superseded this one (its answer is dropped).
 async function loadLists() {
   const mine = ++listsSeq;
   syncFocusApp();
@@ -1216,7 +1219,7 @@ async function loadLists() {
   }
   const [a, f, w] = await Promise.all([
     api("GET", "/api/apps?" + rangeQuery() + testsParam()),
-    api("GET", "/api/favorites?" + rangeQuery() + appParam() + focusQuery() + testsParam()),
+    api("GET", "/api/favorites?" + favQuery() + "&counts=0"),
     w0 || loadWorktrees(app, mine),
   ]);
   if (mine !== listsSeq || w === null) return false;
@@ -1248,7 +1251,56 @@ async function loadLists() {
   renderWorktrees(app, w);
   renderFavList();
   if (rerun) runQuery();
+  favCountsFor = mine;
+  // The query a load leads to starts within this delay (refresh loads the
+  // schema first); with none in flight then, the counts start.
+  setTimeout(maybeFavCounts, FAV_COUNTS_DELAY);
   return true;
+}
+
+// favCountsFor is the loadLists call whose favorites still want counts
+// (0: none); FAV_COUNTS_DELAY (ms) is how long they wait for a query to
+// start before they run anyway.
+let favCountsFor = 0;
+const FAV_COUNTS_DELAY = 300;
+
+// maybeFavCounts starts the pending favorites' counts once no query is in
+// flight; a newer loadLists call drops them (it has its own).
+function maybeFavCounts() {
+  const mine = favCountsFor;
+  if (mine === 0 || resultsInFlight > 0) return;
+  favCountsFor = 0;
+  if (mine === listsSeq) loadFavCounts(mine);
+}
+
+// favQuery is /api/favorites' parameters: the range, app, focus and mode.
+function favQuery() {
+  return rangeQuery() + appParam() + focusQuery() + testsParam();
+}
+
+// favKey names a listed favorite: its scope, app and id.
+const favKey = (f) => f.scope + ":" + (f.app || "") + ":" + f.id;
+
+// loadFavCounts fetches the favorites' counts and redraws the list with
+// them. mine is its loadLists call: a newer one (another app, mode, range
+// or focus) drops the answer. A failed fetch leaves the list uncounted.
+async function loadFavCounts(mine) {
+  let f;
+  try {
+    f = await api("GET", "/api/favorites?" + favQuery());
+  } catch {
+    return;
+  }
+  if (mine !== listsSeq || !f || !Array.isArray(f.favorites)) return;
+  const byKey = new Map(f.favorites.map((x) => [favKey(x), x]));
+  for (const x of favs) {
+    const c = byKey.get(favKey(x));
+    if (c) {
+      x.count = c.count;
+      x.countError = c.countError;
+    }
+  }
+  renderFavList();
 }
 
 // syncFocusApp gives the focus to the selected app when it belongs to
@@ -2652,7 +2704,22 @@ export async function runQuery() {
   }
 }
 
+// resultsInFlight counts the runResults calls not yet settled: the
+// favorites' counts wait for none (maybeFavCounts), so their scans never
+// slow the rows the user is waiting for.
+let resultsInFlight = 0;
+
 async function runResults() {
+  resultsInFlight++;
+  try {
+    return await runResultsIn();
+  } finally {
+    resultsInFlight--;
+    maybeFavCounts();
+  }
+}
+
+async function runResultsIn() {
   dropClearedFav();
   syncFavHead();
   saveURL();
@@ -2759,17 +2826,18 @@ function currentColumns() {
   return schemaData && schemaData.schema && Array.isArray(schemaData.schema.columns) ? schemaData.schema.columns.slice() : [];
 }
 
-// sharePercent is how many of the matched records hold path, as a whole
-// percent ("<1%" for a share under 1%); "" when the result has no counts.
+// sharePercent is how many of the tallied records (the newest
+// fieldCountsOf matched ones) hold path, as a whole percent ("<1%" for a share under 1%); "" when the result has no counts.
 function sharePercent(path, shown) {
   const r = lastResult && lastResultKey === resultKey() ? lastResult : null;
-  if (!r || !r.fieldCounts || !r.matched) return "";
+  const of = r && (r.fieldCountsOf || r.matched);
+  if (!r || !r.fieldCounts || !of) return "";
   const n = r.fieldCounts[path];
   if (n === undefined) return shown ? "" : "0%"; // a basic column is not an attribute: no count
   if (n <= 0) return "0%";
-  const pct = (n / r.matched) * 100;
+  const pct = (n / of) * 100;
   if (pct < 1) return "<1%";
-  return Math.min(n < r.matched ? 99 : 100, Math.round(pct)) + "%";
+  return Math.min(n < of ? 99 : 100, Math.round(pct)) + "%";
 }
 
 // fieldMarks says how the picker shows a field: pinned, adaptive (shown by

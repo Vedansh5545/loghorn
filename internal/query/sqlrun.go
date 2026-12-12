@@ -124,6 +124,10 @@ type sqlRun struct {
 	aggs           []int // per q.Aggregates, the value column (-1 for none)
 	order          int   // value column of the order metric (-1 for count/error_rate)
 	plot           int
+
+	tallySrc  string // the column tally's records (setTally)
+	tallyArgs []any
+	tallied   int // how many records tallySrc holds
 }
 
 // need adds a projected field and returns its index.
@@ -298,13 +302,15 @@ func (x *sqlRun) row(q string, extra []any, dest ...any) error {
 // samples orders and pages the matched records, then shows them with
 // samplesRows over the rebuilt records.
 func (x *sqlRun) samples(res *Result) error {
-	order := "_time DESC NULLS LAST, _id DESC"
+	order := newestFirst
+	byTime, asc := true, false
 	desc := x.q.Sort.Desc
 	if f := x.q.Sort.Field; f == "" || f == "timestamp" {
 		if f == "timestamp" && !desc {
-			order = "_time ASC NULLS FIRST, _id ASC"
+			order, asc = oldestFirst, true
 		}
 	} else {
+		byTime = false
 		dir := " ASC"
 		if desc {
 			dir = " DESC"
@@ -324,8 +330,19 @@ func (x *sqlRun) samples(res *Result) error {
 	// the page's rows: parsing every matched row's attributes costs more
 	// than the rest of the query.
 	runID := "json_extract_string(attributes, '/" + record.RunIDField + "')"
+	// In time order the page is read in two steps (timeBound), so the
+	// sort carries only the records from the page's last time on, not
+	// every matched record's _raw and attributes.
+	where, args := "", []any(nil)
+	if byTime {
+		w, a, err := x.timeBound(limit+off, asc)
+		if err != nil {
+			return err
+		}
+		where, args = w, a
+	}
 	rows, err := x.query("SELECT _id, _time, _time_inherited, _app_key, _source, _raw, "+runID+
-		" FROM (SELECT * FROM m ORDER BY "+order+" LIMIT ? OFFSET ?) ORDER BY "+order, []any{limit, off})
+		" FROM (SELECT * FROM m"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?) ORDER BY "+order, append(args, limit, off))
 	if err != nil {
 		return err
 	}
@@ -347,13 +364,17 @@ func (x *sqlRun) samples(res *Result) error {
 		return err
 	}
 	// Counts for every query, pinned or not: they drop absent pins, rank
-	// fill's candidates and are the page's per-field percentages.
+	// fill's candidates and are the page's per-field percentages. They
+	// cover the tally (the newest matched records, at most tallyRows).
+	if err := x.setTally(res.Matched); err != nil {
+		return err
+	}
 	counts, err := x.fieldCounts()
 	if err != nil {
 		return err
 	}
-	res.FieldCounts = counts
-	picked, err := samplesColumns(counts, res.Matched, x.s, x.q, x.constant)
+	res.FieldCounts, res.FieldCountsOf = counts, x.tallied
+	picked, err := samplesColumns(counts, x.tallied, x.s, x.q, x.constant)
 	if err != nil {
 		return err
 	}
@@ -361,8 +382,9 @@ func (x *sqlRun) samples(res *Result) error {
 	return nil
 }
 
-// constant reports, for each path, whether the matched records hold one
-// value there: one min = max per path, all in one statement over m. A path
+// constant reports, for each path, whether the tallied records hold one
+// value there: one min = max per path, all in one statement over the tally
+// (setTally). A path
 // held with no value (JSON null) in only some records is not constant.
 func (x *sqlRun) constant(paths []string) (map[string]bool, error) {
 	if len(paths) == 0 {
@@ -378,7 +400,7 @@ func (x *sqlRun) constant(paths []string) (map[string]bool, error) {
 	for i := range got {
 		dest[i] = &got[i]
 	}
-	if err := x.row("SELECT "+strings.Join(exprs, ", ")+" FROM m", nil, dest...); err != nil {
+	if err := x.row("SELECT "+strings.Join(exprs, ", ")+" FROM "+x.tallySrc, x.tallyArgs, dest...); err != nil {
 		return nil, err
 	}
 	out := make(map[string]bool, len(paths))
@@ -396,25 +418,68 @@ func jsonPointer(path string) string {
 	return "'/" + strings.ReplaceAll(p, "'", "''") + "'"
 }
 
-// columnTallyRows is how many of the most recent matched rows the column
-// tally reads; 0 means every matched row. Measured on 900,000 spans over 3
-// days (BenchmarkSamplesNoColumns, BenchmarkSearchRaw): p50 43 ms with the
-// tally over every row, 57 ms with a search, before fill; with fill (field
-// counts for every samples query, the half rule and the constant check, the
-// fixture holding a constant and a two-valued field in every span) p50 69 ms,
-// 87 ms with a search, so no cap. If it passes 500 ms, set 5000 and tally the
-// most recent rows only.
-const columnTallyRows = 0
+// tallyRows is how many of the newest matched records the column tally
+// (fieldCounts, constant) reads. Over every matched record the tally cost
+// 0.8 s (11.6 s of CPU) on 5.7M test spans, most of a Samples request; the
+// newest 5000 cost 0.17 s.
+var tallyRows = 5000 // a var so tests can tally a few records
 
-// fieldCounts is, for each field path, the number of matched records
-// holding it, over the whole result: the default columns follow the
-// filters, and a field only the older rows have still gets a column.
-func (x *sqlRun) fieldCounts() (map[string]int, error) {
-	src := "m"
-	if columnTallyRows > 0 {
-		src = "(SELECT attributes FROM m ORDER BY _time DESC NULLS LAST LIMIT " + strconv.Itoa(columnTallyRows) + ")"
+// newestFirst and oldestFirst are Samples' time orders.
+const (
+	newestFirst = "_time DESC NULLS LAST, _id DESC"
+	oldestFirst = "_time ASC NULLS FIRST, _id ASC"
+)
+
+// timeBound is the WHERE clause (and its argument) that keeps, of m, the
+// first n records in time order (newest first, or oldest first when asc)
+// and as few others as it can: those from the nth record's _time on. A
+// top-N over m sorts every matched record's _raw and attributes along (0.5
+// s, 7 s of CPU, for the newest 100 of 5.7M test spans); one over _time
+// alone finds the bound, and the bound skips the archives outside it (0.12
+// s for both). It is empty, keeping all, when n reaches no timed record
+// or an untimed one is among the first n (NULL sorts last newest first,
+// first oldest first, and no bound on _time keeps it).
+func (x *sqlRun) timeBound(n int, asc bool) (string, []any, error) {
+	order, agg, op := newestFirst, "min", ">="
+	if asc {
+		order, agg, op = oldestFirst, "max", "<="
 	}
-	rows, err := x.query("SELECT k, count(*) FROM (SELECT unnest(json_keys(attributes)) AS k FROM "+src+") GROUP BY k", nil)
+	var bound sql.NullTime
+	var untimed int64
+	q := "SELECT " + agg + "(_time), count(*) FILTER (WHERE _time IS NULL) FROM (SELECT _time FROM m ORDER BY " + order + " LIMIT " + strconv.Itoa(n) + ")"
+	if err := x.row(q, nil, &bound, &untimed); err != nil {
+		return "", nil, err
+	}
+	if !bound.Valid || untimed > 0 {
+		return "", nil, nil
+	}
+	return " WHERE _time " + op + " ?", []any{bound.Time}, nil
+}
+
+// setTally sets the tally's source, x.tallySrc (over m, with x.tallyArgs),
+// and x.tallied, how many records it holds: m itself when at most tallyRows
+// matched, else its newest tallyRows (as Samples orders), read through
+// timeBound.
+func (x *sqlRun) setTally(matched int) error {
+	x.tallySrc, x.tallyArgs, x.tallied = "m", nil, matched
+	if matched <= tallyRows {
+		return nil
+	}
+	x.tallied = tallyRows
+	where, args, err := x.timeBound(tallyRows, false)
+	if err != nil {
+		return err
+	}
+	x.tallySrc = "(SELECT * FROM m" + where + " ORDER BY " + newestFirst + " LIMIT " + strconv.Itoa(tallyRows) + ")"
+	x.tallyArgs = args
+	return nil
+}
+
+// fieldCounts is, for each field path, the number of tallied records
+// holding it (setTally): the default columns follow the filters and the
+// newest records.
+func (x *sqlRun) fieldCounts() (map[string]int, error) {
+	rows, err := x.query("SELECT k, count(*) FROM (SELECT unnest(json_keys(attributes)) AS k FROM "+x.tallySrc+") GROUP BY k", x.tallyArgs)
 	if err != nil {
 		return nil, err
 	}

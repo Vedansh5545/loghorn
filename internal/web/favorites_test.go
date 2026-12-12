@@ -591,3 +591,20 @@ func TestAppsByMode(t *testing.T) {
 		t.Errorf("test mode apps = %+v; want shop-api 1, shop-runner 1", tests.Apps)
 	}
 }
+
+// TestFavoritesListUncounted: counts=0 lists the same favorites with no
+// count and no count error, so the page can open one before the counts.
+func TestFavoritesListUncounted(t *testing.T) {
+	f := newFavFixture(t)
+	var got struct{ Favorites []listedResp }
+	f.getJSON(t, "/api/favorites?app=shop-api&source=otel&from=all&counts=0", &got)
+	counted := f.favorites(t, "shop-api", "otel")
+	if len(got.Favorites) != len(counted) {
+		t.Fatalf("%d uncounted, %d counted", len(got.Favorites), len(counted))
+	}
+	for _, l := range got.Favorites {
+		if l.Count != nil || l.CountError != "" {
+			t.Errorf("%s: count %v, error %q; want neither", l.ID, l.Count, l.CountError)
+		}
+	}
+}

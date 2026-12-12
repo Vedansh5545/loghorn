@@ -57,9 +57,10 @@ type Result struct {
 	Truncated   bool      `json:"truncated"`
 	From        time.Time `json:"from"`
 	To          time.Time `json:"to"`
-	// FieldCounts is, for a samples query outside Runs, how many matched
-	// records hold each field path.
-	FieldCounts map[string]int `json:"fieldCounts,omitempty"`
+	// FieldCounts is, for a samples query, how many of the tallied records
+	// (the newest FieldCountsOf matched ones) hold each field path.
+	FieldCounts   map[string]int `json:"fieldCounts,omitempty"`
+	FieldCountsOf int            `json:"fieldCountsOf,omitempty"`
 }
 
 // maxExactInt is the largest magnitude a browser number holds exactly.

@@ -947,7 +947,8 @@ type listedJSON struct {
 // ?from=&to= by one Store.Counts call over the app's effective schema,
 // narrowed by ?focus=<focus JSON> for a single app (with none, the app's
 // default focus: see focusFor), the page's focus. Hidden built-ins are
-// listed and not counted.
+// listed and not counted, and ?counts=0 counts none: the page opens a
+// favorite from that fast list, then fetches the counts without waiting.
 func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 	src, ok := sourceParam(w, r)
 	if !ok {
@@ -998,7 +999,7 @@ func (s *server) listFavorites(w http.ResponseWriter, r *http.Request) {
 		specs = append(specs, sp)
 		at = append(at, len(out)-1)
 	}
-	if len(specs) > 0 {
+	if len(specs) > 0 && r.URL.Query().Get("counts") != "0" {
 		counts, err := s.o.Store.Counts(r.Context(), sch, src, specs, from, to, page)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())

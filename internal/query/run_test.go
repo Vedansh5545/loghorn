@@ -697,3 +697,38 @@ func TestWidenedFieldFilterAndSort(t *testing.T) {
 		t.Errorf("sorted %v, want every record", seqs(sorted))
 	}
 }
+
+// TestTimeOrderPagesBound: a time-ordered page is read from the bound of
+// its first limit+offset records on (timeBound), so records tied at the
+// bound all stay in and page by _id, both ways; an untimed record (NULL
+// _time, last newest first and first oldest first) is still paged.
+func TestTimeOrderPagesBound(t *testing.T) {
+	s := sch(schema.Field{Path: "x", Type: schema.TString})
+	at := func(sec int) time.Time { return t0.Add(time.Duration(sec) * time.Second) }
+	untimed := time.Date(1600, 1, 1, 0, 0, 0, 0, time.UTC) // stored as NULL _time
+	recs := []record.Record{
+		rec(1, at(1), ""), rec(2, at(2), ""), rec(3, at(3), ""), rec(4, at(3), ""),
+		rec(5, at(3), ""), rec(6, at(4), ""), rec(7, untimed, ""),
+	}
+	newest := Sort{Field: "timestamp", Desc: true}
+	oldest := Sort{Field: "timestamp"}
+	for _, c := range []struct {
+		name          string
+		sort          Sort
+		limit, offset int
+		want          []int
+	}{
+		{"newest, bound inside a tie", newest, 2, 0, []int{6, 5}},
+		{"newest, page through the tie", newest, 2, 2, []int{4, 3}},
+		{"newest, untimed last", newest, 2, 5, []int{1, 7}},
+		{"default order is newest", Sort{}, 3, 1, []int{5, 4, 3}},
+		{"oldest, untimed first", oldest, 2, 0, []int{7, 1}},
+		{"oldest, bound inside a tie", oldest, 3, 1, []int{1, 2, 3}},
+		{"oldest, through the tie", oldest, 2, 4, []int{4, 5}},
+	} {
+		res := run(t, recs, s, Query{Range: allTime, Sort: c.sort, Limit: c.limit, Offset: c.offset})
+		if got := seqs(res); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: seqs %v, want %v", c.name, got, c.want)
+		}
+	}
+}

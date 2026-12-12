@@ -330,6 +330,13 @@ float64 math.
 - Open drops and rebuilds any `_instances` table without `env_key`. A test
   of an older index layout must create that table with the old DDL, not
   `ALTER TABLE … DROP COLUMN` a current one.
+- A top-N (`ORDER BY … LIMIT n`) over the records sorts every matched
+  row's `_raw` and `attributes` along, and pruning sees no bound: 0.5 s
+  for 100 of 5.7M test spans. Read the first n in two steps, the nth
+  `_time` over `_time` alone, then `_time >=` it, which skips the
+  archives (`timeBound` in `internal/query/sqlrun.go`). A test of it must
+  not wrap the query in `count(*)`: that drops the wide columns, and it
+  looks fast.
 - A full-table scan over `attributes` (validation, a migration check) must
   walk bounded `_id` ranges, or the 256 MB low-memory tests run out of
   memory.

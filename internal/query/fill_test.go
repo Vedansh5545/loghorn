@@ -254,3 +254,36 @@ func TestSamplesAllConstantKeepsColumns(t *testing.T) {
 		t.Fatalf("one record: columns = %v, want [a b]", got)
 	}
 }
+
+// Past tallyRows matched records, the counts and the constant check cover
+// only the newest tallyRows: a field only older records hold gets no count
+// and no column, and FieldCountsOf says how many were tallied.
+func TestSamplesTallyNewest(t *testing.T) {
+	defer func(n int) { tallyRows = n }(tallyRows)
+	tallyRows = 3
+	recs := varied(6, "b")
+	for i := range 3 { // the three oldest
+		recs[i].Fields["old"] = fmt.Sprint(i)
+	}
+	for i := 3; i < 6; i++ { // the three newest, one value: constant
+		recs[i].Fields["same"] = "v"
+		recs[i].Fields["new"] = fmt.Sprint(i)
+	}
+	s := inferred(t, recs, record.SourceLog)
+	res := run(t, recs, s, Query{Range: allTime})
+	if res.Matched != 6 || res.FieldCountsOf != 3 {
+		t.Fatalf("matched %d, tallied %d; want 6, 3", res.Matched, res.FieldCountsOf)
+	}
+	if res.FieldCounts["old"] != 0 || res.FieldCounts["new"] != 3 || res.FieldCounts["b"] != 3 {
+		t.Errorf("counts = %v; want new and b 3, no old", res.FieldCounts)
+	}
+	cols := colPaths(res)
+	if slices.Contains(cols, "old") || slices.Contains(cols, "same") || !slices.Contains(cols, "new") {
+		t.Errorf("columns = %v; want new, not old or the constant same", cols)
+	}
+	// At most tallyRows matched: every one is tallied.
+	res = run(t, recs, s, Query{Range: allTime, Filters: []Filter{{Field: "old", Op: "not-empty"}}})
+	if res.FieldCountsOf != 3 || res.FieldCounts["old"] != 3 {
+		t.Errorf("filtered: tallied %d, counts %v", res.FieldCountsOf, res.FieldCounts)
+	}
+}
