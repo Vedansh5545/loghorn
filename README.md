@@ -2,7 +2,6 @@
 
 [![test](https://github.com/jimbeveridge/loghorn/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/jimbeveridge/loghorn/actions/workflows/test.yml)
 [![release](https://img.shields.io/github/v/release/jimbeveridge/loghorn?sort=semver)](https://github.com/jimbeveridge/loghorn/releases/latest)
-[![Go Report Card](https://goreportcard.com/badge/github.com/jimbeveridge/loghorn)](https://goreportcard.com/report/github.com/jimbeveridge/loghorn)
 [![Go version](https://img.shields.io/github/go-mod/go-version/jimbeveridge/loghorn)](go.mod)
 [![license](https://img.shields.io/github/license/jimbeveridge/loghorn)](LICENSE)
 
@@ -36,7 +35,11 @@ off on its own.
 
 ## Quick start
 
-On Linux (x86_64, glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later),
+Install loghorn for your platform, then [start it](#start-it).
+
+### Linux
+
+On x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later),
 install the latest release into `~/.local/bin`:
 
 ```sh
@@ -50,6 +53,24 @@ release. Run it again to upgrade, then run `loghorn service install` again (or r
 `loghorn_linux_amd64.tar.gz` from the
 [releases page](https://github.com/jimbeveridge/loghorn/releases) and put `loghorn`
 on your `PATH` yourself.
+
+On other Linux machines (ARM, older glibc), [build from source](#build-from-source).
+
+### macOS
+
+There is no macOS release build yet, so build it with Go 1.26.1 or newer (`brew install
+go`). loghorn uses cgo for DuckDB, so you also need the Xcode Command Line Tools
+(`xcode-select --install`) if you don't have them:
+
+```sh
+go install -trimpath -ldflags="-s -w" github.com/jimbeveridge/loghorn@latest
+```
+
+This puts `loghorn` in `$(go env GOPATH)/bin` (`~/go/bin` by default); add that to your
+`PATH` if it isn't there. Run the same command to upgrade, then run `loghorn service
+install` again (or restart `serve`) so serve runs the new binary.
+
+### Windows
 
 On Windows 10 or 11 (x64), install with [Scoop](https://scoop.sh):
 
@@ -76,14 +97,26 @@ says "Windows protected your PC": choose **More info**, then **Run anyway**.
 `loghorn_X.Y.Z_windows_amd64.zip` holds the same two files, `loghorn.exe` and
 `duckdb.dll`, to keep together on your `PATH`.
 
-Elsewhere, build it with Go 1.26.1 or newer:
+### Start it
 
 ```sh
-go install -trimpath -ldflags="-s -w" github.com/jimbeveridge/loghorn@latest
-
 loghorn serve                 # once, in its own terminal: the local store
 loghorn run -- npm run dev    # your dev server, output unchanged, everything recorded
 loghorn ui                    # open the explorer in your browser
+```
+
+Your command's output reaches the terminal exactly as before: colours, prompts and
+`Ctrl-C` all behave normally. If your app already sends OpenTelemetry, `run` points it
+at Loghorn automatically. To keep serve running without a terminal, and start it at
+every login, use `loghorn service install` (see [Running it](#running-it)).
+
+### Build from source
+
+On any other platform, or to get the latest code, build it with Go 1.26.1 or newer and
+a C toolchain (loghorn uses cgo for DuckDB):
+
+```sh
+go install -trimpath -ldflags="-s -w" github.com/jimbeveridge/loghorn@latest
 ```
 
 From a checkout, `go build -trimpath -ldflags="-s -w" -o loghorn .` instead of
@@ -101,10 +134,6 @@ would run your app there, and every rebuild interrupts the whole process group, 
 would restart your dev server along with loghorn. Keep `serve` under air and start
 `loghorn run` from your app's directory as usual: it finds the restarted serve through
 the socket, and records to the data folder for serve to pick up while serve restarts.
-
-Your command's output reaches the terminal exactly as before: colours, prompts and
-`Ctrl-C` all behave normally. If your app already sends OpenTelemetry, `run` points it
-at Loghorn automatically.
 
 ## Add traces to your app in under an hour
 
