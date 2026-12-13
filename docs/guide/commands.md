@@ -1,6 +1,6 @@
 # Commands and flags
 
-[← README](../README.md) · every command's flags, and where the old top-level flags went.
+[← README](../../README.md) · every command's flags, and where the old top-level flags went.
 
 `loghorn help <command>` lists a command's flags, and `loghorn help <topic>` (sql,
 focus, tests, favorites, incident) covers a topic, and `loghorn help all` prints `query`'s help and

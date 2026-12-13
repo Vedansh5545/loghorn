@@ -1,6 +1,6 @@
 # Configuration
 
-[← README](../README.md) · `config.toml`, where it is found, and the input formats it tunes.
+[← README](../../README.md) · `config.toml`, where it is found, and the input formats it tunes.
 
 Settings live in `.config/loghorn/config.toml`. Every key is optional, and every
 default is the behaviour loghorn has without a file at all, which is why the file is

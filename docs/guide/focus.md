@@ -1,6 +1,6 @@
 # Environments and worktrees
 
-[← README](../README.md) · the focus (app, environment, worktree) and app data versus test data.
+[← README](../../README.md) · the focus (app, environment, worktree) and app data versus test data.
 
 The page, `ui` and `query` show one focus at a time: an **app**, an **environment**
 and, within it, a **worktree** (one checkout's repo and branch). The page's header

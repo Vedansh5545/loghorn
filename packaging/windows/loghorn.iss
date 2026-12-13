@@ -72,16 +72,17 @@ Name: startatlogin; Description: "Start loghorn at login (runs 'loghorn service 
 
 [InstallDelete]
 ; An upgrade replaces the docs: a page the new version dropped would mislead.
-Type: files; Name: "{app}\docs\*.md"
+Type: files; Name: "{app}\docs\guide\*.md"
 
 [Files]
 ; Neither file has a version resource: always replace them.
 Source: "{#Dist}\loghorn.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Dist}\duckdb.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-; The README links into docs\, which describes this version.
+; The README links into docs\guide\, which describes this version. The rest
+; of docs\ is for working on loghorn and is not installed.
 Source: "{#Repo}\README.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Repo}\docs\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "{#Repo}\docs\guide\*.md"; DestDir: "{app}\docs\guide"; Flags: ignoreversion
 Source: "loghorn.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Code]
