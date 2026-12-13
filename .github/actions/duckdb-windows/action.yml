@@ -47,7 +47,8 @@ runs:
           echo "go.mod has DuckDB $want ($lib); set version and sha256 in .github/actions/duckdb-windows/action.yml to match"
           exit 1
         fi
-        dir="$RUNNER_TEMP/duckdb"
+        # A POSIX path: tar reads "D:..." as a remote host.
+        dir="$(cygpath -u "$RUNNER_TEMP")/duckdb"
         mkdir -p "$dir"
         curl -fsSL -o "$dir/libs.tar.gz" \
           "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_VERSION/duckdb-shared-libs-windows-amd64.tar.gz"
