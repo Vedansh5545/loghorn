@@ -14,6 +14,11 @@ wizard-<n>.png are the setup wizard's corner image (WizardSmallImageFile;
 PNG needs Inno Setup 6.5), transparent, for its area at 100%, 150% and 200%
 scale with the modern style (58 px at 100%, plus 20%). Setup picks the
 closest and scales it for the steps between.
+
+loghorn-setup.ico is setup.exe's icon: loghorn.ico's sizes with an install
+badge (a white down arrow on a blue disc) in the bottom-right corner, so the
+installer isn't mistaken for the app. The badge is drawn at each size, not
+shrunk from the largest, so it stays sharp at 16 px.
 """
 
 import os
@@ -22,11 +27,13 @@ import subprocess
 import sys
 import tempfile
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 HERE = pathlib.Path(__file__).resolve().parent
 SVG = HERE.parent.parent / "internal" / "web" / "static" / "favicon.svg"
 ICO = HERE / "loghorn.ico"
+SETUP_ICO = HERE / "loghorn-setup.ico"
+BADGE = (0, 103, 192, 255)  # Windows accent blue
 SIDE = 1024
 SIZES = [16, 24, 32, 48, 256]
 WIZARD = [70, 105, 140]
@@ -48,6 +55,32 @@ def browser():
         if os.path.exists(b):
             return b
     sys.exit("no Edge or Chrome found; set BROWSER to one")
+
+
+def badged(img, size):
+    """img scaled to size, with the install badge in its bottom-right corner."""
+    out = img.resize((size, size), Image.LANCZOS)
+    k = 8  # drawn k times larger, then shrunk, for smooth edges
+    big = size * k
+    d = round(size * (0.6 if size <= 32 else 0.5)) * k  # the disc's diameter; bigger when small
+    ring = max(k, round(size * 0.06) * k)  # white edge parting it from the logo
+    x0 = y0 = big - d
+    layer = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    draw.ellipse([x0, y0, big - 1, big - 1], fill=(255, 255, 255, 255))
+    draw.ellipse([x0 + ring, y0 + ring, big - 1 - ring, big - 1 - ring], fill=BADGE)
+    # The arrow: a shaft and a head, centred on the disc.
+    cx = x0 + d / 2
+    top = y0 + d * 0.2
+    tip = y0 + d * 0.8
+    neck = y0 + d * 0.5
+    shaft = d * 0.09
+    head = d * 0.27
+    draw.polygon([
+        (cx - shaft, top), (cx + shaft, top), (cx + shaft, neck),
+        (cx + head, neck), (cx, tip), (cx - head, neck), (cx - shaft, neck),
+    ], fill=(255, 255, 255, 255))
+    return Image.alpha_composite(out, layer.resize((size, size), Image.LANCZOS))
 
 
 def main():
@@ -74,6 +107,10 @@ def main():
             sys.exit("the browser drew nothing")
         img.save(ICO, sizes=[(s, s) for s in SIZES])
         print(f"wrote {ICO}")
+        setup = [badged(img, n) for n in SIZES]
+        setup[-1].save(SETUP_ICO, sizes=[(n, n) for n in SIZES],
+                       append_images=setup[:-1])
+        print(f"wrote {SETUP_ICO}")
         for old in HERE.glob("wizard-*.*"):
             old.unlink()
         for n in WIZARD:

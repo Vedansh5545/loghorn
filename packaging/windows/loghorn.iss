@@ -17,7 +17,8 @@
 ; which writes dist\loghorn-setup-0.3.0.exe. /DDist=<folder> reads the two
 ; files from another folder, and /O<folder> writes the setup there.
 ;
-; loghorn.ico and wizard-*.png are made from internal\web\static\favicon.svg
+; loghorn.ico, loghorn-setup.ico (setup.exe's icon, with an install badge)
+; and wizard-*.png are made from internal\web\static\favicon.svg
 ; by make-icon.py.
 
 #ifndef AppVersion
@@ -55,7 +56,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 ; Tells running programs that the user's PATH changed.
 ChangesEnvironment=yes
-SetupIconFile=loghorn.ico
+SetupIconFile=loghorn-setup.ico
 UninstallDisplayIcon={app}\loghorn.ico
 UninstallDisplayName=loghorn
 WizardStyle=modern
