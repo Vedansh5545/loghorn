@@ -1,22 +1,36 @@
 name: test
 
 # Changes no test reads don't run the tests: packaging (packaging.yml checks
-# it), the docs other than README.md (TestReadmeUsageMatchesHelp reads it),
-# the logo files and the release workflow.
+# it), Markdown and docs other than README.md (TestReadmeUsageMatchesHelp
+# reads it), the logo files and the release workflow. One `paths` list, not
+# paths-ignore: only `paths` can take README.md back in after excluding *.md.
 on:
   push:
-    paths-ignore: &untested
-      - "packaging/**"
-      - "docs/**"
-      - "images/**"
-      - "CLAUDE.md"
-      - "COMPETITORS.md"
-      - "LICENSE"
-      - "install.sh"
-      - ".github/workflows/release.yml"
-      - ".github/workflows/packaging.yml"
+    paths:
+      - "**"
+      - "!packaging/**"
+      - "!docs/**"
+      - "!images/**"
+      - "!**/*.md"
+      - "!LICENSE"
+      - "!install.sh"
+      - "!.github/workflows/release.yml"
+      - "!.github/workflows/packaging.yml"
+      # A later pattern wins: README.md runs the tests again.
+      - "README.md"
   pull_request:
-    paths-ignore: *untested
+    paths:
+      - "**"
+      - "!packaging/**"
+      - "!docs/**"
+      - "!images/**"
+      - "!**/*.md"
+      - "!LICENSE"
+      - "!install.sh"
+      - "!.github/workflows/release.yml"
+      - "!.github/workflows/packaging.yml"
+      # A later pattern wins: README.md runs the tests again.
+      - "README.md"
 
 permissions:
   contents: read
