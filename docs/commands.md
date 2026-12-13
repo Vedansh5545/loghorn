@@ -1,0 +1,35 @@
+# Commands and flags
+
+[← README](../README.md) · every command's flags, and where the old top-level flags went.
+
+`loghorn help <command>` lists a command's flags, and `loghorn help <topic>` (sql,
+focus, tests, favorites, incident) covers a topic, and `loghorn help all` prints `query`'s help and
+every topic. Help prints on stdout. Flags take one dash or two.
+
+| Command | Flags |
+|---|---|
+| `serve` | `-data`, `-socket`, `-web-port`, `-otlp-http-port`, `-otlp-grpc-port`, `-log FILE` |
+| `run` | `-filter`, `-serve`, `-service`, `-serve-down`, `-grpc`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
+| `open` | `-filter`, `-view`, `-web-port`, `-gh-job`, `-gh-run` |
+| `query` | `-tests`, `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows), `-max-cell`, `-max-bytes`, `-timeout` (10 s, at most 60 s) |
+| `ui` | `-tests`, `-print` |
+| `here` | `-tests`, `-json` |
+| `status` | `-env` |
+
+Earlier versions took everything as top-level flags. Each now names its new home when
+used:
+
+| Before | Now |
+|---|---|
+| `loghorn -- cmd` | `loghorn run -- cmd` (or still `loghorn -- cmd`) |
+| `cmd \| loghorn` | `cmd \| loghorn run` |
+| `loghorn -web` | `loghorn serve`, then `loghorn ui` |
+| `-web` with a command | `run` always sends to `serve` |
+| `-otel` | `run` always points the command at `serve` |
+| `loghorn -filter < file` | `loghorn open -filter file` |
+| `-historical` | `serve` keeps the stored days; `open` reads one file |
+| `-gh-job`, `-gh-run` | `loghorn open -gh-job …`, `-gh-run …`, or the URL |
+| `-config` | `loghorn config` |
+| `-url`, `-o`, `-format`, `-limit`, `-to-sql` | `loghorn query …` |
+| `-instances` | `loghorn status` |
+| `-exclusive` | gone: `run` no longer writes a log file per directory |

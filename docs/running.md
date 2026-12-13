@@ -1,0 +1,205 @@
+# Running loghorn
+
+[← README](../README.md) · the store, wrapping commands, pipes, failures only, OpenTelemetry apps, and finished logs.
+
+## Start the store
+
+Start the store once, in a terminal (it stays in the foreground) or as a login
+service:
+
+```sh
+loghorn serve             # in the foreground, until Ctrl-C
+loghorn service install   # or in the background, from every login
+```
+
+`service install` runs `serve` as you, from every login, with no administrator rights:
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Installs | a launchd agent in `~/Library/LaunchAgents` | a systemd user unit in `~/.config/systemd/user` | a value under `HKCU\…\CurrentVersion\Run` |
+| serve's log | `~/Library/Logs/loghorn/serve.log` | `journalctl --user -u loghorn` | `%LOCALAPPDATA%\loghorn\logs\serve.log` |
+| After a crash | restarted after 10 s | restarted after 5 s | not restarted |
+
+- `loghorn service install` installs the service and starts serve now. It records this
+  binary's path and, when set, `LOGHORN_DATA_DIR`, `LOGHORN_SOCKET`, `XDG_CONFIG_HOME`
+  and `XDG_STATE_HOME`, since a service doesn't start from your shell. Run it again
+  after moving loghorn or changing those; it replaces the earlier install. Like `serve`,
+  it refuses to run from an AI coding agent's shell.
+- `loghorn service start` starts the installed service now (after a crash on Windows,
+  or a manual stop). On Windows it is also what login runs.
+- `loghorn service stop` stops serve now and keeps the service: your next login or
+  `service start` runs it again. On Windows it asks the serve on the service's socket
+  to stop (or the default socket's, with no service installed) and waits for it to exit.
+- `loghorn service uninstall` stops serve and removes the service.
+
+While a `serve` you started by hand holds the data folder, the service's serve retries
+(every 10 s on macOS, 5 s on Linux, logging each failed try) and takes over when yours
+stops; uninstall the service while you run `serve` by hand for long. On Linux a user
+service stops at logout unless `loginctl enable-linger` is set. On Windows, a console
+window may flash at login.
+
+`serve` receives OTLP/HTTP on `127.0.0.1:4318` and OTLP/gRPC on `127.0.0.1:4317`
+(and on `[::1]` at the same ports when IPv6 loopback is available, so an SDK that
+resolves `localhost` to `::1` first still connects; if `[::1]` can't be opened, serve
+says so on its log and runs on IPv4 alone),
+serves the web explorer on `127.0.0.1:4380`, and listens on the unix socket
+`/tmp/loghorn.sock` (`%LOCALAPPDATA%\loghorn\loghorn.sock` on Windows), where every other command finds it. It keeps its data in a
+per-user folder (see [Where data lives](data.md)), not in the current directory, and stops
+cleanly on `SIGTERM` or `Ctrl-C`. It fails at once, with a message naming the
+setting to change, when a port is taken, another `serve` holds the data folder, or
+another answers on the socket.
+
+`serve` refuses to start from an AI coding agent's shell (it sees `CLAUDECODE`,
+`AI_AGENT` or `CODEX_SANDBOX` set): an agent would leave it holding the data folder
+and ports. Start it yourself, or set `LOGHORN_ALLOW_AGENT=1`. An agent's `run` still
+records, to a running `serve` or through `serve-down`.
+
+## Wrap your command
+
+```sh
+loghorn run -- npm run dev
+loghorn -- npm run dev          # the same
+```
+
+`run` is a transparent wrapper. The command's stdout and stderr reach the terminal
+unchanged — through a pty when stdout is a terminal, so colours, progress bars and
+prompts work as they do without loghorn — and the keyboard stays the command's.
+`Ctrl-C` goes straight to the command; `SIGTERM` and `SIGHUP` sent to loghorn are
+forwarded to it. A command still running `-shutdown-grace` (5s) after a `Ctrl-C` or
+`SIGTERM` is killed; from half a second on, a terminal shows a countdown
+(`waiting for npm to exit; killing it in 3s`), and a second `Ctrl-C` kills it at
+once. (An interactive command that uses `Ctrl-C` itself, such as a database shell,
+is killed this way too.) loghorn exits with the command's status (127 when it can't be found). Flags go
+before the command; everything from the command on is the command's.
+
+Meanwhile every record, with escape sequences removed, goes to `serve`, under a
+service name: `-service NAME`, else the command's `OTEL_SERVICE_NAME`, else the
+repository's directory name and the command (`shop-npm`). `run` also points the
+command's OpenTelemetry SDK at `serve` (`OTEL_EXPORTER_OTLP_*`, `OTEL_LOGS_EXPORTER`,
+`OTEL_TRACES_EXPORTER`, and the run id in `OTEL_RESOURCE_ATTRIBUTES`), so its own
+OTLP logs and spans arrive too. Once the command's OTLP logs arrive, its stdout lines
+that are JSON objects are no longer stored, since they are most likely the same events
+logged twice. If `serve` stops answering mid-run, the output keeps flowing and loghorn
+says how many lines were not recorded.
+
+Apps whose code builds a gRPC exporter (so the SDK's protocol setting doesn't switch it to
+HTTP) need `-grpc`: it points the command at `serve`'s OTLP/gRPC port instead. It sets the
+logs and traces endpoints to `http://127.0.0.1:<grpc port>` with no path, their protocols to
+`grpc` and `OTEL_EXPORTER_OTLP_LOGS_INSECURE` / `OTEL_EXPORTER_OTLP_TRACES_INSECURE` to `true`;
+`OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_INSECURE` are set only when you haven't
+set your own generic endpoint. Without `-grpc`, a command that sends gRPC to the HTTP port
+gets a hint (in `serve`'s log, or on stderr when `serve` isn't running). A `serve` older than
+OTLP/gRPC support is warned about, and the command still runs.
+
+## Record a pipe
+
+The input is copied to stdout and recorded the same way:
+
+```sh
+kubectl logs -f pod | loghorn run
+gcloud beta logging tail --json | loghorn run
+```
+
+A bare `loghorn` with piped input prints the help and records nothing.
+
+## Show only the failures
+
+`-filter` prints just the failing records to stdout,
+one per line, instead of everything; everything is still recorded. With a command the
+exit status is still the command's:
+
+```sh
+loghorn run -filter -- go test ./...
+```
+
+A line is a **failure** if any of these holds:
+
+- its severity is `ERROR` or above
+- its HTTP status is 500 or above
+- its message matches `panic`, `fatal`, `exception` or `traceback`, case-insensitively
+
+A Java, Python or Go stack trace (a panic, a `Traceback`, an exception with its
+`at` frames) is kept as one record with the log line just before it, live and when a
+stored log is read back, so `-filter` prints it whole rather than as dozens of lines.
+
+## Apps that send OpenTelemetry themselves
+
+Point them at `serve` with the
+environment `loghorn status` prints:
+
+```sh
+eval "$(loghorn status -env)"
+```
+
+That sets `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`,
+`OTEL_LOGS_EXPORTER=otlp`, `OTEL_TRACES_EXPORTER=otlp` and `OTEL_METRICS_EXPORTER=none`
+(serve discards metrics). Set `OTEL_SERVICE_NAME` per app. Each OTLP log record is
+stored as a log record: the body, attributes, `event.name`, `otel.scope.name`, `service.name`, `trace_id`,
+`span_id` and the run id are stored as fields, and `loghorn.source` is `otlp`. Spans
+are stored one JSON object per line (`trace_id`, `span_id`, `parent_span_id`, `name`,
+`kind`, `start`, `end`, `duration_ms`, `status`, `status_message`, `attributes`,
+`events`, `links`, `service.name`, the run id, `otel.resource` and the
+instrumentation scope) and appear in the web view's Spans mode.
+
+## When serve isn't running
+
+`run` still runs the command. What it records is your
+choice, set in `[run] serve-down` ([configuration](configuration.md)) or per run with `-serve-down`:
+
+- `record` (the default) writes the run to the data folder's `incoming/<run id>/`,
+  including the command's own OTLP, and `serve` adopts it when it next starts. Apps
+  sending OTLP on their own are not recorded until `serve` is back.
+- `skip` records nothing.
+- `fail` exits 1 without running the command, for scripts and CI that must capture
+  everything.
+
+`run` says so on stderr every time, and `loghorn status` reports the runs waiting in
+`incoming/`.
+
+## One shot, without a standing serve
+
+`run -serve` starts a `serve` inside `run`
+for that run when none is running (same data folder, socket and ports), records into
+it directly, and serves the web view while the command runs. One `Ctrl-C` stops the
+command and `serve` together; a command that exits on its own leaves the web view up
+for browsing until `Ctrl-C`:
+
+```sh
+loghorn run -serve -- npm test
+```
+
+While it runs, apps sending OTLP to it are recorded too. The exit status is still the
+command's. It waits for `Ctrl-C` only when stdin is a terminal; from a script or CI it
+stops with the run (the run stays stored for a later `serve`). An AI agent's `run`
+ignores `-serve`, as `serve` itself does. With a `serve` already running, `-serve` does nothing extra; if one can't
+start (a port in use, say), `run` says why and follows `serve-down`. While the one-shot
+`serve` holds the data folder, a `serve` started by a login service waits its turn.
+
+## Open a finished log
+
+`open` shows a file, stdin or a GitHub Actions job in a
+temporary web view of its own (its URL goes to stderr; `Ctrl-C` ends it), or with
+`-filter` prints its failures. It records nothing:
+
+```sh
+loghorn open capture.json
+loghorn open -filter capture.json
+kubectl logs pod | loghorn open -filter -
+loghorn open https://github.com/owner/repo/actions/runs/43954926722/job/133607019104
+loghorn open https://github.com/owner/repo/actions/runs/43954926722
+loghorn open -filter -gh-job 133607019104
+```
+
+A run URL or `-gh-run` shows the run's first failed job (its first job when none
+failed), listing every job on stderr so you can name another with `-gh-job`. Both go
+through the GitHub CLI, so `gh` must be installed and logged in; a bare ID uses the
+repository of the current directory. An old per-project day from earlier versions
+(`.loghorn/loghorn-2026-11-20.log`) opens the same way.
+
+## Look at it
+
+```sh
+loghorn ui                  # open the web explorer in your browser
+loghorn ui -print           # just print its URL
+loghorn status              # is serve running, where, and what apps need
+```

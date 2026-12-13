@@ -1,0 +1,53 @@
+# Query from the command line
+
+[← README](../README.md) · `loghorn query`: a page URL's data, its SQL, or your own read-only SQL.
+
+The web view can be queried without a browser. Copy the page URL from the address bar
+and give it to `loghorn query`; it prints the same view's data, TSV by default:
+
+```
+loghorn query 'http://127.0.0.1:4380/?q={"app":"*","range":{"from":"all"}}'
+loghorn 'http://127.0.0.1:4380/?q=…'            # the same: a URL alone is a query
+loghorn query @query-url.txt -format csv
+loghorn query 'http://127.0.0.1:4380/?q=…' -o errors.yaml
+loghorn query -to-sql 'http://127.0.0.1:4380/?q=…'
+loghorn query '/?q=…'                            # no host: the running serve, via its socket
+```
+
+- The URL (`http://127.0.0.1` or `http://localhost` only) names the view: table, graph,
+  heatmap or samples, with its filters, range and service. `@file` and `@-` read a long
+  URL from a file or stdin. A trace or aggregate in the URL is not exported; the main
+  view is. A URL from an `open` view works while that view is up.
+- `-format` is one of `tsv` (default), `csv`, `md`, `json`, `jsonl`, `yaml`, `toon` or
+  `sql`. `-o FILE` writes a file instead of stdout and picks the format from the
+  extension (`.csv`, `.md`, `.json`, `.jsonl`, `.yaml`, `.toon`, `.sql`).
+- `-to-sql` prints DuckDB SQL that reproduces the view instead of its data.
+- `-limit N` overrides the URL's row limit (samples) or top (table, graph).
+- `-sql <text | @file | @->` runs one read-only DuckDB query against the running
+  serve instead of a URL: `loghorn query -sql 'SELECT count(*) FROM loghorn.tables'`.
+  `loghorn.tables` lists the tables and views to query (`SHOW TABLES` is not the
+  way). `loghorn.favorites` lists every favorite (built-ins, global and each app's) with its
+  filter as `where_sql` and its page link; a global favorite with pinned columns
+  (built-ins included) is also a view, `favorites."<id>"`, holding those columns, with
+  both names where OTel renamed an attribute. `loghorn.fields` lists field paths with their SQL names
+  and counts per day, and `loghorn.attr(attributes, 'key')` reads a flat dotted key.
+  `logs`, `spans` and `loghorn.instances` hold app data only, or test data only with
+  `-tests`. Under `-tests`, `loghorn.test_cases` has a row per test case, and
+  `loghorn.flaky_tests` and `loghorn.test_regressions` are built over it (`loghorn help tests`).
+  `logs` and `spans` carry each record's environment as `env_key`
+  (`local/dev`); one worktree's records are
+  `WHERE app_key = 'shop' AND env_key = 'local/dev' AND "vcs.ref.head.name" = 'main'`,
+  and one process or one `loghorn run` is a filter on `"service.instance.id"` or
+  `"loghorn.run.id"`.
+  `loghorn help sql` describes the tables, `loghorn help focus` the focus, and
+  `loghorn help incident` walks through an incident with them. The answer is at most 1,000 rows unless `-limit` says more, never more than
+  100,000, and a query that runs longer than 10 s (`-timeout`, at most 60 s) is stopped. Each value is cut to
+  500 bytes (`-max-cell`) and rows past about 64 KiB are left out (`-max-bytes`); 0
+  turns a cap off, and with `-o` both are off unless given. DESCRIBE, SHOW and
+  SUMMARIZE are accepted. Text after a trailing `;` is refused.
+- Flags may come before or after the URL.
+- The page's Copy button copies the same export for Samples, Table and Graph. In the
+  Heatmap view it copies the span list under the heatmap; the heatmap itself is
+  exported only from the command line.
+- `query` never launches a command, never records anything and ignores stdin (except
+  for `@-`), so it is safe to run from a script or an agent shell.
