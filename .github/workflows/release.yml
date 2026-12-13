@@ -3,9 +3,10 @@ name: release
 # Pushing a tag such as v0.3.0 tests that commit on Linux and Windows, builds
 # and checks each platform's files, and publishes a GitHub release with them,
 # install.sh and their checksums:
-#   loghorn_linux_amd64.tar.gz           loghorn, LICENSE, README.md
-#   loghorn_X.Y.Z_windows_amd64.zip      loghorn.exe, duckdb.dll, LICENSE, README.md
+#   loghorn_linux_amd64.tar.gz           loghorn, LICENSE, README.md, docs/*.md
+#   loghorn_X.Y.Z_windows_amd64.zip      loghorn.exe, duckdb.dll, LICENSE, README.md, docs\*.md
 #   loghorn-setup-X.Y.Z.exe              the Windows installer (packaging/windows)
+# The README links into docs/, which describes this version: ship it alongside.
 
 on:
   push:
@@ -66,7 +67,9 @@ jobs:
       - name: package
         run: |
           cp LICENSE README.md dist/
-          tar -czf loghorn_linux_amd64.tar.gz -C dist loghorn LICENSE README.md
+          mkdir -p dist/docs
+          cp docs/*.md dist/docs/
+          tar -czf loghorn_linux_amd64.tar.gz -C dist loghorn LICENSE README.md docs
       - uses: actions/upload-artifact@v7
         with:
           name: linux
@@ -134,7 +137,9 @@ jobs:
       - name: package
         shell: pwsh
         run: |
-          Compress-Archive -Path dist\loghorn.exe, dist\duckdb.dll, LICENSE, README.md `
+          New-Item -ItemType Directory -Force dist\docs | Out-Null
+          Copy-Item docs\*.md dist\docs\
+          Compress-Archive -Path dist\loghorn.exe, dist\duckdb.dll, LICENSE, README.md, dist\docs `
             -DestinationPath "loghorn_${env:VERSION}_windows_amd64.zip"
       - name: installer
         # The PNG wizard images need Inno Setup 6.5 or newer: use the

@@ -70,11 +70,18 @@ OutputBaseFilename=loghorn-setup-{#AppVersion}
 [Tasks]
 Name: startatlogin; Description: "Start loghorn at login (runs 'loghorn service install')"
 
+[InstallDelete]
+; An upgrade replaces the docs: a page the new version dropped would mislead.
+Type: files; Name: "{app}\docs\*.md"
+
 [Files]
 ; Neither file has a version resource: always replace them.
 Source: "{#Dist}\loghorn.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Dist}\duckdb.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+; The README links into docs\, which describes this version.
+Source: "{#Repo}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Repo}\docs\*.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "loghorn.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Code]
