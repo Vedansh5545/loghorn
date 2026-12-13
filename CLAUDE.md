@@ -150,7 +150,9 @@
   `data-views` on the row) or its box won't line up with the others.
 - `go:embed` can't reach the repo's `images/`, so
   `internal/web/static/favicon.svg` is a copy of `images/favicon.svg`. Edit
-  both, or copy after editing.
+  both, or copy after editing. The Windows installer's
+  `packaging/windows/loghorn.ico` and `wizard-*.png` are drawn from it too: rerun
+  `python packaging/windows/make-icon.py` after a change.
 - Before checking a page in the browser, make sure the server you start is
   the one listening: a demo left on the port makes the new one exit with
   "address already in use" while the browser keeps showing the old build.
