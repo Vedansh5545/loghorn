@@ -1,0 +1,64 @@
+name: DuckDB on Windows
+description: >
+  Sets up MSYS2's UCRT64 gcc and DuckDB's shared library (duckdb.dll) so
+  that 'go build' and 'go test' link DuckDB on a Windows runner. DuckDB's
+  bundled static libraries don't link with MSYS2's gcc, so Windows links the
+  DLL instead, and ships it next to loghorn.exe.
+
+# The version and checksum must match go.mod's duckdb-go: the first step
+# fails when they drift. The test and release workflows both use this
+# action, so they build against the same DLL.
+inputs:
+  version:
+    description: DuckDB release of duckdb.dll
+    default: v2.0.1
+  sha256:
+    description: SHA-256 of that release's duckdb-shared-libs-windows-amd64.tar.gz
+    default: d51f23831423b82418ee1d5bae324484f9fbe4a2c2424fa5b6be3392453c62ce
+outputs:
+  dir:
+    description: The folder holding duckdb.dll (a Windows path)
+    value: ${{ steps.dll.outputs.dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: C compiler
+      id: msys2
+      # Pinned to a commit: the release job builds what users install with it.
+      uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+      with:
+        msystem: UCRT64
+        install: mingw-w64-ucrt-x86_64-gcc
+        path-type: inherit
+    - name: DuckDB DLL
+      id: dll
+      shell: bash
+      env:
+        DUCKDB_VERSION: ${{ inputs.version }}
+        DUCKDB_WINDOWS_SHA256: ${{ inputs.sha256 }}
+        MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+      run: |
+        # go.mod's libduckdb v0.MMmmpp is DuckDB vM.m.p (20001 = 2.0.1).
+        lib=$(go list -m -f '{{.Version}}' go.duckdb.org/libduckdb/windows-amd64)
+        n=${lib#v0.}; n=${n%%[.-]*}
+        want="v$((10#$n / 10000)).$((10#$n / 100 % 100)).$((10#$n % 100))"
+        if [ "$want" != "$DUCKDB_VERSION" ]; then
+          echo "go.mod has DuckDB $want ($lib); set version and sha256 in .github/actions/duckdb-windows/action.yml to match"
+          exit 1
+        fi
+        dir="$RUNNER_TEMP/duckdb"
+        mkdir -p "$dir"
+        curl -fsSL -o "$dir/libs.tar.gz" \
+          "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_VERSION/duckdb-shared-libs-windows-amd64.tar.gz"
+        echo "$DUCKDB_WINDOWS_SHA256  $dir/libs.tar.gz" | sha256sum -c -
+        tar -xzf "$dir/libs.tar.gz" -C "$dir"
+        win=$(cygpath -m "$dir")
+        echo "$(cygpath -w "$MSYS2_LOCATION")\\ucrt64\\bin" >> "$GITHUB_PATH"
+        echo "$(cygpath -w "$dir")" >> "$GITHUB_PATH"
+        {
+          echo "CGO_ENABLED=1"
+          echo "CGO_LDFLAGS=-L$win"
+          echo "GOFLAGS=-tags=duckdb_use_lib"
+        } >> "$GITHUB_ENV"
+        echo "dir=$(cygpath -w "$dir")" >> "$GITHUB_OUTPUT"

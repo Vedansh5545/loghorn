@@ -1,17 +1,21 @@
 name: release
 
-# Pushing a tag such as v0.3.0 tests that commit, builds the Linux binary and
-# publishes a GitHub release with it, install.sh and their checksums.
+# Pushing a tag such as v0.3.0 tests that commit on Linux and Windows, builds
+# and checks each platform's files, and publishes a GitHub release with them,
+# install.sh and their checksums:
+#   loghorn_linux_amd64.tar.gz           loghorn, LICENSE, README.md
+#   loghorn_X.Y.Z_windows_amd64.zip      loghorn.exe, duckdb.dll, LICENSE, README.md
+#   loghorn-setup-X.Y.Z.exe              the Windows installer (packaging/windows)
 
 on:
   push:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  release:
+  linux:
     # The oldest supported runner: the binary needs the glibc it was built
     # against (2.35 here) or newer, so an older image runs on more systems.
     runs-on: ubuntu-22.04
@@ -41,6 +45,9 @@ jobs:
       - name: check the binary
         run: |
           set -x
+          # Stripped: a build without -s -w is over 99 MB.
+          size=$(stat -c %s dist/loghorn)
+          if [ "$size" -gt $((90 * 1024 * 1024)) ]; then echo "dist/loghorn is $size bytes"; exit 1; fi
           # Only the C library: no libstdc++ or libgcc_s.
           ldd dist/loghorn
           if ldd dist/loghorn | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
@@ -60,11 +67,121 @@ jobs:
         run: |
           cp LICENSE README.md dist/
           tar -czf loghorn_linux_amd64.tar.gz -C dist loghorn LICENSE README.md
-          sha256sum loghorn_linux_amd64.tar.gz install.sh > checksums.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: loghorn_linux_amd64.tar.gz
+          if-no-files-found: error
+
+  windows:
+    # A pinned image, not windows-latest: the installer needs the Inno Setup
+    # it ships (6.7.1 in windows-2025), and the build step checks it.
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: DuckDB
+        id: duckdb
+        uses: ./.github/actions/duckdb-windows
+      - name: test
+        run: go test ./...
+      - name: build
+        # loghorn.exe links duckdb.dll, which ships next to it.
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags="-s -w" -o dist/loghorn.exe .
+          cp "$(cygpath -u '${{ steps.duckdb.outputs.dir }}')/duckdb.dll" dist/
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: check the binary
+        run: |
+          set -x
+          # Stripped: a build without -s -w is about 43 MB.
+          size=$(stat -c %s dist/loghorn.exe)
+          if [ "$size" -gt $((32 * 1024 * 1024)) ]; then echo "dist/loghorn.exe is $size bytes"; exit 1; fi
+          # No Visual C++ runtime: loghorn.exe uses only Windows, the UCRT
+          # (part of Windows 10 and later) and duckdb.dll, and duckdb.dll
+          # only Windows. A DuckDB release that needs the runtime fails here.
+          imports() { objdump -p "$1" | tr -d '\r' | sed -n 's/^[[:space:]]*DLL Name: //p' | tr 'A-Z' 'a-z'; }
+          imports dist/loghorn.exe
+          if imports dist/loghorn.exe | grep -vxE 'kernel32\.dll|api-ms-win-crt-[a-z]+-l1-1-0\.dll|duckdb\.dll'; then exit 1; fi
+          imports dist/duckdb.dll
+          if imports dist/duckdb.dll | grep -vxE 'kernel32\.dll|ws2_32\.dll|rstrtmgr\.dll'; then exit 1; fi
+          # The version serve reports is the tag.
+          go version -m dist/loghorn.exe | grep -E "^\s+mod\s+\S+\s+${GITHUB_REF_NAME}\s"
+          # serve starts (DuckDB loads from dist), answers a query, and stops
+          # cleanly through 'service stop', as the installer stops it.
+          mkdir -p "$RUNNER_TEMP/smoke"
+          tmp=$(cygpath -w "$RUNNER_TEMP/smoke")
+          export HOME=$tmp USERPROFILE=$tmp LOGHORN_DATA_DIR="$tmp\\data" LOGHORN_SOCKET="$tmp\\s.sock"
+          dist/loghorn.exe serve > "$RUNNER_TEMP/smoke/serve.log" 2>&1 &
+          pid=$!
+          for i in $(seq 100); do dist/loghorn.exe status > /dev/null 2>&1 && break; sleep 0.2; done
+          dist/loghorn.exe status
+          dist/loghorn.exe query -sql 'select 42 as answer' | tr -d '\r' | grep -x 42
+          dist/loghorn.exe service stop
+          wait $pid
+          cat "$RUNNER_TEMP/smoke/serve.log"
+      - name: package
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\loghorn.exe, dist\duckdb.dll, LICENSE, README.md `
+            -DestinationPath "loghorn_${env:VERSION}_windows_amd64.zip"
+      - name: installer
+        # The PNG wizard images need Inno Setup 6.5 or newer: use the
+        # runner's when it is, else install a pinned one.
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $have = [version]'0.0'
+          if (Test-Path $iscc) {
+            $fi = (Get-Item $iscc).VersionInfo
+            $have = [version]"$($fi.FileMajorPart).$($fi.FileMinorPart).$($fi.FileBuildPart)"
+          }
+          Write-Output "Inno Setup: $have ($iscc)"
+          if ($have -lt [version]'6.5') {
+            choco install innosetup --version 6.7.1 -y --no-progress --allow-downgrade
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=${env:VERSION}" packaging\windows\loghorn.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: |
+            loghorn_${{ env.VERSION }}_windows_amd64.zip
+            dist/loghorn-setup-${{ env.VERSION }}.exe
+          if-no-files-found: error
+
+  publish:
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: checksums
+        run: |
+          cp install.sh assets/
+          cd assets
+          sha256sum * > checksums.txt
           cat checksums.txt
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            loghorn_linux_amd64.tar.gz install.sh checksums.txt
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes assets/*

@@ -19,13 +19,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      # DuckDB's bundled static libraries don't link with MSYS2's gcc on
-      # Windows, so Windows links its shared library (duckdb.dll) instead.
-      # The version and checksum must match go.mod's duckdb-go: the check
-      # step below fails when they drift.
-      DUCKDB_VERSION: v2.0.1
-      DUCKDB_WINDOWS_SHA256: d51f23831423b82418ee1d5bae324484f9fbe4a2c2424fa5b6be3392453c62ce
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -36,39 +29,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: C compiler (Windows)
+      # A local action, so it runs after checkout.
+      - name: DuckDB (Windows)
         if: runner.os == 'Windows'
-        id: msys2
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          install: mingw-w64-ucrt-x86_64-gcc
-          path-type: inherit
-      - name: DuckDB DLL (Windows)
-        if: runner.os == 'Windows'
-        run: |
-          # go.mod's libduckdb v0.MMmmpp is DuckDB vM.m.p (20001 = 2.0.1).
-          lib=$(go list -m -f '{{.Version}}' go.duckdb.org/libduckdb/windows-amd64)
-          n=${lib#v0.}; n=${n%%[.-]*}
-          want="v$((10#$n / 10000)).$((10#$n / 100 % 100)).$((10#$n % 100))"
-          if [ "$want" != "$DUCKDB_VERSION" ]; then
-            echo "go.mod has DuckDB $want ($lib); set DUCKDB_VERSION and DUCKDB_WINDOWS_SHA256 in test.yml to match"
-            exit 1
-          fi
-          dir="$RUNNER_TEMP/duckdb"
-          mkdir -p "$dir"
-          curl -fsSL -o "$dir/libs.tar.gz" \
-            "https://github.com/duckdb/duckdb/releases/download/$DUCKDB_VERSION/duckdb-shared-libs-windows-amd64.tar.gz"
-          echo "$DUCKDB_WINDOWS_SHA256  $dir/libs.tar.gz" | sha256sum -c -
-          tar -xzf "$dir/libs.tar.gz" -C "$dir"
-          win=$(cygpath -m "$dir")
-          echo "$(cygpath -w '${{ steps.msys2.outputs.msys2-location }}')\\ucrt64\\bin" >> "$GITHUB_PATH"
-          echo "$(cygpath -w "$dir")" >> "$GITHUB_PATH"
-          {
-            echo "CGO_ENABLED=1"
-            echo "CGO_LDFLAGS=-L$win"
-            echo "GOFLAGS=-tags=duckdb_use_lib"
-          } >> "$GITHUB_ENV"
+        uses: ./.github/actions/duckdb-windows
       - name: gofmt
         # A Windows checkout has CRLF line ends, which gofmt reports.
         if: runner.os != 'Windows'
