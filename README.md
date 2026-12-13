@@ -175,8 +175,7 @@ While a `serve` you started by hand holds the data folder, the service's serve r
 (every 10 s on macOS, 5 s on Linux, logging each failed try) and takes over when yours
 stops; uninstall the service while you run `serve` by hand for long. On Linux a user
 service stops at logout unless `loginctl enable-linger` is set. On Windows, a console
-window may flash at login. Windows support is built and vetted but not
-yet tested on a Windows machine.
+window may flash at login.
 
 `serve` receives OTLP/HTTP on `127.0.0.1:4318` and OTLP/gRPC on `127.0.0.1:4317`
 (and on `[::1]` at the same ports when IPv6 loopback is available, so an SDK that
