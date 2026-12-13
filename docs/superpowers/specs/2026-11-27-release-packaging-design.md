@@ -29,8 +29,8 @@ full-size debug build.
 
 ## Non-goals
 
-- Windows. `run` uses Unix process groups and loghorn has never been built
-  for Windows. Windows (Scoop/winget) comes after `run` works there.
+- Windows was a non-goal until `run` worked there. It does now (issue #19);
+  see Windows below.
 - Alpine/musl. DuckDB's prebuilt libraries are glibc-only.
 - Apple signing and notarization. The formula and `install.sh` don't
   trigger Gatekeeper (see below), so the $99/yr account can wait.
@@ -253,6 +253,37 @@ skips the tap bump.
   ubuntu-22.04 and macos-latest, guarded so it skips until the first
   release exists.
 
+### Windows (added 2026-12-13, issue #19)
+
+- **Two files.** DuckDB's static libraries don't link with MSYS2's gcc, so
+  Windows links `duckdb.dll` (from DuckDB's release, checksum pinned in
+  `.github/actions/duckdb-windows`, which `test.yml` uses too) and ships it
+  next to `loghorn.exe`. Neither needs the Visual C++ runtime: `loghorn.exe`
+  imports Windows, the UCRT (in Windows 10 and later) and `duckdb.dll`, and
+  `duckdb.dll` only Windows. The release job fails if either imports more.
+- **Release job** (`windows` in `release.yml`, on `windows-2025`): `go test`,
+  `-trimpath -ldflags="-s -w"`, a 32 MB size guard (unstripped is about
+  43 MB), the version check from `go version -m`, and a smoke test that
+  starts serve from `dist\`, runs `status` and a query, and stops it with
+  `service stop`, as the installer does. It publishes
+  `loghorn_X.Y.Z_windows_amd64.zip` (`loghorn.exe`, `duckdb.dll`, `LICENSE`,
+  `README.md`) and `loghorn-setup-X.Y.Z.exe`. A `publish` job writes
+  `checksums.txt` over every platform's files and creates the release.
+- **Installer** (`packaging/windows/loghorn.iss`, Inno Setup 6.5+: the
+  runner's, else a pinned one from Chocolatey): per user, no admin rights,
+  into `%LOCALAPPDATA%\Programs\loghorn`, added to the user's PATH. A
+  "Start loghorn at login" box runs `loghorn service install`. An upgrade
+  stops serve with the installed `loghorn service stop` before replacing
+  files (and stops if that fails), then starts it again if the service is
+  installed. Uninstall runs `service uninstall` (or `service stop`), takes
+  the folder off PATH, and deletes `%LOCALAPPDATA%\loghorn` only if the user
+  answers yes. Install and uninstall aren't tested in CI (the user's call:
+  they are a registry value and a PATH entry);
+  `TestServeStopRequestExitsCleanly` covers the stop they rely on.
+- **Not signed** (issue #20): a downloaded setup.exe gets SmartScreen's
+  "More info → Run anyway". Scoop downloads carry no mark of the web, so
+  Scoop is the first channel the README gives, then winget, then setup.exe.
+
 ### README
 
 The Quick start lists, in this order:
@@ -298,5 +329,5 @@ Delete that prerelease once `v0.1.0` is out.
 
 ## Open with the user
 
-None. Windows (out), Homebrew (formula plus bottles) and the glibc 2.35
+None. Homebrew (formula plus bottles) and the glibc 2.35
 floor (no EL9) were decided on 2026-11-27.

@@ -45,6 +45,31 @@ release. Run it again to upgrade, then run `loghorn service install` again (or r
 [releases page](https://github.com/jimbeveridge/loghorn/releases) and put `loghorn`
 on your `PATH` yourself.
 
+On Windows 10 or 11 (x64), install with [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add loghorn https://github.com/jimbeveridge/scoop-loghorn
+scoop install loghorn
+```
+
+Scoop won't update loghorn while serve runs: `loghorn service stop`, then
+`scoop update loghorn`, which starts serve again if the service is installed.
+
+Or with winget, which runs the installer below silently:
+
+```powershell
+winget install JimBeveridge.loghorn
+```
+
+Or download `loghorn-setup-X.Y.Z.exe` from the
+[releases page](https://github.com/jimbeveridge/loghorn/releases). It installs for you
+alone, with no administrator rights, into `%LOCALAPPDATA%\Programs\loghorn`, adds that
+to your `PATH`, and can start serve at every login (`loghorn service install`). Running
+a newer one upgrades in place. The installer isn't signed yet, so Windows SmartScreen
+says "Windows protected your PC": choose **More info**, then **Run anyway**.
+`loghorn_X.Y.Z_windows_amd64.zip` holds the same two files, `loghorn.exe` and
+`duckdb.dll`, to keep together on your `PATH`.
+
 Elsewhere, build it with Go 1.26.1 or newer:
 
 ```sh
@@ -175,8 +200,7 @@ While a `serve` you started by hand holds the data folder, the service's serve r
 (every 10 s on macOS, 5 s on Linux, logging each failed try) and takes over when yours
 stops; uninstall the service while you run `serve` by hand for long. On Linux a user
 service stops at logout unless `loginctl enable-linger` is set. On Windows, a console
-window may flash at login. Windows support is built and vetted but not
-yet tested on a Windows machine.
+window may flash at login.
 
 `serve` receives OTLP/HTTP on `127.0.0.1:4318` and OTLP/gRPC on `127.0.0.1:4317`
 (and on `[::1]` at the same ports when IPv6 loopback is available, so an SDK that

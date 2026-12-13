@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+# A template: __VERSION__ and __SHA256__ are filled in per release (see README.md here).
+PackageIdentifier: JimBeveridge.loghorn
+PackageVersion: __VERSION__
+MinimumOSVersion: 10.0.0.0
+InstallerType: inno
+Scope: user
+InstallModes:
+- interactive
+- silent
+- silentWithProgress
+UpgradeBehavior: install
+Commands:
+- loghorn
+# The AppId in packaging/windows/loghorn.iss, as Inno Setup names its
+# uninstall entry.
+ProductCode: '{DA133A29-6182-4C14-B4F8-F5FEA0977EE6}_is1'
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/jimbeveridge/loghorn/releases/download/v__VERSION__/loghorn-setup-__VERSION__.exe
+  InstallerSha256: __SHA256__
+ManifestType: installer
+ManifestVersion: 1.10.0

@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+# A template: __VERSION__ is filled in per release (see README.md here).
+PackageIdentifier: JimBeveridge.loghorn
+PackageVersion: __VERSION__
+PackageLocale: en-US
+Publisher: Jim Beveridge
+PublisherUrl: https://github.com/jimbeveridge
+PackageName: loghorn
+PackageUrl: https://github.com/jimbeveridge/loghorn
+License: Apache-2.0
+LicenseUrl: https://github.com/jimbeveridge/loghorn/blob/main/LICENSE
+ShortDescription: Production-grade observability for your local dev loop.
+Description: |-
+  loghorn records your dev server's logs and OpenTelemetry traces on your own
+  machine and lets you query them, from plain text to structured JSON, traces,
+  latency heatmaps and request-level analysis. No account, no cloud: your logs
+  never leave localhost.
+Tags:
+- logging
+- observability
+- opentelemetry
+- tracing
+- developer-tools
+ReleaseNotesUrl: https://github.com/jimbeveridge/loghorn/releases/tag/v__VERSION__
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0
