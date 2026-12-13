@@ -238,8 +238,9 @@ begin
   Dir := ExpandConstant('{localappdata}\loghorn');
   if not DirExists(Dir) then
     exit;
-  if SuppressibleMsgBox('Also delete loghorn''s data folder?' + #13#10#13#10 + Dir +
-    #13#10#13#10 + 'It holds the logs and spans loghorn recorded, and serve''s ' +
+  // No line may start with '#': the preprocessor reads it as a directive.
+  if SuppressibleMsgBox('Also delete loghorn''s data folder?' + #13#10#13#10 + Dir + #13#10#13#10 +
+    'It holds the logs and spans loghorn recorded, and serve''s ' +
     'log. Choose No to keep it for a later install.',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) <> IDYES then
     exit;
