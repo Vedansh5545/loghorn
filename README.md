@@ -1,5 +1,11 @@
 <img src="images/logo.svg" alt="Loghorn" width="300">
 
+[![test](https://github.com/jimbeveridge/loghorn/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/jimbeveridge/loghorn/actions/workflows/test.yml)
+[![release](https://img.shields.io/github/v/release/jimbeveridge/loghorn?sort=semver)](https://github.com/jimbeveridge/loghorn/releases/latest)
+[![Go Report Card](https://goreportcard.com/badge/github.com/jimbeveridge/loghorn)](https://goreportcard.com/report/github.com/jimbeveridge/loghorn)
+[![Go version](https://img.shields.io/github/go-mod/go-version/jimbeveridge/loghorn)](go.mod)
+[![license](https://img.shields.io/github/license/jimbeveridge/loghorn)](LICENSE)
+
 # loghorn
 
 **Production-grade observability for your local dev loop.**
