@@ -121,6 +121,48 @@ func TestServeCommand(t *testing.T) {
 	}
 }
 
+// TestServeStopRequestExitsCleanly stops a real serve the way 'service stop'
+// and 'service uninstall' do on Windows (and an installer before it replaces
+// the files): with the socket's stop request. serve must exit 0 in the time
+// stop waits, remove its socket, release the data folder, and keep what it
+// stored.
+func TestServeStopRequestExitsCleanly(t *testing.T) {
+	e := newServeEnv(t)
+	cmd, stderr := e.startServe(t)
+	r := e.run(t, nil, nil, "run", "--", "sh", "-c",
+		`echo '{"labels":{"schema":"app"},"message":"before-stop"}'`)
+	if r.code != 0 {
+		t.Fatalf("run: code %d stderr %q", r.code, r.stderr)
+	}
+	e.waitLog(t, `"message":"before-stop"`)
+
+	if err := sock.RequestStop(e.socket); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve exited with %v; stderr:\n%s", err, stderr.String())
+		}
+	case <-time.After(serviceStopWait):
+		t.Fatalf("serve still running %s after the stop request; stderr:\n%s", serviceStopWait, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "loghorn serve: stopped") {
+		t.Errorf("stderr lacks the stop line:\n%s", stderr.String())
+	}
+	if _, err := os.Lstat(e.socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket left behind: %v", err)
+	}
+
+	// The data folder's lock is free and the store reopens with the record.
+	e.startServe(t)
+	if !strings.Contains(e.stored(t), `"message":"before-stop"`) {
+		t.Fatal("the record stored before the stop is gone")
+	}
+}
+
 func TestServePortInUseMessage(t *testing.T) {
 	e := newServeEnv(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
