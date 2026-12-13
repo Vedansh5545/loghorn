@@ -4,7 +4,7 @@
 [![release](https://img.shields.io/github/v/release/jimbeveridge/loghorn?sort=semver)](https://github.com/jimbeveridge/loghorn/releases/latest)
 [![Go Report Card](https://goreportcard.com/badge/github.com/jimbeveridge/loghorn)](https://goreportcard.com/report/github.com/jimbeveridge/loghorn)
 [![Go version](https://img.shields.io/github/go-mod/go-version/jimbeveridge/loghorn)](go.mod)
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![license](https://img.shields.io/github/license/jimbeveridge/loghorn)](LICENSE)
 
 # loghorn
 
