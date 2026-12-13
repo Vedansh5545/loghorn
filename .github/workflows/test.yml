@@ -1,8 +1,22 @@
 name: test
 
+# Changes no test reads don't run the tests: packaging (packaging.yml checks
+# it), the docs other than README.md (TestReadmeUsageMatchesHelp reads it),
+# the logo files and the release workflow.
 on:
   push:
+    paths-ignore: &untested
+      - "packaging/**"
+      - "docs/**"
+      - "images/**"
+      - "CLAUDE.md"
+      - "COMPETITORS.md"
+      - "LICENSE"
+      - "install.sh"
+      - ".github/workflows/release.yml"
+      - ".github/workflows/packaging.yml"
   pull_request:
+    paths-ignore: *untested
 
 permissions:
   contents: read
