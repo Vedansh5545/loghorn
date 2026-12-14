@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -162,5 +165,93 @@ func TestGHAllJobsFilter(t *testing.T) {
 	}
 	if !strings.Contains(r.stdout, "panic: boom") || strings.Contains(r.stdout, "ok build") {
 		t.Errorf("stdout %q", r.stdout)
+	}
+}
+
+// In -web, -gh-trace with -gh-all-jobs puts the run's spans and its jobs' log
+// lines in one service, the repository, and the plain CI lines in the
+// github-actions stream.
+func TestGHTraceWebSharesTheRepoService(t *testing.T) {
+	env := withStubGH(t, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := loghornCmd(t, ctx, t.TempDir(), "-web", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-trace", "-gh-all-jobs")
+	cmd.Env = append(cmd.Env, env...)
+	devNull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devNull.Close()
+	cmd.Stdin = devNull
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cmd.Process.Signal(os.Interrupt)
+		_ = cmd.Wait()
+	}()
+	base, seen := "", []string{}
+	sc := bufio.NewScanner(stderr)
+	for sc.Scan() {
+		line := sc.Text()
+		seen = append(seen, line)
+		if _, url, ok := strings.Cut(line, "web view at "); ok {
+			base = strings.TrimSpace(url)
+			break
+		}
+	}
+	if base == "" {
+		t.Fatalf("no web view address; stderr:\n%s", strings.Join(seen, "\n"))
+	}
+	go func() { // keep draining, so the process never blocks on stderr
+		for sc.Scan() {
+		}
+	}()
+
+	type kinds struct {
+		Kinds []struct {
+			Name  string `json:"name"`
+			Count int    `json:"count"`
+		} `json:"kinds"`
+		Services []struct {
+			Key   string `json:"key"`
+			Count int    `json:"count"`
+		} `json:"services"`
+	}
+	get := func(source string) kinds {
+		t.Helper()
+		resp, err := http.Get(base + "/api/kinds?source=" + source + "&service=*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("/api/kinds?source=%s: %s", source, resp.Status)
+		}
+		var k kinds
+		if err := json.NewDecoder(resp.Body).Decode(&k); err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	for _, source := range []string{"log", "otel"} {
+		k := get(source)
+		if len(k.Services) != 1 || k.Services[0].Key != "o/r" || k.Services[0].Count == 0 {
+			t.Errorf("source %s services = %+v, want only o/r", source, k.Services)
+		}
+	}
+	if k := get("otel"); len(k.Services) == 1 && k.Services[0].Count != 7 {
+		t.Errorf("spans = %d, want 7", k.Services[0].Count)
+	}
+	found := false
+	for _, kd := range get("log").Kinds {
+		found = found || kd.Name == "github-actions"
+	}
+	if !found {
+		t.Errorf("no github-actions stream among the log kinds")
 	}
 }

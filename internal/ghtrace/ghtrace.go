@@ -190,14 +190,19 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 			}
 			sEnd, okSEnd := parseTime(s.CompletedAt)
 			stepKey := jobKey + "/step/" + strconv.FormatInt(s.Number, 10)
+			// A step span repeats only what filtering needs: its job's name
+			// (to narrow the Spans views to one job) and its number. The job's
+			// ID and log link are on its parent, and the step's own link is
+			// that link plus #step:<number>:1, so they aren't repeated here:
+			// a run has an order of magnitude more steps than jobs. Its result
+			// is kept only when the status doesn't already say it (a passed
+			// step is status ok).
 			attrs := map[string]any{
-				"cicd.pipeline.task.run.result": result(s.Conclusion),
-				"gh.job":                        j.Name,
-				"gh.job_id":                     strconv.FormatInt(j.ID, 10),
-				"gh.step.number":                s.Number,
+				"gh.job":         j.Name,
+				"gh.step.number": s.Number,
 			}
-			if j.HTMLURL != "" {
-				attrs["url.full"] = fmt.Sprintf("%s#step:%d:1", j.HTMLURL, s.Number)
+			if s.Conclusion != "success" {
+				attrs["cicd.pipeline.task.run.result"] = result(s.Conclusion)
 			}
 			dropEmpty(attrs)
 			stepSpans = append(stepSpans, newSpan(traceID, hexID(stepKey, 8), jobID, s.Name, sStart, sEnd, okSEnd, s.Conclusion, attrs, repo))

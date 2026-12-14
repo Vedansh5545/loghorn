@@ -89,7 +89,7 @@ func TestSpansBuildsARunJobStepTree(t *testing.T) {
 		t.Fatalf("step span = %v", goTest)
 	}
 	attrs := goTest["attributes"].(map[string]any)
-	if attrs["url.full"] != "https://github.com/o/r/actions/runs/900/job/12#step:2:1" || attrs["cicd.pipeline.task.run.result"] != "failure" {
+	if attrs["gh.job"] != "test" || attrs["gh.step.number"] != 2.0 || attrs["cicd.pipeline.task.run.result"] != "failure" {
 		t.Fatalf("step attributes = %v", attrs)
 	}
 	for _, s := range spans {
@@ -325,5 +325,23 @@ func TestFailedJobWithoutAFailedStepKeepsItsErrors(t *testing.T) {
 	if len(failures) != 1 || failures[0].Step != "" || len(failures[0].Messages) != 1 ||
 		!strings.Contains(failures[0].Messages[0], "maximum execution time") {
 		t.Fatalf("failures = %+v", failures)
+	}
+}
+
+// A passing step's span leaves out what its parent or its status already
+// says; the job span keeps the job's ID and log link.
+func TestPassingStepSpansStaySmall(t *testing.T) {
+	lines, _, _ := Spans(testJobs(), nil, Options{})
+	spans := decode(t, lines)
+	build := byName(t, spans, "go build", "build")
+	attrs := build["attributes"].(map[string]any)
+	for _, k := range []string{"gh.job_id", "url.full", "cicd.pipeline.task.run.result"} {
+		if _, ok := attrs[k]; ok {
+			t.Errorf("passing step span carries %s: %v", k, attrs)
+		}
+	}
+	job := byName(t, spans, "build", "")["attributes"].(map[string]any)
+	if job["gh.job_id"] != "11" || job["cicd.pipeline.task.run.url.full"] != "https://github.com/o/r/actions/runs/900/job/11" {
+		t.Errorf("job span attributes = %v", job)
 	}
 }

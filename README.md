@@ -154,8 +154,11 @@ run's steps with each other (a replay holds one run). `##[error]` and `##[warnin
 lines become events on the step they were written in, up to 20 of each per span (the
 rest are counted in `gh.events_dropped`), so a flood of warnings can't push out the
 error. Only the failed jobs' logs are downloaded, for those lines, so a run of
-thousands of log lines is stored as one span per job and step; each step span keeps a
-link to its log on GitHub (`url.full`). Trace and span IDs come from the run, attempt,
+thousands of log lines is stored as one span per job and step. Each job span keeps a
+link to its log on GitHub (`cicd.pipeline.task.run.url.full`); a step's log is that
+link plus `#step:<gh.step.number>:1`. Step spans carry only what filtering needs
+(`gh.job` and `gh.step.number`, plus the result when the step didn't pass), so a span
+averages about 430 bytes. Trace and span IDs come from the run, attempt,
 job and step, so importing a run twice gives the same trace. Skipped jobs and steps
 never ran, so they have no span, and a run that is cancelled or still running says so
 on its root span. With `-filter`, it prints each failed step and its error lines; a
