@@ -23,12 +23,17 @@ import (
 
 const openUsage = `Usage: loghorn open [flags] <file | - | GitHub Actions URL>
        loghorn open [flags] -gh-job ID
-       loghorn open [flags] -gh-run ID
+       loghorn open [flags] -gh-run ID [-gh-all-jobs] [-gh-trace]
 
 Open a finished log in a temporary web view (its URL goes to stderr; Ctrl-C
 ends it), or with -filter print its important records. Nothing is recorded.
 A GitHub Actions run or job is fetched with the gh CLI; a run shows its first
-failed job (or its first job) and lists the others.
+failed job (or its first job) and lists the others. With -gh-all-jobs a run
+shows every job's log, each record tagged with gh.job and gh.job_id. With
+-gh-trace a run becomes a trace: a span per job and step from the jobs API,
+its error and warning lines as events on their step, and only the failed
+jobs' logs downloaded (every job's with -gh-all-jobs); -filter prints each
+failed job or step with its error lines.
 `
 
 // openSrc is the one log open reads.
@@ -74,6 +79,8 @@ func cmdOpen(args []string, env cliEnv) int {
 	webPort := fs.Int("web-port", 0, "port for the view (0 picks a free one)")
 	ghJob := fs.String("gh-job", "", "a GitHub Actions job's log, by job ID or job URL (needs gh)")
 	ghRun := fs.String("gh-run", "", "the first failed job of a GitHub Actions run, by run ID or run URL (needs gh)")
+	ghAllJobs := fs.Bool("gh-all-jobs", false, "with a run, every job's log, each record tagged with its job (gh.job, gh.job_id)")
+	ghTrace := fs.Bool("gh-trace", false, "with a run, a trace of its jobs and steps with their errors as events; reads only failed jobs' logs")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {
 		return code
@@ -89,9 +96,21 @@ func cmdOpen(args []string, env cliEnv) int {
 	if err != nil {
 		return usageError(env, "%v", err)
 	}
+	gh := ghRunOpts{allJobs: *ghAllJobs, trace: *ghTrace}
+	for _, f := range []struct {
+		name string
+		on   bool
+	}{{"-gh-all-jobs", gh.allJobs}, {"-gh-trace", gh.trace}} {
+		if f.on && src.kind != "gh-run" {
+			return usageError(env, "%s needs a GitHub Actions run: -gh-run ID or a run URL", f.name)
+		}
+	}
 	cfg, _, cwd, code, ok := loadRepoConfig(env)
 	if !ok {
 		return code
+	}
+	if gh.allJobs || gh.trace {
+		return openGHRun(src, gh, *filter, !*filter || *view, *webPort, cfg, cwd, env)
 	}
 	return openLog(src, *filter, !*filter || *view, *webPort, cfg, cwd, env)
 }
@@ -107,6 +126,8 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	// for the next record, not for a timer; stdin is live and keeps the
 	// default quiet flush.
 	var joinQuiet time.Duration
+	var gl *ghLog // a GitHub job's log, read through ghLogData
+	repo := ""
 	name := openName(src, ghjob.Ref{})
 	switch src.kind {
 	case "file":
@@ -126,8 +147,12 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	case "stdin":
 		data = env.stdin
 	case "gh-job", "gh-run":
-		ref, logBytes := fetchGHLog(src)
-		data = bytes.NewReader(logBytes)
+		ref, job, logBytes := fetchGHLog(src)
+		gl = &ghLog{data: logBytes, fetched: true, failed: job.Failed()}
+		repo = job.Repo()
+		if repo == "" {
+			repo = ref.Repo
+		}
 		name = openName(src, ref)
 		mode = store.ModeGHJob
 		joinQuiet = -1
@@ -138,6 +163,14 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	if view {
 		ws = startView(webPort, cwd, name, mode, cfg.Input)
 		defer ws.close()
+	}
+	// A GitHub job's records name no app; they take the repository's. Any
+	// other source keeps the store's default.
+	if repo != "" {
+		ws.store().SetFallbackApp(repo)
+	}
+	if gl != nil {
+		data = bytes.NewReader(ghLogData(gl.data, gl, filter, view))
 	}
 	rec := recorder.New(recorder.Options{Store: ws.store(), Input: cfg.Input})
 	var out io.Writer = io.Discard
@@ -167,7 +200,7 @@ func storedLogName(path string) bool {
 // fetchGHLog fetches the whole log of the job src names (a run's first failed
 // job, for a run), so a missing gh, a failed login or a wrong ID is reported
 // before anything is served. Every failure exits.
-func fetchGHLog(src openSrc) (ghjob.Ref, []byte) {
+func fetchGHLog(src openSrc) (ghjob.Ref, ghjob.Job, []byte) {
 	var ref ghjob.Ref
 	if src.kind == "gh-job" {
 		var err error
@@ -192,7 +225,7 @@ func fetchGHLog(src openSrc) (ghjob.Ref, []byte) {
 		os.Exit(1)
 	}
 	fmt.Fprintln(os.Stderr, "loghorn:", job.Describe(ref.Job))
-	return ref, logBytes
+	return ref, job, logBytes
 }
 
 // openName is what the view's title names for src: a file's base name,
@@ -218,6 +251,10 @@ func openName(src openSrc, ref ghjob.Ref) string {
 // another can be named with -gh-job.
 func pickRunJob(run ghjob.RunRef) ghjob.Ref {
 	jobs, err := ghjob.Jobs(run)
+	if errors.Is(err, ghjob.ErrJobListCut) {
+		fmt.Fprintf(os.Stderr, "loghorn: warning: %v; choosing among the first %d\n", err, len(jobs))
+		err = nil
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "loghorn:", err)
 		if run.Repo == "" {
