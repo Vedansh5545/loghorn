@@ -41,7 +41,8 @@ func stubGH(t *testing.T, fn func(args ...string) ([]byte, error)) *[][]string {
 		calls = append(calls, args)
 		return fn(args...)
 	}
-	t.Cleanup(func() { runGH = old })
+	escapesNeeded.Store(false)
+	t.Cleanup(func() { runGH = old; escapesNeeded.Store(false) })
 	return &calls
 }
 
@@ -101,6 +102,49 @@ func TestFetchLogMakesOneCall(t *testing.T) {
 	}
 	if string(logs) != "2026-11-16T20:56:51Z hello\n" {
 		t.Fatalf("logs = %q", logs)
+	}
+}
+
+// Newer gh refuses a log with escape sequences unless told to allow them;
+// FetchLog asks again with the flag, and only then, since older gh lacks it.
+// Once refused, later logs pass the flag at once instead of downloading twice.
+func TestFetchLogRetriesWithEscapesAllowed(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		if args[1] != allowEscapes {
+			return nil, errors.New("gh api repos/o/r/actions/jobs/9/logs: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway")
+		}
+		return []byte("\xef\xbb\xbf2026-11-16T20:56:51Z \x1b[31mred\x1b[0m\n"), nil
+	})
+	logs, err := FetchLog(Ref{Repo: "o/r", Job: "9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"api", "repos/o/r/actions/jobs/9/logs"},
+		{"api", allowEscapes, "repos/o/r/actions/jobs/9/logs"},
+	}
+	if !reflect.DeepEqual(*calls, want) {
+		t.Fatalf("gh calls = %v, want %v", *calls, want)
+	}
+	if string(logs) != "2026-11-16T20:56:51Z \x1b[31mred\x1b[0m\n" {
+		t.Fatalf("logs = %q", logs)
+	}
+	if _, err := FetchLog(Ref{Repo: "o/r", Job: "10"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := (*calls)[2]; !reflect.DeepEqual(got, []string{"api", allowEscapes, "repos/o/r/actions/jobs/10/logs"}) || len(*calls) != 3 {
+		t.Fatalf("second log: gh calls = %v", *calls)
+	}
+}
+
+// Any other gh error is returned as it is, with no second call.
+func TestFetchLogOtherErrorNoRetry(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) { return nil, errors.New("HTTP 410: Gone") })
+	if _, err := FetchLog(Ref{Repo: "o/r", Job: "9"}); err == nil || !strings.Contains(err.Error(), "410") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("gh calls = %v, want one", *calls)
 	}
 }
 

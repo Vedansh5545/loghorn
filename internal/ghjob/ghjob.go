@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode"
 )
 
@@ -240,13 +241,21 @@ var runGH = func(args ...string) ([]byte, error) {
 // bom is the UTF-8 byte order mark GitHub starts every job log with.
 var bom = []byte("\xef\xbb\xbf")
 
-// api runs `gh api` against host (empty for gh's default).
-func api(host, path string) ([]byte, error) {
+// allowEscapes is the gh api flag that lets a response with terminal escape
+// sequences through; gh names it in the error when it refuses one.
+const allowEscapes = "--allow-escape-sequences"
+
+// escapesNeeded is set once gh has refused a log for its escape sequences.
+var escapesNeeded atomic.Bool
+
+// api runs `gh api` against host (empty for gh's default); rest is extra
+// flags, then the path.
+func api(host string, rest ...string) ([]byte, error) {
 	args := []string{"api"}
 	if host != "" {
 		args = append(args, "--hostname", host)
 	}
-	return runGH(append(args, path)...)
+	return runGH(append(args, rest...)...)
 }
 
 // repoPath is "repos/<owner>/<name>", or gh's placeholders for the current
@@ -336,7 +345,24 @@ func Fetch(r Ref) (Job, []byte, error) {
 // FetchLog downloads a job's whole log without looking the job up, for a
 // caller that already has its record (from Jobs, say).
 func FetchLog(r Ref) ([]byte, error) {
-	logs, err := api(r.Host, repoPath(r.Repo)+"/actions/jobs/"+r.Job+"/logs")
+	path := repoPath(r.Repo) + "/actions/jobs/" + r.Job + "/logs"
+	// Newer gh refuses to print a response holding terminal escape
+	// sequences, which nearly every CI log does, unless told to; older gh
+	// doesn't know the flag, so it is passed only once gh has asked for it,
+	// and from then on (a refusal costs a whole download). The log is
+	// cleaned (CleanLog) before anything shows it.
+	if escapesNeeded.Load() {
+		logs, err := api(r.Host, allowEscapes, path)
+		if err != nil {
+			return nil, err
+		}
+		return bytes.TrimPrefix(logs, bom), nil
+	}
+	logs, err := api(r.Host, path)
+	if err != nil && strings.Contains(err.Error(), allowEscapes) {
+		escapesNeeded.Store(true)
+		logs, err = api(r.Host, allowEscapes, path)
+	}
 	if err != nil {
 		return nil, err
 	}
