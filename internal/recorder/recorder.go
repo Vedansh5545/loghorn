@@ -25,6 +25,10 @@ type Options struct {
 	Alert           func(e entry.Entry) // called with each stored important entry; nil = none
 	DedupeAfterOTLP bool                // once an OTLP record arrives, stop storing input lines that are JSON objects
 	Now             func() time.Time    // nil = time.Now
+	// Fields are added to every stored record that has no field of that name,
+	// such as the job a GitHub Actions log line came from; nil = none. Values
+	// must be types record.Record.Fields holds (a string, say).
+	Fields map[string]any
 }
 
 // Recorder serialises records from concurrent sources.
@@ -87,6 +91,11 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 			received = now
 		}
 		if rc, ok := record.Normalize(e, r.o.Input); ok {
+			for k, v := range r.o.Fields {
+				if _, has := rc.Fields[k]; !has {
+					rc.Fields[k] = v
+				}
+			}
 			r.o.Store.Add(rc, received)
 		}
 	}

@@ -41,6 +41,8 @@ Usage:
   loghorn -web|-filter -historical         replay the stored logs
   loghorn -web|-filter -gh-job <id|url>    replay a GitHub Actions job
   loghorn -web|-filter -gh-run <id|url>    replay one job of a GitHub Actions run
+  loghorn -web|-filter -gh-run <id|url> -gh-all-jobs   replay every job of the run
+  loghorn -web|-filter -gh-run <id|url> -gh-trace      the run as a trace of jobs and steps
 
 With a command after --, loghorn is a transparent wrapper: the command's
 stdout and stderr reach the terminal unchanged (through a pty when stdout is a
@@ -62,7 +64,11 @@ Replays read a finished log and never write .loghorn, so they need -web or
 -filter to show anything: a file on stdin (loghorn < file); -historical, the
 stored days oldest first, then today; -gh-job, one GitHub Actions job by job
 ID or URL; and -gh-run, a run by run ID or URL, which shows its first failed
-job (or its first job) and lists the others on stderr. The GitHub flags fetch
+job (or its first job) and lists the others on stderr, or with -gh-all-jobs
+replays every job, tagging each record with gh.job and gh.job_id. With
+-gh-trace a run becomes a trace instead: a span per job and step from the jobs
+API, error and warning lines as events on their step, and only the failed
+jobs' logs downloaded (every job's with -gh-all-jobs). The GitHub flags fetch
 through the gh CLI, so gh must be installed and logged in; with a bare ID the
 repository is the one the current directory's git remote points at. Replay
 flags refuse a command or piped stdin, so from cron or CI pass </dev/null.
@@ -111,6 +117,8 @@ type opts struct {
 	historical   bool
 	ghRun        string
 	ghJob        string
+	ghAllJobs    bool
+	ghTrace      bool
 	config       bool
 	web          bool
 	otel         bool
@@ -130,6 +138,8 @@ func parseFlags() opts {
 	flag.BoolVar(&o.historical, "historical", false, "replay the stored log files (oldest day first, then today); needs -web or -filter")
 	flag.StringVar(&o.ghRun, "gh-run", "", "replay the first failed job of a GitHub Actions run, by run ID or run URL (needs gh, and -web or -filter)")
 	flag.StringVar(&o.ghJob, "gh-job", "", "replay a GitHub Actions job's log, by job ID or job URL (needs gh, and -web or -filter)")
+	flag.BoolVar(&o.ghAllJobs, "gh-all-jobs", false, "with -gh-run, replay every job of the run, each record tagged with its job (gh.job, gh.job_id)")
+	flag.BoolVar(&o.ghTrace, "gh-trace", false, "with -gh-run, show the run as a trace: a span per job and step, errors as events; reads only failed jobs' logs")
 	flag.BoolVar(&o.config, "config", false, "print the config file in effect and the settings it resolves to, then exit")
 	flag.BoolVar(&o.otel, "otel", false, "receive the command's OTLP/HTTP logs and traces on 127.0.0.1 and record them (needs -- <command>)")
 	flag.BoolVar(&o.web, "web", false, "serve the web query view on 127.0.0.1 and print its URL to stderr")
@@ -151,6 +161,14 @@ func main() {
 
 	if n := countSet(o.historical, o.ghJob != "", o.ghRun != ""); n > 1 {
 		fmt.Fprintln(os.Stderr, "loghorn: use only one of -historical, -gh-job and -gh-run")
+		os.Exit(2)
+	}
+	if o.ghAllJobs && o.ghRun == "" {
+		fmt.Fprintln(os.Stderr, "loghorn: -gh-all-jobs needs -gh-run")
+		os.Exit(2)
+	}
+	if o.ghTrace && o.ghRun == "" {
+		fmt.Fprintln(os.Stderr, "loghorn: -gh-trace needs -gh-run")
 		os.Exit(2)
 	}
 	m := mode{kind: detectInput(o.args, os.Stdin, o.historical, o.ghJob, o.ghRun), web: o.web, filter: o.filter, otel: o.otel}

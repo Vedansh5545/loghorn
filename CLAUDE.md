@@ -99,3 +99,23 @@ git root (`.git` may be a file in a worktree), and outside git must not walk
 above its start directory, or it picks up the user-level `~/.config/loghorn`.
 Test it with no `.git` and with `HOME` as an ancestor of the start directory
 (see `schema.FindConfigDir`).
+
+## GitHub imports (`internal/ghjob`, `internal/ghtrace`)
+
+- `ghtrace` writes span lines in the `-otel` receiver's format by hand (its
+  `span` struct mirrors `internal/otlp` `spanLine`). A key added to or renamed
+  in `spanLine` must be mirrored there, or GitHub traces and OTLP traces
+  disagree in the Spans views. `accept_test.go` feeds every line through
+  `record.NormalizeSpan`.
+- Both packages' non-test code uses only the standard library, so it builds
+  without module downloads. Keep it that way. (`ghtrace/accept_test.go`
+  imports `internal/record`, which does need modules.)
+- Job and step names and log lines are written by whoever edits the workflow,
+  on a public repository anyone opening a pull request: strip control
+  characters, escape sequences and bidi marks before they reach the terminal
+  or the web view (`ghjob.CleanText`, `ghjob.CleanLog` for whole logs).
+- A GitHub import's records name no service, so `runReplay` sets the store's
+  fallback service to the repository before adding anything; its spans carry
+  the same name, so logs and trace share a service.
+- Read logs with `ghjob.EachLine`, not a `bufio.Scanner`: a scanner stops at
+  its buffer size and drops the rest of the log without an error.

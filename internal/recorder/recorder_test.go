@@ -82,6 +82,22 @@ func TestReplayHasNoReceivedTime(t *testing.T) {
 	}
 }
 
+func TestFieldsAddedToStoredRecords(t *testing.T) {
+	g := newRig(Options{Fields: map[string]any{"gh.job": "build", "message": "not this"}})
+	g.r.Line([]byte(lineA))
+	g.r.Line([]byte(lineB))
+	recs, _ := g.st.Snapshot()
+	if len(recs) != 1 {
+		t.Fatalf("recs = %d, want 1", len(recs))
+	}
+	if got := recs[0].Fields["gh.job"]; got != "build" {
+		t.Errorf("gh.job = %v, want build", got)
+	}
+	if got := recs[0].Fields["message"]; got != "a" {
+		t.Errorf("message = %v, want the record's own a", got)
+	}
+}
+
 func feed(g *rig) (c entry.Entry) {
 	g.r.Line([]byte(lineA))
 	g.r.Line([]byte(lineB))

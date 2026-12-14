@@ -121,12 +121,54 @@ loghorn -web -historical            # the stored days, oldest first, then today
 loghorn -filter -gh-job 133607019104
 loghorn -web -gh-job https://github.com/owner/repo/actions/runs/43954926722/job/133607019104
 loghorn -web -gh-run https://github.com/owner/repo/actions/runs/43954926722
+loghorn -web -gh-run https://github.com/owner/repo/actions/runs/43954926722 -gh-all-jobs
+loghorn -web -gh-run https://github.com/owner/repo/actions/runs/43954926722 -gh-trace
+loghorn -filter -gh-run https://github.com/owner/repo/actions/runs/43954926722 -gh-trace </dev/null
 ```
 
 `-gh-job` takes a job ID (the number after `/job/` in its URL; the run is looked up) or
 the whole URL. `-gh-run` takes a run ID or run URL and shows the run's first failed job
 (its first job when none failed), listing every job on stderr so you can name another
-with `-gh-job`. Both go through the GitHub CLI, so `gh` must be installed and logged
+with `-gh-job`. Add `-gh-all-jobs` to replay every job of the run instead; each record
+gets `gh.job` (the job's name) and `gh.job_id` fields, so `-web` can filter or group by
+job, and `-filter` prints a `job <id> "<name>":` line on stderr before each job's
+failures. Logs are fetched one job at a time as they are replayed, so a large run is
+never held in memory whole; a job whose log can't be fetched (still running, say) is
+skipped with a warning. A GitHub import's records take the repository (`owner/repo`)
+as their service in `-web`, the same service as its trace. With `-filter`, escape
+sequences and other control characters in the workflow's output are removed before it
+reaches the terminal.
+
+In `-web`, a GitHub log's plain-text lines (build and test output, which the web view
+would otherwise skip) are shown too, in the `github-actions` stream: each keeps
+GitHub's timestamp (a line without one takes the previous line's), `##[error]`,
+`##[warning]`, `##[notice]` and `##[debug]` lines get ERROR, WARNING, NOTICE and DEBUG
+severity, Go's own failure lines (`--- FAIL: …`, `FAIL<tab><package>`, a bare `FAIL`,
+`panic: …`, `fatal error: …`, at the start of the line) get ERROR in a job that failed,
+and `gh.group` names the `##[group]` (such as a step's `Run …` line) it
+ran under. Lines that are already JSON records are read as before. With `-filter`
+as well, the filtered lines print in that JSON form.
+
+Add `-gh-trace` to see a run as a trace instead of a log. Each job becomes a span under
+one root span for the run, and each step a span under its job, timed from the jobs API:
+the waterfall shows which step was slow or failed, and the Spans views compare the
+run's steps with each other (a replay holds one run). `##[error]` and `##[warning]`
+lines become events on the step they were written in, up to 20 of each per span (the
+rest are counted in `gh.events_dropped`), so a flood of warnings can't push out the
+error. GitHub marks only its own `Process completed with exit code 1.` as an error on a
+failed `go test` step, so Go's failure lines (as above) on a failed step become error
+events too, with `gh.source` set to `go`; on a step that passed they are left out. Only the failed jobs' logs are downloaded, for those lines, so a run of
+thousands of log lines is stored as one span per job and step. Each job span keeps a
+link to its log on GitHub (`cicd.pipeline.task.run.url.full`); a step's log is that
+link plus `#step:<gh.step.number>:1`. Step spans carry only what filtering needs
+(`gh.job` and `gh.step.number`, plus the result when the step didn't pass), so a span
+averages about 430 bytes. Trace and span IDs come from the run, attempt,
+job and step, so importing a run twice gives the same trace. Skipped jobs and steps
+never ran, so they have no span, and a run that is cancelled or still running says so
+on its root span. With `-filter`, it prints each failed step and its error lines; a
+job that failed outside any failed step (a timeout, say) prints the error lines of all
+its steps. Add `-gh-all-jobs` as well to replay every job's
+log beside the trace. Both go through the GitHub CLI, so `gh` must be installed and logged
 in; a bare ID uses the repository of the current directory. The replay flags refuse a
 command or piped stdin, so from cron or CI pass `</dev/null`.
 
@@ -298,6 +340,8 @@ at most the 1000 most recent traces. See `docs/features.md`.
 | `-historical` | off | replay the stored files (needs `-web` or `-filter`) |
 | `-gh-job` | | replay a GitHub Actions job's log, by job ID or URL (needs `-web` or `-filter`) |
 | `-gh-run` | | replay the first failed job of a GitHub Actions run, by run ID or URL (needs `-web` or `-filter`) |
+| `-gh-all-jobs` | off | with `-gh-run`, replay every job of the run, tagging records with `gh.job` and `gh.job_id` |
+| `-gh-trace` | off | with `-gh-run`, show the run as a trace: a span per job and step, error lines as events; downloads only failed jobs' logs |
 | `--otel` | off | receive the command's OTLP/HTTP logs and traces on 127.0.0.1 and record them (needs `-- <command>`) |
 | `-web` | off | serve the web query view on 127.0.0.1 and print its URL to stderr |
 | `-web-port` | `0` | port for `-web` (0 picks a free one) |
