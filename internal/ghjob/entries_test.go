@@ -18,7 +18,7 @@ func TestLogEntries(t *testing.T) {
 		"2026-11-17T17:00:30.9000000Z\n" +
 		"no prefix here\n" +
 		"2026-11-17T17:00:31.0000000Z FAIL\tgithub.com/o/r/pkg\t0.012s\n"
-	lines := strings.Split(strings.TrimSuffix(string(LogEntries([]byte(log))), "\n"), "\n")
+	lines := strings.Split(strings.TrimSuffix(string(LogEntries([]byte(log), true)), "\n"), "\n")
 	if len(lines) != 7 {
 		t.Fatalf("lines = %d:\n%s", len(lines), strings.Join(lines, "\n"))
 	}
@@ -54,43 +54,54 @@ func TestLogEntries(t *testing.T) {
 	check(5, "2026-11-17T17:00:31Z", "ERROR", "FAIL github.com/o/r/pkg 0.012s", "")
 }
 
-// Go's failure lines are ERROR; lines that only look like them stay INFO.
+// In a failed job Go's failure lines are ERROR; lines that only look like
+// them stay INFO. In a job that passed, every one of them stays INFO.
 func TestLogEntriesGoFailures(t *testing.T) {
 	log := "2026-11-17T17:00:30Z --- FAIL: TestX (0.01s)\n" +
 		"2026-11-17T17:00:31Z panic: test timed out after 10m0s\n" +
+		"2026-11-17T17:00:31Z FAIL\tgithub.com/o/r/pkg\t0.012s\n" +
 		"2026-11-17T17:00:32Z     --- FAIL: TestX/sub (0.00s)\n" +
 		"2026-11-17T17:00:33Z   FAILED: expected failure\n" +
-		"2026-11-17T17:00:34Z parser panic: index out of range\n"
-	var sev []string
-	for _, l := range strings.Split(strings.TrimSpace(string(LogEntries([]byte(log)))), "\n") {
-		var m map[string]any
-		if err := json.Unmarshal([]byte(l), &m); err != nil {
-			t.Fatal(err)
+		"2026-11-17T17:00:34Z parser panic: index out of range\n" +
+		"2026-11-17T17:00:35Z FAIL src/app.test.js\n"
+	severities := func(failed bool) string {
+		var sev []string
+		for _, l := range strings.Split(strings.TrimSpace(string(LogEntries([]byte(log), failed))), "\n") {
+			var m map[string]any
+			if err := json.Unmarshal([]byte(l), &m); err != nil {
+				t.Fatal(err)
+			}
+			sev = append(sev, m["severity"].(string))
 		}
-		sev = append(sev, m["severity"].(string))
+		return strings.Join(sev, " ")
 	}
-	if got := strings.Join(sev, " "); got != "ERROR ERROR INFO INFO INFO" {
-		t.Fatalf("severities = %s", got)
+	if got := severities(true); got != "ERROR ERROR ERROR INFO INFO INFO INFO" {
+		t.Errorf("failed job: severities = %s", got)
+	}
+	if got := severities(false); got != "INFO INFO INFO INFO INFO INFO INFO" {
+		t.Errorf("passed job: severities = %s", got)
 	}
 }
 
 func TestGoFailure(t *testing.T) {
 	for line, want := range map[string]bool{
-		"FAIL":                                   true,
-		"FAIL github.com/o/r/pkg 0.012s":         true, // its tabs made spaces by CleanText
-		"FAIL github.com/o/r/pkg [build failed]": true,
-		"--- FAIL: TestX (0.01s)":                true,
-		"panic: test timed out after 10m0s":      true,
-		"panic: runtime error: nil map":          true,
-		"fatal error: concurrent map writes":     true,
-		"    --- FAIL: TestX/sub (0.00s)":        false, // a subtest; its parent has a line
-		"FAILED":                                 false,
-		"  FAILED: expected":                     false,
-		"FAILURE: x":                             false,
-		"parser panic: x":                        false,
-		"--- PASS: TestMatcher/panic_on_invalid": false,
-		"ok   github.com/o/r/pkg 0.01s":          false,
-		"":                                       false,
+		"FAIL":                             true,
+		"FAIL\tgithub.com/o/r/pkg\t0.012s": true,
+		"FAIL\tgithub.com/o/r/pkg [build failed]": true,
+		"FAIL src/app.test.js":                    false, // Jest: a space, not Go's tab
+		"FAIL github.com/o/r/pkg 0.012s":          false, // tabs already made spaces: read the raw line
+		"--- FAIL: TestX (0.01s)":                 true,
+		"panic: test timed out after 10m0s":       true,
+		"panic: runtime error: nil map":           true,
+		"fatal error: concurrent map writes":      true,
+		"    --- FAIL: TestX/sub (0.00s)":         false, // a subtest; its parent has a line
+		"FAILED":                                  false,
+		"  FAILED: expected":                      false,
+		"FAILURE: x":                              false,
+		"parser panic: x":                         false,
+		"--- PASS: TestMatcher/panic_on_invalid":  false,
+		"ok   github.com/o/r/pkg 0.01s":           false,
+		"":                                        false,
 	} {
 		if got := GoFailure(line); got != want {
 			t.Errorf("GoFailure(%q) = %v, want %v", line, got, want)
@@ -104,7 +115,7 @@ func TestLogEntriesHugeLine(t *testing.T) {
 	log := "2026-11-17T17:00:30Z first\n" +
 		"2026-11-17T17:00:31Z " + strings.Repeat("x", 17<<20) + "\n" +
 		"2026-11-17T17:00:32Z ##[error]after\n"
-	lines := strings.Split(strings.TrimSuffix(string(LogEntries([]byte(log))), "\n"), "\n")
+	lines := strings.Split(strings.TrimSuffix(string(LogEntries([]byte(log), true)), "\n"), "\n")
 	if len(lines) != 3 || !strings.Contains(lines[2], `"message":"after"`) {
 		t.Fatalf("lines = %d, last %.80q", len(lines), lines[len(lines)-1])
 	}
@@ -130,7 +141,7 @@ func TestLogEntriesMarkers(t *testing.T) {
 		"2026-11-17T17:00:31Z ##[debug]details\n" +
 		"2026-11-17T17:00:32Z ##[command]/usr/bin/git version\n"
 	var got []map[string]any
-	for _, l := range strings.Split(strings.TrimSpace(string(LogEntries([]byte(log)))), "\n") {
+	for _, l := range strings.Split(strings.TrimSpace(string(LogEntries([]byte(log), true))), "\n") {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(l), &m); err != nil {
 			t.Fatal(err)

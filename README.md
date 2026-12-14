@@ -144,7 +144,8 @@ would otherwise skip) are shown too, in the `github-actions` stream: each keeps
 GitHub's timestamp (a line without one takes the previous line's), `##[error]`,
 `##[warning]`, `##[notice]` and `##[debug]` lines get ERROR, WARNING, NOTICE and DEBUG
 severity, Go's own failure lines (`--- FAIL: …`, `FAIL<tab><package>`, a bare `FAIL`,
-`panic: …`, `fatal error: …`, at the start of the line) get ERROR, and `gh.group` names the `##[group]` (such as a step's `Run …` line) it
+`panic: …`, `fatal error: …`, at the start of the line) get ERROR in a job that failed,
+and `gh.group` names the `##[group]` (such as a step's `Run …` line) it
 ran under. Lines that are already JSON records are read as before. With `-filter`
 as well, the filtered lines print in that JSON form.
 

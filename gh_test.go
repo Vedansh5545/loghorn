@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/ghtrace"
 )
 
@@ -28,6 +29,31 @@ func TestPrintFailures(t *testing.T) {
 		"FAILED deploy (1h0m0s, timed_out)\n"
 	if b.String() != want {
 		t.Errorf("printFailures =\n%s\nwant\n%s", b.String(), want)
+	}
+}
+
+// The logs kept for the replay stay within the byte budget, in job order.
+func TestHoldLogs(t *testing.T) {
+	jobs := []ghjob.Job{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}}
+	logs := map[int64][]byte{1: make([]byte, 40), 2: make([]byte, 50), 3: make([]byte, 10)}
+	keep := holdLogs(jobs, logs, 60)
+	if len(keep) != 2 || keep[1] == nil || keep[3] == nil || keep[2] != nil {
+		t.Fatalf("kept jobs %v, want 1 and 3", keep)
+	}
+}
+
+// A job whose log was already tried and failed is left out of the replay,
+// so it isn't fetched or warned about a second time; a job with its log
+// in hand needs no fetch.
+func TestJobLogsSkipsUnfetchable(t *testing.T) {
+	jobs := []ghjob.Job{
+		{ID: 1, Name: "a", Conclusion: "failure"},
+		{ID: 2, Name: "b", Conclusion: "failure"},
+		{ID: 3, Name: "c", Conclusion: "skipped"},
+	}
+	logs := jobLogs(ghjob.RunRef{Repo: "o/r", Run: "9"}, jobs, map[int64][]byte{2: []byte("log")}, map[int64]bool{1: true})
+	if len(logs) != 1 || logs[0].name != "b" || !logs[0].fetched || !logs[0].failed {
+		t.Fatalf("logs = %+v", logs)
 	}
 }
 

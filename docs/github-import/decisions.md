@@ -41,8 +41,10 @@ anything is shown. Turned down: always passing the flag, which breaks older
 
 Memory stays at one log at a time, and a login or permission error shows
 before the web view opens. A job whose log can't be fetched (a job still
-running gives HTTP 404) is skipped with a warning; the run fails only when no
-log can be fetched.
+running gives HTTP 404) is skipped with a warning, once; the run fails only
+when no log can be fetched. With `-gh-trace -gh-all-jobs`, the failed jobs'
+logs read for the trace are kept for the replay up to 64 MB in all
+(`maxHeldLogBytes`); past that they are fetched again at their turn.
 
 ### Page the job list, stop at 1,000 jobs
 
@@ -114,7 +116,10 @@ a failed `go test` step, so the trace showed that a step failed but not why.
 `--- FAIL: `, `FAIL<tab><pkg>`, a bare `FAIL`, `panic: ` and `fatal error: `.
 They become error events with `gh.source: "go"`, but only on a failed step (or
 anywhere in a failed job none of whose steps failed, as after a timeout); in
-`-web` they get ERROR severity.
+`-web` they get ERROR severity in a failed job only, since a log line there
+has no step status to check. The tab after `FAIL` is matched on the raw line,
+before cleaning turns it into a space: it sets Go's package line apart from
+Jest's `FAIL src/app.test.js` (code review, 2026-12-14).
 
 Turned down:
 - **loghorn's general rule** (`engine.IsImportant`, "panic", "fatal" anywhere):

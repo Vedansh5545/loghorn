@@ -101,7 +101,8 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 		}
 	}
 	// GitHub job logs, by job name, one at a time: each is fetched at its turn
-	// and let go once read, so a large run never sits in memory whole.
+	// and let go once read, so a large run never sits in memory whole (only
+	// the failed jobs' logs that -gh-trace read ahead, up to maxHeldLogBytes).
 	for i := range ghLogs {
 		l := &ghLogs[i]
 		data, ok := l.take()
@@ -122,7 +123,7 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 		case m.web:
 			// The web view keeps only JSON records with a stream, so plain
 			// CI output becomes LogEntry lines first (cleaned on the way).
-			data = ghjob.LogEntries(data)
+			data = ghjob.LogEntries(data, l.failed)
 		case m.filter:
 			// The workflow wrote these lines; keep its escape sequences off
 			// the terminal.
@@ -155,10 +156,15 @@ func runReplay(m mode, o opts, cfg config.Config, cwd string) int {
 type ghLog struct {
 	name    string
 	fields  map[string]any // added to the job's records; nil for a single job
+	failed  bool           // the job failed, so Go's failure lines in it are errors
 	data    []byte
 	fetched bool
 	fetch   func() ([]byte, bool)
 }
+
+// maxHeldLogBytes bounds the failed jobs' logs -gh-trace -gh-all-jobs keeps
+// from the trace for the replay; past it, a log is fetched again at its turn.
+const maxHeldLogBytes = 64 << 20
 
 // take returns the log, fetching it now if it wasn't, and lets go of it.
 // false means it couldn't be fetched (fetchJobLog warned).
@@ -179,12 +185,12 @@ func (l *ghLog) take() ([]byte, bool) {
 // returns the repository, as the records' service.
 func fetchGHLogs(o opts) ([]ghLog, string) {
 	if !o.ghAllJobs {
-		data, repo := fetchGHLog(o)
-		return []ghLog{{data: data, fetched: true}}, repo
+		data, repo, failed := fetchGHLog(o)
+		return []ghLog{{data: data, fetched: true, failed: failed}}, repo
 	}
 	run, jobs := runJobs(o)
 	describeAllJobs(os.Stderr, run.Run, jobs)
-	return jobLogs(run, jobs, nil), repoOf(run, jobs)
+	return jobLogs(run, jobs, nil, nil), repoOf(run, jobs)
 }
 
 // fetchGHTrace reads -gh-run as a trace: the run's jobs and steps from the
@@ -197,12 +203,15 @@ func fetchGHTrace(o opts) ([]ghLog, [][]byte, []ghtrace.Failure, string) {
 		describeAllJobs(os.Stderr, run.Run, jobs)
 	}
 	logs := map[int64][]byte{}
+	unfetchable := map[int64]bool{} // tried and warned about; not tried again
 	for _, j := range jobs {
 		if !j.Failed() {
 			continue
 		}
 		if data, ok := fetchJobLog(run, j); ok {
 			logs[j.ID] = data
+		} else {
+			unfetchable[j.ID] = true
 		}
 	}
 	spans, st, failures := ghtrace.Spans(jobs, logs, ghtrace.Options{Repo: run.Repo})
@@ -215,23 +224,38 @@ func fetchGHTrace(o opts) ([]ghLog, [][]byte, []ghtrace.Failure, string) {
 		plural(st.Events, "error or warning line"), plural(st.LogJobs, "job log"), plural(st.LogLines, "line"), byteSize(st.LogBytes))
 	var replay []ghLog
 	if o.ghAllJobs {
-		replay = jobLogs(run, jobs, logs)
+		replay = jobLogs(run, jobs, holdLogs(jobs, logs, maxHeldLogBytes), unfetchable)
 	}
 	return replay, spans, failures, repoOf(run, jobs)
 }
 
+// holdLogs picks the logs to keep for the replay, in job order, while their
+// total stays within max bytes, so many failed jobs can't fill memory; the
+// rest are fetched again at their turn.
+func holdLogs(jobs []ghjob.Job, logs map[int64][]byte, max int) map[int64][]byte {
+	held, keep := 0, map[int64][]byte{}
+	for _, j := range jobs {
+		if d, ok := logs[j.ID]; ok && held+len(d) <= max {
+			keep[j.ID] = d
+			held += len(d)
+		}
+	}
+	return keep
+}
+
 // jobLogs lists the run's jobs to replay, each tagged with its job, skipping
-// jobs that never ran. A log in have is used as it is; the rest are fetched
-// at their turn. The first log is fetched now, so a failed login or a missing
+// jobs that never ran and those in unfetchable (already tried and warned
+// about). A log in have is used as it is; the rest are fetched at their
+// turn. The first log is fetched now, so a failed login or a missing
 // permission is reported before anything is served; the run fails only when
 // no log can be fetched.
-func jobLogs(run ghjob.RunRef, jobs []ghjob.Job, have map[int64][]byte) []ghLog {
+func jobLogs(run ghjob.RunRef, jobs []ghjob.Job, have map[int64][]byte, unfetchable map[int64]bool) []ghLog {
 	var logs []ghLog
 	for _, j := range jobs {
-		if j.Conclusion == "skipped" {
-			continue // never ran, so it has no log
+		if j.Conclusion == "skipped" || unfetchable[j.ID] {
+			continue // never ran, so it has no log; or its log failed already
 		}
-		l := ghLog{name: j.Name, fields: map[string]any{"gh.job": j.Name, "gh.job_id": strconv.FormatInt(j.ID, 10)}}
+		l := ghLog{name: j.Name, failed: j.Failed(), fields: map[string]any{"gh.job": j.Name, "gh.job_id": strconv.FormatInt(j.ID, 10)}}
 		if data, ok := have[j.ID]; ok {
 			l.data, l.fetched = data, true
 		} else {
@@ -335,9 +359,9 @@ func byteSize(n int) string {
 
 // fetchGHLog resolves -gh-job or -gh-run and fetches the job's whole log, so
 // a missing gh, a failed login or a wrong ID is reported before anything is
-// served. It also returns the repository, as GitHub spells it. Every failure
-// exits.
-func fetchGHLog(o opts) ([]byte, string) {
+// served. It also returns the repository, as GitHub spells it, and whether
+// the job failed. Every failure exits.
+func fetchGHLog(o opts) ([]byte, string, bool) {
 	var ref ghjob.Ref
 	if o.ghJob != "" {
 		var err error
@@ -368,7 +392,7 @@ func fetchGHLog(o opts) ([]byte, string) {
 	if repo == "" {
 		repo = ref.Repo
 	}
-	return logBytes, repo
+	return logBytes, repo, job.Failed()
 }
 
 // pickRunJob chooses the run's job to show: its only job, or else the first

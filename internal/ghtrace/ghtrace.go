@@ -406,7 +406,7 @@ func annotations(log []byte) ([]annotation, int) {
 			level = "error"
 		case strings.HasPrefix(rest, "##[warning]"):
 			level = "warning"
-		case ghjob.GoFailure(ghjob.CleanText(rest)): // before clean trims an indent
+		case ghjob.GoFailure(rest): // raw: before clean trims an indent or a tab
 			out = append(out, annotation{at: at, level: "error", message: clean(rest), goFail: true})
 			return
 		default:
