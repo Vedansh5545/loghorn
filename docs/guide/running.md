@@ -188,12 +188,35 @@ kubectl logs pod | loghorn open -filter -
 loghorn open https://github.com/owner/repo/actions/runs/43954926722/job/133607019104
 loghorn open https://github.com/owner/repo/actions/runs/43954926722
 loghorn open -filter -gh-job 133607019104
+loghorn open -gh-all-jobs https://github.com/owner/repo/actions/runs/43954926722
+loghorn open -filter -gh-trace https://github.com/owner/repo/actions/runs/43954926722
 ```
 
 A run URL or `-gh-run` shows the run's first failed job (its first job when none
 failed), listing every job on stderr so you can name another with `-gh-job`. Both go
 through the GitHub CLI, so `gh` must be installed and logged in; a bare ID uses the
-repository of the current directory. An old per-project day from earlier versions
+repository of the current directory.
+
+With a run, `-gh-all-jobs` reads every job's log, one at a time, and tags each record
+with `gh.job` and `gh.job_id`. `-gh-trace` shows the run as a trace instead: a span for
+the run, each job and each step, timed by GitHub's jobs API, with the error and warning
+lines of the failed jobs' logs as events on the step they came from. Only failed jobs'
+logs are downloaded (every job's with `-gh-all-jobs` too). With `-filter`, `-gh-trace`
+prints each failed job or step and its error lines:
+
+```
+FAILED test / go test (2m44s, failure)
+    panic: boom
+    Process completed with exit code 1.
+```
+
+In the view, a GitHub log's lines are records of the `github-actions` stream: GitHub's
+`##[error]`, `##[warning]`, `##[notice]` and `##[debug]` markers become their severity,
+`gh.group` names the step's `##[group]`, and in a failed job Go's own failure lines
+(`--- FAIL:`, `FAIL<tab>package`, a bare `FAIL`, `panic:`, `fatal error:`) are errors.
+Logs, spans and every job of a run share one app, the repository. Escape sequences,
+control characters and bidi marks the workflow printed are removed before anything is
+shown. An old per-project day from earlier versions
 (`.loghorn/loghorn-2026-11-20.log`) opens the same way.
 
 ## Look at it

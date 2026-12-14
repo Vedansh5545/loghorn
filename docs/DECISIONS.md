@@ -631,6 +631,101 @@ or has not yet answered.
   and source), so a field may stay listed with no rows left. The newest
   files are never evicted, so a cap below them is exceeded, with a warning.
 
+## D-038 `loghorn open` reads a whole GitHub Actions run: `-gh-all-jobs`, `-gh-trace`
+
+- **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
+  (Vedansh), for the author's review in this pull request
+- **Decision:** With a run (`-gh-run` or a run URL), `-gh-all-jobs` reads
+  every job's log, each record tagged with `gh.job` and `gh.job_id`, and
+  `-gh-trace` shows the run as a trace (D-039). Both may be given; neither
+  applies to `-gh-job`. Like the rest of `open`, nothing is recorded.
+  Everything goes through the `gh` CLI, as `-gh-job` and `-gh-run` already do.
+- **Why:** A failed run is several jobs, and the first failed job's log is
+  often not where the cause is. A whole run in one view, under one app
+  (D-042), answers "what failed, where, and why" without opening each job.
+- **Alternatives:** Only the existing one-job view, naming each other job
+  with `-gh-job` (one view per job, nothing tying them together).
+- **Consequences:** A large run means many downloads: logs are fetched one
+  job at a time, the first before the view opens, so a login or permission
+  error shows early and memory holds about one log. A job whose log can't
+  be fetched (a job still running gives HTTP 404) is skipped with a
+  warning. The jobs list is paged up to 1,000 jobs, with a warning past
+  that. Only a run's latest attempt is read.
+
+## D-039 A run as a trace: run, job and step spans in the `-otel` span format
+
+- **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
+- **Decision:** `-gh-trace` makes a span for the run, each job that ran and
+  each step that ran, timed by GitHub's jobs API, written as the span lines
+  the OTLP receiver writes (`internal/otlp` `spanLine`). Trace and span IDs
+  are hashes of repository, run, attempt, job and step, so the same run
+  gives the same trace, and a re-run (a new attempt) a new one. Attributes
+  use OpenTelemetry's `cicd.pipeline.*` and `vcs.*` names where they exist,
+  and `gh.*` names where they don't. A failed job or step has status error.
+  Only the failed jobs' logs are downloaded; their error and warning lines
+  (D-040) become events on the step whose time window holds them, at most
+  20 errors and 20 warnings a span, the rest counted in
+  `gh.events_dropped`. With `-filter`, each failed job or step is printed
+  with its error lines.
+- **Why:** The waterfall, Spans and heatmap views already show spans, so a
+  CI run needs no new view. Timing needs no log, and only failed jobs'
+  logs explain a failure: on prometheus/prometheus run 49301398523 that was
+  one 8.2 MB log of 24, and 232 spans (96 KB).
+- **Consequences:** `internal/ghtrace` mirrors `spanLine` by hand, to stay
+  standard-library only, so a key added to `spanLine` must be added there
+  (`CLAUDE.md`). GitHub times steps to the second, so a line on a second
+  two steps share goes to the later one, unless it is an error and only
+  the earlier step failed.
+
+## D-040 GitHub's markers and Go's own failure lines are the errors
+
+- **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
+- **Decision:** A log line is an error or warning when GitHub marked it
+  (`##[error]`, `##[warning]`), or, in a failed job, when it is one of the
+  Go toolchain's failure lines at the start of the line: `--- FAIL: `,
+  `FAIL` and a tab (a package), a bare `FAIL`, `panic: `, `fatal error: `.
+  In a trace, Go's lines count only on a failed step (or anywhere in a
+  failed job none of whose steps failed, as after a timeout). In the view,
+  GitHub log lines become `github-actions` records with those severities,
+  plus NOTICE and DEBUG from `##[notice]` and `##[debug]`, and `gh.group`
+  naming the step's `##[group]`.
+- **Why:** On a failed `go test` step GitHub marks only its own `Process
+  completed with exit code 1.`, which says that the step failed, not why.
+- **Alternatives:** loghorn's general rule (`panic` or `fatal` anywhere):
+  on a real prometheus Windows test log it matched about 30 `FAILED:` lines
+  from passing tests, a `parser panic:` line and a subtest named
+  `panic_on_invalid_regex`; the anchored rule matched the 3 lines that
+  explained the failure. Indented `--- FAIL:` subtest lines (their parent
+  fails on its own line). Other languages' runners, and Go compiler errors
+  (`file.go:line:col:`), set aside until checked against real logs: on
+  prometheus run 49259611240 a build failure filled the 20-error cap with
+  `FAIL <pkg> [build failed]` lines.
+- **Consequences:** `FAIL` must be followed by a tab, read before cleaning
+  turns it into a space, so Jest's `FAIL src/app.test.js` doesn't match.
+
+## D-041 Workflow text is untrusted
+
+- **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
+- **Decision:** Job names, step names and log lines are cleaned of escape
+  sequences, control characters and bidi marks (`ghjob.CleanText`,
+  `ghjob.CleanLog`) before they reach the terminal or the view, for every
+  GitHub source, `-gh-job` included.
+- **Why:** On a public repository whoever opens a pull request writes the
+  workflow and its output.
+- **Consequences:** `gh` 2.106 and later refuse to print a log that holds
+  escape sequences; loghorn retries once with `--allow-escape-sequences`
+  (which older `gh` doesn't know) and then passes it for the rest of the
+  run, and removes the sequences itself.
+
+## D-042 A GitHub run's records and spans belong to the repository's app
+
+- **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
+- **Decision:** A GitHub import's records name no app, so `open` sets the
+  view's fallback app to the repository (`owner/name`, as GitHub spells
+  it), and the run's spans carry it as their service.
+- **Why:** Logs and trace of one run sit together, and the app says which
+  repository a view shows.
+
 ---
 
 ## Open questions
@@ -655,3 +750,7 @@ or has not yet answered.
   testing; retention and archive boundaries (here: days, 3 kept); query
   latency expectations (target about 500 ms). D-025 to D-029 record what
   this branch does meanwhile.
+- **O-4 Keeping a GitHub import** — Asked 2026-12-14, for the author.
+  `open` records nothing, so a run read with D-038 is gone when the view
+  closes. Should a run be importable into `serve`'s store, and if so as a
+  run of its own (`loghorn.run.id`)? Not decided.
