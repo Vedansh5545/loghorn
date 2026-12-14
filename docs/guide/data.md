@@ -1,6 +1,6 @@
 # Where data lives
 
-[← README](../README.md) · the data folder, the archive and its limits, and running a second instance.
+[← README](../../README.md) · the data folder, the archive and its limits, and running a second instance.
 
 `serve` keeps everything in a per-user data folder, whatever directory it starts in:
 `~/Library/Application Support/loghorn` on macOS, `$XDG_STATE_HOME/loghorn` (default

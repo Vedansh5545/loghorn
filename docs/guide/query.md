@@ -1,6 +1,6 @@
 # Query from the command line
 
-[← README](../README.md) · `loghorn query`: a page URL's data, its SQL, or your own read-only SQL.
+[← README](../../README.md) · `loghorn query`: a page URL's data, its SQL, or your own read-only SQL.
 
 The web view can be queried without a browser. Copy the page URL from the address bar
 and give it to `loghorn query`; it prints the same view's data, TSV by default:

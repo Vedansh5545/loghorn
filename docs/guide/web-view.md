@@ -1,6 +1,6 @@
 # The web view
 
-[← README](../README.md) · Samples, Table and Graph, favorites and field settings, the trace waterfall and the aggregate view.
+[← README](../../README.md) · Samples, Table and Graph, favorites and field settings, the trace waterfall and the aggregate view.
 
 `serve` serves a browser view of the stored records at `http://127.0.0.1:4380/`
 (`loghorn ui` opens it), and `open` serves the same page for one finished log. The
@@ -86,7 +86,7 @@ page, or paste their `[[field]]` entries into `fields-log.toml` /
 In the web view, click a `trace_id` or `span_id` cell to see
 that trace as a tree of timed bars, with its log lines, span events, serial query runs, the
 critical path and a self-time table. The page URL carries the view, so it can be
-shared or reloaded: `/?q=<json>&trace=<id>&span=<id>`. See [features](features.md).
+shared or reloaded: `/?q=<json>&trace=<id>&span=<id>`.
 
 ## Aggregate operation view
 
@@ -99,5 +99,4 @@ and self time as shares of the operation's time, and an errors badge; `slowest`
 opens the slowest trace holding that span. It aggregates the page's time range,
 at most the 1000 most recent traces. A trace's spans are read from that range
 widened on each side by the longest span stored, plus a second, so a span that
-starts after its trace's root span has ended (an async follow-up, say) can be left out. See
-[features](features.md).
+starts after its trace's root span has ended (an async follow-up, say) can be left out.

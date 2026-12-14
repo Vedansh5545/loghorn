@@ -1,6 +1,6 @@
 # Working on loghorn
 
-[← README](../README.md) · building from a checkout and the `air` rebuild loop.
+[← README](../../README.md) · building from a checkout and the `air` rebuild loop.
 
 From a checkout, build with `go build -trimpath -ldflags="-s -w" -o loghorn .`. The flags drop debug information and cut the binary from about 99 MB to 76 MB on macOS; leave them off for a debug build.
 

@@ -1,6 +1,6 @@
 # Running loghorn
 
-[← README](../README.md) · the store, wrapping commands, pipes, failures only, OpenTelemetry apps, and finished logs.
+[← README](../../README.md) · the store, wrapping commands, pipes, failures only, OpenTelemetry apps, and finished logs.
 
 ## Start the store
 

@@ -108,7 +108,7 @@ loghorn ui                    # open the explorer in your browser
 Your command's output reaches the terminal exactly as before: colours, prompts and
 `Ctrl-C` all behave normally. If your app already sends OpenTelemetry, `run` points it
 at Loghorn automatically. To keep serve running without a terminal, and start it at
-every login, use `loghorn service install` (see [Running loghorn](docs/running.md)).
+every login, use `loghorn service install` (see [Running loghorn](docs/guide/running.md)).
 
 ### Build from source
 
@@ -121,7 +121,7 @@ go install -trimpath -ldflags="-s -w" github.com/jimbeveridge/loghorn@latest
 
 
 From a checkout, and for the `air` loop that rebuilds `serve` as you edit, see
-[Working on loghorn](docs/development.md).
+[Working on loghorn](docs/guide/development.md).
 
 ## Add traces to your app in under an hour
 
@@ -153,7 +153,7 @@ reputation comes from somewhere else:
   critical path and self time.
 - **Aggregate operation view** — every trace of one endpoint merged into a single
   tree, with p50/p95 and error counts per step.
-- **[`loghorn query`](docs/query.md)** — any view's data from the command line as TSV, CSV, Markdown,
+- **[`loghorn query`](docs/guide/query.md)** — any view's data from the command line as TSV, CSV, Markdown,
   JSON or YAML, or the DuckDB SQL that reproduces it. `-sql` runs your own read-only
   SQL against the stored records.
 
@@ -182,7 +182,7 @@ other way round.
 - **Short output when it runs things.** `loghorn run -filter -- go test ./...` records
   everything but prints only the failures, with each stack trace whole. The agent reads
   a dozen lines instead of thousands and can query the rest. Test runs land in
-  [test data](docs/focus.md), where `loghorn query -tests` and `loghorn.test_cases`
+  [test data](docs/guide/focus.md), where `loghorn query -tests` and `loghorn.test_cases`
   show which cases failed, and `loghorn.flaky_tests` which ones come and go.
 - **Safe to leave in its hands.** `query`, `ui`, `here`, `status` and `run` work in an
   agent's shell. `query` never starts a command or records anything. `serve` refuses
@@ -247,14 +247,14 @@ topic. The details are in `docs/`:
 
 | Doc | What it covers |
 |---|---|
-| [Running loghorn](docs/running.md) | `serve` and `service install`, wrapping a command, recording a pipe, `-filter`, apps that send OpenTelemetry themselves, what `run` does when serve is down, one-shot `run -serve`, `open` for finished logs and GitHub Actions jobs |
-| [Configuration](docs/configuration.md) | `config.toml` keys, which file wins, gcloud's JSON and YAML output |
-| [Where data lives](docs/data.md) | the data folder, the Parquet archive, `keep-days` and `archive-cap`, a second instance |
-| [Environments and worktrees](docs/focus.md) | the focus (app › environment › worktree), app data versus test data |
-| [The web view](docs/web-view.md) | Samples, Table and Graph, favorites and field settings, the trace waterfall, the aggregate operation view |
-| [Query from the command line](docs/query.md) | `loghorn query` on a page URL, `-to-sql`, `-sql` and its limits |
-| [Commands and flags](docs/commands.md) | every command's flags, and where the old top-level flags went |
-| [Working on loghorn](docs/development.md) | building from a checkout, the `air` rebuild loop |
+| [Running loghorn](docs/guide/running.md) | `serve` and `service install`, wrapping a command, recording a pipe, `-filter`, apps that send OpenTelemetry themselves, what `run` does when serve is down, one-shot `run -serve`, `open` for finished logs and GitHub Actions jobs |
+| [Configuration](docs/guide/configuration.md) | `config.toml` keys, which file wins, gcloud's JSON and YAML output |
+| [Where data lives](docs/guide/data.md) | the data folder, the Parquet archive, `keep-days` and `archive-cap`, a second instance |
+| [Environments and worktrees](docs/guide/focus.md) | the focus (app › environment › worktree), app data versus test data |
+| [The web view](docs/guide/web-view.md) | Samples, Table and Graph, favorites and field settings, the trace waterfall, the aggregate operation view |
+| [Query from the command line](docs/guide/query.md) | `loghorn query` on a page URL, `-to-sql`, `-sql` and its limits |
+| [Commands and flags](docs/guide/commands.md) | every command's flags, and where the old top-level flags went |
+| [Working on loghorn](docs/guide/development.md) | building from a checkout, the `air` rebuild loop |
 
 `docs/ROADMAP.md` tracks what is built and what is planned. Design documents for each
 feature live in `docs/superpowers/specs/`.

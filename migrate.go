@@ -51,7 +51,7 @@ func repoConfigNotice(start, base string) string {
 		return ""
 	}
 	return "loghorn: " + dir + " is no longer read; pins, favorites and field settings now live in " +
-		filepath.Join(base, "services") + "/<service>/ (see docs/web-view.md)"
+		filepath.Join(base, "services") + "/<service>/ (see docs/guide/web-view.md)"
 }
 
 func exists(path string) bool {
