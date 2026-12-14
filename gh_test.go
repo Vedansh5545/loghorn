@@ -139,11 +139,11 @@ func TestGHTraceFilter(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
 	}
-	want := "FAILED test / go test (2m44s, failure)\n    Process completed with exit code 1.\n"
+	want := "FAILED test / go test (2m44s, failure)\n    panic: boom\n    Process completed with exit code 1.\n"
 	if r.stdout != want {
 		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
 	}
-	if !strings.Contains(r.stderr, "loghorn: run 900 as a trace: 7 spans") || !strings.Contains(r.stderr, "kept 1 error or warning line from 1 job log (2 lines") {
+	if !strings.Contains(r.stderr, "loghorn: run 900 as a trace: 7 spans") || !strings.Contains(r.stderr, "kept 2 error or warning lines from 1 job log (2 lines") {
 		t.Errorf("stderr %q", r.stderr)
 	}
 	if strings.Contains(r.stderr, "skipping job") {

@@ -15,7 +15,8 @@ const EntriesStream = "github-actions"
 // record with a stream. Each line keeps GitHub's timestamp (a line without
 // one takes the previous line's); ##[error], ##[warning], ##[notice] and
 // ##[debug] lines get ERROR, WARNING, NOTICE and DEBUG severity and
-// ##[command] lines INFO, each with the marker dropped; and every line
+// ##[command] lines INFO, each with the marker dropped; a Go failure line
+// (GoFailure: "--- FAIL: …", "FAIL<tab>pkg", "panic: …") is ERROR; and every line
 // carries gh.group, the title of the ##[group] it ran under (a
 // step's "Run …" line, say). ##[group] and ##[endgroup] marker lines
 // themselves are dropped. A line that is already a JSON object is kept as it
@@ -66,6 +67,9 @@ func LogEntries(log []byte) []byte {
 		msg := strings.TrimRight(CleanText(line), " ")
 		if strings.TrimSpace(msg) == "" {
 			return
+		}
+		if severity == "INFO" && GoFailure(msg) {
+			severity = "ERROR"
 		}
 		e := entry{Severity: severity, Message: msg, Group: group}
 		e.Timestamp = ts

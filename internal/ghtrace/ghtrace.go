@@ -1,8 +1,9 @@
 // Package ghtrace turns a GitHub Actions run into spans: one root span for the
 // run, one span per job under it and one per step under its job, timed as the
-// jobs API reports them. Error and warning annotations from a job's log become
-// events on the step they were written in, so a failure can be read without
-// keeping the rest of the log.
+// jobs API reports them. Error and warning annotations from a job's log, and
+// the Go toolchain's failure lines on a failed step, become events on the step
+// they were written in, so a failure can be read without keeping the rest of
+// the log.
 //
 // The spans are lines in loghorn's span format (as in
 // .loghorn/loghorn.traces.jsonl), so record.NormalizeSpan stores them like
@@ -86,11 +87,13 @@ type event struct {
 	Attributes map[string]any `json:"attributes,omitempty"`
 }
 
-// annotation is one ##[error] or ##[warning] line of a job log.
+// annotation is one ##[error] or ##[warning] line of a job log, or a line
+// the Go toolchain prints on a failure (ghjob.GoFailure).
 type annotation struct {
 	at      time.Time
 	level   string // "error" or "warning"
 	message string
+	goFail  bool // a Go failure line, not a GitHub annotation
 }
 
 // Spans builds the run's span lines from its jobs, as ghjob.Jobs lists them:
@@ -221,6 +224,16 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 		// before it ends), so a line in that second goes to the later step,
 		// which the line more likely came from; an error line prefers a failed
 		// step among those that hold it.
+		//
+		// A Go failure line is kept only where it explains a failure: on a
+		// failed step, or anywhere in a failed job none of whose steps failed
+		// (a timeout cancels the running step). A step that passed, say with
+		// continue-on-error or by testing that a failure is reported, may
+		// print FAIL without failing anything.
+		anyFailedStep := false
+		for _, s := range stepSpans {
+			anyFailedStep = anyFailedStep || s.Status == "error"
+		}
 		for _, a := range notes {
 			target, onFailed := &js, false
 			for i, w := range windows {
@@ -232,6 +245,9 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 					continue // an error line stays on the failed step it found
 				}
 				target, onFailed = &stepSpans[i], isFailed
+			}
+			if a.goFail && !onFailed && (anyFailedStep || !j.Failed()) {
+				continue
 			}
 			addEvent(target, a, maxEvents)
 		}
@@ -343,10 +359,14 @@ func addEvent(s *span, a annotation, max int) {
 		s.Attributes["gh.events_dropped"] = n + 1
 		return
 	}
+	attrs := map[string]any{"message": a.message}
+	if a.goFail {
+		attrs["gh.source"] = "go"
+	}
 	s.Events = append(s.Events, event{
 		Time:       a.at.UTC().Format(time.RFC3339Nano),
 		Name:       a.level,
-		Attributes: map[string]any{"message": a.message},
+		Attributes: attrs,
 	})
 }
 
@@ -386,6 +406,9 @@ func annotations(log []byte) ([]annotation, int) {
 			level = "error"
 		case strings.HasPrefix(rest, "##[warning]"):
 			level = "warning"
+		case ghjob.GoFailure(ghjob.CleanText(rest)): // before clean trims an indent
+			out = append(out, annotation{at: at, level: "error", message: clean(rest), goFail: true})
+			return
 		default:
 			return
 		}

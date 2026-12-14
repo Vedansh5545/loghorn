@@ -51,7 +51,51 @@ func TestLogEntries(t *testing.T) {
 	check(2, "2026-11-17T17:00:30.5Z", "ERROR", "Process completed with exit code 1.", "Run npm test")
 	check(3, "2026-11-17T17:00:30.7Z", "WARNING", "disk almost full", "")
 	check(4, "2026-11-17T17:00:30.8Z", "INFO", "no prefix here", "")
-	check(5, "2026-11-17T17:00:31Z", "INFO", "FAIL github.com/o/r/pkg 0.012s", "")
+	check(5, "2026-11-17T17:00:31Z", "ERROR", "FAIL github.com/o/r/pkg 0.012s", "")
+}
+
+// Go's failure lines are ERROR; lines that only look like them stay INFO.
+func TestLogEntriesGoFailures(t *testing.T) {
+	log := "2026-11-17T17:00:30Z --- FAIL: TestX (0.01s)\n" +
+		"2026-11-17T17:00:31Z panic: test timed out after 10m0s\n" +
+		"2026-11-17T17:00:32Z     --- FAIL: TestX/sub (0.00s)\n" +
+		"2026-11-17T17:00:33Z   FAILED: expected failure\n" +
+		"2026-11-17T17:00:34Z parser panic: index out of range\n"
+	var sev []string
+	for _, l := range strings.Split(strings.TrimSpace(string(LogEntries([]byte(log)))), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatal(err)
+		}
+		sev = append(sev, m["severity"].(string))
+	}
+	if got := strings.Join(sev, " "); got != "ERROR ERROR INFO INFO INFO" {
+		t.Fatalf("severities = %s", got)
+	}
+}
+
+func TestGoFailure(t *testing.T) {
+	for line, want := range map[string]bool{
+		"FAIL":                                   true,
+		"FAIL github.com/o/r/pkg 0.012s":         true, // its tabs made spaces by CleanText
+		"FAIL github.com/o/r/pkg [build failed]": true,
+		"--- FAIL: TestX (0.01s)":                true,
+		"panic: test timed out after 10m0s":      true,
+		"panic: runtime error: nil map":          true,
+		"fatal error: concurrent map writes":     true,
+		"    --- FAIL: TestX/sub (0.00s)":        false, // a subtest; its parent has a line
+		"FAILED":                                 false,
+		"  FAILED: expected":                     false,
+		"FAILURE: x":                             false,
+		"parser panic: x":                        false,
+		"--- PASS: TestMatcher/panic_on_invalid": false,
+		"ok   github.com/o/r/pkg 0.01s":          false,
+		"":                                       false,
+	} {
+		if got := GoFailure(line); got != want {
+			t.Errorf("GoFailure(%q) = %v, want %v", line, got, want)
+		}
+	}
 }
 
 // A line longer than any scanner buffer doesn't end the read: the lines after

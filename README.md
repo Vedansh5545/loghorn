@@ -143,7 +143,8 @@ In `-web`, a GitHub log's plain-text lines (build and test output, which the web
 would otherwise skip) are shown too, in the `github-actions` stream: each keeps
 GitHub's timestamp (a line without one takes the previous line's), `##[error]`,
 `##[warning]`, `##[notice]` and `##[debug]` lines get ERROR, WARNING, NOTICE and DEBUG
-severity, and `gh.group` names the `##[group]` (such as a step's `Run …` line) it
+severity, Go's own failure lines (`--- FAIL: …`, `FAIL<tab><package>`, a bare `FAIL`,
+`panic: …`, `fatal error: …`, at the start of the line) get ERROR, and `gh.group` names the `##[group]` (such as a step's `Run …` line) it
 ran under. Lines that are already JSON records are read as before. With `-filter`
 as well, the filtered lines print in that JSON form.
 
@@ -153,7 +154,9 @@ the waterfall shows which step was slow or failed, and the Spans views compare t
 run's steps with each other (a replay holds one run). `##[error]` and `##[warning]`
 lines become events on the step they were written in, up to 20 of each per span (the
 rest are counted in `gh.events_dropped`), so a flood of warnings can't push out the
-error. Only the failed jobs' logs are downloaded, for those lines, so a run of
+error. GitHub marks only its own `Process completed with exit code 1.` as an error on a
+failed `go test` step, so Go's failure lines (as above) on a failed step become error
+events too, with `gh.source` set to `go`; on a step that passed they are left out. Only the failed jobs' logs are downloaded, for those lines, so a run of
 thousands of log lines is stored as one span per job and step. Each job span keeps a
 link to its log on GitHub (`cicd.pipeline.task.run.url.full`); a step's log is that
 link plus `#step:<gh.step.number>:1`. Step spans carry only what filtering needs

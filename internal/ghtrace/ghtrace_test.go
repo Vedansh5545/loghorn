@@ -97,7 +97,8 @@ func TestSpansBuildsARunJobStepTree(t *testing.T) {
 			t.Fatalf("span %v is in another trace", s["name"])
 		}
 	}
-	if len(failures) != 1 || failures[0].Step != "go test" || failures[0].Messages[0] != "Process completed with exit code 1." {
+	if len(failures) != 1 || failures[0].Step != "go test" || len(failures[0].Messages) != 2 ||
+		failures[0].Messages[0] != "--- FAIL: TestX (0.01s)" || failures[0].Messages[1] != "Process completed with exit code 1." {
 		t.Fatalf("failures = %+v", failures)
 	}
 }
@@ -109,21 +110,25 @@ func TestAnnotationsBecomeEventsOnTheirStep(t *testing.T) {
 	spans := decode(t, lines)
 	goTest := byName(t, spans, "go test", "test")
 	evs := goTest["events"].([]any)
-	if len(evs) != 2 {
+	if len(evs) != 3 {
 		t.Fatalf("go test events = %v", evs)
 	}
 	e0 := evs[0].(map[string]any)
-	if e0["name"] != "error" || e0["attributes"].(map[string]any)["message"] != "Process completed with exit code 1." {
+	if a := e0["attributes"].(map[string]any); e0["name"] != "error" || a["message"] != "--- FAIL: TestX (0.01s)" || a["gh.source"] != "go" {
 		t.Fatalf("event = %v", e0)
 	}
-	if msg := evs[1].(map[string]any)["attributes"].(map[string]any)["message"]; msg != "slow test" {
+	e1 := evs[1].(map[string]any)
+	if a := e1["attributes"].(map[string]any); e1["name"] != "error" || a["message"] != "Process completed with exit code 1." || a["gh.source"] != nil {
+		t.Fatalf("event = %v", e1)
+	}
+	if msg := evs[2].(map[string]any)["attributes"].(map[string]any)["message"]; msg != "slow test" {
 		t.Fatalf("control characters survived: %q", msg)
 	}
 	job := byName(t, spans, "test", "")
 	if evs, _ := job["events"].([]any); len(evs) != 1 {
 		t.Fatalf("job events = %v", evs)
 	}
-	if st.Events != 3 || st.LogJobs != 1 || st.LogLines != 6 || st.LogBytes != len(testLog) {
+	if st.Events != 4 || st.LogJobs != 1 || st.LogLines != 6 || st.LogBytes != len(testLog) {
 		t.Fatalf("stats = %+v", st)
 	}
 	if build := byName(t, spans, "go build", "build"); build["events"] != nil {
@@ -324,6 +329,69 @@ func TestFailedJobWithoutAFailedStepKeepsItsErrors(t *testing.T) {
 	_, _, failures := Spans(jobs, map[int64][]byte{12: []byte(log)}, Options{})
 	if len(failures) != 1 || failures[0].Step != "" || len(failures[0].Messages) != 1 ||
 		!strings.Contains(failures[0].Messages[0], "maximum execution time") {
+		t.Fatalf("failures = %+v", failures)
+	}
+}
+
+// The Go toolchain's failure lines on a failed step become events, shaped
+// like prometheus/prometheus run 49301398523's Windows test job: the noise
+// around them (expected-failure output, "panic" inside other words, passing
+// subtests named after panics, indented subtest failures) does not.
+func TestGoFailureLinesOnTheFailedStep(t *testing.T) {
+	log := "2026-11-16T20:01:00.1Z   FAILED: too long scrape interval found, data point will be marked as stale\n" +
+		"2026-11-16T20:01:00.2Z parser panic: runtime error: index out of range [123] with length 0\n" +
+		"2026-11-16T20:01:00.3Z     --- PASS: TestMatcher_Helpers/panic_on_invalid_regex (0.00s)\n" +
+		"2026-11-16T20:01:00.4Z         level=ERROR msg=\"Fatal error\" err=\"opening storage failed\"\n" +
+		"2026-11-16T20:01:00.5Z     --- FAIL: TestSub/case (0.00s)\n" +
+		"2026-11-16T20:01:00.6Z FAILED\n" +
+		"2026-11-16T20:02:00.1Z panic: test timed out after 10m0s\n" +
+		"2026-11-16T20:02:00.2Z FAIL\tgithub.com/o/r/storage/remote\t600.058s\n" +
+		"2026-11-16T20:02:58.0Z FAIL\n" +
+		"2026-11-16T20:02:59.9Z ##[error]Process completed with exit code 1.\n"
+	// The passing build job prints a FAIL line too (a test of the reporter, say).
+	buildLog := "2026-11-16T20:00:30Z FAIL\tgithub.com/o/r/fake\t0.01s\n"
+	lines, _, failures := Spans(testJobs(), map[int64][]byte{11: []byte(buildLog), 12: []byte(log)}, Options{})
+	spans := decode(t, lines)
+	var got []string
+	for _, e := range byName(t, spans, "go test", "test")["events"].([]any) {
+		a := e.(map[string]any)["attributes"].(map[string]any)
+		got = append(got, fmt.Sprint(a["gh.source"], " ", a["message"]))
+	}
+	want := []string{
+		"go panic: test timed out after 10m0s",
+		"go FAIL github.com/o/r/storage/remote 600.058s",
+		"go FAIL",
+		"<nil> Process completed with exit code 1.",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if len(failures) != 1 || len(failures[0].Messages) != 4 {
+		t.Fatalf("failures = %+v", failures)
+	}
+	for _, s := range spans {
+		if s["events"] != nil && s["name"] != "go test" {
+			t.Errorf("span %v got events: %v", s["name"], s["events"])
+		}
+	}
+}
+
+// A Go failure line on a passing step of a job with a failed step is not
+// what failed it, so it is dropped; in a failed job none of whose steps
+// failed (a timeout cancels the running step) it is kept wherever it falls.
+func TestGoFailureLinesOnlyWhereTheyExplainAFailure(t *testing.T) {
+	log := "2026-11-16T20:00:12Z --- FAIL: TestSetup (0.00s)\n"
+	lines, _, _ := Spans(testJobs(), map[int64][]byte{12: []byte(log)}, Options{})
+	if setup := byName(t, decode(t, lines), "Set up job", "test"); setup["events"] != nil {
+		t.Fatalf("passing step got events: %v", setup["events"])
+	}
+
+	jobs := testJobs()
+	jobs[1].Steps[1].Conclusion = "cancelled"
+	log = "2026-11-16T20:02:30Z panic: test timed out after 2m0s\n"
+	_, _, failures := Spans(jobs, map[int64][]byte{12: []byte(log)}, Options{})
+	if len(failures) != 1 || failures[0].Step != "" || len(failures[0].Messages) != 1 ||
+		failures[0].Messages[0] != "panic: test timed out after 2m0s" {
 		t.Fatalf("failures = %+v", failures)
 	}
 }
