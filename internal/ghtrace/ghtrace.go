@@ -96,13 +96,29 @@ type annotation struct {
 	goFail  bool // a Go failure line, not a GitHub annotation
 }
 
+// Log is what the trace keeps of one job's log: its error and warning lines
+// (ReadLog), not the log itself, so a run's logs can be let go as soon as
+// each is read.
+type Log struct {
+	notes []annotation
+	lines int // lines in the log
+	bytes int // its size
+}
+
+// ReadLog extracts a job log's ##[error] and ##[warning] lines and Go's
+// failure lines, for Spans.
+func ReadLog(log []byte) Log {
+	notes, n := annotations(log)
+	return Log{notes: notes, lines: n, bytes: len(log)}
+}
+
 // Spans builds the run's span lines from its jobs, as ghjob.Jobs lists them:
 // the latest attempt of each job, so after "re-run failed jobs" the list mixes
 // attempts. The trace is the run's latest attempt; each job span carries its
-// own attempt. logs maps a job ID to that job's whole log; a job with no log
-// gets no events, so a caller can fetch only the failed jobs'. A job or step
-// that never started, or was skipped, has no span.
-func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats, []Failure) {
+// own attempt. logs maps a job ID to its log as ReadLog read it; a job with no
+// log gets no events, so a caller can fetch only the failed jobs'. A job or
+// step that never started, or was skipped, has no span.
+func Spans(jobs []ghjob.Job, logs map[int64]Log, o Options) ([][]byte, Stats, []Failure) {
 	var st Stats
 	if len(jobs) == 0 {
 		return nil, st, nil
@@ -178,10 +194,9 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 		var notes []annotation
 		if log, ok := logs[j.ID]; ok {
 			st.LogJobs++
-			st.LogBytes += len(log)
-			var n int
-			notes, n = annotations(log)
-			st.LogLines += n
+			st.LogBytes += log.bytes
+			st.LogLines += log.lines
+			notes = log.notes
 		}
 
 		stepSpans := make([]span, 0, len(j.Steps))
@@ -263,10 +278,14 @@ func Spans(jobs []ghjob.Job, logs map[int64][]byte, o Options) ([][]byte, Stats,
 			if !stepFailed {
 				// The job failed outside any failed step (a timeout cancels
 				// the step that was running, say); its error lines sit on
-				// whichever steps held them, so gather them all.
+				// whichever steps held them, so gather them from the steps
+				// that didn't pass. A step that passed (continue-on-error, say)
+				// may have printed ##[error] without failing the job.
 				f := failure(j.Name, "", &js)
 				for i := range stepSpans {
-					f.Messages = append(f.Messages, failure("", "", &stepSpans[i]).Messages...)
+					if stepSpans[i].Status != "ok" {
+						f.Messages = append(f.Messages, failure("", "", &stepSpans[i]).Messages...)
+					}
 				}
 				failures = append(failures, f)
 			}

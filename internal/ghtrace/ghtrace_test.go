@@ -67,7 +67,7 @@ func byName(t *testing.T, spans []map[string]any, name, job string) map[string]a
 }
 
 func TestSpansBuildsARunJobStepTree(t *testing.T) {
-	lines, st, failures := Spans(testJobs(), map[int64][]byte{12: []byte(testLog)}, Options{})
+	lines, st, failures := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(testLog)}), Options{})
 	spans := decode(t, lines)
 	// root + 2 started jobs + 2 + 2 timed steps; the skipped job and step have no span
 	if len(spans) != 7 || st.Spans != 7 || st.Jobs != 2 || st.Steps != 4 {
@@ -106,7 +106,7 @@ func TestSpansBuildsARunJobStepTree(t *testing.T) {
 // Annotations land on the step whose second they fall in; one after every
 // step lands on the job; lines that aren't annotations are only counted.
 func TestAnnotationsBecomeEventsOnTheirStep(t *testing.T) {
-	lines, st, _ := Spans(testJobs(), map[int64][]byte{12: []byte(testLog)}, Options{})
+	lines, st, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(testLog)}), Options{})
 	spans := decode(t, lines)
 	goTest := byName(t, spans, "go test", "test")
 	evs := goTest["events"].([]any)
@@ -138,7 +138,7 @@ func TestAnnotationsBecomeEventsOnTheirStep(t *testing.T) {
 
 func TestEventsAreCappedAndCounted(t *testing.T) {
 	log := strings.Repeat("2026-11-16T20:01:00Z ##[error]boom\n", 5)
-	lines, _, _ := Spans(testJobs(), map[int64][]byte{12: []byte(log)}, Options{MaxEvents: 2})
+	lines, _, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{MaxEvents: 2})
 	goTest := byName(t, decode(t, lines), "go test", "test")
 	if evs := goTest["events"].([]any); len(evs) != 2 {
 		t.Fatalf("events = %d, want 2", len(evs))
@@ -211,11 +211,11 @@ func TestErrorOfAFastFailingStep(t *testing.T) {
 	}}
 	log := "2026-11-16T20:00:05.4Z ##[error]Process completed with exit code 127.\n" +
 		"2026-11-16T20:00:05.9Z ##[warning]cache not saved\n"
-	_, _, failures := Spans(jobs, map[int64][]byte{1: []byte(log)}, Options{Repo: "o/r"})
+	_, _, failures := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
 	if len(failures) != 1 || failures[0].Step != "lint" || len(failures[0].Messages) != 1 {
 		t.Fatalf("failures = %+v", failures)
 	}
-	lines, _, _ := Spans(jobs, map[int64][]byte{1: []byte(log)}, Options{Repo: "o/r"})
+	lines, _, _ := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
 	spans := decode(t, lines)
 	if post := byName(t, spans, "Post", ""); post["events"] == nil {
 		t.Errorf("the warning in the shared second should go to the latest step: %v", post)
@@ -299,7 +299,7 @@ func TestAnnotationTabsAndHugeLines(t *testing.T) {
 	log := "2026-11-16T20:01:00Z ##[error]a\tb\n" +
 		"2026-11-16T20:01:01Z " + strings.Repeat("x", 17<<20) + "\n" +
 		"2026-11-16T20:01:02Z ##[error]after\n"
-	_, st, failures := Spans(testJobs(), map[int64][]byte{12: []byte(log)}, Options{})
+	_, st, failures := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{})
 	if st.LogLines != 3 || len(failures) != 1 || len(failures[0].Messages) != 2 || failures[0].Messages[0] != "a b" {
 		t.Fatalf("stats %+v failures %+v", st, failures)
 	}
@@ -310,7 +310,7 @@ func TestAnnotationTabsAndHugeLines(t *testing.T) {
 func TestWarningsDontCrowdOutErrors(t *testing.T) {
 	log := strings.Repeat("2026-11-16T20:01:00Z ##[warning]deprecated\n", 25) +
 		"2026-11-16T20:02:00Z ##[error]Process completed with exit code 1.\n"
-	lines, _, failures := Spans(testJobs(), map[int64][]byte{12: []byte(log)}, Options{})
+	lines, _, failures := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{})
 	goTest := byName(t, decode(t, lines), "go test", "test")
 	if n := goTest["attributes"].(map[string]any)["gh.events_dropped"]; n != 5.0 {
 		t.Errorf("gh.events_dropped = %v, want the 5 warnings past 20", n)
@@ -326,7 +326,7 @@ func TestFailedJobWithoutAFailedStepKeepsItsErrors(t *testing.T) {
 	jobs := testJobs()
 	jobs[1].Steps[1].Conclusion = "cancelled"
 	log := "2026-11-16T20:02:30Z ##[error]The job has exceeded the maximum execution time of 2m0s\n"
-	_, _, failures := Spans(jobs, map[int64][]byte{12: []byte(log)}, Options{})
+	_, _, failures := Spans(jobs, readLogs(map[int64][]byte{12: []byte(log)}), Options{})
 	if len(failures) != 1 || failures[0].Step != "" || len(failures[0].Messages) != 1 ||
 		!strings.Contains(failures[0].Messages[0], "maximum execution time") {
 		t.Fatalf("failures = %+v", failures)
@@ -350,7 +350,7 @@ func TestGoFailureLinesOnTheFailedStep(t *testing.T) {
 		"2026-11-16T20:02:59.9Z ##[error]Process completed with exit code 1.\n"
 	// The passing build job prints a FAIL line too (a test of the reporter, say).
 	buildLog := "2026-11-16T20:00:30Z FAIL\tgithub.com/o/r/fake\t0.01s\n"
-	lines, _, failures := Spans(testJobs(), map[int64][]byte{11: []byte(buildLog), 12: []byte(log)}, Options{})
+	lines, _, failures := Spans(testJobs(), readLogs(map[int64][]byte{11: []byte(buildLog), 12: []byte(log)}), Options{})
 	spans := decode(t, lines)
 	var got []string
 	for _, e := range byName(t, spans, "go test", "test")["events"].([]any) {
@@ -381,7 +381,7 @@ func TestGoFailureLinesOnTheFailedStep(t *testing.T) {
 // failed (a timeout cancels the running step) it is kept wherever it falls.
 func TestGoFailureLinesOnlyWhereTheyExplainAFailure(t *testing.T) {
 	log := "2026-11-16T20:00:12Z --- FAIL: TestSetup (0.00s)\n"
-	lines, _, _ := Spans(testJobs(), map[int64][]byte{12: []byte(log)}, Options{})
+	lines, _, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{})
 	if setup := byName(t, decode(t, lines), "Set up job", "test"); setup["events"] != nil {
 		t.Fatalf("passing step got events: %v", setup["events"])
 	}
@@ -389,7 +389,7 @@ func TestGoFailureLinesOnlyWhereTheyExplainAFailure(t *testing.T) {
 	jobs := testJobs()
 	jobs[1].Steps[1].Conclusion = "cancelled"
 	log = "2026-11-16T20:02:30Z panic: test timed out after 2m0s\n"
-	_, _, failures := Spans(jobs, map[int64][]byte{12: []byte(log)}, Options{})
+	_, _, failures := Spans(jobs, readLogs(map[int64][]byte{12: []byte(log)}), Options{})
 	if len(failures) != 1 || failures[0].Step != "" || len(failures[0].Messages) != 1 ||
 		failures[0].Messages[0] != "panic: test timed out after 2m0s" {
 		t.Fatalf("failures = %+v", failures)
@@ -411,5 +411,134 @@ func TestPassingStepSpansStaySmall(t *testing.T) {
 	job := byName(t, spans, "build", "")["attributes"].(map[string]any)
 	if job["gh.job_id"] != "11" || job["cicd.pipeline.task.run.url.full"] != "https://github.com/o/r/actions/runs/900/job/11" {
 		t.Errorf("job span attributes = %v", job)
+	}
+}
+
+// readLogs reads each job's log as a caller of Spans does.
+func readLogs(logs map[int64][]byte) map[int64]Log {
+	out := map[int64]Log{}
+	for id, l := range logs {
+		out[id] = ReadLog(l)
+	}
+	return out
+}
+
+// In the second two steps share, a line goes to the later step, and an error
+// line to the failed one, whichever of the two that is: here the earlier.
+func TestSharedSecondPrefersTheFailedStep(t *testing.T) {
+	jobs := []ghjob.Job{{
+		ID: 1, Name: "test", RunID: 9, Conclusion: "failure",
+		StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:09Z",
+		Steps: []ghjob.Step{
+			{Number: 1, Name: "lint", Conclusion: "failure", StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:05Z"},
+			{Number: 2, Name: "report", Conclusion: "success", StartedAt: "2026-11-16T20:00:05Z", CompletedAt: "2026-11-16T20:00:09Z"},
+		},
+	}}
+	log := "2026-11-16T20:00:05.4Z ##[error]lint failed\n" +
+		"2026-11-16T20:00:05.5Z ##[warning]report is partial\n"
+	lines, _, failures := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
+	spans := decode(t, lines)
+	events := func(name string) string {
+		var names []string
+		evs, _ := byName(t, spans, name, "")["events"].([]any)
+		for _, e := range evs {
+			names = append(names, e.(map[string]any)["name"].(string))
+		}
+		return strings.Join(names, ",")
+	}
+	if got := events("lint"); got != "error" {
+		t.Errorf("lint events = %q, want the error", got)
+	}
+	if got := events("report"); got != "warning" {
+		t.Errorf("report events = %q, want the warning", got)
+	}
+	if len(failures) != 1 || failures[0].Step != "lint" || len(failures[0].Messages) != 1 {
+		t.Errorf("failures = %+v", failures)
+	}
+}
+
+// A job still running: its running step and the job have no end, and so has
+// the run's root.
+func TestUnfinishedJobHasNoEnd(t *testing.T) {
+	jobs := []ghjob.Job{{
+		ID: 1, Name: "test", RunID: 9, Status: "in_progress",
+		StartedAt: "2026-11-16T20:00:00Z",
+		Steps: []ghjob.Step{
+			{Number: 1, Name: "Set up job", Conclusion: "success", StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:05Z"},
+			{Number: 2, Name: "go test", Status: "in_progress", StartedAt: "2026-11-16T20:00:05Z"},
+		},
+	}}
+	lines, _, _ := Spans(jobs, nil, Options{Repo: "o/r"})
+	spans := decode(t, lines)
+	for _, name := range []string{"run 9", "test", "go test"} {
+		s := byName(t, spans, name, "")
+		if s["end"] != nil || s["duration_ms"] != nil || s["status"] != nil {
+			t.Errorf("%s: end %v, duration %v, status %v; want none", name, s["end"], s["duration_ms"], s["status"])
+		}
+	}
+	if s := byName(t, spans, "Set up job", ""); s["end"] == nil {
+		t.Errorf("a finished step lost its end: %v", s)
+	}
+}
+
+// A job with no steps (the API lists none for some failures) keeps its log
+// lines as events on the job span, capped like a step's.
+func TestJobWithoutStepsTakesTheEvents(t *testing.T) {
+	jobs := []ghjob.Job{{ID: 1, Name: "test", RunID: 9, Conclusion: "failure",
+		StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:09Z"}}
+	log := "2026-11-16T20:00:01Z ##[error]one\n2026-11-16T20:00:02Z ##[error]two\n" +
+		"2026-11-16T20:00:03Z ##[error]three\n2026-11-16T20:00:04Z ##[warning]careful\n"
+	lines, _, failures := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r", MaxEvents: 2})
+	job := byName(t, decode(t, lines), "test", "")
+	evs, _ := job["events"].([]any)
+	attrs := job["attributes"].(map[string]any)
+	if len(evs) != 3 || attrs["gh.events_dropped"] != float64(1) {
+		t.Errorf("job span: %d events, %v dropped; want 3 (2 errors, 1 warning) and 1", len(evs), attrs["gh.events_dropped"])
+	}
+	if len(failures) != 1 || failures[0].Step != "" || len(failures[0].Messages) != 2 {
+		t.Errorf("failures = %+v", failures)
+	}
+}
+
+// Odd times from the API: a step whose end is before its start has no end
+// or duration, and a job with no run_attempt is attempt 1.
+func TestOddAPITimes(t *testing.T) {
+	jobs := []ghjob.Job{{ID: 1, Name: "test", RunID: 9, Conclusion: "success",
+		StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:09Z",
+		Steps: []ghjob.Step{{Number: 1, Name: "backwards", Conclusion: "success",
+			StartedAt: "2026-11-16T20:00:05Z", CompletedAt: "2026-11-16T20:00:04Z"}}}}
+	lines, _, _ := Spans(jobs, nil, Options{Repo: "o/r"})
+	spans := decode(t, lines)
+	if s := byName(t, spans, "backwards", ""); s["end"] != nil || s["duration_ms"] != nil {
+		t.Errorf("backwards step: end %v, duration %v; want none", s["end"], s["duration_ms"])
+	}
+	for _, name := range []string{"run 9", "test"} {
+		if a := byName(t, spans, name, "")["attributes"].(map[string]any); a["gh.run_attempt"] != float64(1) {
+			t.Errorf("%s: gh.run_attempt %v, want 1", name, a["gh.run_attempt"])
+		}
+	}
+}
+
+// A job that failed outside any failed step reports the error lines of the
+// steps that didn't pass, not those of a continue-on-error step that did;
+// that step still keeps its own error as an event.
+func TestContinueOnErrorStepIsNotTheFailure(t *testing.T) {
+	jobs := []ghjob.Job{{
+		ID: 1, Name: "test", RunID: 9, Conclusion: "failure",
+		StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:01:00Z",
+		Steps: []ghjob.Step{
+			{Number: 1, Name: "optional lint", Conclusion: "success", StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:10Z"},
+			{Number: 2, Name: "go test", Conclusion: "cancelled", StartedAt: "2026-11-16T20:00:10Z", CompletedAt: "2026-11-16T20:00:59Z"},
+		},
+	}}
+	log := "2026-11-16T20:00:05Z ##[error]lint found 3 issues\n" +
+		"2026-11-16T20:00:58Z ##[error]The job has exceeded the maximum execution time\n"
+	lines, _, failures := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
+	if len(failures) != 1 || failures[0].Step != "" ||
+		strings.Join(failures[0].Messages, "|") != "The job has exceeded the maximum execution time" {
+		t.Fatalf("failures = %+v", failures)
+	}
+	if s := byName(t, decode(t, lines), "optional lint", ""); s["events"] == nil {
+		t.Errorf("the passing step lost its error event: %v", s)
 	}
 }
