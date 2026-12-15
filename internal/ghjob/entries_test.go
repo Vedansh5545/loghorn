@@ -124,12 +124,27 @@ func TestLogEntriesHugeLine(t *testing.T) {
 
 func TestCleanText(t *testing.T) {
 	for in, want := range map[string]string{
-		"a\tb":                         "a b",
-		"\x1b[1;31mred\x1b[0m":         "red",
-		"x\x1b]0;title\x07y":           "xy",
-		"x\x1b]8;;http://e\x1b\\y":     "xy",
-		"bell\x07 and C1\u009b done":   "bell and C1 done",
-		"keeps [brackets] and ünïcode": "keeps [brackets] and ünïcode",
+		"a\tb":                          "a b",
+		"\x1b[1;31mred\x1b[0m":          "red",
+		"x\x1b]0;title\x07y":            "xy",
+		"x\x1b]8;;http://e\x1b\\y":      "xy",
+		"bell\x07 and C1\u009b31m done": "bell and C1 done",
+		"keeps [brackets] and ünïcode":  "keeps [brackets] and ünïcode",
+		// Control strings lose their payload, terminated or not.
+		"a\x1bPq#0;2;0;0;0\x1b\\b":   "ab", // DCS (sixel)
+		"a\x1b_Gf=24;payload\x1b\\b": "ab", // APC (kitty graphics)
+		"a\x1b^private\x1b\\b":       "ab", // PM
+		"a\x1bXstring\x1b\\b":        "ab", // SOS
+		"a\u0090dcs\u009cb":          "ab", // C1 DCS ... ST
+		"a\u009dtitle\x07b":          "ab", // C1 OSC
+		"a\x1b]0;unterminated":       "a",
+		"a\x1b]0;cut\x1b[31mred":     "ared",
+		// Other ESC sequences: charset choice, cursor save and restore.
+		"\x1b(Bplain\x1b)0":      "plain",
+		"\x1b7saved\x1b8":        "saved",
+		"\u009b1;31mred\u009b0m": "red",
+		// Bidi marks would reorder what is shown.
+		"main\u202e\u2066txt.exe\u2069": "maintxt.exe",
 	} {
 		if got := CleanText(in); got != want {
 			t.Errorf("CleanText(%q) = %q, want %q", in, got, want)
@@ -181,5 +196,59 @@ func TestLogEntriesJob(t *testing.T) {
 	}
 	if m["gh.job"] != "test" || m["gh.job_id"] != "12" {
 		t.Fatalf("entry = %v", m)
+	}
+}
+
+// A line that is already JSON is cleaned too: escapes and bidi marks in its
+// keys and string values, decoded from \u escapes or not, are dropped, and
+// its numbers stay as written. (A clean JSON line is kept as written:
+// TestLogEntries.)
+func TestLogEntriesCleansJSON(t *testing.T) {
+	log := "2026-11-17T17:00:30Z {\"msg\":\"a\\u202eb\\u001b[31mc\",\"n\":12345678901234567890,\"k\\u001b]0;x\\u0007\":[\"\u202ed\",1.50]}\n"
+	out := strings.TrimSpace(string(LogEntries([]byte(log), EntryOptions{})))
+	want := `2026-11-17T17:00:30Z {"k":["d",1.50],"msg":"abc","n":12345678901234567890}`
+	if out != want {
+		t.Errorf("LogEntries =\n%s\nwant\n%s", out, want)
+	}
+	if got := string(LogEntries([]byte(`{"html":"<a&b>\u202e"}`), EntryOptions{})); got != "{\"html\":\"<a&b>\"}\n" {
+		t.Errorf("JSON line with HTML characters = %q", got)
+	}
+}
+
+// A log whose first lines have no timestamp: they have none in their record
+// until a stamped line, and the line after a stamped one takes its stamp.
+func TestLogEntriesWithoutTimestamps(t *testing.T) {
+	log := "first\nsecond\n2026-11-17T17:00:30Z third\nfourth\n"
+	var got []map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(string(LogEntries([]byte(log), EntryOptions{}))), "\n") {
+		var m map[string]any
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, m)
+	}
+	if len(got) != 4 {
+		t.Fatalf("got %d records", len(got))
+	}
+	for i, want := range []string{"", "", "2026-11-17T17:00:30Z", "2026-11-17T17:00:30Z"} {
+		ts, _ := got[i]["timestamp"].(string)
+		if ts != want {
+			t.Errorf("record %d timestamp %q, want %q", i, ts, want)
+		}
+	}
+	none := LogEntries([]byte("a\nb\n"), EntryOptions{})
+	if strings.Contains(string(none), "timestamp") || strings.Count(string(none), "\n") != 2 {
+		t.Errorf("a log with no timestamps = %s", none)
+	}
+}
+
+// Bidi marks are dropped from a log's lines, as records and as text.
+func TestLogLinesLoseBidiMarks(t *testing.T) {
+	log := "2026-11-17T17:00:30Z ##[group]Run ‮gol.exe\n2026-11-17T17:00:31Z ok‏ done\n"
+	if out := string(LogEntries([]byte(log), EntryOptions{})); strings.ContainsAny(out, "‮‏") {
+		t.Errorf("LogEntries kept a bidi mark: %q", out)
+	}
+	if out := string(CleanLog([]byte(log))); strings.ContainsAny(out, "‮‏") {
+		t.Errorf("CleanLog kept a bidi mark: %q", out)
 	}
 }

@@ -6,11 +6,17 @@ import (
 	"strings"
 )
 
-// Terminal escape sequences: CSI (colours, cursor moves) and OSC (window
-// titles), as CI tools print them.
+// Terminal escape sequences, as CI tools print them, in their 7-bit (ESC)
+// and one-byte C1 forms:
+//   - control strings: OSC (window titles, links), DCS, SOS, PM and APC, up
+//     to BEL or ST, or up to the next ESC or the end when unterminated;
+//   - CSI (colours, cursor moves);
+//   - any other ESC sequence: intermediates then a final byte, such as a
+//     charset choice (ESC ( B) or a cursor save (ESC 7).
 var (
-	ansiCSI = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]")
-	ansiOSC = regexp.MustCompile("\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)")
+	ansiString = regexp.MustCompile("(?:\x1b[\\]PX^_]|[\u0090\u0098\u009d\u009e\u009f])[^\x07\x1b\u009c]*(?:\x07|\x1b\\\\|\u009c)?")
+	ansiCSI    = regexp.MustCompile("(?:\x1b\\[|\u009b)[0-?]*[ -/]*[@-~]")
+	ansiEsc    = regexp.MustCompile("\x1b[ -/]*[0-~]")
 )
 
 // CleanText makes text written by a workflow safe and readable: whole escape
@@ -20,8 +26,9 @@ var (
 // pull request writes job names and log lines, and an escape sequence in one
 // could otherwise drive the terminal it is printed to.
 func CleanText(s string) string {
-	s = ansiOSC.ReplaceAllString(s, "")
+	s = ansiString.ReplaceAllString(s, "")
 	s = ansiCSI.ReplaceAllString(s, "")
+	s = ansiEsc.ReplaceAllString(s, "")
 	s = strings.ReplaceAll(s, "\t", " ")
 	return stripControl(s)
 }

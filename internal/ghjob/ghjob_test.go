@@ -301,8 +301,74 @@ func TestJobTextLosesControlCharacters(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, j := range []Job{jobs[0], job} {
-		if j.Name != "xyz" || j.Workflow != "wv" || j.Conclusion != "failure" {
+		// \u009b is a one-byte CSI, so the z after it is its final byte.
+		if j.Name != "xy" || j.Workflow != "wv" || j.Conclusion != "failure" {
 			t.Fatalf("control characters survived: %+v", j)
 		}
+	}
+}
+
+// Odd pages: a total_count of 0 on a page that has jobs ends the list with
+// that page; an empty page before the total ends it with what it has; a job
+// listed on two pages (the list shifting while it is read) is listed once.
+func TestJobsOddPages(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		return []byte(`{"total_count":0,"jobs":[{"id":1,"name":"a"},{"id":2,"name":"b"}]}`), nil
+	})
+	jobs, err := Jobs(RunRef{Repo: "o/r", Run: "5"})
+	if err != nil || len(jobs) != 2 || len(*calls) != 1 {
+		t.Fatalf("total 0: jobs %d over %d calls, err %v; want 2 over 1", len(jobs), len(*calls), err)
+	}
+
+	calls = stubGH(t, func(args ...string) ([]byte, error) {
+		switch {
+		case strings.HasSuffix(args[1], "&page=1"):
+			return []byte(`{"total_count":5,"jobs":[{"id":1,"name":"a"},{"id":2,"name":"b"}]}`), nil
+		case strings.HasSuffix(args[1], "&page=2"):
+			return []byte(`{"total_count":5,"jobs":[{"id":2,"name":"b"},{"id":3,"name":"c"}]}`), nil
+		}
+		return []byte(`{"total_count":5,"jobs":[]}`), nil
+	})
+	jobs, err = Jobs(RunRef{Repo: "o/r", Run: "5"})
+	if err != nil || len(*calls) != 3 {
+		t.Fatalf("err %v after %d calls, want nil after 3", err, len(*calls))
+	}
+	var names []string
+	for _, j := range jobs {
+		names = append(names, j.Name)
+	}
+	if strings.Join(names, ",") != "a,b,c" {
+		t.Fatalf("jobs = %v, want a,b,c (b once)", names)
+	}
+}
+
+// When the retry with the escape flag fails too, its error is returned and
+// nothing is tried a third time.
+func TestFetchLogRetryFailsToo(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		if args[1] != allowEscapes {
+			return nil, errors.New("the response contains terminal escape sequences; pass " + allowEscapes + " to output it anyway")
+		}
+		return nil, errors.New("HTTP 502: Bad Gateway")
+	})
+	if _, err := FetchLog(Ref{Repo: "o/r", Job: "9"}); err == nil || !strings.Contains(err.Error(), "502") {
+		t.Fatalf("err = %v, want the retry's 502", err)
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("gh calls = %v, want two", *calls)
+	}
+}
+
+// Bidi marks are dropped from job and step names, like escapes.
+func TestJobTextLosesBidiMarks(t *testing.T) {
+	stubGH(t, func(args ...string) ([]byte, error) {
+		return []byte(`{"total_count":1,"jobs":[{"id":1,"name":"te‮st","steps":[{"number":1,"name":"ru⁦n⁩"}]}]}`), nil
+	})
+	jobs, err := Jobs(RunRef{Repo: "o/r", Run: "5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs[0].Name != "test" || jobs[0].Steps[0].Name != "run" {
+		t.Fatalf("names = %q, %q", jobs[0].Name, jobs[0].Steps[0].Name)
 	}
 }
