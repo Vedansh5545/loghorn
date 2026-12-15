@@ -650,7 +650,10 @@ or has not yet answered.
   error shows early and memory holds about one log. A job whose log can't
   be fetched (a job still running gives HTTP 404) is skipped with a
   warning. The jobs list is paged up to 1,000 jobs, with a warning past
-  that. Only a run's latest attempt is read.
+  that. Only a run's latest attempt is read. A matrix of hundreds of jobs
+  can still download gigabytes, so `-gh-all-jobs` stops once 1 GB of logs
+  is read (`-gh-max-mb` changes that, 0 for no limit), and stderr gives
+  each job's log size and the total.
 
 ## D-039 A run as a trace: run, job and step spans in the `-otel` span format
 
@@ -665,8 +668,15 @@ or has not yet answered.
   Only the failed jobs' logs are downloaded; their error and warning lines
   (D-040) become events on the step whose time window holds them, at most
   20 errors and 20 warnings a span, the rest counted in
-  `gh.events_dropped`. With `-filter`, each failed job or step is printed
-  with its error lines.
+  `gh.events_dropped`. Each log's error and warning lines are extracted as
+  soon as it is fetched, and the log itself let go (or, with
+  `-gh-all-jobs`, kept for reading while the kept logs stay under 64 MB),
+  so a run of many failed jobs never holds their logs at once. The trace
+  is the same with or without `-gh-all-jobs`: a passing job's warnings stay
+  off it, and are in its log records. With `-filter`, each failed job or
+  step is printed with its error lines; for a job that failed outside any
+  failed step, the error lines of the steps that didn't pass (a
+  continue-on-error step that printed `##[error]` passed).
 - **Why:** The waterfall, Spans and heatmap views already show spans, so a
   CI run needs no new view. Timing needs no log, and only failed jobs'
   logs explain a failure: on prometheus/prometheus run 49301398523 that was
@@ -707,9 +717,12 @@ or has not yet answered.
 
 - **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
 - **Decision:** Job names, step names and log lines are cleaned of escape
-  sequences, control characters and bidi marks (`ghjob.CleanText`,
-  `ghjob.CleanLog`) before they reach the terminal or the view, for every
-  GitHub source, `-gh-job` included.
+  sequences (CSI, OSC, DCS, APC and the other control strings and ESC
+  sequences, in their ESC and one-byte C1 forms), control characters and
+  bidi marks (`ghjob.CleanText`, `ghjob.CleanLog`) before they reach the
+  terminal or the view, for every GitHub source, `-gh-job` included. A log
+  line that is already a JSON object has its keys and string values
+  cleaned after decoding, so `\u001b` written as an escape is caught too.
 - **Why:** On a public repository whoever opens a pull request writes the
   workflow and its output.
 - **Consequences:** `gh` 2.106 and later refuse to print a log that holds

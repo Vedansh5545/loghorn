@@ -23,16 +23,21 @@ import (
 
 // ghRunOpts are open's flags that read a whole GitHub Actions run.
 type ghRunOpts struct {
-	allJobs bool // every job's log, each record tagged with its job
-	trace   bool // the run as a trace of jobs and steps
+	allJobs  bool // every job's log, each record tagged with its job
+	trace    bool // the run as a trace of jobs and steps
+	maxBytes int  // with allJobs, stop once this many bytes of logs are read; 0 = no limit
 }
+
+// defaultGHMaxMB is -gh-max-mb's default: enough for a large run, and a stop
+// before a matrix of hundreds of jobs downloads gigabytes.
+const defaultGHMaxMB = 1024
 
 // openGHRun is open for -gh-all-jobs and -gh-trace: src is a run. With trace
 // the run's spans go to the view and, with filter, its failures to stdout;
 // with allJobs (or a trace and allJobs) every job's log is read after them,
 // one job at a time. Nothing is recorded.
 func openGHRun(src openSrc, gh ghRunOpts, filter, view bool, webPort int, cfg config.Config, cwd string, env cliEnv) int {
-	run, jobs := runJobs(src.value)
+	run, jobs := runJobs(src.value, env.stderr)
 	if gh.allJobs {
 		describeAllJobs(env.stderr, run.Run, jobs)
 	}
@@ -43,12 +48,12 @@ func openGHRun(src openSrc, gh ghRunOpts, filter, view bool, webPort int, cfg co
 	if gh.trace {
 		logs, spans, failures = fetchGHTrace(run, jobs, gh.allJobs, env.stderr)
 	} else {
-		logs = jobLogs(run, jobs, nil, nil)
+		logs = jobLogs(run, jobs, nil, nil, env.stderr)
 	}
 
 	var ws *webServer
 	if view {
-		ws = startView(webPort, cwd, repo+" run "+run.Run, store.ModeGHJob, cfg.Input)
+		ws = startView(webPort, cwd, repo+" run "+run.Run, store.ModeGHRun, cfg.Input)
 		defer ws.close()
 	}
 	// The run's records name no app; they take the repository's, which is
@@ -73,16 +78,27 @@ func openGHRun(src openSrc, gh ghRunOpts, filter, view bool, webPort int, cfg co
 	}
 	// One job at a time: each log is fetched at its turn and let go once
 	// read, so a large run never sits in memory whole (only the failed jobs'
-	// logs the trace read ahead, up to maxHeldLogBytes).
+	// logs the trace read ahead, up to maxHeldLogBytes). Past gh.maxBytes the
+	// rest are left unread.
+	read, readBytes := 0, 0
 	for i := range logs {
 		l := &logs[i]
+		if gh.maxBytes > 0 && readBytes >= gh.maxBytes {
+			fmt.Fprintf(env.stderr, "loghorn: warning: stopped after %s (%s), the -gh-max-mb limit; %d not read (raise -gh-max-mb, or 0 for no limit)\n",
+				plural(read, "job log"), byteSize(readBytes), len(logs)-i)
+			break
+		}
 		data, ok := l.take()
 		if !ok {
 			continue // fetchJobLog warned
 		}
-		if filter && gh.allJobs {
-			fmt.Fprintf(env.stderr, "loghorn: job %s %q:\n", l.id, l.name)
+		read++
+		readBytes += len(data)
+		colon := "" // with -filter, the job's lines follow
+		if filter {
+			colon = ":"
 		}
+		fmt.Fprintf(env.stderr, "loghorn: job %s %q (%s)%s\n", l.id, l.name, byteSize(len(data)), colon)
 		rec := recorder.New(recorder.Options{Store: ws.store(), Input: cfg.Input,
 			Attrs: map[string]string{"gh.job": l.name, "gh.job_id": l.id}})
 		data = ghLogData(data, l, filter, view)
@@ -90,6 +106,9 @@ func openGHRun(src openSrc, gh ghRunOpts, filter, view bool, webPort int, cfg co
 			fmt.Fprintln(env.stderr, "loghorn:", err)
 			return 1
 		}
+	}
+	if len(logs) > 0 {
+		fmt.Fprintf(env.stderr, "loghorn: read %s (%s)\n", plural(read, "job log"), byteSize(readBytes))
 	}
 	if ws != nil {
 		fmt.Fprintf(env.stderr, "loghorn: web view at %s\n", ws.url)
@@ -128,7 +147,8 @@ type ghLog struct {
 
 // maxHeldLogBytes bounds the failed jobs' logs -gh-trace -gh-all-jobs keeps
 // from the trace for reading; past it, a log is fetched again at its turn.
-const maxHeldLogBytes = 64 << 20
+// A variable so a test can shrink it.
+var maxHeldLogBytes = 64 << 20
 
 // take returns the log, fetching it now if it wasn't, and lets go of it.
 // false means it couldn't be fetched (fetchJobLog warned).
@@ -145,20 +165,28 @@ func (l *ghLog) take() ([]byte, bool) {
 }
 
 // fetchGHTrace builds the run's trace: its jobs and steps from the jobs API,
-// plus the logs of its failed jobs for their error lines. With allJobs every
-// job's log is to be read too. It returns those logs, the span lines and
-// the failures for -filter. A run none of whose jobs ran exits.
+// plus the error lines of its failed jobs' logs, each extracted as soon as it
+// is fetched. With allJobs every job's log is to be read too, so a failed
+// job's log is also kept for that while the kept logs fit in
+// maxHeldLogBytes. It returns the logs to read, the span lines and the
+// failures for -filter. A run none of whose jobs ran exits.
 func fetchGHTrace(run ghjob.RunRef, jobs []ghjob.Job, allJobs bool, stderr io.Writer) ([]ghLog, [][]byte, []ghtrace.Failure) {
-	logs := map[int64][]byte{}
+	logs := map[int64]ghtrace.Log{}
+	held, heldBytes := map[int64][]byte{}, 0
 	unfetchable := map[int64]bool{} // tried and warned about; not tried again
 	for _, j := range jobs {
 		if !j.Failed() {
 			continue
 		}
-		if data, ok := fetchJobLog(run, j); ok {
-			logs[j.ID] = data
-		} else {
+		data, ok := fetchJobLog(run, j, stderr)
+		if !ok {
 			unfetchable[j.ID] = true
+			continue
+		}
+		logs[j.ID] = ghtrace.ReadLog(data)
+		if allJobs && heldBytes+len(data) <= maxHeldLogBytes {
+			held[j.ID] = data
+			heldBytes += len(data)
 		}
 	}
 	spans, st, failures := ghtrace.Spans(jobs, logs, ghtrace.Options{Repo: run.Repo})
@@ -171,23 +199,9 @@ func fetchGHTrace(run ghjob.RunRef, jobs []ghjob.Job, allJobs bool, stderr io.Wr
 		plural(st.Events, "error or warning line"), plural(st.LogJobs, "job log"), plural(st.LogLines, "line"), byteSize(st.LogBytes))
 	var read []ghLog
 	if allJobs {
-		read = jobLogs(run, jobs, holdLogs(jobs, logs, maxHeldLogBytes), unfetchable)
+		read = jobLogs(run, jobs, held, unfetchable, stderr)
 	}
 	return read, spans, failures
-}
-
-// holdLogs picks the logs to keep for reading, in job order, while their
-// total stays within max bytes, so many failed jobs can't fill memory; the
-// rest are fetched again at their turn.
-func holdLogs(jobs []ghjob.Job, logs map[int64][]byte, max int) map[int64][]byte {
-	held, keep := 0, map[int64][]byte{}
-	for _, j := range jobs {
-		if d, ok := logs[j.ID]; ok && held+len(d) <= max {
-			keep[j.ID] = d
-			held += len(d)
-		}
-	}
-	return keep
 }
 
 // jobLogs lists the run's jobs to read, each tagged with its job, skipping
@@ -196,7 +210,7 @@ func holdLogs(jobs []ghjob.Job, logs map[int64][]byte, max int) map[int64][]byte
 // turn. The first log is fetched now, so a failed login or a missing
 // permission is reported before anything is served; the run fails only when
 // no log can be fetched.
-func jobLogs(run ghjob.RunRef, jobs []ghjob.Job, have map[int64][]byte, unfetchable map[int64]bool) []ghLog {
+func jobLogs(run ghjob.RunRef, jobs []ghjob.Job, have map[int64][]byte, unfetchable map[int64]bool, stderr io.Writer) []ghLog {
 	var logs []ghLog
 	for _, j := range jobs {
 		if j.Conclusion == "skipped" || unfetchable[j.ID] {
@@ -206,7 +220,7 @@ func jobLogs(run ghjob.RunRef, jobs []ghjob.Job, have map[int64][]byte, unfetcha
 		if data, ok := have[j.ID]; ok {
 			l.data, l.fetched = data, true
 		} else {
-			l.fetch = func() ([]byte, bool) { return fetchJobLog(run, j) }
+			l.fetch = func() ([]byte, bool) { return fetchJobLog(run, j, stderr) }
 		}
 		logs = append(logs, l)
 	}
@@ -219,7 +233,7 @@ func jobLogs(run ghjob.RunRef, jobs []ghjob.Job, have map[int64][]byte, unfetcha
 		logs = logs[1:]
 	}
 	if len(logs) == 0 {
-		fmt.Fprintf(os.Stderr, "loghorn: no job log of run %s could be fetched\n", run.Run)
+		fmt.Fprintf(stderr, "loghorn: no job log of run %s could be fetched\n", run.Run)
 		os.Exit(1)
 	}
 	return logs
@@ -228,26 +242,26 @@ func jobLogs(run ghjob.RunRef, jobs []ghjob.Job, have map[int64][]byte, unfetcha
 // runJobs resolves a run ID or URL and lists its jobs; every failure exits.
 // A run with more jobs than the list holds goes on with those, after a
 // warning.
-func runJobs(value string) (ghjob.RunRef, []ghjob.Job) {
+func runJobs(value string, stderr io.Writer) (ghjob.RunRef, []ghjob.Job) {
 	run, err := ghjob.ParseRun(value)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "loghorn:", err)
+		fmt.Fprintln(stderr, "loghorn:", err)
 		os.Exit(2)
 	}
 	jobs, err := ghjob.Jobs(run)
 	if errors.Is(err, ghjob.ErrJobListCut) {
-		fmt.Fprintf(os.Stderr, "loghorn: warning: %v; using the first %d\n", err, len(jobs))
+		fmt.Fprintf(stderr, "loghorn: warning: %v; using the first %d\n", err, len(jobs))
 		err = nil
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "loghorn:", err)
+		fmt.Fprintln(stderr, "loghorn:", err)
 		if run.Repo == "" {
-			fmt.Fprintln(os.Stderr, bareIDHint)
+			fmt.Fprintln(stderr, bareIDHint)
 		}
 		os.Exit(1)
 	}
 	if len(jobs) == 0 {
-		fmt.Fprintf(os.Stderr, "loghorn: run %s has no jobs\n", run.Run)
+		fmt.Fprintf(stderr, "loghorn: run %s has no jobs\n", run.Run)
 		os.Exit(1)
 	}
 	return run, jobs
@@ -265,10 +279,10 @@ func repoOf(run ghjob.RunRef, jobs []ghjob.Job) string {
 }
 
 // fetchJobLog downloads one job's log; a failure is a warning, and false.
-func fetchJobLog(run ghjob.RunRef, j ghjob.Job) ([]byte, bool) {
+func fetchJobLog(run ghjob.RunRef, j ghjob.Job, stderr io.Writer) ([]byte, bool) {
 	data, err := ghjob.FetchLog(run.JobRef(j.ID))
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "loghorn: skipping job %d %q: %v\n", j.ID, ghjob.CleanText(j.Name), err)
+		fmt.Fprintf(stderr, "loghorn: skipping job %d %q: %v\n", j.ID, ghjob.CleanText(j.Name), err)
 		return nil, false
 	}
 	return data, true

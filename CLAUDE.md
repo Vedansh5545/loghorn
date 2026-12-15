@@ -368,6 +368,8 @@ float64 math.
   `CleanText`: the tab after `FAIL` is what sets Go's package line apart from
   Jest's `FAIL src/app.test.js` (D-040).
 - A run's logs are fetched one job at a time (`ghLog.take`); a job whose log
-  already failed is not fetched again, and the failed logs a trace reads
-  ahead are kept up to `maxHeldLogBytes`. Keep a new path to the logs to
-  that shape, or a large run sits in memory whole.
+  already failed is not fetched again. A trace keeps only each log's
+  error and warning lines (`ghtrace.ReadLog`, called as each is fetched);
+  the raw logs it reads ahead for `-gh-all-jobs` are kept up to
+  `maxHeldLogBytes`. Keep a new path to the logs to that shape, or a large
+  run sits in memory whole.

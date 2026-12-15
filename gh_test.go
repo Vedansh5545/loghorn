@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,16 +33,6 @@ func TestPrintFailures(t *testing.T) {
 	}
 }
 
-// The logs kept for the replay stay within the byte budget, in job order.
-func TestHoldLogs(t *testing.T) {
-	jobs := []ghjob.Job{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}}
-	logs := map[int64][]byte{1: make([]byte, 40), 2: make([]byte, 50), 3: make([]byte, 10)}
-	keep := holdLogs(jobs, logs, 60)
-	if len(keep) != 2 || keep[1] == nil || keep[3] == nil || keep[2] != nil {
-		t.Fatalf("kept jobs %v, want 1 and 3", keep)
-	}
-}
-
 // A job whose log was already tried and failed is left out of the replay,
 // so it isn't fetched or warned about a second time; a job with its log
 // in hand needs no fetch.
@@ -51,7 +42,7 @@ func TestJobLogsSkipsUnfetchable(t *testing.T) {
 		{ID: 2, Name: "b", Conclusion: "failure"},
 		{ID: 3, Name: "c", Conclusion: "skipped"},
 	}
-	logs := jobLogs(ghjob.RunRef{Repo: "o/r", Run: "9"}, jobs, map[int64][]byte{2: []byte("log")}, map[int64]bool{1: true})
+	logs := jobLogs(ghjob.RunRef{Repo: "o/r", Run: "9"}, jobs, map[int64][]byte{2: []byte("log")}, map[int64]bool{1: true}, io.Discard)
 	if len(logs) != 1 || logs[0].name != "b" || !logs[0].fetched || !logs[0].failed {
 		t.Fatalf("logs = %+v", logs)
 	}
@@ -97,20 +88,30 @@ const stubLog12 = "2026-11-16T20:00:20.0000000Z panic: boom\n" +
 
 const stubLog11 = "2026-11-16T20:00:30.0000000Z ok build\n"
 
-// withStubGH puts a gh on PATH that answers run 900's job list and job logs
-// from files; any other call fails. With logs11 false, a request for job 11's
-// log fails, so a test can check it is never made.
-func withStubGH(t *testing.T, logs11 bool) []string {
+// stubJob12 is job 12 of run 900 alone, as the jobs API answers for it.
+const stubJob12 = `{"id":12,"name":"test","workflow_name":"ci","run_id":900,"run_attempt":1,"head_branch":"main","status":"completed","conclusion":"failure",
+ "html_url":"https://github.com/o/r/actions/runs/900/job/12","started_at":"2026-11-16T20:00:10Z","completed_at":"2026-11-16T20:03:00Z","steps":[]}`
+
+// withStubGH puts a gh on PATH that answers run 900's job list, job 12's
+// record and the job logs from files; any other call fails. files replaces
+// the default files (jobs.json, job12.json, log11.txt, log12.txt); an empty
+// body removes one, so a request for it fails as a missing log does. Each
+// request's path is appended to <dir>/calls. It returns the environment to
+// run loghorn with, and the stub's directory.
+func withStubGH(t *testing.T, files map[string]string) ([]string, string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the stub gh is a shell script")
 	}
 	dir := t.TempDir()
-	files := map[string]string{"jobs.json": stubJobs, "log12.txt": stubLog12}
-	if logs11 {
-		files["log11.txt"] = stubLog11
-	}
+	all := map[string]string{"jobs.json": stubJobs, "job12.json": stubJob12, "log11.txt": stubLog11, "log12.txt": stubLog12}
 	for name, body := range files {
+		all[name] = body
+	}
+	for name, body := range all {
+		if body == "" {
+			continue
+		}
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -118,8 +119,10 @@ func withStubGH(t *testing.T, logs11 bool) []string {
 	script := `#!/bin/sh
 for a; do last=$a; done
 d=$(dirname "$0")
+echo "$last" >> "$d/calls"
 case "$last" in
   *"/actions/runs/900/jobs?"*) cat "$d/jobs.json" ;;
+  *"/actions/jobs/12") cat "$d/job12.json" ;;
   *"/actions/jobs/11/logs") cat "$d/log11.txt" ;;
   *"/actions/jobs/12/logs") cat "$d/log12.txt" ;;
   *) echo "HTTP 404: unexpected $last" >&2; exit 1 ;;
@@ -128,7 +131,24 @@ esac
 	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}
+	return []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}, dir
+}
+
+// stubCalls counts the requests the stub gh in dir answered (or failed)
+// whose path ends with suffix.
+func stubCalls(t *testing.T, dir, suffix string) int {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, l := range strings.Split(string(b), "\n") {
+		if l != "" && strings.HasSuffix(l, suffix) {
+			n++
+		}
+	}
+	return n
 }
 
 // runWithEnv runs loghorn like runLoghorn, with extra environment entries
@@ -160,7 +180,7 @@ func runWithEnv(t *testing.T, env []string, args ...string) result {
 // -gh-trace prints the failed step and its error line, reads only the failed
 // job's log, and reports the spans it built.
 func TestGHTraceFilter(t *testing.T) {
-	env := withStubGH(t, false)
+	env, dir := withStubGH(t, nil)
 	r := runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-trace")
 	if r.code != 0 {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
@@ -172,19 +192,19 @@ func TestGHTraceFilter(t *testing.T) {
 	if !strings.Contains(r.stderr, "loghorn: run 900 as a trace: 7 spans") || !strings.Contains(r.stderr, "kept 2 error or warning lines from 1 job log (2 lines") {
 		t.Errorf("stderr %q", r.stderr)
 	}
-	if strings.Contains(r.stderr, "skipping job") {
-		t.Errorf("a passing job's log was fetched: %q", r.stderr)
+	if n := stubCalls(t, dir, "/jobs/11/logs"); n != 0 {
+		t.Errorf("a passing job's log was fetched %d times", n)
 	}
 }
 
 // -gh-all-jobs replays every job, each announced before its failures.
 func TestGHAllJobsFilter(t *testing.T) {
-	env := withStubGH(t, true)
+	env, _ := withStubGH(t, nil)
 	r := runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-all-jobs")
 	if r.code != 0 {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
 	}
-	for _, want := range []string{"reading all of them", `loghorn: job 11 "build":`, `loghorn: job 12 "test":`} {
+	for _, want := range []string{"reading all of them", `loghorn: job 11 "build" (38 B):`, `loghorn: job 12 "test" (`, "loghorn: read 2 job logs ("} {
 		if !strings.Contains(r.stderr, want) {
 			t.Errorf("stderr lacks %q: %q", want, r.stderr)
 		}
@@ -194,19 +214,19 @@ func TestGHAllJobsFilter(t *testing.T) {
 	}
 }
 
-// In the view, -gh-trace with -gh-all-jobs puts the run's spans and its
-// jobs' log lines in one app, the repository.
-func TestGHTraceViewSharesTheRepoApp(t *testing.T) {
-	env := withStubGH(t, true)
+// openView starts loghorn with args and the stub's env, waits for its web
+// view, and returns its base URL; the process is stopped when the test ends.
+func openView(t *testing.T, env []string, args ...string) string {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	cmd := loghornCmd(t, ctx, t.TempDir(), "open", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-trace", "-gh-all-jobs")
+	t.Cleanup(cancel)
+	cmd := loghornCmd(t, ctx, t.TempDir(), args...)
 	cmd.Env = append(cmd.Env, env...)
 	devNull, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer devNull.Close()
+	t.Cleanup(func() { devNull.Close() })
 	cmd.Stdin = devNull
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -215,10 +235,10 @@ func TestGHTraceViewSharesTheRepoApp(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		_ = cmd.Process.Signal(os.Interrupt)
 		_ = cmd.Wait()
-	}()
+	})
 	base, seen := "", []string{}
 	sc := bufio.NewScanner(stderr)
 	for sc.Scan() {
@@ -236,6 +256,36 @@ func TestGHTraceViewSharesTheRepoApp(t *testing.T) {
 		for sc.Scan() {
 		}
 	}()
+	return base
+}
+
+// viewMatches counts the log records of app o/r in the view at base that
+// match filters (a JSON list, "" for none).
+func viewMatches(t *testing.T, base, filters string) int {
+	t.Helper()
+	body := `{"source":"log","app":"o/r","range":{"from":"all"},"focus":{}`
+	if filters != "" {
+		body += `,"filters":` + filters
+	}
+	body += "}"
+	resp, err := http.Post(base+"api/query", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	var res struct{ Matched int }
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &res) != nil {
+		t.Fatalf("query %s = %s %s", body, resp.Status, b)
+	}
+	return res.Matched
+}
+
+// In the view, -gh-trace with -gh-all-jobs puts the run's spans and its
+// jobs' log lines in one app, the repository.
+func TestGHTraceViewSharesTheRepoApp(t *testing.T) {
+	env, _ := withStubGH(t, nil)
+	base := openView(t, env, "open", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-trace", "-gh-all-jobs")
 
 	type apps struct {
 		Apps []struct {
@@ -267,5 +317,146 @@ func TestGHTraceViewSharesTheRepoApp(t *testing.T) {
 	}
 	if a := get("otel"); len(a.Apps) == 1 && a.Apps[0].Count != 7 {
 		t.Errorf("spans = %d, want 7", a.Apps[0].Count)
+	}
+	resp, err := http.Get(base + "api/session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var session struct{ Mode string }
+	if err := json.NewDecoder(resp.Body).Decode(&session); err != nil || session.Mode != "gh-run" {
+		t.Errorf("session mode = %q (%v), want gh-run", session.Mode, err)
+	}
+}
+
+// A failed job whose log can't be fetched is warned about once and not
+// fetched again for -gh-all-jobs; the rest are still read.
+func TestGHTraceAllJobsUnfetchableLog(t *testing.T) {
+	env, dir := withStubGH(t, map[string]string{"log12.txt": ""})
+	r := runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-trace", "-gh-all-jobs")
+	if r.code != 0 {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	if n := strings.Count(r.stderr, "skipping job 12"); n != 1 {
+		t.Errorf("job 12 warned about %d times, want once: %q", n, r.stderr)
+	}
+	if n := stubCalls(t, dir, "/jobs/12/logs"); n != 1 {
+		t.Errorf("job 12's log fetched %d times, want once", n)
+	}
+	if !strings.Contains(r.stderr, `loghorn: job 11 "build" (38 B):`) {
+		t.Errorf("job 11 wasn't read: %q", r.stderr)
+	}
+}
+
+// With no log fetchable, -gh-all-jobs fails.
+func TestGHAllJobsNoLogFetchable(t *testing.T) {
+	env, _ := withStubGH(t, map[string]string{"log11.txt": "", "log12.txt": ""})
+	r := runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-all-jobs")
+	if r.code != 1 || !strings.Contains(r.stderr, "no job log of run 900 could be fetched") {
+		t.Errorf("code %d stderr %q", r.code, r.stderr)
+	}
+}
+
+// A run none of whose jobs ran has no trace.
+func TestGHTraceAllJobsSkipped(t *testing.T) {
+	env, _ := withStubGH(t, map[string]string{"jobs.json": `{"total_count":1,"jobs":[{"id":11,"name":"build","run_id":900,"conclusion":"skipped","html_url":"https://github.com/o/r/actions/runs/900/job/11"}]}`})
+	r := runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-trace")
+	if r.code != 1 || !strings.Contains(r.stderr, "no job of run 900 ran") {
+		t.Errorf("code %d stderr %q", r.code, r.stderr)
+	}
+}
+
+// -gh-max-mb stops -gh-all-jobs once the logs read reach it (here at once,
+// with a limit below the first log), and needs -gh-all-jobs.
+func TestGHMaxMB(t *testing.T) {
+	big := strings.Repeat("2026-11-16T20:00:30.0000000Z filler line of a large log\n", 20000) // ~1.1 MB
+	env, dir := withStubGH(t, map[string]string{"log11.txt": big})
+	r := runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-all-jobs", "-gh-max-mb", "1")
+	if r.code != 0 {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "stopped after 1 job log (1.1 MB), the -gh-max-mb limit; 1 not read") {
+		t.Errorf("stderr %q", r.stderr)
+	}
+	if n := stubCalls(t, dir, "/jobs/12/logs"); n != 0 {
+		t.Errorf("job 12's log was fetched past the limit")
+	}
+	r = runWithEnv(t, env, "open", "-filter", "-gh-run", "900", "-gh-max-mb", "5")
+	if r.code != 2 || !strings.Contains(r.stderr, "-gh-max-mb needs -gh-all-jobs") {
+		t.Errorf("without -gh-all-jobs: code %d stderr %q", r.code, r.stderr)
+	}
+}
+
+// A failed job's log past maxHeldLogBytes isn't kept from the trace; it is
+// fetched again at its turn.
+func TestGHTraceRefetchesPastTheHeldLimit(t *testing.T) {
+	env, dir := withStubGH(t, nil)
+	t.Setenv("PATH", strings.TrimPrefix(env[0], "PATH="))
+	old := maxHeldLogBytes
+	maxHeldLogBytes = 10 // below log12's size
+	t.Cleanup(func() { maxHeldLogBytes = old })
+	_, jobs := runJobs("https://github.com/o/r/actions/runs/900", io.Discard)
+	run := ghjob.RunRef{Repo: "o/r", Run: "900"}
+	logs, _, _ := fetchGHTrace(run, jobs, true, io.Discard)
+	for i := range logs {
+		if _, ok := logs[i].take(); !ok {
+			t.Fatalf("log %s not read", logs[i].id)
+		}
+	}
+	if n := stubCalls(t, dir, "/jobs/12/logs"); n != 2 {
+		t.Errorf("job 12's log fetched %d times, want 2 (trace, then read)", n)
+	}
+
+	maxHeldLogBytes = 1 << 20
+	if err := os.Remove(filepath.Join(dir, "calls")); err != nil {
+		t.Fatal(err)
+	}
+	logs, _, _ = fetchGHTrace(run, jobs, true, io.Discard)
+	for i := range logs {
+		logs[i].take()
+	}
+	if n := stubCalls(t, dir, "/jobs/12/logs"); n != 1 {
+		t.Errorf("under the limit, job 12's log fetched %d times, want once", n)
+	}
+}
+
+// A single job in the view (D-040) is stored as github-actions records, with
+// GitHub's markers and, in a failed job, Go's failure lines as severities,
+// the step group, and the repository as the app.
+func TestGHJobView(t *testing.T) {
+	log := "2026-11-16T20:00:15.0000000Z ##[group]Run go test ./...\n" +
+		"2026-11-16T20:00:16.0000000Z panic: boom\n" +
+		"2026-11-16T20:00:17.0000000Z ##[endgroup]\n" +
+		"2026-11-16T20:02:59.5000000Z ##[error]Process completed with exit code 1.\n" +
+		"2026-11-16T20:02:59.6000000Z ##[warning]cache not saved\n"
+	env, _ := withStubGH(t, map[string]string{"log12.txt": log})
+	base := openView(t, env, "open", "-gh-job", "https://github.com/o/r/actions/runs/900/job/12")
+	for filters, want := range map[string]int{
+		"": 3,
+		`[{"field":"severity","op":"=","values":["ERROR"]}]`:               2,
+		`[{"field":"severity","op":"=","values":["WARNING"]}]`:             1,
+		`[{"field":"gh.group","op":"=","values":["Run go test ./..."]}]`:   1,
+		`[{"field":"labels.schema","op":"=","values":["github-actions"]}]`: 3,
+	} {
+		if n := viewMatches(t, base, filters); n != want {
+			t.Errorf("filters %s: %d records, want %d", filters, n, want)
+		}
+	}
+}
+
+// -filter -view with a run keeps the lines plain text, each tagged with its
+// job.
+func TestGHAllJobsFilterView(t *testing.T) {
+	env, _ := withStubGH(t, nil)
+	base := openView(t, env, "open", "-filter", "-view", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-all-jobs")
+	for filters, want := range map[string]int{
+		`[{"field":"gh.job","op":"=","values":["build"]}]`:                 1,
+		`[{"field":"gh.job","op":"=","values":["test"]}]`:                  2,
+		`[{"field":"gh.job_id","op":"=","values":["12"]}]`:                 2,
+		`[{"field":"labels.schema","op":"=","values":["github-actions"]}]`: 0,
+	} {
+		if n := viewMatches(t, base, filters); n != want {
+			t.Errorf("filters %s: %d records, want %d", filters, n, want)
+		}
 	}
 }

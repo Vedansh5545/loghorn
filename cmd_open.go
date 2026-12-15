@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -23,13 +24,14 @@ import (
 
 const openUsage = `Usage: loghorn open [flags] <file | - | GitHub Actions URL>
        loghorn open [flags] -gh-job ID
-       loghorn open [flags] -gh-run ID [-gh-all-jobs] [-gh-trace]
+       loghorn open [flags] -gh-run ID [-gh-all-jobs [-gh-max-mb N]] [-gh-trace]
 
 Open a finished log in a temporary web view (its URL goes to stderr; Ctrl-C
 ends it), or with -filter print its important records. Nothing is recorded.
 A GitHub Actions run or job is fetched with the gh CLI; a run shows its first
 failed job (or its first job) and lists the others. With -gh-all-jobs a run
-shows every job's log, each record tagged with gh.job and gh.job_id. With
+shows every job's log, each record tagged with gh.job and gh.job_id, and
+stops after -gh-max-mb of logs (1024 by default; 0 reads them all). With
 -gh-trace a run becomes a trace: a span per job and step from the jobs API,
 its error and warning lines as events on their step, and only the failed
 jobs' logs downloaded (every job's with -gh-all-jobs); -filter prints each
@@ -81,6 +83,7 @@ func cmdOpen(args []string, env cliEnv) int {
 	ghRun := fs.String("gh-run", "", "the first failed job of a GitHub Actions run, by run ID or run URL (needs gh)")
 	ghAllJobs := fs.Bool("gh-all-jobs", false, "with a run, every job's log, each record tagged with its job (gh.job, gh.job_id)")
 	ghTrace := fs.Bool("gh-trace", false, "with a run, a trace of its jobs and steps with their errors as events; reads only failed jobs' logs")
+	ghMaxMB := fs.Int("gh-max-mb", defaultGHMaxMB, "with -gh-all-jobs, stop reading job logs once this many MB are read (0: no limit)")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {
 		return code
@@ -96,7 +99,15 @@ func cmdOpen(args []string, env cliEnv) int {
 	if err != nil {
 		return usageError(env, "%v", err)
 	}
-	gh := ghRunOpts{allJobs: *ghAllJobs, trace: *ghTrace}
+	gh := ghRunOpts{allJobs: *ghAllJobs, trace: *ghTrace, maxBytes: *ghMaxMB << 20}
+	if *ghMaxMB < 0 {
+		return usageError(env, "-gh-max-mb wants 0 (no limit) or more; got %d", *ghMaxMB)
+	}
+	maxSet := false
+	fs.Visit(func(f *flag.Flag) { maxSet = maxSet || f.Name == "gh-max-mb" })
+	if maxSet && !gh.allJobs {
+		return usageError(env, "-gh-max-mb needs -gh-all-jobs")
+	}
 	for _, f := range []struct {
 		name string
 		on   bool
@@ -147,7 +158,7 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	case "stdin":
 		data = env.stdin
 	case "gh-job", "gh-run":
-		ref, job, logBytes := fetchGHLog(src)
+		ref, job, logBytes := fetchGHLog(src, env.stderr)
 		gl = &ghLog{data: logBytes, fetched: true, failed: job.Failed()}
 		repo = job.Repo()
 		if repo == "" {
@@ -200,31 +211,31 @@ func storedLogName(path string) bool {
 // fetchGHLog fetches the whole log of the job src names (a run's first failed
 // job, for a run), so a missing gh, a failed login or a wrong ID is reported
 // before anything is served. Every failure exits.
-func fetchGHLog(src openSrc) (ghjob.Ref, ghjob.Job, []byte) {
+func fetchGHLog(src openSrc, stderr io.Writer) (ghjob.Ref, ghjob.Job, []byte) {
 	var ref ghjob.Ref
 	if src.kind == "gh-job" {
 		var err error
 		if ref, err = ghjob.Parse(src.value); err != nil {
-			fmt.Fprintln(os.Stderr, "loghorn:", err)
+			fmt.Fprintln(stderr, "loghorn:", err)
 			os.Exit(2)
 		}
 	} else {
 		run, err := ghjob.ParseRun(src.value)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "loghorn:", err)
+			fmt.Fprintln(stderr, "loghorn:", err)
 			os.Exit(2)
 		}
-		ref = pickRunJob(run)
+		ref = pickRunJob(run, stderr)
 	}
 	job, logBytes, err := ghjob.Fetch(ref)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "loghorn:", err)
+		fmt.Fprintln(stderr, "loghorn:", err)
 		if ref.Repo == "" {
-			fmt.Fprintln(os.Stderr, bareIDHint)
+			fmt.Fprintln(stderr, bareIDHint)
 		}
 		os.Exit(1)
 	}
-	fmt.Fprintln(os.Stderr, "loghorn:", job.Describe(ref.Job))
+	fmt.Fprintln(stderr, "loghorn:", job.Describe(ref.Job))
 	return ref, job, logBytes
 }
 
@@ -249,28 +260,28 @@ func openName(src openSrc, ref ghjob.Ref) string {
 // pickRunJob chooses the run's job to show: its only job, or else the first
 // failed one (the first job when none failed), listing them all on stderr so
 // another can be named with -gh-job.
-func pickRunJob(run ghjob.RunRef) ghjob.Ref {
+func pickRunJob(run ghjob.RunRef, stderr io.Writer) ghjob.Ref {
 	jobs, err := ghjob.Jobs(run)
 	if errors.Is(err, ghjob.ErrJobListCut) {
-		fmt.Fprintf(os.Stderr, "loghorn: warning: %v; choosing among the first %d\n", err, len(jobs))
+		fmt.Fprintf(stderr, "loghorn: warning: %v; choosing among the first %d\n", err, len(jobs))
 		err = nil
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "loghorn:", err)
+		fmt.Fprintln(stderr, "loghorn:", err)
 		if run.Repo == "" {
-			fmt.Fprintln(os.Stderr, bareIDHint)
+			fmt.Fprintln(stderr, bareIDHint)
 		}
 		os.Exit(1)
 	}
 	switch len(jobs) {
 	case 0:
-		fmt.Fprintf(os.Stderr, "loghorn: run %s has no jobs\n", run.Run)
+		fmt.Fprintf(stderr, "loghorn: run %s has no jobs\n", run.Run)
 		os.Exit(1)
 	case 1:
 		return run.JobRef(jobs[0].ID)
 	}
 	chosen := ghjob.FirstFailed(jobs)
-	describeJobs(os.Stderr, run.Run, jobs, chosen)
+	describeJobs(stderr, run.Run, jobs, chosen)
 	return run.JobRef(jobs[chosen].ID)
 }
 

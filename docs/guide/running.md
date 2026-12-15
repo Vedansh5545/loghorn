@@ -198,10 +198,14 @@ through the GitHub CLI, so `gh` must be installed and logged in; a bare ID uses 
 repository of the current directory.
 
 With a run, `-gh-all-jobs` reads every job's log, one at a time, and tags each record
-with `gh.job` and `gh.job_id`. `-gh-trace` shows the run as a trace instead: a span for
+with `gh.job` and `gh.job_id`. It prints each job's log size as it goes and stops once
+1 GB of logs is read, with a warning; `-gh-max-mb N` changes the limit (0 removes
+it). `-gh-trace` shows the run as a trace instead: a span for
 the run, each job and each step, timed by GitHub's jobs API, with the error and warning
 lines of the failed jobs' logs as events on the step they came from. Only failed jobs'
-logs are downloaded (every job's with `-gh-all-jobs` too). With `-filter`, `-gh-trace`
+logs are downloaded (every job's with `-gh-all-jobs` too), and the trace keeps only
+their error and warning lines. A passing job's warnings stay off the trace, even when
+`-gh-all-jobs` reads its log; they are in its log records. With `-filter`, `-gh-trace`
 prints each failed job or step and its error lines:
 
 ```
