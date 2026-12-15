@@ -14,6 +14,7 @@ the other commands. air starts its command in the loghorn checkout, so `loghorn 
 would run your app there, and every rebuild interrupts the whole process group, which
 would restart your dev server along with loghorn. Keep `serve` under air and start
 `loghorn run` from your app's directory as usual: it finds the restarted serve through
-the socket, and records to the data folder for serve to pick up while serve restarts.
+the socket. A run started while serve restarts fails, unless it spools (`-spool`, or
+`[run] spool = true`): then it records to the data folder for serve to pick up.
 
 `docs/ROADMAP.md` tracks what is built and what is planned. Design documents for each feature live in `docs/superpowers/specs/`.

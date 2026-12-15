@@ -22,7 +22,7 @@ const allowAgentVar = "LOGHORN_ALLOW_AGENT"
 // run -serve hold the data folder, socket and ports for as long as they run;
 // an agent's shell would leave them held (or wait forever), so they are kept
 // for people. An agent's run still records, through a running serve or
-// serve-down.
+// -spool.
 func agentEnv(getenv func(string) string) string {
 	if getenv(allowAgentVar) != "" {
 		return ""

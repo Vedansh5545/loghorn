@@ -23,7 +23,7 @@ app and test files; its progress is on `serve`'s log. Text logs an older
 `serve` left in the folder (`loghorn.log`, `loghorn.traces.jsonl` and their dated
 copies) are imported if the database lacks them, then deleted, at the first start.
 
-Runs recorded while `serve` was down wait in `incoming/<run id>/` until `serve`
+Runs spooled while `serve` was down (`run -spool`) wait in `incoming/<run id>/` until `serve`
 adopts them.
 
 ## A second instance

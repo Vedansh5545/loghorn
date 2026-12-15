@@ -193,27 +193,28 @@ func TestServeBadConfigExit2(t *testing.T) {
 	e := newServeEnv(t)
 	p := filepath.Join(e.home, ".config", "loghorn", "config.toml")
 	os.MkdirAll(filepath.Dir(p), 0o755)
-	os.WriteFile(p, []byte("[run]\nserve-down = \"x\"\n"), 0o644)
+	os.WriteFile(p, []byte("[serve]\nweb-port = 70000\n"), 0o644)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := e.cmd(t, ctx, "serve")
 	cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME=")
 	out, _ := cmd.CombinedOutput()
-	if cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "serve-down") {
+	if cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "web-port") {
 		t.Fatalf("exit %d; output:\n%s", cmd.ProcessState.ExitCode(), out)
 	}
 }
 
 func TestRunPassesChildFlags(t *testing.T) {
-	r := runLoghorn(t, t.TempDir(), nil, "run", "sh", "-c", "echo $0", "-filter")
+	r := runLoghorn(t, t.TempDir(), nil, "run", "-spool", "sh", "-c", "echo $0", "-filter")
 	if r.code != 0 || r.stdout != "-filter\n" {
 		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
 }
 
 func TestShortcuts(t *testing.T) {
+	// The -- shortcut is run: with no serve and no -spool it refuses.
 	r := runLoghorn(t, t.TempDir(), nil, "--", "echo", "hi")
-	if r.code != 0 || r.stdout != "hi\n" {
+	if r.code != 1 || !strings.Contains(r.stderr, "Rerun with -spool") {
 		t.Fatalf("-- shortcut: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
 	r = runLoghorn(t, t.TempDir(), nil, "http://127.0.0.1:1/?q=%7B%7D")

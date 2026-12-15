@@ -9,7 +9,7 @@ every topic. Help prints on stdout. Flags take one dash or two.
 | Command | Flags |
 |---|---|
 | `serve` | `-data`, `-socket`, `-web-port`, `-otlp-http-port`, `-otlp-grpc-port`, `-log FILE` |
-| `run` | `-filter`, `-serve`, `-service`, `-serve-down`, `-grpc`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
+| `run` | `-filter`, `-serve`, `-service`, `-spool`, `-grpc`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
 | `open` | `-filter`, `-view`, `-web-port`, `-gh-job`, `-gh-run`, `-gh-all-jobs`, `-gh-max-mb`, `-gh-trace` |
 | `query` | `-tests`, `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows), `-max-cell`, `-max-bytes`, `-timeout` (10 s, at most 60 s) |
 | `ui` | `-tests`, `-print` |

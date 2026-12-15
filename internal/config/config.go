@@ -169,28 +169,12 @@ func (c ServeConfig) Resolved() Ports {
 	return p
 }
 
-// What loghorn run does when serve isn't running ([run] serve-down).
-const (
-	ServeDownRecord = "record"
-	ServeDownSkip   = "skip"
-	ServeDownFail   = "fail"
-)
-
-// ServeDownModes lists the permitted serve-down values, in the order messages
-// name them.
-var ServeDownModes = []string{ServeDownRecord, ServeDownSkip, ServeDownFail}
-
 // RunConfig is [run].
 type RunConfig struct {
-	ServeDown string `toml:"serve-down,omitempty"`
-}
-
-// Mode is the serve-down setting, record when unset.
-func (c RunConfig) Mode() string {
-	if c.ServeDown == "" {
-		return ServeDownRecord
-	}
-	return c.ServeDown
+	// Spool makes run record to the data folder's incoming/, for serve to
+	// adopt, when serve isn't running; otherwise run fails before starting
+	// the command. run -spool sets it per run.
+	Spool bool `toml:"spool,omitempty"`
 }
 
 // Default is the configuration used when no file is found: every input key
@@ -342,8 +326,8 @@ func (l Loader) warn(msg string) {
 }
 
 // LoadUser reads only the user-level config file, never a repo's: loghorn
-// serve has no project directory, and a run's serve-down choice is the
-// user's, not a repo's. Defaults apply when there is no file.
+// serve has no project directory, and whether a run spools is the user's
+// choice, not a repo's. Defaults apply when there is no file.
 func LoadUser() (Config, string, error) {
 	home, _ := os.UserHomeDir()
 	return Loader{
@@ -382,7 +366,6 @@ func (c Config) validate(path string) error {
 		{"input.format", string(c.Input.Format), []string{"auto", "json", "yaml", "text"}},
 		{"input.field-naming", string(c.Input.FieldNaming), []string{"auto", "camel", "snake"}},
 		{"input.severity", string(c.Input.Severity), []string{"auto", "string", "numeric"}},
-		{"run.serve-down", c.Run.Mode(), ServeDownModes},
 	} {
 		if !slices.Contains(k.allowed, k.got) {
 			return fmt.Errorf("%s: %s = %q is not one of %s",

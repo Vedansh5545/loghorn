@@ -11,8 +11,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"slices"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -43,6 +41,10 @@ with its status, and record its output with loghorn serve; or record piped
 input, copying it to stdout. The command's OpenTelemetry SDK is pointed at
 serve too. Flags go before the command: everything from the command on is the
 command's.
+
+With no serve running, run fails before starting the command, unless -spool
+(or [run] spool = true in the user config) records the run to the data folder
+for serve to adopt when it next starts.
 
 With -serve and no serve running, run starts one inside itself for this run,
 on the usual data folder, socket and ports, and keeps serving the web view
@@ -80,7 +82,7 @@ func cmdRun(args []string, env cliEnv) int {
 	runFlags(fs, &o)
 	service := fs.String("service", "", "service name for the recorded output (default the command's OTEL_SERVICE_NAME, else <repo>-<command>)")
 	oneShot := fs.Bool("serve", false, "with no serve running, start one inside run for this run and keep serving the web view until Ctrl-C")
-	serveDownFlag := fs.String("serve-down", "", "when serve isn't running: record (to the data folder, for serve to adopt), skip (record nothing) or fail (don't run the command); default [run] serve-down, else record")
+	spoolFlag := fs.Bool("spool", false, "when serve isn't running, record this run to the data folder for serve to adopt when it starts, instead of failing; does nothing when serve answers (default [run] spool)")
 	grpc := fs.Bool("grpc", false, "point the command's OpenTelemetry SDK at serve's OTLP/gRPC port, for apps whose code builds a gRPC exporter")
 	pos, code, ok := parseCmd(fs, args, false)
 	if !ok {
@@ -90,7 +92,7 @@ func cmdRun(args []string, env cliEnv) int {
 	if len(pos) == 0 && !stdinHasInput(env.stdin) {
 		return usageError(env, "run needs a command (loghorn run -- <command>) or piped input")
 	}
-	downMode, code, ok := serveDownMode(*serveDownFlag, env)
+	spool, code, ok := spoolMode(fs, *spoolFlag, env)
 	if !ok {
 		return code
 	}
@@ -116,8 +118,11 @@ func cmdRun(args []string, env cliEnv) int {
 	switch {
 	case err == nil || !*oneShot:
 	case agent != "":
-		fmt.Fprint(env.stderr, agentServeMessage("loghorn: ignoring -serve", agent,
-			"Recording this run the usual way instead (to a running serve, or per serve-down)."))
+		tail := "Without a running serve this run fails; rerun with -spool to spool it to the data folder."
+		if spool {
+			tail = "Spooling this run to the data folder instead, for serve to adopt."
+		}
+		fmt.Fprint(env.stderr, agentServeMessage("loghorn: ignoring -serve", agent, tail))
 	case errors.Is(err, sock.ErrNotRunning):
 		var serr error
 		if srv, serr = startOneShot(env.stderr); serr == nil {
@@ -138,7 +143,7 @@ func cmdRun(args []string, env cliEnv) int {
 		target = connectServe(sess, svc, runID, ident, cfg.Input, *grpc, env.stderr)
 	} else {
 		var code int
-		if target, code, ok = serveDown(path, err, downMode, incoming.Meta{
+		if target, code, ok = serveDown(path, err, spool, len(pos) == 0, incoming.Meta{
 			RunID: runID, App: svc, Input: cfg.Input, Started: time.Now(), Attrs: attrMap(ident),
 		}, ident, *grpc, env.stderr); !ok {
 			return code
@@ -389,28 +394,27 @@ func connectServe(sess sock.Session, svc, runID string, ident []otlp.ResourceAtt
 	}
 }
 
-// serveDownMode resolves what run does when serve isn't running: the
-// -serve-down flag, else the user-level [run] serve-down, else record.
-func serveDownMode(flagValue string, env cliEnv) (mode string, code int, ok bool) {
-	if flagValue != "" {
-		if !slices.Contains(config.ServeDownModes, flagValue) {
-			return "", usageError(env, "-serve-down %q is not one of %s", flagValue, strings.Join(config.ServeDownModes, ", ")), false
-		}
+// spoolMode resolves whether run spools when serve isn't running: the -spool
+// flag when given, else the user-level [run] spool, else no.
+func spoolMode(fs *flag.FlagSet, flagValue bool, env cliEnv) (spool bool, code int, ok bool) {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == "spool" })
+	if set {
 		return flagValue, 0, true
 	}
 	cfg, _, err := config.LoadUser()
 	if err != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
-		return "", 2, false
+		return false, 2, false
 	}
-	return cfg.Run.Mode(), 0, true
+	return cfg.Run.Spool, 0, true
 }
 
-// serveDown is the target when serve doesn't answer, by the serve-down mode:
-// fail stops before the command starts (ok false, code 1); skip runs it
-// without recording; record writes the run to the data folder's incoming/
-// for serve to adopt, and degrades to skip when that can't be set up.
-func serveDown(path string, err error, mode string, m incoming.Meta, ident []otlp.ResourceAttr, grpc bool, stderr io.Writer) (runTarget, int, bool) {
+// serveDown is the target when serve doesn't answer. Without spool it stops
+// before the command starts, or before piped input is read (ok false, code
+// 1). With spool it records the run to the data folder's incoming/ for serve
+// to adopt, with a warning, and stops the same way when that can't be set up.
+func serveDown(path string, err error, spool, piped bool, m incoming.Meta, ident []otlp.ResourceAttr, grpc bool, stderr io.Writer) (runTarget, int, bool) {
 	why := notRunningMessage(path)
 	dataDir, derr := datadir.Dir()
 	if derr == nil {
@@ -421,14 +425,13 @@ func serveDown(path string, err error, mode string, m incoming.Meta, ident []otl
 	if !errors.Is(err, sock.ErrNotRunning) {
 		why = fmt.Sprintf("serve on %s: %v", path, err)
 	}
-	skip := runTarget{finish: func() {}}
-	switch mode {
-	case config.ServeDownFail:
-		fmt.Fprintln(stderr, "loghorn: "+why)
+	what := "running the command"
+	if piped {
+		what = "reading the piped input"
+	}
+	if !spool {
+		fmt.Fprintf(stderr, "loghorn: %s.\nNot %s. Rerun with -spool to record it to the data folder until serve starts, or set [run] spool = true.\n", why, what)
 		return runTarget{}, 1, false
-	case config.ServeDownSkip:
-		fmt.Fprintf(stderr, "loghorn: %s; running without recording\n", why)
-		return skip, 0, true
 	}
 	if derr == nil {
 		var t runTarget
@@ -436,8 +439,8 @@ func serveDown(path string, err error, mode string, m incoming.Meta, ident []otl
 			return t, 0, true
 		}
 	}
-	fmt.Fprintf(stderr, "loghorn: %s; can't record this run (%v); running without recording\n", why, derr)
-	return skip, 0, true
+	fmt.Fprintf(stderr, "loghorn: %s, and this run can't be spooled (%v); not %s\n", why, derr, what)
+	return runTarget{}, 1, false
 }
 
 // connectIncoming records the run into its own folder under the data folder's
@@ -467,11 +470,11 @@ func connectIncoming(dataDir string, m incoming.Meta, ident []otlp.ResourceAttr,
 		}
 	}
 	dir := filepath.Join(dataDir, incoming.Dir, m.RunID)
+	why := "serve isn't running"
 	if n, ok := upgrading(dataDir); ok {
-		fmt.Fprintf(stderr, "loghorn: serve is upgrading stored records %s; recording this run to %s for serve to adopt\n", n, dir)
-	} else {
-		fmt.Fprintf(stderr, "loghorn: serve isn't running; recording this run to %s (apps sending OTLP on their own aren't recorded until serve starts)\n", dir)
+		why = "serve is upgrading stored records " + n
 	}
+	fmt.Fprintf(stderr, "loghorn: warning: %s; spooling this run to %s until serve starts and adopts it. Apps sending OTLP on their own aren't recorded meanwhile.\n", why, dir)
 
 	var logOnce, spanOnce sync.Once
 	sink := func(rec []byte) {

@@ -102,9 +102,29 @@ func TestRunServeStartFailureFallsBack(t *testing.T) {
 	}
 	defer busy.Close()
 	e.userPorts(t, freePort(t), busy.Addr().(*net.TCPAddr).Port, freePort(t))
-	r := e.run(t, nil, []string{"XDG_CONFIG_HOME="}, "run", "-serve", "-serve-down", "skip", "--", "echo", "hi")
+	r := e.run(t, nil, []string{"XDG_CONFIG_HOME="}, "run", "-serve", "-spool", "--", "echo", "hi")
 	if r.code != 0 || r.stdout != "hi\n" || !strings.Contains(r.stderr, "can't start serve") || !strings.Contains(r.stderr, "is in use") {
 		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+// A one-shot serve that can't start, without -spool, fails the run before
+// the command starts.
+func TestRunServeStartFailureWithoutSpoolFails(t *testing.T) {
+	e := newServeEnv(t)
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	e.userPorts(t, freePort(t), busy.Addr().(*net.TCPAddr).Port, freePort(t))
+	marker := filepath.Join(t.TempDir(), "ran")
+	r := e.run(t, nil, []string{"XDG_CONFIG_HOME="}, "run", "-serve", "--", "touch", marker)
+	if r.code != 1 || !strings.Contains(r.stderr, "can't start serve") || !strings.Contains(r.stderr, "Rerun with -spool") {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the command ran")
 	}
 }
 
@@ -273,8 +293,8 @@ func TestRunServeMigratesBeforeChild(t *testing.T) {
 }
 
 // TestRunServeNewerSchemaStillRunsChild: a stored file from a newer loghorn
-// fails the one-shot serve, but run still runs the command (recording it
-// per serve-down) and exits with its code.
+// fails the one-shot serve, but run still runs the command (spooling it,
+// with -spool) and exits with its code.
 func TestRunServeNewerSchemaStillRunsChild(t *testing.T) {
 	e := newServeEnv(t)
 	e.userPorts(t, freePort(t), freePort(t), freePort(t))
@@ -282,7 +302,7 @@ func TestRunServeNewerSchemaStillRunsChild(t *testing.T) {
 	if err := duckstoretest.StampArchive(arch, duckstore.SchemaVersion+1); err != nil {
 		t.Fatal(err)
 	}
-	r := e.run(t, nil, []string{"XDG_CONFIG_HOME=", "LOGHORN_ALLOW_AGENT=1"}, "run", "-serve", "--", "sh", "-c", "echo child-ran; exit 3")
+	r := e.run(t, nil, []string{"XDG_CONFIG_HOME=", "LOGHORN_ALLOW_AGENT=1"}, "run", "-serve", "-spool", "--", "sh", "-c", "echo child-ran; exit 3")
 	if r.code != 3 || !strings.Contains(r.stdout, "child-ran") {
 		t.Fatalf("code %d stdout %q stderr %q; want the command run, exit 3", r.code, r.stdout, r.stderr)
 	}

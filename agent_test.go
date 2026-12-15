@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -70,12 +72,28 @@ func TestServeAllowedAgent(t *testing.T) {
 func TestRunServeUnderAgentIsIgnored(t *testing.T) {
 	e := newServeEnv(t)
 	e.userPorts(t, freePort(t), freePort(t), freePort(t))
-	r := e.run(t, nil, []string{"XDG_CONFIG_HOME=", "CLAUDECODE=1"}, "run", "-serve", "--", "echo", "hi")
+	r := e.run(t, nil, []string{"XDG_CONFIG_HOME=", "CLAUDECODE=1"}, "run", "-serve", "-spool", "--", "echo", "hi")
 	if r.code != 0 || r.stdout != "hi\n" || !strings.Contains(r.stderr, "ignoring -serve") || !strings.Contains(r.stderr, "is meant to run all the time") || !strings.Contains(r.stderr, "CLAUDECODE") {
 		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
 	if len(e.incomingDirs(t)) != 1 {
 		t.Fatalf("the run wasn't recorded to incoming: %v", e.incomingDirs(t))
+	}
+}
+
+// An agent's run -serve without -spool, with no serve, fails before the
+// command runs, and the -serve message says so rather than promising a
+// recording.
+func TestRunServeUnderAgentWithoutSpoolFails(t *testing.T) {
+	e := newServeEnv(t)
+	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	marker := filepath.Join(t.TempDir(), "ran")
+	r := e.run(t, nil, []string{"XDG_CONFIG_HOME=", "CLAUDECODE=1"}, "run", "-serve", "--", "touch", marker)
+	if r.code != 1 || !strings.Contains(r.stderr, "ignoring -serve") || !strings.Contains(r.stderr, "this run fails; rerun with -spool") || strings.Contains(r.stderr, "Recording this run") {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the command ran")
 	}
 }
 

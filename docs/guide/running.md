@@ -52,7 +52,7 @@ another answers on the socket.
 `serve` refuses to start from an AI coding agent's shell (it sees `CLAUDECODE`,
 `AI_AGENT` or `CODEX_SANDBOX` set): an agent would leave it holding the data folder
 and ports. Start it yourself, or set `LOGHORN_ALLOW_AGENT=1`. An agent's `run` still
-records, to a running `serve` or through `serve-down`.
+records to a running `serve`, or with `-spool` to the data folder.
 
 ## Wrap your command
 
@@ -100,6 +100,9 @@ kubectl logs -f pod | loghorn run
 gcloud beta logging tail --json | loghorn run
 ```
 
+With `serve` down, `run` reads none of the input and exits 1, unless it spools
+(see [When serve isn't running](#when-serve-isnt-running)).
+
 A bare `loghorn` with piped input prints the help and records nothing.
 
 ## Show only the failures
@@ -143,18 +146,15 @@ instrumentation scope) and appear in the web view's Spans mode.
 
 ## When serve isn't running
 
-`run` still runs the command. What it records is your
-choice, set in `[run] serve-down` ([configuration](configuration.md)) or per run with `-serve-down`:
+`run` fails: it exits 1 without running the command, and says how to spool instead.
+A run that should go ahead anyway opts in with `-spool`, or with `[run] spool = true`
+([configuration](configuration.md)) for every run; `-spool=false` turns it off for one.
 
-- `record` (the default) writes the run to the data folder's `incoming/<run id>/`,
-  including the command's own OTLP, and `serve` adopts it when it next starts. Apps
-  sending OTLP on their own are not recorded until `serve` is back.
-- `skip` records nothing.
-- `fail` exits 1 without running the command, for scripts and CI that must capture
-  everything.
-
-`run` says so on stderr every time, and `loghorn status` reports the runs waiting in
-`incoming/`.
+With `-spool`, `run` warns on stderr that it is spooling, writes the run to the data
+folder's `incoming/<run id>/`, including the command's own OTLP, and `serve` adopts
+it when it next starts. Apps sending OTLP on their own are not recorded until `serve`
+is back. `loghorn status` reports the runs waiting in `incoming/`. With `serve`
+running, `-spool` does nothing.
 
 ## One shot, without a standing serve
 
@@ -172,7 +172,7 @@ While it runs, apps sending OTLP to it are recorded too. The exit status is stil
 command's. It waits for `Ctrl-C` only when stdin is a terminal; from a script or CI it
 stops with the run (the run stays stored for a later `serve`). An AI agent's `run`
 ignores `-serve`, as `serve` itself does. With a `serve` already running, `-serve` does nothing extra; if one can't
-start (a port in use, say), `run` says why and follows `serve-down`. While the one-shot
+start (a port in use, say), `run` says why and fails, or spools with `-spool`. While the one-shot
 `serve` holds the data folder, a `serve` started by a login service waits its turn.
 
 ## Open a finished log

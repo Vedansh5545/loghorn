@@ -20,7 +20,7 @@ keep-days      = 60        # days before today the archive keeps; 1–3650
 archive-cap    = "10GiB"   # the archive's size limit; "0" = none
 
 [run]                   # read from the user-level file only
-serve-down = "record"   # record | skip | fail
+spool = false           # true: with serve down, record to the data folder
 ```
 
 - **`format`** — how the stream is split into records. `auto` decides from the first
@@ -38,11 +38,12 @@ serve-down = "record"   # record | skip | fail
 - **`keep-days`, `archive-cap`** — how much of the Parquet archive `serve` keeps (see
   [Where data lives](data.md)). The cap takes bytes with an optional `KiB`, `MiB`, `GiB` or
   `TiB` suffix.
-- **`[run] serve-down`** — what `run` does when `serve` isn't running (see [Running loghorn](running.md#when-serve-isnt-running)).
+- **`[run] spool`** — with `serve` not running, `run` records to the data folder
+  for `serve` to adopt instead of failing (see [Running loghorn](running.md#when-serve-isnt-running)).
 
-`serve` and `serve-down` read only the user-level file
+`[serve]` and `[run]` are read only the user-level file
 (`~/.config/loghorn/config.toml`), never a repository's: `serve` has no project
-directory, and whether a run may go unrecorded is your call. `[input]` is applied by
+directory, and whether a run spools when `serve` is down is your call. `[input]` is applied by
 `run` and `open`, which read the file nearest the directory they start in.
 A `display` section, which configured the terminal UI of older versions, is ignored with a warning.
 
