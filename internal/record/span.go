@@ -143,11 +143,39 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 	for k, v := range aw.fields {
 		fields[k] = v
 	}
+	normalizeSpanIDs(fields)
 	r := Record{Source: SourceOtel, AppKey: AppKey(fields), Fields: fields, Raw: append([]byte(nil), raw...)}
 	if t, err := time.Parse(time.RFC3339Nano, start); err == nil {
 		r.Time = t
 	}
 	return r, true
+}
+
+// normalizeSpanIDs writes the span's own trace_id, span_id and
+// parent_span_id normalized (NormalizeTraceID, NormalizeSpanID), as the
+// store's columns hold them (SpanIDs), so a column that has an ID always
+// equals its field and the store reads the column in its place. An ID that
+// is not a string, or normalizes to "" (empty or all zeros), is left as it
+// was; no ID is taken from another field.
+func normalizeSpanIDs(fields map[string]any) {
+	for k, norm := range map[string]func(string) string{
+		"trace_id": NormalizeTraceID, "span_id": NormalizeSpanID, "parent_span_id": NormalizeSpanID,
+	} {
+		if v, ok := fields[k].(string); ok {
+			if n := norm(v); n != "" {
+				fields[k] = n
+			}
+		}
+	}
+}
+
+// SpanIDs returns a span's normalized trace and span IDs from its own
+// trace_id and span_id fields: unlike TraceRef, a span's IDs never come
+// from its trace or spanId attributes.
+func SpanIDs(fields map[string]any) (traceID, spanID string) {
+	t, _ := fields["trace_id"].(string)
+	s, _ := fields["span_id"].(string)
+	return NormalizeTraceID(t), NormalizeSpanID(s)
 }
 
 // spanOwnFields are the span record fields that are not span attributes: the

@@ -357,6 +357,13 @@ float64 math.
   archives (`timeBound` in `internal/query/sqlrun.go`). A test of it must
   not wrap the query in `count(*)`: that drops the wide columns, and it
   looks fast.
+- `relation` reads a field from its own column where the writer (`row`)
+  fills it with exactly what the JSON read gives (`storedRead`); a
+  `TestStoredReadParity` case must cover any new one, and a writer change
+  to such a column must keep it equal. A JSON fallback for NULL rows goes in
+  its own `CASE WHEN c IS NULL THEN json_extract(…) END`, never in the shared
+  `json_extract(attributes, [...])` list: that one sits below every filter
+  and parses each row's attributes (a trace lookup stayed at 7 s).
 - A full-table scan over `attributes` (validation, a migration check) must
   walk bounded `_id` ranges, or the 256 MB low-memory tests run out of
   memory.

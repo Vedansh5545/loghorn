@@ -21,8 +21,8 @@ var bg = context.Background()
 // searching; escaped where it is not valid UTF-8), then for each field i: vi, the value converted to cols[i].Type (NULL when
 // missing, empty or not convertible), and xi, true when the value is present
 // but not convertible ("bad"). Values are read from the attributes JSON, or
-// for a field in record.PromotedColumns from its own column, and converted
-// per record as schema.Convert converts them.
+// from the field's own column where it holds the same value (storedRead), and
+// converted per record as schema.Convert converts them.
 //
 // A non-empty cond (a focus's query.Focus.Bound, over all_records'
 // columns) is ANDed into the innermost WHERE, beside the
@@ -62,30 +62,128 @@ func relation(source, app string, tests bool, cols []schema.Field, cond string, 
 	if len(extra) > 0 {
 		base += ", " + strings.Join(extra, ", ")
 	}
-	// One parse of attributes per record extracts every field that has no
-	// column of its own; a promoted field is its column, as JSON, so it
-	// converts exactly as the attribute would.
+	// One parse of attributes per record extracts every field read from
+	// JSON. A field the records table holds as a column (storedRead) is
+	// read from it: a filter on a bare column (readColumn,
+	// readColumnOrBad) reaches the scan; one read column first
+	// (readColumnElseJSON) skips the parse where the column has a value.
 	var ptrs, inner []string
-	js := make([]string, len(cols))
+	mids := make([]string, len(cols))
 	out := make([]string, len(cols))
 	for i, f := range cols {
-		j := "j" + itoa(i)
-		if promoted(source, f.Path) {
-			inner = append(inner, "to_json("+ident(f.Path)+") AS "+j)
-			js[i] = j
-		} else {
+		j, c, n := "j"+itoa(i), "c"+itoa(i), itoa(i)
+		fromJSON := func() {
 			ptrs = append(ptrs, lit(jsonPointer(f.Path)))
-			js[i] = "js[" + itoa(len(ptrs)) + "] AS " + j
+			mids[i] = "js[" + itoa(len(ptrs)) + "] AS " + j
+		}
+		col, form := readOf(source, f)
+		if form != readJSON {
+			inner = append(inner, ident(col)+" AS "+c)
+		}
+		switch form {
+		case readColumn:
+			mids[i] = c
+			out[i] = c + " AS v" + n + ", false AS x" + n
+			continue
+		case readPromotedJSON:
+			// The column as JSON, so it converts exactly as the attribute
+			// would.
+			mids[i] = "to_json(" + c + ") AS " + j
+		case readColumnOrBad, readColumnElseJSON:
+			// The JSON is needed only where the column is NULL: a lazy
+			// extraction of its own, not a place in the shared one, which
+			// every row pays for before any filter.
+			mids[i] = c + ", (CASE WHEN " + c + " IS NULL THEN json_extract(attributes, " + lit(jsonPointer(f.Path)) + ") END) AS " + j
+		default:
+			fromJSON()
 		}
 		v := jsonConv(j, f)
-		out[i] = v + " AS v" + itoa(i) + ", (" + present(j) + " AND " + v + " IS NULL) AS x" + itoa(i)
+		bad := present(j) + " AND " + v + " IS NULL"
+		switch form {
+		case readColumnOrBad:
+			v, bad = c, c+" IS NULL AND "+bad
+		case readColumnElseJSON:
+			v, bad = "(CASE WHEN "+c+" IS NOT NULL THEN "+c+" ELSE "+v+" END)", c+" IS NULL AND "+bad
+		}
+		out[i] = v + " AS v" + n + ", (" + bad + ") AS x" + n
 	}
 	if len(ptrs) > 0 {
 		inner = append(inner, "json_extract(attributes, ["+strings.Join(ptrs, ", ")+"]) AS js")
 	}
 	in := "SELECT " + text + ", " + strings.Join(inner, ", ") + " FROM " + from + where
-	mid := "SELECT " + base + ", " + strings.Join(js, ", ") + " FROM (" + in + ")"
+	mid := "SELECT " + base + ", " + strings.Join(mids, ", ") + " FROM (" + in + ")"
 	return "SELECT " + base + ", " + strings.Join(out, ", ") + " FROM (" + mid + ")"
+}
+
+// How relation reads a field (storedRead).
+const (
+	// readJSON: from the attributes JSON.
+	readJSON = iota
+	// readColumn: the column is the value, never bad.
+	readColumn
+	// readPromotedJSON: the column as JSON, converted as the attribute
+	// would be: a promoted column whose type is not the field's.
+	readPromotedJSON
+	// readColumnOrBad: the column is the value; where it is NULL, the JSON
+	// tells whether the value is bad.
+	readColumnOrBad
+	// readColumnElseJSON: a non-NULL column is the value; where it is NULL
+	// the value is read from JSON. For a column that holds the field's value
+	// whenever it holds one, but not every value the field can hold.
+	readColumnElseJSON
+)
+
+// readOf is storedRead; a test replaces it to compare with reading JSON.
+var readOf = storedRead
+
+// durationField is how the duration_ms column is filled from a span's field
+// (row), so that the column is what relation's JSON read of a float field
+// gives.
+var durationField = schema.Field{Path: "duration_ms", Type: schema.TFloat}
+
+// storedRead is the column relation reads field f of source from, and how
+// (readJSON: from attributes alone). Each column is used only where row
+// fills it with exactly the value the JSON read gives:
+//   - a promoted column (promoted) is the field's value by definition,
+//     resource first; it is never "", so it is read as it is when its type
+//     is the field's.
+//   - duration_ms of a span is schema.Convert's float (durationField).
+//   - severity and a log's message hold the field when it is a string, the
+//     span IDs of a span hold their own field (record.SpanIDs; NormalizeSpan
+//     writes them normalized); a value of another kind leaves the column NULL.
+//
+// A log's trace and span IDs are normalized from other fields (trace,
+// spanId), a span's message column holds its name, and a log's duration_ms
+// column is empty: those are read from JSON.
+func storedRead(source string, f schema.Field) (string, int) {
+	t := norm(f.Type)
+	text := t == schema.TString || t == schema.TJSON
+	if promoted(source, f.Path) {
+		if text && f.Path != "process.pid" || t == schema.TInt && f.Path == "process.pid" {
+			return f.Path, readColumn
+		}
+		return f.Path, readPromotedJSON
+	}
+	spans := source == record.SourceOtel
+	switch f.Path {
+	case "duration_ms":
+		if spans && t == schema.TFloat {
+			return f.Path, readColumnOrBad
+		}
+	case "severity":
+		if text {
+			return f.Path, readColumnElseJSON
+		}
+	case "message":
+		if text && !spans {
+			return f.Path, readColumnElseJSON
+		}
+	case "trace_id", "span_id", "parent_span_id":
+		if text && spans {
+			return f.Path, readColumnElseJSON
+		}
+	}
+	return "", readJSON
 }
 
 // promoted reports whether path is read from a column of its own

@@ -562,8 +562,12 @@ func TestRelationReadsPromotedColumn(t *testing.T) {
 	g.add(spanRec(t, `{"span_id":"a000000000000001","name":"n","kind":"client","start":"2026-11-17T17:01:01.000Z","service.name":"top","otel.resource.service.name":"shop-api","attributes":{"db.system.name":"pg"}}`))
 	fs := []schema.Field{{Path: "service.name", Type: schema.TString}, {Path: "db.system.name", Type: schema.TString}}
 	q, args := g.e.Relation(record.SourceOtel, "*", false, fs, "", nil)
-	if !strings.Contains(q, `to_json("service.name")`) || strings.Contains(q, lit(jsonPointer("service.name"))) {
-		t.Errorf("service.name not read from its column:\n%s", q)
+	if !strings.Contains(q, `"service.name" AS c0`) || !strings.Contains(q, "c0 AS v0, false AS x0") || strings.Contains(q, lit(jsonPointer("service.name"))) {
+		t.Errorf("service.name not read straight from its column:\n%s", q)
+	}
+	// A type that is not the column's converts the column as JSON.
+	if q, _ := g.e.Relation(record.SourceOtel, "*", false, []schema.Field{{Path: "service.name", Type: schema.TInt}}, "", nil); !strings.Contains(q, `to_json(c0)`) {
+		t.Errorf("service.name as int not converted:\n%s", q)
 	}
 	var v0, v1 string
 	if err := g.e.DB().QueryRow("SELECT v0, v1 FROM ("+q+")", args...).Scan(&v0, &v1); err != nil {
