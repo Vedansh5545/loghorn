@@ -280,3 +280,26 @@ func TestPipeQuietFlushWithoutEOF(t *testing.T) {
 		t.Errorf("after close sink has %d records, want 1", n)
 	}
 }
+
+// Options.Important adds records Filter prints to those the recorder finds
+// important; every record is still recorded.
+func TestPipeFilterImportantOption(t *testing.T) {
+	input := "plain benign line\nmarked line\nsomething fatal\n"
+	s := &sink{}
+	var out bytes.Buffer
+	err := Pipe(strings.NewReader(input), Options{
+		Recorder:  recorder.New(recorder.Options{Sink: s.add, Input: config.Default().Input}),
+		Filter:    true,
+		Important: func(rec []byte) bool { return string(rec) == "marked line" },
+		Stdout:    &out,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "marked line\nsomething fatal\n"; out.String() != want {
+		t.Errorf("printed %q, want %q", out.String(), want)
+	}
+	if n := len(s.all()); n != 3 {
+		t.Errorf("recorded %d records, want 3", n)
+	}
+}

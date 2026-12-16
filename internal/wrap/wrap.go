@@ -32,6 +32,7 @@ type Options struct {
 	Frame          func(r io.Reader, emit func(rec []byte)) error // framing of the recorded copy; nil = ingest.Records(r, config.FormatAuto, emit)
 	StripANSI      bool                                           // strip ANSI escape sequences from each framed record before recording
 	Filter         bool                                           // print only important records (raw + "\n") to Stdout instead of passing bytes through
+	Important      func(rec []byte) bool                          // with Filter, also print a record this reports true for; nil = none
 	Stdout, Stderr io.Writer
 	Grace          time.Duration    // after Ctrl-C or a forwarded SIGTERM, SIGKILL the child this much later
 	Signals        <-chan os.Signal // from NotifySignals; nil = no forwarding (tests)
@@ -198,7 +199,7 @@ func (p *output) copy(r io.Reader, dst io.Writer) error {
 // It may run on a joiner's timer goroutine.
 func (p *output) emit(rec []byte) {
 	e := p.o.Recorder.Line(rec)
-	if !p.o.Filter || !e.Important {
+	if !p.o.Filter || !e.Important && (p.o.Important == nil || !p.o.Important(rec)) {
 		return
 	}
 	p.mu.Lock()
