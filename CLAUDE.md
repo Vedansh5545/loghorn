@@ -373,3 +373,9 @@ float64 math.
   the raw logs it reads ahead for `-gh-all-jobs` are kept up to
   `maxHeldLogBytes`. Keep a new path to the logs to that shape, or a large
   run sits in memory whole.
+- Every job-log download of a run goes through `fetchJobLog` with the run's
+  `ghBudget`, so `-gh-max-mb` counts it; a new path that calls
+  `ghjob.FetchLog` directly escapes the limit.
+- `-filter` sees a GitHub log after `CleanLog`, so it can't match Go's lines
+  itself: `ghLogData` hands `wrap` the lines `ghjob.FailureLines` found on
+  the raw log (`wrap.Options.Important`).

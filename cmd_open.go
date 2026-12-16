@@ -24,18 +24,20 @@ import (
 
 const openUsage = `Usage: loghorn open [flags] <file | - | GitHub Actions URL>
        loghorn open [flags] -gh-job ID
-       loghorn open [flags] -gh-run ID [-gh-all-jobs [-gh-max-mb N]] [-gh-trace]
+       loghorn open [flags] -gh-run ID [-gh-all-jobs] [-gh-trace] [-gh-max-mb N]
 
 Open a finished log in a temporary web view (its URL goes to stderr; Ctrl-C
-ends it), or with -filter print its important records. Nothing is recorded.
-A GitHub Actions run or job is fetched with the gh CLI; a run shows its first
-failed job (or its first job) and lists the others. With -gh-all-jobs a run
-shows every job's log, each record tagged with gh.job and gh.job_id, and
-stops after -gh-max-mb of logs (1024 by default; 0 reads them all). With
--gh-trace a run becomes a trace: a span per job and step from the jobs API,
-its error and warning lines as events on their step, and only the failed
-jobs' logs downloaded (every job's with -gh-all-jobs); -filter prints each
-failed job or step with its error lines.
+ends it), or with -filter print its important records (in a GitHub log, also
+its ##[error] lines and, in a failed job, Go's failure lines). Nothing is
+recorded. A GitHub Actions run or job is fetched with the gh CLI; a run shows
+its first failed job (or its first job) and lists the others. With
+-gh-all-jobs a run shows every job's log, each record tagged with gh.job and
+gh.job_id. With -gh-trace a run becomes a trace: a span per job and step from
+the jobs API, its error and warning lines as events on their step, and only
+the failed jobs' logs downloaded (every job's with -gh-all-jobs); -filter
+prints each failed job or step with its error lines. Either stops
+downloading job logs once -gh-max-mb are downloaded (1024 by default; 0 for
+no limit); the last log can take it past.
 `
 
 // openSrc is the one log open reads.
@@ -83,7 +85,7 @@ func cmdOpen(args []string, env cliEnv) int {
 	ghRun := fs.String("gh-run", "", "the first failed job of a GitHub Actions run, by run ID or run URL (needs gh)")
 	ghAllJobs := fs.Bool("gh-all-jobs", false, "with a run, every job's log, each record tagged with its job (gh.job, gh.job_id)")
 	ghTrace := fs.Bool("gh-trace", false, "with a run, a trace of its jobs and steps with their errors as events; reads only failed jobs' logs")
-	ghMaxMB := fs.Int("gh-max-mb", defaultGHMaxMB, "with -gh-all-jobs, stop reading job logs once this many MB are read (0: no limit)")
+	ghMaxMB := fs.Int("gh-max-mb", defaultGHMaxMB, "with -gh-all-jobs or -gh-trace, stop downloading job logs once this many MB are downloaded (0: no limit)")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {
 		return code
@@ -99,14 +101,14 @@ func cmdOpen(args []string, env cliEnv) int {
 	if err != nil {
 		return usageError(env, "%v", err)
 	}
-	gh := ghRunOpts{allJobs: *ghAllJobs, trace: *ghTrace, maxBytes: *ghMaxMB << 20}
-	if *ghMaxMB < 0 {
-		return usageError(env, "-gh-max-mb wants 0 (no limit) or more; got %d", *ghMaxMB)
+	if *ghMaxMB < 0 || *ghMaxMB > maxGHMaxMB {
+		return usageError(env, "-gh-max-mb wants 0 (no limit) to %d; got %d", maxGHMaxMB, *ghMaxMB)
 	}
+	gh := ghRunOpts{allJobs: *ghAllJobs, trace: *ghTrace, maxBytes: *ghMaxMB << 20}
 	maxSet := false
 	fs.Visit(func(f *flag.Flag) { maxSet = maxSet || f.Name == "gh-max-mb" })
-	if maxSet && !gh.allJobs {
-		return usageError(env, "-gh-max-mb needs -gh-all-jobs")
+	if maxSet && !gh.allJobs && !gh.trace {
+		return usageError(env, "-gh-max-mb needs -gh-all-jobs or -gh-trace")
 	}
 	for _, f := range []struct {
 		name string
@@ -180,15 +182,18 @@ func openLog(src openSrc, filter, view bool, webPort int, cfg config.Config, cwd
 	if repo != "" {
 		ws.store().SetFallbackApp(repo)
 	}
+	var important func([]byte) bool
 	if gl != nil {
-		data = bytes.NewReader(ghLogData(gl.data, gl, filter, view))
+		var b []byte
+		b, important = ghLogData(gl.data, gl, filter, view)
+		data = bytes.NewReader(b)
 	}
 	rec := recorder.New(recorder.Options{Store: ws.store(), Input: cfg.Input})
 	var out io.Writer = io.Discard
 	if filter {
 		out = env.stdout
 	}
-	if err := wrap.Pipe(data, wrap.Options{Recorder: rec, Frame: frame, JoinQuiet: joinQuiet, Filter: filter, Stdout: out}); err != nil {
+	if err := wrap.Pipe(data, wrap.Options{Recorder: rec, Frame: frame, JoinQuiet: joinQuiet, Filter: filter, Important: important, Stdout: out}); err != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return 1
 	}
