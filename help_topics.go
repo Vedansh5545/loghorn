@@ -37,7 +37,7 @@ func topicList() string {
 	for _, t := range helpTopics {
 		fmt.Fprintf(&b, "  %-10s %s\n", t.name, t.summary)
 	}
-	fmt.Fprintf(&b, "  %-10s %s\n", "all", "every command's help and every topic, as Markdown ('all' after a command: its part)")
+	fmt.Fprintf(&b, "  %-10s %s\n", "all", "every command's help and every topic ('loghorn docs': as Markdown)")
 	return b.String()
 }
 
@@ -50,7 +50,7 @@ type helpNode struct {
 }
 
 // helpOrder is the commands in topHelp's order.
-var helpOrder = []string{"serve", "service", "run", "open", "ui", "here", "query", "status", "config"}
+var helpOrder = []string{"serve", "service", "run", "open", "ui", "here", "query", "status", "config", "docs"}
 
 // helpTree is the whole help: loghorn, then its commands, then help with
 // the topics under it.
@@ -98,32 +98,62 @@ next:
 	return n, true
 }
 
-// writeHelpAll prints n and everything under it as Markdown: a heading per
-// page, # for n and one more # per level down, its text in a fenced block.
-func writeHelpAll(w io.Writer, n helpNode) {
+// writeHelp prints n and everything under it. As Markdown each page is a
+// heading, # for n and one more # per level down, with its text in a fenced
+// block; as text the pages follow one another, each after a rule.
+func writeHelp(w io.Writer, n helpNode, markdown bool) {
+	first := true
 	var walk func(n helpNode, depth int)
 	walk = func(n helpNode, depth int) {
 		text := strings.TrimRight(n.text(), "\n")
-		fmt.Fprintf(w, "%s %s\n\n```text\n%s\n```\n", strings.Repeat("#", depth), n.title, text)
+		switch {
+		case markdown:
+			if !first {
+				fmt.Fprintln(w)
+			}
+			fmt.Fprintf(w, "%s %s\n\n```text\n%s\n```\n", strings.Repeat("#", depth), n.title, text)
+		case first:
+			fmt.Fprintf(w, "%s\n", text)
+		default:
+			fmt.Fprintf(w, "\n%s\n\n%s\n", strings.Repeat("─", 72), text)
+		}
+		first = false
 		for _, c := range n.children {
-			fmt.Fprintln(w)
 			walk(c, depth+1)
 		}
 	}
 	walk(n, 1)
 }
 
-// helpAll prints the help under path (nil: all of it) for 'all' in a
-// command's place: 'loghorn all', 'loghorn help [path...] all',
-// 'loghorn service all'.
-func helpAll(path []string, env cliEnv) int {
+// printHelp prints the help under path (nil: all of it), as text for 'all'
+// in a command's place ('loghorn all', 'loghorn help [path...] all',
+// 'loghorn service all') or as Markdown for 'loghorn docs [path...]'.
+func printHelp(path []string, markdown bool, env cliEnv) int {
 	n, ok := findHelp(path)
 	if !ok {
-		fmt.Fprintf(env.stderr, "loghorn: no help for %q; the commands are %s, the topics %s, all\n", strings.Join(path, " "), commandNames(), topicNames())
+		fmt.Fprintf(env.stderr, "loghorn: no help for %q; the commands are %s, the topics %s\n", strings.Join(path, " "), commandNames(), topicNames())
 		return 2
 	}
-	writeHelpAll(env.stdout, n)
+	writeHelp(env.stdout, n, markdown)
 	return 0
+}
+
+const docsUsage = `Usage: loghorn docs [command] [topic]
+
+Print loghorn's help as Markdown: the top help, every command's help and
+every topic. Each page is a heading with its text in a fenced block: # for
+loghorn, ## for a command, ### for a topic (under ## loghorn help). A
+command or topic prints only its part, from #: 'loghorn docs service',
+'loghorn docs sql'. 'loghorn help all' prints the same pages as plain text.
+`
+
+func cmdDocs(args []string, env cliEnv) int {
+	fs := newFlagSet("docs", docsUsage, env)
+	pos, code, ok := parseCmd(fs, args, true)
+	if !ok {
+		return code
+	}
+	return printHelp(pos, true, env)
 }
 
 func topicNames() string {

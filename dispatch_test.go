@@ -125,45 +125,68 @@ func TestHelpOnStdout(t *testing.T) {
 		t.Fatalf("bad flag: code %d stdout %q stderr %q", code, out, stderr)
 	}
 	out, stderr, code = dispatchIn(t, devNull(t), "help", "all")
-	if code != 0 || stderr != "" || !strings.HasPrefix(out, "# loghorn\n\n```text\n"+topHelp) {
+	rule := "\n" + strings.Repeat("─", 72) + "\n\n"
+	if code != 0 || stderr != "" || !strings.HasPrefix(out, topHelp+rule) || strings.Contains(out, "```") {
 		t.Fatalf("help all: code %d stderr %q", code, stderr)
 	}
 	for _, name := range helpOrder {
-		if !strings.Contains(out, "\n## loghorn "+name+"\n\n```text\nUsage: loghorn "+name) {
+		if !strings.Contains(out, rule+"Usage: loghorn "+name) {
 			t.Errorf("help all lacks command %q", name)
 		}
 	}
 	if len(helpOrder)+1 != len(commands()) {
 		t.Errorf("helpOrder has %d commands, commands() %d besides help", len(helpOrder), len(commands())-1)
 	}
+	if !strings.Contains(out, rule+topicList()) {
+		t.Error("help all lacks the topic list")
+	}
 	for _, tp := range helpTopics {
-		if !strings.Contains(out, "\n### loghorn help "+tp.name+"\n\n```text\n"+tp.text) {
+		if !strings.Contains(out, rule+tp.text) {
 			t.Errorf("help all lacks topic %q", tp.name)
 		}
 	}
 	if top, _, _ := dispatchIn(t, devNull(t), "all"); top != out {
 		t.Error("'loghorn all' differs from 'loghorn help all'")
 	}
+	docs, stderr, code := dispatchIn(t, devNull(t), "docs")
+	if code != 0 || stderr != "" || !strings.HasPrefix(docs, "# loghorn\n\n```text\n"+topHelp) {
+		t.Fatalf("docs: code %d stderr %q", code, stderr)
+	}
+	for _, name := range helpOrder {
+		if !strings.Contains(docs, "\n## loghorn "+name+"\n\n```text\nUsage: loghorn "+name) {
+			t.Errorf("docs lacks command %q", name)
+		}
+	}
+	for _, tp := range helpTopics {
+		if !strings.Contains(docs, "\n### loghorn help "+tp.name+"\n\n```text\n"+tp.text) {
+			t.Errorf("docs lacks topic %q", tp.name)
+		}
+	}
 	for _, c := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"help", "service", "all"}, "# loghorn service\n\n```text\nUsage: loghorn service"},
-		{[]string{"service", "all"}, "# loghorn service\n\n```text\nUsage: loghorn service"},
-		{[]string{"help", "help", "all"}, "# loghorn help\n\n```text\nMore (loghorn help <topic>):"},
-		{[]string{"help", "sql", "all"}, "# loghorn help sql\n\n```text\nloghorn help sql:"},
-		{[]string{"help", "help", "sql", "all"}, "# loghorn help sql\n"},
+		{[]string{"help", "service", "all"}, "Usage: loghorn service"},
+		{[]string{"service", "all"}, "Usage: loghorn service"},
+		{[]string{"help", "help", "all"}, "More (loghorn help <topic>):"},
+		{[]string{"help", "sql", "all"}, "loghorn help sql:"},
+		{[]string{"docs", "service"}, "# loghorn service\n\n```text\nUsage: loghorn service"},
+		{[]string{"docs", "help"}, "# loghorn help\n\n```text\nMore (loghorn help <topic>):"},
+		{[]string{"docs", "sql"}, "# loghorn help sql\n\n```text\nloghorn help sql:"},
+		{[]string{"docs", "help", "sql"}, "# loghorn help sql\n"},
 	} {
 		got, stderr, code := dispatchIn(t, devNull(t), c.args...)
 		if code != 0 || stderr != "" || !strings.HasPrefix(got, c.want) {
 			t.Errorf("%v: code %d stderr %q stdout %.80q", c.args, code, stderr, got)
 		}
 	}
-	if sub, _, _ := dispatchIn(t, devNull(t), "help", "help", "all"); strings.Count(sub, "\n## ") != len(helpTopics) {
-		t.Errorf("help help all: want %d topics at ##, got %q", len(helpTopics), sub)
+	if sub, _, _ := dispatchIn(t, devNull(t), "docs", "help"); strings.Count(sub, "\n## ") != len(helpTopics) {
+		t.Errorf("docs help: want %d topics at ##, got %q", len(helpTopics), sub)
 	}
-	if _, stderr, code := dispatchIn(t, devNull(t), "help", "nope", "all"); code != 2 || !strings.Contains(stderr, `no help for "nope"`) {
-		t.Errorf("help nope all: code %d stderr %q", code, stderr)
+	for _, args := range [][]string{{"help", "nope", "all"}, {"docs", "nope"}} {
+		if _, stderr, code := dispatchIn(t, devNull(t), args...); code != 2 || !strings.Contains(stderr, `no help for "nope"`) {
+			t.Errorf("%v: code %d stderr %q", args, code, stderr)
+		}
 	}
 	_, stderr, code = dispatchIn(t, devNull(t), "query", "-timeout", "5s", "/?q={}")
 	if code != 2 || !strings.Contains(stderr, "apply to -sql only") {

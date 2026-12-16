@@ -235,11 +235,12 @@ Read
   query <url>      print a web view's data as TSV, CSV, Markdown, JSON, ...
   status           show serve's state, its data folder and the OTEL env
   config           show the config file in effect
+  docs             print all of the help as Markdown
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, focus, tests, favorites, incident. 'loghorn help all' prints
-all of it as Markdown; 'all' after a command prints that command's part.
+topic: sql, focus, tests, favorites, incident, or all of them ('all' after
+a command: its part).
 ```
 <!-- /loghorn help -->
 

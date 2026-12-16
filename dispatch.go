@@ -38,11 +38,12 @@ Read
   query <url>      print a web view's data as TSV, CSV, Markdown, JSON, ...
   status           show serve's state, its data folder and the OTEL env
   config           show the config file in effect
+  docs             print all of the help as Markdown
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, focus, tests, favorites, incident. 'loghorn help all' prints
-all of it as Markdown; 'all' after a command prints that command's part.
+topic: sql, focus, tests, favorites, incident, or all of them ('all' after
+a command: its part).
 `
 
 // pipeHint follows the help when bare loghorn has input waiting on stdin,
@@ -62,6 +63,7 @@ func commands() map[string]func(args []string, env cliEnv) int {
 		"here":    cmdHere,
 		"config":  cmdConfig,
 		"service": cmdService,
+		"docs":    cmdDocs,
 		"help":    cmdHelp,
 	}
 }
@@ -82,7 +84,7 @@ func dispatch(args []string, env cliEnv) int {
 	case isQueryURL(first):
 		return cmdQuery(args, env)
 	case first == "all":
-		return helpAll(nil, env)
+		return printHelp(nil, false, env)
 	case first == "-h" || first == "-help" || first == "--help":
 		fmt.Fprint(env.stdout, topHelp)
 		return 0
@@ -116,14 +118,14 @@ func stdinHasInput(f *os.File) bool {
 
 // cmdHelp prints the top help, a command's help or a topic (helpTopics), all
 // on stdout; a last argument "all" prints the part of the tree it names
-// (helpAll).
+// as text (printHelp).
 func cmdHelp(args []string, env cliEnv) int {
 	if len(args) == 0 {
 		fmt.Fprint(env.stdout, topHelp)
 		return 0
 	}
 	if args[len(args)-1] == "all" {
-		return helpAll(args[:len(args)-1], env)
+		return printHelp(args[:len(args)-1], false, env)
 	}
 	if t, ok := findTopic(args[0]); ok {
 		fmt.Fprint(env.stdout, t.text)
