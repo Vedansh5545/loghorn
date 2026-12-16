@@ -238,7 +238,8 @@ Read
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, focus, tests, favorites, incident, or all of them.
+topic: sql, focus, tests, favorites, incident. 'loghorn help all' prints
+all of it as Markdown; 'all' after a command prints that command's part.
 ```
 <!-- /loghorn help -->
 

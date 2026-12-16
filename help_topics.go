@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -36,17 +37,93 @@ func topicList() string {
 	for _, t := range helpTopics {
 		fmt.Fprintf(&b, "  %-10s %s\n", t.name, t.summary)
 	}
-	fmt.Fprintf(&b, "  %-10s %s\n", "all", "query's help and every topic, one after another (about 200 lines)")
+	fmt.Fprintf(&b, "  %-10s %s\n", "all", "every command's help and every topic, as Markdown ('all' after a command: its part)")
 	return b.String()
 }
 
-// helpAll is 'loghorn help all': query's help, flags included, then every
-// topic, each under a rule.
-func helpAll(env cliEnv) {
-	cmdQuery([]string{"-h"}, env)
-	for _, t := range helpTopics {
-		fmt.Fprintf(env.stdout, "\n%s\n\n%s", strings.Repeat("─", 72), t.text)
+// helpNode is one page of the help tree that 'all' prints: loghorn's top
+// help, each command's help (its -h) and, under help, every topic.
+type helpNode struct {
+	title    string // the command line that shows the page, e.g. "loghorn help sql"
+	text     func() string
+	children []helpNode
+}
+
+// helpOrder is the commands in topHelp's order.
+var helpOrder = []string{"serve", "service", "run", "open", "ui", "here", "query", "status", "config"}
+
+// helpTree is the whole help: loghorn, then its commands, then help with
+// the topics under it.
+func helpTree() helpNode {
+	root := helpNode{title: "loghorn", text: func() string { return topHelp }}
+	for _, name := range helpOrder {
+		root.children = append(root.children, helpNode{title: "loghorn " + name, text: commandHelp(name)})
 	}
+	h := helpNode{title: "loghorn help", text: topicList}
+	for _, t := range helpTopics {
+		h.children = append(h.children, helpNode{title: "loghorn help " + t.name, text: func() string { return t.text }})
+	}
+	root.children = append(root.children, h)
+	return root
+}
+
+// commandHelp is what 'loghorn help <name>' prints, captured.
+func commandHelp(name string) func() string {
+	return func() string {
+		var b strings.Builder
+		commands()[name]([]string{"-h"}, cliEnv{stdout: &b, stderr: io.Discard})
+		return b.String()
+	}
+}
+
+// findHelp is the node a path of names leads to from the root ("service",
+// "help sql"); a topic is also found by its name alone ("sql").
+func findHelp(path []string) (helpNode, bool) {
+	n := helpTree()
+	if len(path) == 1 {
+		if _, ok := findTopic(path[0]); ok {
+			path = []string{"help", path[0]}
+		}
+	}
+next:
+	for _, name := range path {
+		for _, c := range n.children {
+			if c.title == n.title+" "+name {
+				n = c
+				continue next
+			}
+		}
+		return helpNode{}, false
+	}
+	return n, true
+}
+
+// writeHelpAll prints n and everything under it as Markdown: a heading per
+// page, # for n and one more # per level down, its text in a fenced block.
+func writeHelpAll(w io.Writer, n helpNode) {
+	var walk func(n helpNode, depth int)
+	walk = func(n helpNode, depth int) {
+		text := strings.TrimRight(n.text(), "\n")
+		fmt.Fprintf(w, "%s %s\n\n```text\n%s\n```\n", strings.Repeat("#", depth), n.title, text)
+		for _, c := range n.children {
+			fmt.Fprintln(w)
+			walk(c, depth+1)
+		}
+	}
+	walk(n, 1)
+}
+
+// helpAll prints the help under path (nil: all of it) for 'all' in a
+// command's place: 'loghorn all', 'loghorn help [path...] all',
+// 'loghorn service all'.
+func helpAll(path []string, env cliEnv) int {
+	n, ok := findHelp(path)
+	if !ok {
+		fmt.Fprintf(env.stderr, "loghorn: no help for %q; the commands are %s, the topics %s, all\n", strings.Join(path, " "), commandNames(), topicNames())
+		return 2
+	}
+	writeHelpAll(env.stdout, n)
+	return 0
 }
 
 func topicNames() string {

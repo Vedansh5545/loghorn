@@ -58,6 +58,9 @@ func cmdService(args []string, env cliEnv) int {
 		}
 		pos = p
 	}
+	if len(pos) == 1 && pos[0] == "all" {
+		return helpAll([]string{"service"}, env)
+	}
 	if len(pos) != 1 {
 		return usageError(env, "service takes one of install, uninstall, start, stop; run 'loghorn help service'")
 	}

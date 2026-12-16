@@ -41,7 +41,8 @@ Read
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, focus, tests, favorites, incident, or all of them.
+topic: sql, focus, tests, favorites, incident. 'loghorn help all' prints
+all of it as Markdown; 'all' after a command prints that command's part.
 `
 
 // pipeHint follows the help when bare loghorn has input waiting on stdin,
@@ -80,6 +81,8 @@ func dispatch(args []string, env cliEnv) int {
 		return cmdRun(args, env)
 	case isQueryURL(first):
 		return cmdQuery(args, env)
+	case first == "all":
+		return helpAll(nil, env)
 	case first == "-h" || first == "-help" || first == "--help":
 		fmt.Fprint(env.stdout, topHelp)
 		return 0
@@ -112,18 +115,18 @@ func stdinHasInput(f *os.File) bool {
 }
 
 // cmdHelp prints the top help, a command's help or a topic (helpTopics), all
-// on stdout.
+// on stdout; a last argument "all" prints the part of the tree it names
+// (helpAll).
 func cmdHelp(args []string, env cliEnv) int {
 	if len(args) == 0 {
 		fmt.Fprint(env.stdout, topHelp)
 		return 0
 	}
+	if args[len(args)-1] == "all" {
+		return helpAll(args[:len(args)-1], env)
+	}
 	if t, ok := findTopic(args[0]); ok {
 		fmt.Fprint(env.stdout, t.text)
-		return 0
-	}
-	if args[0] == "all" {
-		helpAll(env)
 		return 0
 	}
 	run, ok := commands()[args[0]]
