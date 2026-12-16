@@ -171,8 +171,8 @@ other way round.
 - **Let it ask its own questions.** `loghorn query -sql` runs read-only DuckDB SQL over
   every stored log and span. By default it returns at most 1,000 rows, cuts each value
   to 500 bytes and stops after 10 s, so one query can't flood the agent's context or
-  tie up serve. The CLI teaches itself: `loghorn help sql` describes the tables,
-  `loghorn help incident` walks through an investigation step by step, and
+  tie up serve. The CLI teaches itself: `loghorn help query sql` describes the tables,
+  `loghorn help query incident` walks through an investigation step by step, and
   `loghorn query -sql 'SELECT * FROM loghorn.tables'` lists what there is to read.
 - **It sees its own branch.** Inside a git checkout, `loghorn query '<url>'` reads only
   that worktree's records in its environment, so an agent working on `fix-checkout`
@@ -201,7 +201,7 @@ This app's logs and traces are recorded by loghorn (`loghorn serve` is already
 running; never start it). To investigate a bug or a slow request:
 
 - Run the dev server or tests as `loghorn run -- <cmd>`; add `-filter` to print only failures.
-- `loghorn help sql` describes the tables; `loghorn help incident` shows a walkthrough.
+- `loghorn help query sql` describes the tables; `loghorn help query incident` shows a walkthrough.
 - Query with `loghorn query -sql '...'` (tables `logs`, `spans`; `-tests` for test runs),
   or run `loghorn query '<url>'` on a page URL I paste.
 - `loghorn here` shows this checkout's environment and branch; filter `-sql` on them.
@@ -238,9 +238,10 @@ Read
   docs             print all of the help as Markdown
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
-Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, focus, tests, favorites, incident, or all of them ('loghorn help
-<command> all': its part).
+Run 'loghorn help <command>' for its flags. query's help also lists its
+topics (sql, favorites, incident: 'loghorn help query sql'). Topics several
+commands share: 'loghorn help focus', 'loghorn help tests'. 'loghorn help all'
+prints everything; 'loghorn help <command> all', one command and its topics.
 ```
 <!-- /loghorn help -->
 

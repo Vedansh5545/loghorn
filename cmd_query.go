@@ -42,7 +42,7 @@ value cut to 500 bytes (-max-cell), about 64 KiB in all (-max-bytes), and
   loghorn query -sql 'SELECT * FROM loghorn.tables'
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
 
--tests  test data instead of app data (loghorn help tests)
+-tests  test data instead of app data ('loghorn help tests')
 
 ` + topicList()
 

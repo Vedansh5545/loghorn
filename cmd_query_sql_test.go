@@ -106,17 +106,19 @@ func TestQuerySQLErrors(t *testing.T) {
 // and query's own help stays short and names every topic.
 func TestQueryUsageTeachesSQL(t *testing.T) {
 	topic := func(name string) string {
-		tp, ok := findTopic(name)
-		if !ok {
-			t.Fatalf("no topic %q", name)
+		for _, tp := range helpTopics {
+			if tp.name == name {
+				return tp.text
+			}
 		}
-		return tp.text
+		t.Fatalf("no topic %q", name)
+		return ""
 	}
 	for page, wants := range map[string][]string{
 		"query": {
 			`SELECT * FROM loghorn.tables`, // discovery, not a stream that may not exist
 			"a note on stderr says when rows or values were cut", "-max-cell", "-max-bytes", "-timeout",
-			"loghorn help <topic>", "sql ", "focus ", "tests ", "favorites ", "incident ", "-tests",
+			"loghorn help query <topic>", "sql ", "favorites ", "incident ", "loghorn help focus", "loghorn help tests", "-tests",
 		},
 		"sql": {
 			`-sql @- <<'SQL'`, // quoting: SQL literals need single quotes

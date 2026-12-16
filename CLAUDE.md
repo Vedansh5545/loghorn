@@ -43,7 +43,9 @@
   `<!-- loghorn help -->` markers; `TestReadmeUsageMatchesHelp` keeps them
   equal, so edit both.
 - `query`'s help stays short (a test caps it at 30 lines); detail goes in
-  a topic (`helpTopics` in `help_topics.go`, `loghorn help <topic>`).
+  a topic (`helpTopics` in `help_topics.go`): a query topic is
+  `loghorn help query <topic>`; only a concept several commands use
+  (focus, tests) is a top-level `loghorn help <topic>`.
   `TestQueryUsageExamplesRun` runs every `loghorn query -sql` example in
   both. Help that was asked for prints on stdout; a bad flag prints the
   flag package's error and a one-line pointer on stderr (`newFlagSet`).

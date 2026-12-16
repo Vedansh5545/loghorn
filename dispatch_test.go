@@ -97,7 +97,7 @@ func TestHelpExit0(t *testing.T) {
 	}
 	for _, name := range []string{"nope", "runs"} {
 		_, stderr, code := dispatchIn(t, devNull(t), "help", name)
-		if code != 2 || !strings.Contains(stderr, `unknown command or topic "`+name+`"`) || !strings.Contains(stderr, "sql, focus, tests, favorites") {
+		if code != 2 || !strings.Contains(stderr, `no help for "`+name+`"`) || !strings.Contains(stderr, "query sql, query favorites, query incident, focus, tests") || strings.Contains(stderr, "help,") {
 			t.Fatalf("help %s: code %d stderr %q", name, code, stderr)
 		}
 	}
@@ -109,14 +109,25 @@ func TestHelpExit0(t *testing.T) {
 func TestHelpOnStdout(t *testing.T) {
 	for _, args := range [][]string{{"query", "--help"}, {"query", "-h"}, {"help", "query"}} {
 		out, stderr, code := dispatchIn(t, devNull(t), args...)
-		if code != 0 || stderr != "" || !strings.HasPrefix(out, "Usage: loghorn query") || !strings.Contains(out, "-max-cell") || !strings.Contains(out, "loghorn help <topic>") {
+		if code != 0 || stderr != "" || !strings.HasPrefix(out, "Usage: loghorn query") || !strings.Contains(out, "-max-cell") || !strings.Contains(out, "loghorn help query <topic>") {
 			t.Fatalf("%q: code %d stdout %q stderr %q", args, code, out, stderr)
 		}
 	}
-	for _, name := range []string{"sql", "focus", "favorites", "incident"} {
-		out, stderr, code := dispatchIn(t, devNull(t), "help", name)
-		if code != 0 || stderr != "" || !strings.HasPrefix(out, "loghorn help "+name+":") {
-			t.Fatalf("help %s: code %d stdout %q stderr %q", name, code, out, stderr)
+	for _, tp := range helpTopics {
+		args := append([]string{"help"}, strings.Fields(tp.path())...)
+		out, stderr, code := dispatchIn(t, devNull(t), args...)
+		if code != 0 || stderr != "" || !strings.HasPrefix(out, "loghorn help "+tp.path()+":") {
+			t.Fatalf("%v: code %d stdout %q stderr %q", args, code, out, stderr)
+		}
+		if tp.cmd == "" {
+			continue
+		}
+		// A command's topic has no bare form: the error names the full one.
+		for _, args := range [][]string{{"help", tp.name}, {"docs", tp.name}, {"help", tp.name, "all"}} {
+			_, stderr, code := dispatchIn(t, devNull(t), args...)
+			if code != 2 || !strings.Contains(stderr, "run 'loghorn help "+tp.path()+"'") {
+				t.Errorf("%v: code %d stderr %q", args, code, stderr)
+			}
 		}
 	}
 	out, stderr, code := dispatchIn(t, devNull(t), "query", "-nope")
@@ -156,7 +167,7 @@ func TestHelpOnStdout(t *testing.T) {
 		t.Error("'loghorn all' differs from 'loghorn help all'")
 	}
 	docs, stderr, code := dispatchIn(t, devNull(t), "docs")
-	if code != 0 || stderr != "" || !strings.HasPrefix(docs, "# loghorn\n\n```text\n"+topHelp) {
+	if code != 0 || stderr != "" || !strings.HasPrefix(docs, "# loghorn\n\n"+helpMarkdown(topHelp)) {
 		t.Fatalf("docs: code %d stderr %q", code, stderr)
 	}
 	for _, name := range helpOrder {
@@ -165,8 +176,13 @@ func TestHelpOnStdout(t *testing.T) {
 		}
 	}
 	for _, tp := range helpTopics {
-		if !strings.Contains(docs, "\n### loghorn help "+tp.name+"\n\n```text\n"+tp.text) {
-			t.Errorf("docs lacks topic %q", tp.name)
+		level := "###" // under its command
+		if tp.cmd == "" {
+			level = "##"
+		}
+		title := "loghorn help " + tp.path()
+		if !strings.Contains(docs, "\n"+level+" "+title+"\n\n"+helpMarkdown(strings.TrimPrefix(tp.text, title+": "))) {
+			t.Errorf("docs lacks topic %q at %s", tp.path(), level)
 		}
 	}
 	for _, c := range []struct {
@@ -176,23 +192,25 @@ func TestHelpOnStdout(t *testing.T) {
 		{[]string{"help", "service", "all"}, "Usage: loghorn service"},
 		{[]string{"service", "all"}, "Usage: loghorn service"},
 		{[]string{"help", "query", "all"}, "Usage: loghorn query"},
-		{[]string{"help", "query", "sql", "all"}, "loghorn help sql:"},
-		{[]string{"help", "sql", "all"}, "loghorn help sql:"},
+		{[]string{"help", "query", "sql", "all"}, "loghorn help query sql:"},
+		{[]string{"help", "focus", "all"}, "loghorn help focus:"},
 		{[]string{"docs", "service"}, "# loghorn service\n\n```text\nUsage: loghorn service"},
 		{[]string{"docs", "query"}, "# loghorn query\n\n```text\nUsage: loghorn query"},
-		{[]string{"docs", "sql"}, "# loghorn help sql\n\n```text\nloghorn help sql:"},
-		{[]string{"docs", "query", "sql"}, "# loghorn help sql\n"},
+		{[]string{"docs", "focus"}, "# loghorn help focus\n\nthe focus:"},
+		{[]string{"docs", "query", "sql"}, "# loghorn help query sql\n\nquery the store with `loghorn query -sql`\n"},
 	} {
 		got, stderr, code := dispatchIn(t, devNull(t), c.args...)
 		if code != 0 || stderr != "" || !strings.HasPrefix(got, c.want) {
 			t.Errorf("%v: code %d stderr %q stdout %.80q", c.args, code, stderr, got)
 		}
 	}
-	if sub, _, _ := dispatchIn(t, devNull(t), "docs", "query"); strings.Count(sub, "\n## loghorn help ") != len(helpTopics) {
-		t.Errorf("docs query: want %d topics at ##, got %q", len(helpTopics), sub)
+	if sub, _, _ := dispatchIn(t, devNull(t), "docs", "query"); strings.Count(sub, "\n## loghorn help query ") != len(topicsOf("query")) || strings.Contains(sub, "help focus\n") {
+		t.Errorf("docs query: want its %d topics at ##, and no shared ones, got %q", len(topicsOf("query")), sub)
 	}
-	if sub, _, _ := dispatchIn(t, devNull(t), "help", "query", "all"); !strings.Contains(sub, helpTopics[len(helpTopics)-1].text) {
-		t.Error("help query all lacks the topics")
+	for _, tp := range topicsOf("query") {
+		if sub, _, _ := dispatchIn(t, devNull(t), "help", "query", "all"); !strings.Contains(sub, tp.text) {
+			t.Errorf("help query all lacks %q", tp.name)
+		}
 	}
 	for _, args := range [][]string{{"help", "nope", "all"}, {"docs", "nope"}} {
 		if _, stderr, code := dispatchIn(t, devNull(t), args...); code != 2 || !strings.Contains(stderr, `no help for "nope"`) {
@@ -208,6 +226,9 @@ func TestHelpOnStdout(t *testing.T) {
 		if !strings.Contains(topHelp, tp.name) {
 			t.Errorf("topHelp doesn't name topic %q", tp.name)
 		}
+	}
+	if !strings.Contains(topHelp, "'loghorn help query sql'") {
+		t.Error("topHelp doesn't show a query topic's full form")
 	}
 	// After a bad flag, -h on a new flag set prints the whole help again.
 	out, _, code = dispatchIn(t, devNull(t), "status", "-h")

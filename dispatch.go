@@ -41,9 +41,10 @@ Read
   docs             print all of the help as Markdown
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
-Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, focus, tests, favorites, incident, or all of them ('loghorn help
-<command> all': its part).
+Run 'loghorn help <command>' for its flags. query's help also lists its
+topics (sql, favorites, incident: 'loghorn help query sql'). Topics several
+commands share: 'loghorn help focus', 'loghorn help tests'. 'loghorn help all'
+prints everything; 'loghorn help <command> all', one command and its topics.
 `
 
 // pipeHint follows the help when bare loghorn has input waiting on stdin,
@@ -119,9 +120,9 @@ func stdinHasInput(f *os.File) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice == 0 && (fi.Mode().IsRegular() || fi.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0)
 }
 
-// cmdHelp prints the top help, a command's help or a topic (helpTopics), all
-// on stdout; a last argument "all" prints the part of the tree it names
-// as text (printHelp).
+// cmdHelp prints the top help, a command's help or a topic (helpTopics:
+// 'help query sql', 'help focus'), all on stdout; a last argument "all"
+// prints the part of the tree it names as text (printHelp).
 func cmdHelp(args []string, env cliEnv) int {
 	if len(args) == 0 {
 		fmt.Fprint(env.stdout, topHelp)
@@ -130,23 +131,20 @@ func cmdHelp(args []string, env cliEnv) int {
 	if args[len(args)-1] == "all" {
 		return printHelp(args[:len(args)-1], false, env)
 	}
-	if t, ok := findTopic(args[0]); ok {
-		fmt.Fprint(env.stdout, t.text)
-		return 0
+	n, ok := findHelp(args)
+	if !ok {
+		return noHelp(args, env)
 	}
-	run, ok := commands()[args[0]]
-	if !ok || args[0] == "help" {
-		fmt.Fprintf(env.stderr, "loghorn: unknown command or topic %q; the commands are %s, the topics %s, all\n", args[0], commandNames(), topicNames())
-		return 2
-	}
-	run([]string{"-h"}, env)
+	fmt.Fprint(env.stdout, n.text())
 	return 0
 }
 
 func commandNames() string {
 	var names []string
 	for n := range commands() {
-		names = append(names, n)
+		if n != "help" {
+			names = append(names, n)
+		}
 	}
 	sort.Strings(names)
 	return strings.Join(names, ", ")
@@ -206,8 +204,12 @@ func newFlagSet(name, usage string, env cliEnv) *flag.FlagSet {
 		if !strings.HasSuffix(usage, "\n") {
 			fmt.Fprintln(env.stdout)
 		}
-		fmt.Fprintln(env.stdout, "\nFlags:")
-		fs.PrintDefaults()
+		hasFlags := false
+		fs.VisitAll(func(*flag.Flag) { hasFlags = true })
+		if hasFlags { // a command with none (config, docs) ends at its text
+			fmt.Fprintln(env.stdout, "\nFlags:")
+			fs.PrintDefaults()
+		}
 	}
 	return fs
 }

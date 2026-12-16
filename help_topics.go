@@ -6,38 +6,52 @@ import (
 	"strings"
 )
 
-// helpTopic is a 'loghorn help <topic>' page: guidance that is not one
-// command's flags. topicList in queryUsage and topHelp names each one.
+// helpTopic is a help page that is not one command's flags. A command's
+// topic (cmd "query") is 'loghorn help query <topic>' and sits under that
+// command in the help tree; a shared one (cmd "", a concept several
+// commands use) is 'loghorn help <topic>'. topicList in queryUsage and
+// topHelp name each one.
 type helpTopic struct {
-	name, summary, text string
+	cmd, name, summary, text string
 }
 
-// helpTopics are the topics in the order topicList lists them.
+// helpTopics are the topics in the order the help lists them.
 var helpTopics = []helpTopic{
-	{"sql", "the tables and columns, quoting, wide columns and the output caps", sqlHelp},
-	{"focus", "the focus: app, environment, worktree; one process or one run as a filter", focusHelp},
-	{"tests", "test data: a mode apart from app data, -tests on query, ui and here", testsHelp},
-	{"favorites", "favorites and field statistics as SQL", favoritesHelp},
-	{"incident", "investigating an incident in SQL, step by step", incidentHelp},
+	{"query", "sql", "the tables and columns, quoting, wide columns and the output caps", sqlHelp},
+	{"query", "favorites", "favorites and field statistics as SQL", favoritesHelp},
+	{"query", "incident", "investigating an incident in SQL, step by step", incidentHelp},
+	{"", "focus", "the focus: app, environment, worktree; one process or one run as a filter", focusHelp},
+	{"", "tests", "test data: a mode apart from app data, -tests on query, ui and here", testsHelp},
 }
 
-func findTopic(name string) (helpTopic, bool) {
+// path is the words after 'loghorn help' that show t: "query sql", "focus".
+func (t helpTopic) path() string {
+	if t.cmd == "" {
+		return t.name
+	}
+	return t.cmd + " " + t.name
+}
+
+// topicsOf is cmd's topics ("": the shared ones).
+func topicsOf(cmd string) []helpTopic {
+	var ts []helpTopic
 	for _, t := range helpTopics {
-		if t.name == name {
-			return t, true
+		if t.cmd == cmd {
+			ts = append(ts, t)
 		}
 	}
-	return helpTopic{}, false
+	return ts
 }
 
 // topicList is the list of topics as queryUsage ends it.
 func topicList() string {
 	var b strings.Builder
-	b.WriteString("More (loghorn help <topic>):\n")
-	for _, t := range helpTopics {
+	b.WriteString("More ('loghorn help query <topic>'):\n")
+	for _, t := range topicsOf("query") {
 		fmt.Fprintf(&b, "  %-10s %s\n", t.name, t.summary)
 	}
-	fmt.Fprintf(&b, "  %-10s %s\n", "all", "every command's help and every topic ('loghorn docs': as Markdown)")
+	fmt.Fprintf(&b, "  %-10s %s\n", "all", "query's help and these topics, one after another")
+	b.WriteString("Shared with ui and here: 'loghorn help focus', 'loghorn help tests'.\n")
 	return b.String()
 }
 
@@ -45,7 +59,7 @@ func topicList() string {
 // help, each command's help (its -h) and, under query, every topic.
 type helpNode struct {
 	name     string // the word that leads to it from its parent: "query", "sql"
-	title    string // the command line that shows the page, e.g. "loghorn help sql"
+	title    string // the command line that shows the page, e.g. "loghorn help query sql"
 	text     func() string
 	children []helpNode
 }
@@ -53,18 +67,22 @@ type helpNode struct {
 // helpOrder is the commands in topHelp's order.
 var helpOrder = []string{"serve", "service", "run", "open", "ui", "here", "query", "status", "config", "docs"}
 
-// helpTree is the whole help: loghorn, then its commands, with the topics
-// under query, whose help lists them (topicList).
+// helpTree is the whole help: loghorn, then its commands, each with its own
+// topics under it, then the shared topics.
 func helpTree() helpNode {
+	topic := func(t helpTopic) helpNode {
+		return helpNode{name: t.name, title: "loghorn help " + t.path(), text: func() string { return t.text }}
+	}
 	root := helpNode{title: "loghorn", text: func() string { return topHelp }}
 	for _, name := range helpOrder {
 		n := helpNode{name: name, title: "loghorn " + name, text: commandHelp(name)}
-		if name == "query" {
-			for _, t := range helpTopics {
-				n.children = append(n.children, helpNode{name: t.name, title: "loghorn help " + t.name, text: func() string { return t.text }})
-			}
+		for _, t := range topicsOf(name) {
+			n.children = append(n.children, topic(t))
 		}
 		root.children = append(root.children, n)
+	}
+	for _, t := range topicsOf("") {
+		root.children = append(root.children, topic(t))
 	}
 	return root
 }
@@ -81,14 +99,9 @@ func commandHelp(name string) func() string {
 }
 
 // findHelp is the node a path of names leads to from the root ("service",
-// "query sql"); a topic is also found by its name alone ("sql").
+// "query sql", "focus").
 func findHelp(path []string) (helpNode, bool) {
 	n := helpTree()
-	if len(path) == 1 {
-		if _, ok := findTopic(path[0]); ok {
-			path = []string{"query", path[0]}
-		}
-	}
 next:
 	for _, name := range path {
 		for _, c := range n.children {
@@ -103,8 +116,8 @@ next:
 }
 
 // writeHelp prints n and everything under it. As Markdown each page is a
-// heading, # for n and one more # per level down, with its text in a fenced
-// block; as text the pages follow one another, each after a rule.
+// heading, # for n and one more # per level down, then its text
+// (helpMarkdown); as text the pages follow one another, each after a rule.
 func writeHelp(w io.Writer, n helpNode, markdown bool) {
 	first := true
 	var walk func(n helpNode, depth int)
@@ -115,7 +128,9 @@ func writeHelp(w io.Writer, n helpNode, markdown bool) {
 			if !first {
 				fmt.Fprintln(w)
 			}
-			fmt.Fprintf(w, "%s %s\n\n```text\n%s\n```\n", strings.Repeat("#", depth), n.title, text)
+			// A topic's first line repeats its title, which the heading holds.
+			text = strings.TrimPrefix(text, n.title+": ")
+			fmt.Fprintf(w, "%s %s\n\n%s", strings.Repeat("#", depth), n.title, helpMarkdown(text))
 		case first:
 			fmt.Fprintf(w, "%s\n", text)
 		default:
@@ -135,20 +150,35 @@ func writeHelp(w io.Writer, n helpNode, markdown bool) {
 func printHelp(path []string, markdown bool, env cliEnv) int {
 	n, ok := findHelp(path)
 	if !ok {
-		fmt.Fprintf(env.stderr, "loghorn: no help for %q; the commands are %s, the topics %s\n", strings.Join(path, " "), commandNames(), topicNames())
-		return 2
+		return noHelp(path, env)
 	}
 	writeHelp(env.stdout, n, markdown)
 	return 0
 }
 
-const docsUsage = `Usage: loghorn docs [command | topic]
+// noHelp reports a help path that leads nowhere, naming a command topic's
+// full path when the path is its bare name ('help sql').
+func noHelp(path []string, env cliEnv) int {
+	if len(path) == 1 {
+		for _, t := range helpTopics {
+			if t.cmd != "" && t.name == path[0] {
+				fmt.Fprintf(env.stderr, "loghorn: %s is a topic of %s: run 'loghorn help %s'\n", t.name, t.cmd, t.path())
+				return 2
+			}
+		}
+	}
+	fmt.Fprintf(env.stderr, "loghorn: no help for %q; the commands are %s, the topics %s\n", strings.Join(path, " "), commandNames(), topicNames())
+	return 2
+}
+
+const docsUsage = `Usage: loghorn docs [command [topic] | topic]
 
 Print loghorn's help as Markdown: the top help, every command's help and
-every topic. Each page is a heading with its text in a fenced block: # for
-loghorn, ## for a command, ### for a topic (under ## loghorn query). A
-command or topic prints only its part, from #: 'loghorn docs query',
-'loghorn docs sql'. 'loghorn help all' prints the same pages as plain text.
+every topic. Each page is a heading over its text, which keeps commands,
+flags and SQL in code blocks: # for loghorn, ## for a command or a shared
+topic, ### for a command's topic. A command or topic prints only its part,
+from #: 'loghorn docs query', 'loghorn docs query sql', 'loghorn docs focus'.
+'loghorn help all' prints the same pages as plain text.
 `
 
 func cmdDocs(args []string, env cliEnv) int {
@@ -163,12 +193,12 @@ func cmdDocs(args []string, env cliEnv) int {
 func topicNames() string {
 	var names []string
 	for _, t := range helpTopics {
-		names = append(names, t.name)
+		names = append(names, t.path())
 	}
 	return strings.Join(names, ", ")
 }
 
-const sqlHelp = `loghorn help sql: query the store with 'loghorn query -sql'
+const sqlHelp = `loghorn help query sql: query the store with 'loghorn query -sql'
 
 One read-only DuckDB query over the running serve's records; its rows print
 as TSV (-format csv, md, json or jsonl). SQL string literals take single
@@ -253,7 +283,7 @@ git checkout they run in: the app whose records came from that checkout,
 its most recently active environment, and the checkout's repo and branch;
 query notes it on stderr. 'loghorn here' shows the focus of the current
 directory. A focus is always in one mode, app data or test data (-tests;
-loghorn help tests).
+'loghorn help tests').
 
 query's -focus sets the focus of a URL's query, winning over the URL's own:
   -focus env=local/dev,repo=https://github.com/acme/shop,branch=main
@@ -285,7 +315,7 @@ with its UTC start time, so this lists the latest runs first:
   SQL
 `
 
-const favoritesHelp = `loghorn help favorites: favorites and field statistics in SQL
+const favoritesHelp = `loghorn help query favorites: favorites and field statistics in SQL
 
 loghorn.favorites lists every favorite (id, name, description, scope, app_key,
 source, where_sql, range_from, range_to, columns, url): source is the table to
@@ -304,10 +334,10 @@ type. The most common span fields:
   SQL
 `
 
-const incidentHelp = `loghorn help incident: investigate an incident in SQL
+const incidentHelp = `loghorn help query incident: investigate an incident in SQL
 
 Find the favorite, count by minute, break down, compare with a baseline,
-then read samples. (loghorn help sql explains the tables.)
+then read samples. ('loghorn help query sql' explains the tables.)
 1. Which favorites are there, and what do they select?
   loghorn query -sql 'SELECT id, name, source, where_sql FROM loghorn.favorites'
 2. The rate of what kind_server selects (its where_sql, pasted), per minute:
@@ -334,7 +364,7 @@ then read samples. (loghorn help sql explains the tables.)
   WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 20
   SQL
 6. A favorite view (here favorites.slow_cart), narrowed to one worktree's
-app records by joining spans on seq (loghorn help focus):
+app records by joining spans on seq ('loghorn help focus'):
   loghorn query -sql @- <<'SQL'
   SELECT f.time, f."http.route", f.duration_ms FROM favorites.slow_cart f
   JOIN spans s ON s.seq = f.seq
@@ -364,7 +394,7 @@ one record of a process (its service.instance.id, else its pid, else its
 loghorn run) marks a test, all of that process's records are test
 records, those it sent before the mark included.
 
-The environment stays a facet in either mode (loghorn help focus):
+The environment stays a facet in either mode ('loghorn help focus'):
   loghorn query -tests -focus env=gcp/staging '…'
 
 With -sql, logs, spans and loghorn.instances hold the mode's records and
