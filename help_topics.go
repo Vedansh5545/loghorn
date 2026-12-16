@@ -247,7 +247,7 @@ attributes; attributes->>'$.a.b' reads the nested form, which is not stored.
 
 Wide columns: raw and attributes each hold a whole record, often over a
 kilobyte, as can events, exception.stacktrace and db.query.text: name the
-columns you need instead of SELECT *. To see which attribute paths a query's
+columns that you need instead of SELECT *. To see which attribute paths a query's
 rows carry, in what share of rows, and how long their values run (biggest
 first):
   loghorn query -sql @- <<'SQL'
@@ -392,7 +392,7 @@ What makes a test: a record marks one when it has a key starting test.
 or its deployment.environment.name is test. The process is the unit: once
 one record of a process (its service.instance.id, else its pid, else its
 loghorn run) marks a test, all of that process's records are test
-records, those it sent before the mark included.
+records, those that it sent before the mark included.
 
 The environment stays a facet in either mode ('loghorn help focus'):
   loghorn query -tests -focus env=gcp/staging '…'
@@ -417,7 +417,7 @@ exception.message, else exception.type.
 loghorn.flaky_tests lists the tests that both passed and failed on one
 commit; loghorn.test_regressions the tests whose latest result on a branch
 failed while their latest on the base branch (origin's HEAD of the checkout
-query runs in, else main) passed.
+that query runs in, else main) passed.
   loghorn query -tests -sql 'SELECT test, "commit", passed, failed FROM loghorn.flaky_tests ORDER BY failed DESC'
   loghorn query -tests -sql 'SELECT test, branch, failed_at, error, base_passed_at FROM loghorn.test_regressions ORDER BY failed_at DESC'
 

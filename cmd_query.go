@@ -28,7 +28,7 @@ import (
 var queryUsage = `Usage: loghorn query [flags] <url | @file | @->
        loghorn query -sql <'SELECT …' | @file | @-> [flags]
 
-Print the data of the web view a page URL names, as TSV (default), CSV,
+Print the data of the web view that a page URL names, as TSV (default), CSV,
 Markdown, JSON, JSON lines, YAML or TOON, or its DuckDB SQL with -to-sql. The
 URL is a loghorn page URL (http://127.0.0.1:PORT/?q=…), a host-less /?q=…
 for the running serve, or @file / @- to read it from a file or stdin. Inside

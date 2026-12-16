@@ -24,8 +24,8 @@ import (
 const serveUsage = `Usage: loghorn serve [flags]
 
 Run the store until SIGTERM or Ctrl-C: receive OTLP logs and traces from apps
-and the records 'loghorn run' sends, keep them in the data folder, and serve
-the web explorer. It stays in the foreground; start it from a terminal or
+and the records received from 'loghorn run', keep them in the data folder, and
+serve the web explorer. It stays in the foreground; start it from a terminal or
 install it as a login service. Its own log goes to stderr (or -log). It
 refuses to start from an AI coding agent's shell (CLAUDECODE, AI_AGENT or
 CODEX_SANDBOX set) unless LOGHORN_ALLOW_AGENT=1.

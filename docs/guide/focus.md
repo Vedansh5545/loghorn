@@ -39,7 +39,7 @@ OTEL_RESOURCE_ATTRIBUTES=vcs.repository.url.full=$(git remote get-url origin),vc
 `loghorn ui` and `loghorn query`, run inside a git checkout, open on that checkout's
 worktree in its environment; `query` names it on stderr, and `-focus env=*` reads every
 environment and worktree of the URL's app instead. Before the checkout has sent
-anything, `ui` opens the app its records will most likely reach; an app that sends under a new name (a new worktree's
+anything, `ui` opens the app that its records will most likely reach; an app that sends under a new name (a new worktree's
 first `loghorn run`) needs `loghorn ui` again once its records arrive. `loghorn here`
 shows what they will use: the git checkout, its app, environment and worktree, how it
 matched, the app's other worktrees in that environment and the page's URL. `loghorn

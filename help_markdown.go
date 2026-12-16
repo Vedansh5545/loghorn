@@ -63,25 +63,18 @@ func helpMarkdown(text string) string {
 				gap()
 				inItem, indent = true, "   "
 				m := numbered.FindStringSubmatch(l)
-				out = append(out, m[1]+". "+mdInline(m[2]))
-				for _, p := range para[1:] {
-					out = append(out, indent+mdInline(p))
-				}
+				out = append(out, m[1]+". "+mdInline(joinLines(append([]string{m[2]}, para[1:]...))))
 				afterText = true
 			case inItem && afterText:
 				// The item's own text, wrapped onto more lines.
-				for _, p := range para {
-					out = append(out, indent+mdInline(p))
-				}
+				out = append(out, indent+mdInline(joinLines(para)))
 			default:
 				inItem = false
 				gap()
 				if len(para) == 1 && isLabel(l) && j < len(lines) && isHelpCode(lines[j]) {
 					out = append(out, "**"+mdInline(l)+"**")
 				} else {
-					for _, p := range para {
-						out = append(out, mdInline(p))
-					}
+					out = append(out, mdInline(joinLines(para)))
 				}
 				afterText = false
 			}
@@ -217,4 +210,14 @@ func mdEscape(s string) string {
 
 func isWordByte(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// joinLines makes one line of a paragraph the help text wraps, so a
+// Markdown viewer that keeps line breaks (macOS Preview does) reflows it.
+func joinLines(ls []string) string {
+	t := make([]string, len(ls))
+	for i, l := range ls {
+		t[i] = strings.TrimSpace(l)
+	}
+	return strings.Join(t, " ")
 }
