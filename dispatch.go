@@ -42,8 +42,8 @@ Read
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, focus, tests, favorites, incident, or all of them ('all' after
-a command: its part).
+topic: sql, focus, tests, favorites, incident, or all of them ('loghorn help
+<command> all': its part).
 `
 
 // pipeHint follows the help when bare loghorn has input waiting on stdin,
@@ -84,6 +84,9 @@ func dispatch(args []string, env cliEnv) int {
 	case isQueryURL(first):
 		return cmdQuery(args, env)
 	case first == "all":
+		if len(args) > 1 {
+			return usageError(env, "all takes no arguments; for a command's part run 'loghorn help <command> all'")
+		}
 		return printHelp(nil, false, env)
 	case first == "-h" || first == "-help" || first == "--help":
 		fmt.Fprint(env.stdout, topHelp)

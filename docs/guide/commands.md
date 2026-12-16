@@ -3,8 +3,8 @@
 [← README](../../README.md) · every command's flags, and where the old top-level flags went.
 
 `loghorn help <command>` lists a command's flags, and `loghorn help <topic>` (sql,
-focus, tests, favorites, incident) covers a topic, and `loghorn help all` prints `query`'s help and
-every topic. Help prints on stdout. Flags take one dash or two.
+focus, tests, favorites, incident) covers a topic. `loghorn help all` prints every command's help
+and every topic, and `loghorn docs` prints the same as Markdown, a heading per page. Help prints on stdout. Flags take one dash or two.
 
 | Command | Flags |
 |---|---|

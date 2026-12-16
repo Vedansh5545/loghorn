@@ -67,7 +67,9 @@ func helpTree() helpNode {
 	return root
 }
 
-// commandHelp is what 'loghorn help <name>' prints, captured.
+// commandHelp is what 'loghorn help <name>' prints, captured. 'help all' and
+// docs run every command's -h, so each command must parse its flags
+// (parseCmd) before it touches the socket, the data folder, config or stdin.
 func commandHelp(name string) func() string {
 	return func() string {
 		var b strings.Builder
@@ -138,7 +140,7 @@ func printHelp(path []string, markdown bool, env cliEnv) int {
 	return 0
 }
 
-const docsUsage = `Usage: loghorn docs [command] [topic]
+const docsUsage = `Usage: loghorn docs [command | topic]
 
 Print loghorn's help as Markdown: the top help, every command's help and
 every topic. Each page is a heading with its text in a fenced block: # for

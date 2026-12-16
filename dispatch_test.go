@@ -134,8 +134,18 @@ func TestHelpOnStdout(t *testing.T) {
 			t.Errorf("help all lacks command %q", name)
 		}
 	}
-	if len(helpOrder)+1 != len(commands()) {
-		t.Errorf("helpOrder has %d commands, commands() %d besides help", len(helpOrder), len(commands())-1)
+	seen := map[string]bool{"help": true}
+	for _, name := range helpOrder {
+		if _, ok := commands()[name]; !ok || seen[name] {
+			t.Errorf("helpOrder: %q is unknown or repeated", name)
+		}
+		seen[name] = true
+	}
+	if len(seen) != len(commands()) {
+		t.Errorf("helpOrder misses a command: has %d of %d", len(seen), len(commands()))
+	}
+	if _, stderr, code := dispatchIn(t, devNull(t), "all", "foo"); code != 2 || !strings.Contains(stderr, "all takes no arguments") {
+		t.Errorf("all foo: code %d stderr %q", code, stderr)
 	}
 	if !strings.Contains(out, rule+topicList()) {
 		t.Error("help all lacks the topic list")
