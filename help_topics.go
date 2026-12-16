@@ -42,8 +42,9 @@ func topicList() string {
 }
 
 // helpNode is one page of the help tree that 'all' prints: loghorn's top
-// help, each command's help (its -h) and, under help, every topic.
+// help, each command's help (its -h) and, under query, every topic.
 type helpNode struct {
+	name     string // the word that leads to it from its parent: "query", "sql"
 	title    string // the command line that shows the page, e.g. "loghorn help sql"
 	text     func() string
 	children []helpNode
@@ -52,18 +53,19 @@ type helpNode struct {
 // helpOrder is the commands in topHelp's order.
 var helpOrder = []string{"serve", "service", "run", "open", "ui", "here", "query", "status", "config", "docs"}
 
-// helpTree is the whole help: loghorn, then its commands, then help with
-// the topics under it.
+// helpTree is the whole help: loghorn, then its commands, with the topics
+// under query, whose help lists them (topicList).
 func helpTree() helpNode {
 	root := helpNode{title: "loghorn", text: func() string { return topHelp }}
 	for _, name := range helpOrder {
-		root.children = append(root.children, helpNode{title: "loghorn " + name, text: commandHelp(name)})
+		n := helpNode{name: name, title: "loghorn " + name, text: commandHelp(name)}
+		if name == "query" {
+			for _, t := range helpTopics {
+				n.children = append(n.children, helpNode{name: t.name, title: "loghorn help " + t.name, text: func() string { return t.text }})
+			}
+		}
+		root.children = append(root.children, n)
 	}
-	h := helpNode{title: "loghorn help", text: topicList}
-	for _, t := range helpTopics {
-		h.children = append(h.children, helpNode{title: "loghorn help " + t.name, text: func() string { return t.text }})
-	}
-	root.children = append(root.children, h)
 	return root
 }
 
@@ -79,18 +81,18 @@ func commandHelp(name string) func() string {
 }
 
 // findHelp is the node a path of names leads to from the root ("service",
-// "help sql"); a topic is also found by its name alone ("sql").
+// "query sql"); a topic is also found by its name alone ("sql").
 func findHelp(path []string) (helpNode, bool) {
 	n := helpTree()
 	if len(path) == 1 {
 		if _, ok := findTopic(path[0]); ok {
-			path = []string{"help", path[0]}
+			path = []string{"query", path[0]}
 		}
 	}
 next:
 	for _, name := range path {
 		for _, c := range n.children {
-			if c.title == n.title+" "+name {
+			if c.name == name {
 				n = c
 				continue next
 			}
@@ -144,8 +146,8 @@ const docsUsage = `Usage: loghorn docs [command | topic]
 
 Print loghorn's help as Markdown: the top help, every command's help and
 every topic. Each page is a heading with its text in a fenced block: # for
-loghorn, ## for a command, ### for a topic (under ## loghorn help). A
-command or topic prints only its part, from #: 'loghorn docs service',
+loghorn, ## for a command, ### for a topic (under ## loghorn query). A
+command or topic prints only its part, from #: 'loghorn docs query',
 'loghorn docs sql'. 'loghorn help all' prints the same pages as plain text.
 `
 

@@ -147,9 +147,6 @@ func TestHelpOnStdout(t *testing.T) {
 	if _, stderr, code := dispatchIn(t, devNull(t), "all", "foo"); code != 2 || !strings.Contains(stderr, "all takes no arguments") {
 		t.Errorf("all foo: code %d stderr %q", code, stderr)
 	}
-	if !strings.Contains(out, rule+topicList()) {
-		t.Error("help all lacks the topic list")
-	}
 	for _, tp := range helpTopics {
 		if !strings.Contains(out, rule+tp.text) {
 			t.Errorf("help all lacks topic %q", tp.name)
@@ -178,20 +175,24 @@ func TestHelpOnStdout(t *testing.T) {
 	}{
 		{[]string{"help", "service", "all"}, "Usage: loghorn service"},
 		{[]string{"service", "all"}, "Usage: loghorn service"},
-		{[]string{"help", "help", "all"}, "More (loghorn help <topic>):"},
+		{[]string{"help", "query", "all"}, "Usage: loghorn query"},
+		{[]string{"help", "query", "sql", "all"}, "loghorn help sql:"},
 		{[]string{"help", "sql", "all"}, "loghorn help sql:"},
 		{[]string{"docs", "service"}, "# loghorn service\n\n```text\nUsage: loghorn service"},
-		{[]string{"docs", "help"}, "# loghorn help\n\n```text\nMore (loghorn help <topic>):"},
+		{[]string{"docs", "query"}, "# loghorn query\n\n```text\nUsage: loghorn query"},
 		{[]string{"docs", "sql"}, "# loghorn help sql\n\n```text\nloghorn help sql:"},
-		{[]string{"docs", "help", "sql"}, "# loghorn help sql\n"},
+		{[]string{"docs", "query", "sql"}, "# loghorn help sql\n"},
 	} {
 		got, stderr, code := dispatchIn(t, devNull(t), c.args...)
 		if code != 0 || stderr != "" || !strings.HasPrefix(got, c.want) {
 			t.Errorf("%v: code %d stderr %q stdout %.80q", c.args, code, stderr, got)
 		}
 	}
-	if sub, _, _ := dispatchIn(t, devNull(t), "docs", "help"); strings.Count(sub, "\n## ") != len(helpTopics) {
-		t.Errorf("docs help: want %d topics at ##, got %q", len(helpTopics), sub)
+	if sub, _, _ := dispatchIn(t, devNull(t), "docs", "query"); strings.Count(sub, "\n## loghorn help ") != len(helpTopics) {
+		t.Errorf("docs query: want %d topics at ##, got %q", len(helpTopics), sub)
+	}
+	if sub, _, _ := dispatchIn(t, devNull(t), "help", "query", "all"); !strings.Contains(sub, helpTopics[len(helpTopics)-1].text) {
+		t.Error("help query all lacks the topics")
 	}
 	for _, args := range [][]string{{"help", "nope", "all"}, {"docs", "nope"}} {
 		if _, stderr, code := dispatchIn(t, devNull(t), args...); code != 2 || !strings.Contains(stderr, `no help for "nope"`) {
