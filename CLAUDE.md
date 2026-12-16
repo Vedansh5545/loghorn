@@ -49,6 +49,11 @@
   `TestQueryUsageExamplesRun` runs every `loghorn query -sql` example in
   both. Help that was asked for prints on stdout; a bad flag prints the
   flag package's error and a one-line pointer on stderr (`newFlagSet`).
+- `loghorn docs` renders every help text as Markdown (`helpMarkdown` in
+  `help_markdown.go`), so write help in its shape: indent what is typed
+  or printed (commands, SQL, tables), quote a command in prose
+  (`'loghorn help focus'`), and give a flag-table line two spaces after
+  the flag (`-tests  test data`). `loghorn docs` shows the result.
 - `Store.SQL` takes the favorites (`/api/sql` reads `Book.List("*", mode)`,
   the mode's favorites); favorite views are applied after the model's core
   DDL, one by one, so a bad one is skipped; `where_sql` and the views are
