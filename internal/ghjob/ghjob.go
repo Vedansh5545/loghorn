@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode"
 )
 
@@ -52,6 +53,21 @@ type Job struct {
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
 	HTMLURL    string `json:"html_url"`
+	// RunAttempt counts re-runs of the run, from 1; 0 when GitHub omits it.
+	RunAttempt  int64  `json:"run_attempt"`
+	StartedAt   string `json:"started_at"`   // RFC 3339, "" before the job starts
+	CompletedAt string `json:"completed_at"` // RFC 3339, "" until it ends
+	Steps       []Step `json:"steps"`
+}
+
+// Step is one step of a job, as the jobs API lists it.
+type Step struct {
+	Number      int64  `json:"number"`
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	Conclusion  string `json:"conclusion"`
+	StartedAt   string `json:"started_at"`
+	CompletedAt string `json:"completed_at"`
 }
 
 // sanitize drops control characters from every text field. Job and workflow
@@ -59,19 +75,33 @@ type Job struct {
 // anyone opening a pull request — and are printed straight to the terminal,
 // so an escape sequence in one could otherwise drive it.
 func (j *Job) sanitize() {
-	for _, f := range []*string{&j.Name, &j.Workflow, &j.Branch, &j.Status, &j.Conclusion, &j.HTMLURL} {
-		*f = stripControl(*f)
+	for _, f := range []*string{&j.Name, &j.Workflow, &j.Branch, &j.Status, &j.Conclusion, &j.HTMLURL, &j.StartedAt, &j.CompletedAt} {
+		*f = CleanText(*f)
+	}
+	for i := range j.Steps {
+		st := &j.Steps[i]
+		for _, f := range []*string{&st.Name, &st.Status, &st.Conclusion, &st.StartedAt, &st.CompletedAt} {
+			*f = CleanText(*f)
+		}
 	}
 }
 
 // stripControl removes C0, DEL and C1 control characters, ESC among them.
 func stripControl(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || isBidiControl(r) {
 			return -1
 		}
 		return r
 	}, s)
+}
+
+// isBidiControl reports the invisible marks that reorder text for display
+// (U+202E RIGHT-TO-LEFT OVERRIDE and kin). They can't drive a terminal, but
+// they can make a printed job name or log line read as something else.
+func isBidiControl(r rune) bool {
+	return r == 0x061C || r == 0x200E || r == 0x200F ||
+		(r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
 }
 
 // Repo is the job's "owner/name", read from its page URL, or "" if that
@@ -211,13 +241,21 @@ var runGH = func(args ...string) ([]byte, error) {
 // bom is the UTF-8 byte order mark GitHub starts every job log with.
 var bom = []byte("\xef\xbb\xbf")
 
-// api runs `gh api` against host (empty for gh's default).
-func api(host, path string) ([]byte, error) {
+// allowEscapes is the gh api flag that lets a response with terminal escape
+// sequences through; gh names it in the error when it refuses one.
+const allowEscapes = "--allow-escape-sequences"
+
+// escapesNeeded is set once gh has refused a log for its escape sequences.
+var escapesNeeded atomic.Bool
+
+// api runs `gh api` against host (empty for gh's default); rest is extra
+// flags, then the path.
+func api(host string, rest ...string) ([]byte, error) {
 	args := []string{"api"}
 	if host != "" {
 		args = append(args, "--hostname", host)
 	}
-	return runGH(append(args, path)...)
+	return runGH(append(args, rest...)...)
 }
 
 // repoPath is "repos/<owner>/<name>", or gh's placeholders for the current
@@ -229,30 +267,62 @@ func repoPath(repo string) string {
 	return "repos/" + repo
 }
 
+// ErrJobListCut comes with the jobs Jobs did list when the run has more than
+// maxJobPages pages of them; the caller can warn and go on.
+var ErrJobListCut = fmt.Errorf("the job list stops at %d jobs", maxJobPages*100)
+
 // Jobs lists the jobs of a run's latest attempt, sorted by name so matrix
-// legs like "integration (1)…(4)" sit together in order.
+// legs like "integration (1)…(4)" sit together in order. A job listed on two
+// pages (one added to a running run between reads) is kept once. Past
+// maxJobPages pages it returns what it has with ErrJobListCut.
 func Jobs(r RunRef) ([]Job, error) {
-	// 100 is the API's page maximum; a run with more jobs than that is rare
-	// enough that only the first page is offered.
-	body, err := api(r.Host, repoPath(r.Repo)+"/actions/runs/"+r.Run+"/jobs?per_page=100")
-	if err != nil {
-		return nil, err
+	// 100 is the API's page maximum, so a large matrix run takes several
+	// pages; total_count says when every job is in.
+	var jobs []Job
+	seen := map[int64]bool{}
+	cut := false
+	for page := 1; ; page++ {
+		if page > maxJobPages {
+			cut = true
+			break
+		}
+		body, err := api(r.Host, fmt.Sprintf("%s/actions/runs/%s/jobs?per_page=100&page=%d", repoPath(r.Repo), r.Run, page))
+		if err != nil {
+			return nil, err
+		}
+		var p struct {
+			Total int   `json:"total_count"`
+			Jobs  []Job `json:"jobs"`
+		}
+		if err := json.Unmarshal(body, &p); err != nil {
+			return nil, fmt.Errorf("reading the jobs of run %s: %w", r.Run, err)
+		}
+		for _, j := range p.Jobs {
+			if !seen[j.ID] {
+				seen[j.ID] = true
+				jobs = append(jobs, j)
+			}
+		}
+		if len(p.Jobs) == 0 || len(jobs) >= p.Total {
+			break
+		}
 	}
-	var page struct {
-		Jobs []Job `json:"jobs"`
-	}
-	if err := json.Unmarshal(body, &page); err != nil {
-		return nil, fmt.Errorf("reading the jobs of run %s: %w", r.Run, err)
-	}
-	if len(page.Jobs) == 0 {
+	if len(jobs) == 0 {
 		return nil, fmt.Errorf("run %s has no jobs", r.Run)
 	}
-	for i := range page.Jobs {
-		page.Jobs[i].sanitize()
+	for i := range jobs {
+		jobs[i].sanitize()
 	}
-	sort.SliceStable(page.Jobs, func(i, k int) bool { return page.Jobs[i].Name < page.Jobs[k].Name })
-	return page.Jobs, nil
+	sort.SliceStable(jobs, func(i, k int) bool { return jobs[i].Name < jobs[k].Name })
+	if cut {
+		return jobs, ErrJobListCut
+	}
+	return jobs, nil
 }
+
+// maxJobPages bounds the job list at 1,000 jobs, so a wrong total_count
+// can't keep it fetching.
+const maxJobPages = 10
 
 // Fetch looks the job up and downloads its whole log. Both calls go through
 // gh, so a missing gh, a failed login or an unknown job is an error here,
@@ -268,9 +338,33 @@ func Fetch(r Ref) (Job, []byte, error) {
 		return Job{}, nil, fmt.Errorf("reading job %s: %w", r.Job, err)
 	}
 	job.sanitize()
-	logs, err := api(r.Host, base+"/logs")
-	if err != nil {
-		return job, nil, err
+	logs, err := FetchLog(r)
+	return job, logs, err
+}
+
+// FetchLog downloads a job's whole log without looking the job up, for a
+// caller that already has its record (from Jobs, say).
+func FetchLog(r Ref) ([]byte, error) {
+	path := repoPath(r.Repo) + "/actions/jobs/" + r.Job + "/logs"
+	// Newer gh refuses to print a response holding terminal escape
+	// sequences, which nearly every CI log does, unless told to; older gh
+	// doesn't know the flag, so it is passed only once gh has asked for it,
+	// and from then on (a refusal costs a whole download). The log is
+	// cleaned (CleanLog) before anything shows it.
+	if escapesNeeded.Load() {
+		logs, err := api(r.Host, allowEscapes, path)
+		if err != nil {
+			return nil, err
+		}
+		return bytes.TrimPrefix(logs, bom), nil
 	}
-	return job, bytes.TrimPrefix(logs, bom), nil
+	logs, err := api(r.Host, path)
+	if err != nil && strings.Contains(err.Error(), allowEscapes) {
+		escapesNeeded.Store(true)
+		logs, err = api(r.Host, allowEscapes, path)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return bytes.TrimPrefix(logs, bom), nil
 }

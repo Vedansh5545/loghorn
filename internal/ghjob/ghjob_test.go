@@ -2,6 +2,7 @@ package ghjob
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -40,7 +41,8 @@ func stubGH(t *testing.T, fn func(args ...string) ([]byte, error)) *[][]string {
 		calls = append(calls, args)
 		return fn(args...)
 	}
-	t.Cleanup(func() { runGH = old })
+	escapesNeeded.Store(false)
+	t.Cleanup(func() { runGH = old; escapesNeeded.Store(false) })
 	return &calls
 }
 
@@ -82,6 +84,67 @@ func TestFetchPassesRepoAndHost(t *testing.T) {
 	}
 	if got := (*calls)[0]; !reflect.DeepEqual(got, []string{"api", "--hostname", "ghe.example.com", "repos/o/r/actions/jobs/9"}) {
 		t.Fatalf("gh call = %v", got)
+	}
+}
+
+// FetchLog skips the job lookup: one gh call, for the log alone.
+func TestFetchLogMakesOneCall(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		return []byte("\xef\xbb\xbf2026-11-16T20:56:51Z hello\n"), nil
+	})
+	logs, err := FetchLog(Ref{Host: "ghe.example.com", Repo: "o/r", Job: "9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"api", "--hostname", "ghe.example.com", "repos/o/r/actions/jobs/9/logs"}}
+	if !reflect.DeepEqual(*calls, want) {
+		t.Fatalf("gh calls = %v, want %v", *calls, want)
+	}
+	if string(logs) != "2026-11-16T20:56:51Z hello\n" {
+		t.Fatalf("logs = %q", logs)
+	}
+}
+
+// Newer gh refuses a log with escape sequences unless told to allow them;
+// FetchLog asks again with the flag, and only then, since older gh lacks it.
+// Once refused, later logs pass the flag at once instead of downloading twice.
+func TestFetchLogRetriesWithEscapesAllowed(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		if args[1] != allowEscapes {
+			return nil, errors.New("gh api repos/o/r/actions/jobs/9/logs: the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway")
+		}
+		return []byte("\xef\xbb\xbf2026-11-16T20:56:51Z \x1b[31mred\x1b[0m\n"), nil
+	})
+	logs, err := FetchLog(Ref{Repo: "o/r", Job: "9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{
+		{"api", "repos/o/r/actions/jobs/9/logs"},
+		{"api", allowEscapes, "repos/o/r/actions/jobs/9/logs"},
+	}
+	if !reflect.DeepEqual(*calls, want) {
+		t.Fatalf("gh calls = %v, want %v", *calls, want)
+	}
+	if string(logs) != "2026-11-16T20:56:51Z \x1b[31mred\x1b[0m\n" {
+		t.Fatalf("logs = %q", logs)
+	}
+	if _, err := FetchLog(Ref{Repo: "o/r", Job: "10"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := (*calls)[2]; !reflect.DeepEqual(got, []string{"api", allowEscapes, "repos/o/r/actions/jobs/10/logs"}) || len(*calls) != 3 {
+		t.Fatalf("second log: gh calls = %v", *calls)
+	}
+}
+
+// Any other gh error is returned as it is, with no second call.
+func TestFetchLogOtherErrorNoRetry(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) { return nil, errors.New("HTTP 410: Gone") })
+	if _, err := FetchLog(Ref{Repo: "o/r", Job: "9"}); err == nil || !strings.Contains(err.Error(), "410") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("gh calls = %v, want one", *calls)
 	}
 }
 
@@ -131,7 +194,7 @@ func TestJobsListsTheRunSortedByName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := (*calls)[0]; !reflect.DeepEqual(got, []string{"api", "repos/o/r/actions/runs/5/jobs?per_page=100"}) {
+	if got := (*calls)[0]; !reflect.DeepEqual(got, []string{"api", "repos/o/r/actions/runs/5/jobs?per_page=100&page=1"}) {
 		t.Fatalf("gh call = %v", got)
 	}
 	var names []string
@@ -143,6 +206,56 @@ func TestJobsListsTheRunSortedByName(t *testing.T) {
 	}
 	if ref := (RunRef{Repo: "o/r", Run: "5"}).JobRef(jobs[0].ID); ref != (Ref{Repo: "o/r", Job: "1"}) {
 		t.Fatalf("JobRef = %+v", ref)
+	}
+}
+
+// A run with more jobs than one page holds is read page by page until
+// total_count is reached, and no further.
+func TestJobsFollowsPages(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		var b strings.Builder
+		b.WriteString(`{"total_count":205,"jobs":[`)
+		n, first := 100, 1
+		switch {
+		case strings.HasSuffix(args[1], "&page=2"):
+			first = 101
+		case strings.HasSuffix(args[1], "&page=3"):
+			n, first = 5, 201
+		}
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"id":%d,"name":"job %04d"}`, first+i, first+i)
+		}
+		b.WriteString("]}")
+		return []byte(b.String()), nil
+	})
+	jobs, err := Jobs(RunRef{Repo: "o/r", Run: "5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 205 || len(*calls) != 3 {
+		t.Fatalf("jobs = %d over %d calls, want 205 over 3", len(jobs), len(*calls))
+	}
+	if jobs[0].Name != "job 0001" || jobs[204].Name != "job 0205" {
+		t.Fatalf("first, last = %q, %q", jobs[0].Name, jobs[204].Name)
+	}
+}
+
+// A total_count that never stops growing can't keep the list fetching: the
+// list stops at the page limit and says so, and a job seen on every page is
+// listed once.
+func TestJobsStopsAtThePageLimit(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		return []byte(`{"total_count":999999,"jobs":[{"id":1,"name":"a"}]}`), nil
+	})
+	jobs, err := Jobs(RunRef{Repo: "o/r", Run: "5"})
+	if !errors.Is(err, ErrJobListCut) {
+		t.Fatalf("err = %v, want ErrJobListCut", err)
+	}
+	if len(*calls) != maxJobPages || len(jobs) != 1 {
+		t.Fatalf("calls = %d, jobs = %d; want %d and 1", len(*calls), len(jobs), maxJobPages)
 	}
 }
 
@@ -188,8 +301,74 @@ func TestJobTextLosesControlCharacters(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, j := range []Job{jobs[0], job} {
-		if j.Name != "x]0;pwnedyz" || j.Workflow != "w[2Jv" || j.Conclusion != "failure" {
+		// \u009b is a one-byte CSI, so the z after it is its final byte.
+		if j.Name != "xy" || j.Workflow != "wv" || j.Conclusion != "failure" {
 			t.Fatalf("control characters survived: %+v", j)
 		}
+	}
+}
+
+// Odd pages: a total_count of 0 on a page that has jobs ends the list with
+// that page; an empty page before the total ends it with what it has; a job
+// listed on two pages (the list shifting while it is read) is listed once.
+func TestJobsOddPages(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		return []byte(`{"total_count":0,"jobs":[{"id":1,"name":"a"},{"id":2,"name":"b"}]}`), nil
+	})
+	jobs, err := Jobs(RunRef{Repo: "o/r", Run: "5"})
+	if err != nil || len(jobs) != 2 || len(*calls) != 1 {
+		t.Fatalf("total 0: jobs %d over %d calls, err %v; want 2 over 1", len(jobs), len(*calls), err)
+	}
+
+	calls = stubGH(t, func(args ...string) ([]byte, error) {
+		switch {
+		case strings.HasSuffix(args[1], "&page=1"):
+			return []byte(`{"total_count":5,"jobs":[{"id":1,"name":"a"},{"id":2,"name":"b"}]}`), nil
+		case strings.HasSuffix(args[1], "&page=2"):
+			return []byte(`{"total_count":5,"jobs":[{"id":2,"name":"b"},{"id":3,"name":"c"}]}`), nil
+		}
+		return []byte(`{"total_count":5,"jobs":[]}`), nil
+	})
+	jobs, err = Jobs(RunRef{Repo: "o/r", Run: "5"})
+	if err != nil || len(*calls) != 3 {
+		t.Fatalf("err %v after %d calls, want nil after 3", err, len(*calls))
+	}
+	var names []string
+	for _, j := range jobs {
+		names = append(names, j.Name)
+	}
+	if strings.Join(names, ",") != "a,b,c" {
+		t.Fatalf("jobs = %v, want a,b,c (b once)", names)
+	}
+}
+
+// When the retry with the escape flag fails too, its error is returned and
+// nothing is tried a third time.
+func TestFetchLogRetryFailsToo(t *testing.T) {
+	calls := stubGH(t, func(args ...string) ([]byte, error) {
+		if args[1] != allowEscapes {
+			return nil, errors.New("the response contains terminal escape sequences; pass " + allowEscapes + " to output it anyway")
+		}
+		return nil, errors.New("HTTP 502: Bad Gateway")
+	})
+	if _, err := FetchLog(Ref{Repo: "o/r", Job: "9"}); err == nil || !strings.Contains(err.Error(), "502") {
+		t.Fatalf("err = %v, want the retry's 502", err)
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("gh calls = %v, want two", *calls)
+	}
+}
+
+// Bidi marks are dropped from job and step names, like escapes.
+func TestJobTextLosesBidiMarks(t *testing.T) {
+	stubGH(t, func(args ...string) ([]byte, error) {
+		return []byte(`{"total_count":1,"jobs":[{"id":1,"name":"te‮st","steps":[{"number":1,"name":"ru⁦n⁩"}]}]}`), nil
+	})
+	jobs, err := Jobs(RunRef{Repo: "o/r", Run: "5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs[0].Name != "test" || jobs[0].Steps[0].Name != "run" {
+		t.Fatalf("names = %q, %q", jobs[0].Name, jobs[0].Steps[0].Name)
 	}
 }

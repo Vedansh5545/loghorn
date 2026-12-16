@@ -31,6 +31,7 @@ const (
 	ModeLive       Mode = "live"
 	ModeHistorical Mode = "historical"
 	ModeGHJob      Mode = "gh-job"
+	ModeGHRun      Mode = "gh-run" // a whole run: -gh-all-jobs or -gh-trace
 )
 
 // readWait is how long a read waits for records added before it to be

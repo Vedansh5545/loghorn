@@ -348,3 +348,28 @@ float64 math.
 - A full-table scan over `attributes` (validation, a migration check) must
   walk bounded `_id` ranges, or the 256 MB low-memory tests run out of
   memory.
+
+## GitHub imports (`internal/ghjob`, `internal/ghtrace`, `cmd_open_gh.go`)
+
+- `ghtrace` writes span lines in the OTLP receiver's format by hand (its
+  `span` struct mirrors `internal/otlp` `spanLine`). A key added to or renamed
+  in `spanLine` must be mirrored there, or GitHub traces and OTLP traces
+  disagree in the Spans views. `accept_test.go` feeds every line through
+  `record.NormalizeSpan`.
+- Both packages' non-test code uses only the standard library. Keep it that
+  way. (`ghtrace/accept_test.go` imports `internal/record`.)
+- Job and step names and log lines are written by whoever edits the workflow,
+  on a public repository anyone opening a pull request: strip control
+  characters, escape sequences and bidi marks before they reach the terminal
+  or the view (`ghjob.CleanText`, `ghjob.CleanLog` for whole logs; D-041).
+- Read logs with `ghjob.EachLine`, not a `bufio.Scanner`: a scanner stops at
+  its buffer size and drops the rest of the log without an error.
+- Match Go's failure lines (`ghjob.GoFailure`) on the raw line, before
+  `CleanText`: the tab after `FAIL` is what sets Go's package line apart from
+  Jest's `FAIL src/app.test.js` (D-040).
+- A run's logs are fetched one job at a time (`ghLog.take`); a job whose log
+  already failed is not fetched again. A trace keeps only each log's
+  error and warning lines (`ghtrace.ReadLog`, called as each is fetched);
+  the raw logs it reads ahead for `-gh-all-jobs` are kept up to
+  `maxHeldLogBytes`. Keep a new path to the logs to that shape, or a large
+  run sits in memory whole.
