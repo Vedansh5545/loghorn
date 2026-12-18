@@ -156,9 +156,11 @@
   column, then a `.sb-body`. A new control must use that row shape (with
   `data-views` on the row) or its box won't line up with the others.
 - `go:embed` can't reach the repo's `images/`, so
-  `internal/web/static/favicon.svg` is a copy of `images/favicon.svg`. Edit
-  both, or copy after editing. The Windows installer's
-  `packaging/windows/loghorn.ico` and `wizard-*.png` are drawn from it too: rerun
+  `internal/web/static/favicon.svg` is a copy of `images/favicon.svg` and
+  `internal/web/static/logo-text.svg` (the header's wordmark) a copy of
+  `images/Loghorn Logo text.svg`. Edit both, or copy after editing. The
+  Windows installer's `packaging/windows/loghorn.ico` and `wizard-*.png`
+  are drawn from the favicon too: rerun
   `python packaging/windows/make-icon.py` after a change.
 - Before checking a page in the browser, make sure the server you start is
   the one listening: a demo left on the port makes the new one exit with

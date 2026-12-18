@@ -1127,7 +1127,7 @@ async function runHeatmapQuery(mine, owners) {
 function renderHeader() {
   if (!session) return;
   const title = session.source ? "loghorn · " + session.source : "loghorn";
-  $("title").textContent = title;
+  $("title-source").textContent = session.source ? " · " + session.source : "";
   document.title = title;
 }
 

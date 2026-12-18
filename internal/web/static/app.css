@@ -127,6 +127,11 @@ body { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; padding:
 .top-left { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .sb-toggle { flex: none; padding: 0 6px; font-size: 11px; line-height: 20px; color: var(--muted); }
 .top h1 { font-size: 15px; font-weight: 600; margin: 12px 0 8px; }
+/* The wordmark (a copy of images/Loghorn Logo text.svg: go:embed can't reach
+   images/), then the opened log's name, if any. */
+.top h1 { display: flex; align-items: center; }
+.top h1 .logo { height: 22px; width: auto; display: block; }
+#title-source { white-space: pre; }
 .link.reload { flex: none; color: var(--sev-error); font-weight: 700; letter-spacing: 0.04em; text-decoration: underline; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .bar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
