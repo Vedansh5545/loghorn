@@ -418,11 +418,38 @@ export function renderWorktrees(app, pairs) {
 
 // syncBranchBanner shows the no-branch note above the results while the
 // env is a local one (local/…) in which app has no worktree: its records
-// carry neither repo nor branch. It is not the error banner, so clearError
-// leaves it.
+// carry neither repo nor branch. Missing attributes can't tell an app that
+// wasn't tagged from a tool that isn't tied to a repo, so the user can hide
+// the note per app (NO_REPO_KEY, wired in hideBranchBanner). It is not the
+// error banner, so clearError leaves it.
+const NO_REPO_KEY = "loghorn.norepo."; // localStorage: loghorn.norepo.<app> = "1"
+let bannerApp = "";
 function syncBranchBanner(app) {
   const env = envOf();
-  $("focus-banner").hidden = !(remembers(app) && env.startsWith("local/") && !shown.length);
+  bannerApp = app;
+  $("focus-banner").hidden = !(remembers(app) && env.startsWith("local/") && !shown.length
+    && !noRepo(app));
+}
+
+// noRepo reports whether the user hid the banner for app (false when
+// storage can't be read).
+function noRepo(app) {
+  try {
+    return !!localStorage.getItem(NO_REPO_KEY + app);
+  } catch {
+    return false;
+  }
+}
+
+// hideBranchBanner remembers that the banner's app isn't tied to a repo.
+export function hideBranchBanner() {
+  if (!remembers(bannerApp)) return;
+  try {
+    localStorage.setItem(NO_REPO_KEY + bannerApp, "1");
+  } catch {
+    // hidden for this page only
+  }
+  $("focus-banner").hidden = true;
 }
 
 // emptyText is the empty result's note when the focus matches nothing yet:

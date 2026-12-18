@@ -10,7 +10,7 @@ import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, remov
 import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
 import { currentCrumbs, goTo as navGoTo, initNav } from "./nav.js";
 import { dropLegacyFocus, testsFromParams } from "./envs.js";
-import { adoptDefault, adoptEnv, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
+import { adoptDefault, adoptEnv, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, hideBranchBanner, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -742,6 +742,7 @@ function wireBar() {
     $("fav-filter").value = "";
     renderFavList();
   });
+  $("focus-banner-hide").addEventListener("click", hideBranchBanner);
   $("fav-hidden").addEventListener("click", () => {
     hiddenOpen = !hiddenOpen;
     renderFavList();

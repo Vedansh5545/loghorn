@@ -37,7 +37,7 @@
   </div>
 </header>
 <div id="error" class="banner" role="alert" hidden></div>
-<div id="focus-banner" class="focus-banner" role="note" hidden>This app sends no branch, so its worktrees mix here. Export without <code>loghorn run</code>? Set <code>OTEL_RESOURCE_ATTRIBUTES=vcs.repository.url.full=$(git remote get-url origin),vcs.ref.head.name=$(git branch --show-current)</code> (README, Environments and worktrees).</div>
+<div id="focus-banner" class="focus-banner" role="note" hidden><span class="fb-text">This app's records carry no repo or branch, so they can't be split by worktree.</span><details class="fb-how"><summary>Add them</summary>If it runs from a repo and exports without <code>loghorn run</code>, set <code>OTEL_RESOURCE_ATTRIBUTES=vcs.repository.url.full=$(git remote get-url origin),vcs.ref.head.name=$(git branch --show-current)</code> (README, Environments and worktrees).</details><button id="focus-banner-hide" class="link fb-hide" type="button" title="this app isn't tied to a repo: don't show this note for it again in this browser">Not tied to a repo</button></div>
 <p id="empty" class="empty" hidden>No labelled records yet — lines need a labels.schema</p>
 <div class="layout">
 <aside id="sidebar" class="sidebar">

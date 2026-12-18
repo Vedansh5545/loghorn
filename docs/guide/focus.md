@@ -36,6 +36,10 @@ identity:
 OTEL_RESOURCE_ATTRIBUTES=vcs.repository.url.full=$(git remote get-url origin),vcs.ref.head.name=$(git branch --show-current)
 ```
 
+The page notes when an app's records in a local environment carry neither. For a
+tool that isn't tied to a repo, **Not tied to a repo** hides that note for the app in
+this browser.
+
 `loghorn ui` and `loghorn query`, run inside a git checkout, open on that checkout's
 worktree in its environment; `query` names it on stderr, and `-focus env=*` reads every
 environment and worktree of the URL's app instead. Before the checkout has sent
