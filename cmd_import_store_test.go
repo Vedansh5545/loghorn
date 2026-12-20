@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // runIn runs the binary in e's environment (extra appended to it) with stdin
@@ -147,5 +151,30 @@ func TestImportTempWithoutServe(t *testing.T) {
 	r := runLoghorn(t, t.TempDir(), nil, "import", "-temp", captureFile(t), "--", "true")
 	if r.code != 0 || r.stdout != "" || !strings.Contains(r.stderr, "loghorn: loaded 3 records from capture.json") {
 		t.Errorf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+// A serve that refuses the import ends it with exit 1 and its message, and
+// the summary is never printed.
+func TestImportServeRefuses(t *testing.T) {
+	testenv.SetHome(t, t.TempDir())
+	t.Setenv("LOGHORN_DATA_DIR", t.TempDir())
+	path := sockPath(t)
+	t.Setenv("LOGHORN_SOCKET", path)
+	ln, err := sock.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"port":4380}`)) })
+	mux.HandleFunc(sock.ImportPath, func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "serve's store is in memory only", http.StatusServiceUnavailable)
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+	code, stderr := runImport(captureFile(t))
+	if code != 1 || !strings.Contains(stderr, "serve answered 503: serve's store is in memory only") || strings.Contains(stderr, "stored 3") {
+		t.Errorf("code %d stderr %q", code, stderr)
 	}
 }

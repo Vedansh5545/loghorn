@@ -44,6 +44,7 @@ func importTarget(env cliEnv) (path string, sess sock.Session, code int, ok bool
 // every record gets.
 func importHeader(app, runID string, in config.Input, attrs map[string]string) sock.ImportHeader {
 	h := sock.ImportHeader{App: app, RunID: runID, Attrs: attrs}
+	// config.Input is plain data, so Marshal cannot fail.
 	if b, err := json.Marshal(in); err == nil {
 		h.Input = b
 	}
@@ -84,20 +85,35 @@ func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, e
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return 1
 	}
-	// The first send error is kept; a broken stream ends the import.
-	var sendErr error
+	// The first send error ends the import at once, even while the input is
+	// still being read (a live stdin may never end).
+	sendErr := make(chan error, 1)
 	rec := recorder.New(recorder.Options{Input: cfg.Input, Sink: func(line []byte) {
-		if sendErr == nil {
-			sendErr = stream.Line(line)
+		if err := stream.Line(line); err != nil {
+			select {
+			case sendErr <- err:
+			default:
+			}
 		}
 	}})
-	perr := wrap.Pipe(data, wrap.Options{Recorder: rec, Frame: frame, JoinQuiet: joinQuiet, Stdout: io.Discard})
-	if perr == nil {
-		perr = sendErr
+	done := make(chan error, 1)
+	go func() {
+		done <- wrap.Pipe(data, wrap.Options{Recorder: rec, Frame: frame, JoinQuiet: joinQuiet, Stdout: io.Discard})
+	}()
+	var perr error
+	select {
+	case perr = <-done:
+		select {
+		case perr2 := <-sendErr:
+			perr = perr2
+		default:
+		}
+	case perr = <-sendErr:
 	}
 	if perr != nil {
 		// No Close: it would report what was sent as a finished import.
 		fmt.Fprintln(env.stderr, "loghorn:", perr)
+		fmt.Fprintln(env.stderr, "loghorn: what serve already stored is kept; importing again stores it again")
 		return 1
 	}
 	res, err := stream.Close()
