@@ -261,9 +261,16 @@ func openView(t *testing.T, env []string, args ...string) string {
 
 // viewMatches counts the log records of app o/r in the view at base that
 // match filters (a JSON list, "" for none).
+// viewMatches counts the matches in both modes: a GitHub import's records
+// that carry gh.job_id are test data, its other lines app data.
 func viewMatches(t *testing.T, base, filters string) int {
 	t.Helper()
-	body := `{"source":"log","app":"o/r","range":{"from":"all"},"focus":{}`
+	return viewMatchesIn(t, base, filters, "") + viewMatchesIn(t, base, filters, `"tests":true`)
+}
+
+func viewMatchesIn(t *testing.T, base, filters, focus string) int {
+	t.Helper()
+	body := `{"source":"log","app":"o/r","range":{"from":"all"},"focus":{` + focus + `}`
 	if filters != "" {
 		body += `,"filters":` + filters
 	}
@@ -295,7 +302,7 @@ func TestGHTraceViewSharesTheRepoApp(t *testing.T) {
 	}
 	get := func(source string) apps {
 		t.Helper()
-		resp, err := http.Get(base + "api/apps?source=" + source + "&from=2026-11-16T00:00:00Z&to=2026-11-17T00:00:00Z")
+		resp, err := http.Get(base + "api/apps?source=" + source + "&tests=1&from=2026-11-16T00:00:00Z&to=2026-11-17T00:00:00Z")
 		if err != nil {
 			t.Fatal(err)
 		}

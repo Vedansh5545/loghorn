@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -364,20 +365,29 @@ func (x *indexer) session(k pidKey, t time.Time, seq int, open map[pidKey]pidSes
 	return s.key
 }
 
+// testMarkKeys are the keys that mark a test by being present, whatever their
+// value: a GitHub import's job and attempt, and loghorn.test. A record or a
+// resource attribute (otel.resource.<key>) holding one is a test.
+var testMarkKeys = []string{"gh.job_id", "gh.run_attempt", "loghorn.test"}
+
 // isTestRecord reports whether a record's flat fields hold a key in OTel's
-// test.* namespace (test.suite.name, test.case.name, …), as a record or a
-// resource attribute. An app's own keys (<app>.test.file) don't count.
-// markSQL is the same rule (with isTestMark's) over the stored columns.
+// test.* namespace (test.suite.name, test.case.name, …) or one of
+// testMarkKeys, as a record or a resource attribute. An app's own keys
+// (<app>.test.file) and cicd.pipeline.run.id alone don't count. testKeysSQL
+// is the same rule over the stored columns (markSQL adds isTestMark's).
 func isTestRecord(fields map[string]any) bool {
 	for k := range fields {
 		if strings.HasPrefix(k, "test.") || strings.HasPrefix(k, "otel.resource.test.") {
+			return true
+		}
+		if slices.Contains(testMarkKeys, strings.TrimPrefix(k, "otel.resource.")) {
 			return true
 		}
 	}
 	return false
 }
 
-// isTestMark reports whether a record marks a test: a test.* key
+// isTestMark reports whether a record marks a test: a test.* or testMarkKeys key
 // (isTestRecord), or its deployment.environment.name is test. markSQL is the
 // same rule over the stored columns.
 func isTestMark(r record.Record) bool {

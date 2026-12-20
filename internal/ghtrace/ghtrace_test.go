@@ -3,6 +3,7 @@ package ghtrace
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -397,16 +398,19 @@ func TestGoFailureLinesOnlyWhereTheyExplainAFailure(t *testing.T) {
 }
 
 // A passing step's span leaves out what its parent or its status already
-// says; the job span keeps the job's ID and log link.
+// says; the job span keeps the log link, and a step carries only its job's ID.
 func TestPassingStepSpansStaySmall(t *testing.T) {
 	lines, _, _ := Spans(testJobs(), nil, Options{})
 	spans := decode(t, lines)
 	build := byName(t, spans, "go build", "build")
 	attrs := build["attributes"].(map[string]any)
-	for _, k := range []string{"gh.job_id", "url.full", "cicd.pipeline.task.run.result"} {
+	for _, k := range []string{"url.full", "cicd.pipeline.task.run.result"} {
 		if _, ok := attrs[k]; ok {
 			t.Errorf("passing step span carries %s: %v", k, attrs)
 		}
+	}
+	if attrs["gh.job_id"] != "11" {
+		t.Errorf("step gh.job_id = %v", attrs["gh.job_id"])
 	}
 	job := byName(t, spans, "build", "")["attributes"].(map[string]any)
 	if job["gh.job_id"] != "11" || job["cicd.pipeline.task.run.url.full"] != "https://github.com/o/r/actions/runs/900/job/11" {
@@ -540,5 +544,114 @@ func TestContinueOnErrorStepIsNotTheFailure(t *testing.T) {
 	}
 	if s := byName(t, decode(t, lines), "optional lint", ""); s["events"] == nil {
 		t.Errorf("the passing step lost its error event: %v", s)
+	}
+}
+
+func spanIDs(t *testing.T, lines [][]byte) map[string]string {
+	t.Helper()
+	ids := map[string]string{}
+	for _, s := range decode(t, lines) {
+		attrs, _ := s["attributes"].(map[string]any)
+		ids[fmt.Sprint(attrs["gh.job"], "/", s["name"])] = s["span_id"].(string)
+	}
+	return ids
+}
+
+func TestJobSpanIDSameAcrossAttempts(t *testing.T) {
+	one, two := testJobs(), testJobs()
+	for i := range one {
+		one[i].RunAttempt, two[i].RunAttempt = 1, 2
+	}
+	a, _, _ := Spans(one, nil, Options{})
+	b, _, _ := Spans(two, nil, Options{})
+	ia, ib := spanIDs(t, a), spanIDs(t, b)
+	for k, id := range ia {
+		if k == "<nil>/ci" {
+			continue // the root is per attempt
+		}
+		if id != ib[k] {
+			t.Errorf("span %s: %s in attempt 1, %s in attempt 2", k, id, ib[k])
+		}
+	}
+	if JobSpanID("o/r", 11) != ia["build/build"] {
+		t.Errorf("JobSpanID = %s, span = %s", JobSpanID("o/r", 11), ia["build/build"])
+	}
+	ta := decode(t, a)[0]["trace_id"]
+	tb := decode(t, b)[0]["trace_id"]
+	if ta == tb || RootSpanID(one, Options{}) == RootSpanID(two, Options{}) {
+		t.Errorf("trace and root IDs should differ by attempt: %v %v", ta, tb)
+	}
+}
+
+func TestStepSpansCarryJobID(t *testing.T) {
+	lines, _, _ := Spans(testJobs(), nil, Options{})
+	for _, s := range decode(t, lines) {
+		attrs := s["attributes"].(map[string]any)
+		if _, isStep := attrs["gh.step.number"]; isStep && attrs["gh.job_id"] == nil {
+			t.Errorf("step %v lacks gh.job_id", s["name"])
+		}
+	}
+}
+
+func TestServiceOverridesRepo(t *testing.T) {
+	a, _, _ := Spans(testJobs(), nil, Options{Repo: "o/r", Service: "r"})
+	b, _, _ := Spans(testJobs(), nil, Options{Repo: "o/r"})
+	for _, s := range decode(t, a) {
+		if s["service.name"] != "r" {
+			t.Errorf("service.name = %v", s["service.name"])
+		}
+	}
+	ia, ib := spanIDs(t, a), spanIDs(t, b)
+	for k, id := range ia {
+		if ib[k] != id {
+			t.Errorf("span %s: ID changed with Service", k)
+		}
+	}
+}
+
+func TestJobSpansMatchSpans(t *testing.T) {
+	jobs := testJobs()
+	logs := map[int64][]byte{12: []byte(testLog)}
+	all, _, _ := Spans(jobs, readLogs(logs), Options{})
+	var got []string
+	root, ok := RootSpan(jobs, Options{})
+	if !ok {
+		t.Fatal("finished run has no root")
+	}
+	got = append(got, string(root))
+	rl := readLogs(logs)
+	for _, j := range jobs {
+		var lp *Log
+		if l, ok := rl[j.ID]; ok {
+			lp = &l
+		}
+		lines := JobSpans(jobs, j, lp, Options{})
+		if j.ID == 13 && lines != nil {
+			t.Errorf("skipped job has spans")
+		}
+		for _, l := range lines {
+			got = append(got, string(l))
+		}
+	}
+	var want []string
+	for _, l := range all {
+		want = append(want, string(l))
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("JobSpans+RootSpan differ from Spans:\n%q\n%q", got, want)
+	}
+	js := JobSpans(jobs, jobs[0], nil, Options{})
+	if last := decode(t, js)[len(js)-1]; last["name"] != "build" || last["parent_span_id"] != RootSpanID(jobs, Options{}) {
+		t.Errorf("job span should be last under the root: %v", last)
+	}
+}
+
+func TestRootSpanUnfinished(t *testing.T) {
+	jobs := testJobs()
+	jobs[1].Conclusion = ""
+	if _, ok := RootSpan(jobs, Options{}); ok {
+		t.Error("an unfinished run has no root yet")
 	}
 }
