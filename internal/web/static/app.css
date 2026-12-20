@@ -562,6 +562,18 @@ td .muted { color: var(--muted); }
 .trace-grid { display: grid; font-family: var(--mono); font-size: 12.5px; }
 .trace-axis, .trace-rows, .trace-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .trace-axis { position: sticky; top: 0; z-index: 1; height: 22px; background: var(--bg); border-bottom: 1px solid var(--line); }
+/* Several traces or roots: each section a head row, then its own axis (sticky
+   like the one above it, so the section scrolled to keeps its axis on top). */
+.trace-section-head, .trace-section-error { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 10px 4px 4px; border-top: 1px solid var(--line); font-family: system-ui, sans-serif; font-size: 13px; }
+.trace-section-head:first-child, .trace-section-error:first-child { border-top: none; }
+.trace-section-head .twisty { align-self: center; }
+.trace-section-head .trace-id, .trace-section-error .trace-id { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
+.trace-section-head .sec-root { font-weight: 600; overflow-wrap: anywhere; }
+.trace-section-head .sec-offset { color: var(--muted); }
+.trace-section-head.collapsed { color: var(--muted); }
+.trace-section-head.collapsed .sec-root { font-weight: 400; }
+.trace-section-error { color: var(--bad-fg); }
+.self-of { margin-right: auto; }
 .ax-track { position: relative; }
 .ax-label { position: absolute; top: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; transform: translateX(-50%); }
 .ax-label.first { transform: none; }

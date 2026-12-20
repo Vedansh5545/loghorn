@@ -6,14 +6,18 @@
 
 import { copyButton, copyTableBar } from "./copy.js";
 import { makeSplit } from "./split.js";
+import { sectionScales, splitSections } from "./viewstate.js";
 
 const $ = (id) => document.getElementById(id);
 
 let d = null; // deps from initTrace
 
-// tv is the view's state. data is the /api/trace answer on show, else null.
+// tv is the view's state. traces are the shown IDs in ID order, each with its
+// /api/trace answer (data) or, when that failed, null and the error text.
 const tv = {
-  data: null,
+  traces: [], // Array<{ traceId, data, error }>
+  scale: "same", // "same": every section on the longest one's axis; "fill": each on its own
+  collapsedSections: new Set(), // secKey of each collapsed section
   selected: null, // node id
   collapsed: new Set(), // node ids
   focus: "", // the node id whose subtree alone is shown, else ""
@@ -24,7 +28,18 @@ const tv = {
 };
 
 let traceSeq = 0; // the newest showTraces; older answers are dropped
-let byId = new Map(); // node id -> node of tv.data
+// byId spans every loaded trace. On a node ID collision across traces (span
+// IDs are meant to be unique, but a placeholder for one missing parent may
+// repeat) the first trace's node wins; the later trace's children of it then
+// get no twisty.
+let byId = new Map(); // node id -> node
+let traceOf = new Map(); // node id -> its tv.traces entry
+// sections are drawn in this order: splitSections' sections of each loaded
+// trace, with entry and nodes added, and { entry, error } for a failed one.
+let sections = [];
+let secOf = new Map(); // node id -> its section
+let shownKey = null; // the ID list tv.collapsed and tv.collapsedSections belong to
+let selfOf = null; // the entry the self-time table shows
 let appColor = new Map(); // app -> colour index, set by renderTrace
 let kidsOf = new Map(); // node id -> child nodes, in order
 // want is the {span, focus} a load still waiting for its answer will apply,
@@ -45,9 +60,26 @@ export function typeGroup(type) {
   return "span";
 }
 
-const isOpen = () => !$("trace").hidden && tv.data !== null;
+const isOpen = () => !$("trace").hidden && tv.traces.length > 0;
 
 const LOGS_KEY = "loghorn.traceLogs";
+const SCALE_KEY = "loghorn.traceScale";
+
+// secKey names a section in tv.collapsedSections.
+const secKey = (s) => s.entry.traceId + ":" + s.rootId;
+
+// loadedTraces are the entries of tv.traces that have an answer.
+const loadedTraces = () => tv.traces.filter((t) => t.data);
+
+// currentTrace is the entry the detail pane, the self-time table and
+// Aggregate this operation follow: the selected node's trace, else the first
+// loaded one; null with none.
+function currentTrace() {
+  const t = tv.selected ? traceOf.get(tv.selected) : null;
+  return t || loadedTraces()[0] || null;
+}
+
+const errText = (err) => (err && (err.detail || err.message)) || "failed";
 
 // isLeaf reports whether a node is a log line or a span event: a point in
 // time that the Logs & events toggle shows or hides.
@@ -107,12 +139,21 @@ export function initTrace(deps) {
     else focusOn(tv.selected);
   });
   $("trace-agg").addEventListener("click", () => {
-    const root = operationRoot(tv.data);
+    const cur = currentTrace();
+    const root = operationRoot(cur && cur.data);
     if (root && d.openAggregate) d.openAggregate({ name: root.name || "", app: root.app || "" });
   });
   try {
     if (localStorage.getItem(LOGS_KEY) === "hidden") tv.logs = "hidden";
+    if (localStorage.getItem(SCALE_KEY) === "fill") tv.scale = "fill";
   } catch {}
+  $("trace-scale").addEventListener("click", () => {
+    tv.scale = tv.scale === "same" ? "fill" : "same";
+    try {
+      localStorage.setItem(SCALE_KEY, tv.scale);
+    } catch {}
+    renderTrace();
+  });
   $("trace-logs").addEventListener("click", () => {
     tv.logs = tv.logs === "tree" ? "hidden" : "tree";
     try {
@@ -156,17 +197,18 @@ export function initTrace(deps) {
     renderTrace();
   });
   $("trace-hide-leaves").addEventListener("click", () => {
-    if (!tv.data) return;
-    for (const id of leafSteps(visibleNodes(), shownKids, tv.collapsed).hide) tv.collapsed.add(id);
+    if (!tv.traces.length) return;
+    for (const id of leafSteps(allVisible(), shownKids, tv.collapsed).hide) tv.collapsed.add(id);
     renderTrace();
   });
   $("trace-expand-leaves").addEventListener("click", () => {
-    if (!tv.data) return;
-    for (const id of leafSteps(visibleNodes(), shownKids, tv.collapsed).expand) tv.collapsed.delete(id);
+    if (!tv.traces.length) return;
+    for (const id of leafSteps(allVisible(), shownKids, tv.collapsed).expand) tv.collapsed.delete(id);
     renderTrace();
   });
   $("trace-expand").addEventListener("click", () => {
     tv.collapsed = new Set();
+    tv.collapsedSections = new Set();
     renderTrace();
   });
   initSplit();
@@ -174,13 +216,15 @@ export function initTrace(deps) {
 
 const EMPTY_TEXT = "Enter a trace_id in Filters, or click a trace ID in Samples.";
 
-// showTraces shows the Trace view's trace: by its trace ID (values.ids; this
-// task shows the first), or with no ID by span (which also selects that
-// span; the row then takes its trace ID through d.setTraceIds). span and
-// focus select and focus the loaded trace. A newer call, or hideTraces,
-// supersedes this one. With neither an ID nor a span the view shows its
-// empty state.
-export async function showTraces(values, { span = "", focus = "" } = {}) {
+// showTraces shows the Trace view's traces: by trace ID (values.ids, one
+// /api/trace request each, in parallel), or with no ID by span (which also
+// selects that span; the row then takes its trace ID through
+// d.setTraceIds). span and focus select and focus the loaded traces. A trace
+// already loaded under the same ID is reused unless force (Reload). A failed
+// ID shows as an error section in its place; only when every one fails does
+// the page's error banner show. A newer call, or hideTraces, supersedes this
+// one. With neither an ID nor a span the view shows its empty state.
+export async function showTraces(values, { span = "", focus = "", force = false } = {}) {
   const mine = ++traceSeq;
   lastValues = { ids: ((values && values.ids) || []).slice(), op: (values && values.op) || "=" };
   const ids = lastValues.ids;
@@ -191,28 +235,49 @@ export async function showTraces(values, { span = "", focus = "" } = {}) {
   }
   want = { span, focus };
   if (d.cancelAggregate) d.cancelAggregate(); // a pending aggregate must not cover this view
-  const q = ids.length ? "trace=" + encodeURIComponent(ids[0]) : "span=" + encodeURIComponent(span);
-  let data;
-  try {
-    data = await d.api("GET", "/api/trace?" + q);
-  } catch (err) {
+  let entries;
+  if (ids.length) {
+    const cached = new Map(force ? [] : loadedTraces().map((t) => [t.traceId, t.data]));
+    const got = await Promise.allSettled(ids.map((id) =>
+      cached.has(id) ? Promise.resolve(cached.get(id)) : d.api("GET", "/api/trace?trace=" + encodeURIComponent(id))));
     if (mine !== traceSeq) return;
-    want = null;
-    d.showError(err.message);
+    entries = got.map((r, i) => r.status === "fulfilled"
+      ? { traceId: ids[i], data: r.value, error: "" }
+      : { traceId: ids[i], data: null, error: errText(r.reason) });
+  } else {
+    let data;
+    try {
+      data = await d.api("GET", "/api/trace?span=" + encodeURIComponent(span));
+    } catch (err) {
+      if (mine !== traceSeq) return;
+      want = null;
+      d.showError(errText(err));
+      showEmpty("");
+      return;
+    }
+    if (mine !== traceSeq) return;
+    entries = [{ traceId: data.traceId || "", data, error: "" }];
+    if (data.traceId) {
+      lastValues = { ids: [data.traceId], op: "=" };
+      d.setTraceIds([data.traceId]);
+    }
+  }
+  want = null;
+  if (!entries.some((t) => t.data)) {
+    d.showError(entries.length === 1 ? entries[0].error : entries.map((t) => t.traceId + ": " + t.error).join("; "));
     showEmpty("");
     return;
   }
-  if (mine !== traceSeq) return;
-  want = null;
   d.clearError();
-  if (!ids.length && data.traceId) {
-    lastValues = { ids: [data.traceId], op: "=" };
-    d.setTraceIds([data.traceId]);
+  const key = entries.map((t) => t.traceId).join(",");
+  const same = key === shownKey;
+  const prev = same ? tv.selected : null;
+  setData(entries);
+  if (!same) {
+    shownKey = key;
+    tv.collapsed = new Set();
+    tv.collapsedSections = new Set();
   }
-  const same = tv.data && tv.data.traceId === data.traceId;
-  const prev = tv.selected;
-  setData(data);
-  if (!same) tv.collapsed = new Set();
   let sel = null;
   if (span) {
     const norm = String(span).trim().toLowerCase();
@@ -247,17 +312,20 @@ export function followTraceURL() {
     want = p;
     return;
   }
-  if (tv.data) showEntry(p);
+  if (tv.traces.length) showEntry(p);
 }
 
 // clearView empties the view and forgets its trace.
 function clearView() {
-  tv.data = null;
+  tv.traces = [];
+  sections = [];
+  secOf = new Map();
+  traceOf = new Map();
   tv.selected = null;
   tv.focus = "";
   byId = new Map();
   kidsOf = new Map();
-  for (const id of ["trace-head", "trace-legend", "trace-axis", "trace-rows", "trace-detail", "trace-self"]) $(id).replaceChildren();
+  for (const id of ["trace-head", "trace-legend", "trace-rows", "trace-detail", "trace-self"]) $(id).replaceChildren();
 }
 
 // showEmpty clears the view to text alone (none: blank), its tools off.
@@ -274,9 +342,9 @@ function setTools(on) {
 }
 
 function reloadTrace() {
-  if (!tv.data) return;
+  if (!tv.traces.length) return;
   const n = selectedNode();
-  showTraces(lastValues, { span: n && n.kind === "span" ? n.id : "", focus: tv.focus });
+  showTraces(lastValues, { span: n && n.kind === "span" ? n.id : "", focus: tv.focus, force: true });
 }
 
 // focusable reports whether id names a node the view can focus on: a span,
@@ -335,16 +403,39 @@ function showEntry(q) {
   else $("trace-detail").replaceChildren();
 }
 
-function setData(data) {
-  tv.data = data;
+// setData takes entries (tv.traces' new value) and indexes their nodes and
+// sections.
+function setData(entries) {
+  tv.traces = entries;
   tv.sort = { col: -1, key: "", dir: 1 };
   byId = new Map();
   kidsOf = new Map();
-  for (const n of data.nodes || []) {
-    byId.set(n.id, n);
-    if (!n.parent) continue;
-    if (!kidsOf.has(n.parent)) kidsOf.set(n.parent, []);
-    kidsOf.get(n.parent).push(n);
+  traceOf = new Map();
+  secOf = new Map();
+  sections = [];
+  for (const t of entries) {
+    if (!t.data) {
+      sections.push({ entry: t, error: t.error || "failed" });
+      continue;
+    }
+    const nodes = t.data.nodes || [];
+    const own = new Map();
+    for (const n of nodes) {
+      own.set(n.id, n);
+      if (byId.has(n.id)) continue; // a collision: the first trace's node wins
+      byId.set(n.id, n);
+      traceOf.set(n.id, t);
+    }
+    for (const n of nodes) {
+      if (!n.parent || traceOf.get(n.id) !== t || traceOf.get(n.parent) !== t) continue;
+      if (!kidsOf.has(n.parent)) kidsOf.set(n.parent, []);
+      kidsOf.get(n.parent).push(n);
+    }
+    for (const s of splitSections(t.data)) {
+      const sec = { ...s, entry: t, nodes: s.nodeIds.map((id) => own.get(id)) };
+      for (const n of sec.nodes) if (traceOf.get(n.id) === t) secOf.set(n.id, sec);
+      sections.push(sec);
+    }
   }
 }
 
@@ -374,14 +465,14 @@ function expandAncestors(n) {
   for (let p = byId.get(n.parent); p; p = byId.get(p.parent)) tv.collapsed.delete(p.id);
 }
 
-// visibleNodes are the nodes, in tree order, that get a row: shown kinds
-// whose ancestors are all expanded.
+// visibleNodes are the nodes of list (a section's, in tree order) that get a
+// row: shown kinds whose ancestors are all expanded.
 // With a focus, only the focused node and its subtree, as copies whose depth
 // counts from the focused node.
-function visibleNodes() {
+function visibleNodes(list) {
   const out = [];
   let skipBelow = Infinity; // depth of a collapsed node whose subtree is skipped
-  let nodes = tv.data.nodes || [];
+  let nodes = list;
   let base = 0;
   if (tv.focus) {
     const i = nodes.findIndex((n) => n.id === tv.focus);
@@ -402,6 +493,37 @@ function visibleNodes() {
   return out;
 }
 
+// drawnSections are the sections the waterfall draws, in order, each with
+// vis (its rows; none when collapsed or failed), t0 (the ms its axis starts
+// at), len (its own extent) and D (its axis length). With a focus, only the
+// focused node's section, its axis spanning the node's subtree (fill).
+function drawnSections() {
+  const fnode = tv.focus ? byId.get(tv.focus) : null;
+  const fsec = fnode ? secOf.get(fnode.id) : null;
+  if (fsec) {
+    // The subtree's extent: a child may start before or end after the span.
+    let t0 = fnode.startMs || 0;
+    let t1 = t0 + (fnode.durationMs || 0);
+    for (const n of fsec.nodes) {
+      if (!inFocus(n)) continue;
+      t0 = Math.min(t0, n.startMs || 0);
+      t1 = Math.max(t1, (n.startMs || 0) + (n.durationMs || 0));
+    }
+    return [{ sec: fsec, vis: visibleNodes(fsec.nodes), t0, len: t1 - t0, D: Math.max(t1 - t0, 0.001), collapsed: false }];
+  }
+  const timed = sections.filter((s) => !s.error);
+  const scales = sectionScales(timed, tv.scale);
+  const D = new Map(timed.map((s, i) => [s, scales[i]]));
+  return sections.map((s) => {
+    if (s.error) return { sec: s, vis: [] };
+    const collapsed = tv.collapsedSections.has(secKey(s));
+    return { sec: s, vis: collapsed ? [] : visibleNodes(s.nodes), t0: s.t0, len: s.t1 - s.t0, D: D.get(s), collapsed };
+  });
+}
+
+// allVisible are the rows of every drawn section, in order.
+const allVisible = () => drawnSections().flatMap((x) => x.vis);
+
 const fmtMs = (ms) => d.formatDuration(ms / 1000, "ms");
 
 // axisStep is the smallest 1/2/5 × 10ⁿ ms step giving at most 10 intervals.
@@ -417,14 +539,17 @@ export function plural(n, word) {
   return n.toLocaleString() + " " + word + (n === 1 ? "" : "s");
 }
 
-// findMatches are the ids, in pre-order, of the spans whose name contains the
-// find text (case-insensitive) and, with logs and events in the tree, the logs
-// whose message does and the events whose name or exception message does.
+// findMatches are the ids, in section order and pre-order within one, of
+// the spans whose name contains the find text (case-insensitive) and, with
+// logs and events in the tree, the logs whose message does and the events
+// whose name or exception message does. Collapsed sections count too: going
+// to a match there opens it.
 function findMatches() {
   const q = tv.find.q.trim().toLowerCase();
-  if (!q || !tv.data) return [];
+  if (!q || !tv.traces.length) return [];
   const out = [];
-  for (const n of tv.data.nodes || []) {
+  for (const n of sections.flatMap((s) => s.nodes || [])) {
+    if (byId.get(n.id) !== n) continue; // the losing node of an ID collision
     if (tv.focus && !inFocus(n)) continue;
     let text = "";
     if (n.kind === "span") text = n.name;
@@ -477,67 +602,40 @@ function operationRoot(data) {
   return nodes.find((n) => n.kind === "span" && holders.has(n.parent)) || null;
 }
 
-// renderTrace redraws the header, legend, axis and rows.
+// renderTrace redraws the header, legend and, per section, its head, axis
+// and rows.
 function renderTrace() {
-  const data = tv.data;
-  if (!data) return;
+  const live = loadedTraces();
+  if (!live.length) return;
   setTools(true);
-  $("trace-agg").hidden = !operationRoot(data);
+  const cur = currentTrace();
+  $("trace-agg").hidden = !operationRoot(cur && cur.data);
   refreshFind();
   $("trace").classList.toggle("critical-on", tv.critical);
   $("trace-critical").setAttribute("aria-pressed", tv.critical ? "true" : "false");
   $("trace-logs").textContent = tv.logs === "tree" ? "Logs & events: in tree" : "Logs & events: hidden";
+  const sb = $("trace-scale");
+  sb.textContent = tv.scale === "same" ? "Same scale" : "Fill width";
+  sb.setAttribute("aria-pressed", tv.scale === "same" ? "true" : "false");
+  sb.title = tv.scale === "same"
+    ? "every section's axis is as long as the longest section's; click to give each section the full width"
+    : "each section's axis spans that section alone; click to put every section on the same scale";
   const matched = new Set(tv.find.matches);
   const runOf = new Map(); // span id -> its run; first span id -> its run
   const runFirst = new Map();
-  for (const r of data.serialRuns || []) {
-    runFirst.set(r.first, r);
-    for (const id of r.spans || []) runOf.set(id, r);
-  }
-  // The time window: the whole trace, or the focused node.
-  const fnode = tv.focus ? byId.get(tv.focus) : null;
-  let t0 = 0;
-  let span = data.durationMs || 0;
-  if (fnode) {
-    // The subtree's extent: a child may start before or end after the span.
-    t0 = fnode.startMs || 0;
-    let t1 = t0 + (fnode.durationMs || 0);
-    for (const n of data.nodes || []) {
-      if (!inFocus(n)) continue;
-      t0 = Math.min(t0, n.startMs || 0);
-      t1 = Math.max(t1, (n.startMs || 0) + (n.durationMs || 0));
+  for (const t of live) {
+    for (const r of t.data.serialRuns || []) {
+      runFirst.set(r.first, r);
+      for (const id of r.spans || []) runOf.set(id, r);
     }
-    span = t1 - t0;
   }
-  const D = Math.max(span, 0.001);
-  const apps = data.apps || [];
+  const fnode = tv.focus ? byId.get(tv.focus) : null;
+  const apps = [...new Set(live.flatMap((t) => t.data.apps || []))];
   const multi = apps.length > 1;
-  // appColor gives each app of a multi-app trace a colour index.
+  // appColor gives each app of a multi-app view a colour index.
   appColor = new Map(apps.map((s, i) => [s, i]));
 
-  // header
-  const head = $("trace-head");
-  head.replaceChildren();
-  const id = d.el("span", "trace-id", data.traceId);
-  id.title = "trace ID";
-  head.append(id);
-  const start = new Date(data.start);
-  if (!isNaN(start.getTime())) {
-    const t = d.el("span", "", d.localTime(start));
-    t.title = start.toISOString();
-    head.append(t);
-  }
-  head.append(d.el("span", "", fmtMs(data.durationMs || 0)));
-  head.append(d.el("span", "muted",
-    plural(data.spanCount || 0, "span") + " · " + plural(data.logCount || 0, "log") +
-    (data.eventCount ? " · " + plural(data.eventCount, "event") : "") + " · " + plural(apps.length, "app")));
-  if (data.truncated) head.append(d.el("span", "trace-note", "showing the first 10000 spans, logs and events"));
-  if (fnode) {
-    const f = d.el("span", "trace-focus-note", "focused on " + (fnode.name || fnode.id) + " · " +
-      fmtMs(fnode.durationMs || 0) + " from +" + fmtMs(fnode.startMs || 0));
-    f.title = "only this span's subtree; the axis spans it. Whole trace (or Back) shows every span.";
-    head.append(f);
-  }
+  renderHead(live, apps, fnode);
   const sel = selectedNode();
   const fb = $("trace-focus");
   fb.textContent = tv.focus ? "Whole trace" : "Focus on span";
@@ -546,7 +644,7 @@ function renderTrace() {
 
   // legend: only the groups present
   const present = new Set();
-  for (const n of data.nodes || []) if (n.kind === "span") present.add(typeGroup(n.type));
+  for (const n of byId.values()) if (n.kind === "span") present.add(typeGroup(n.type));
   const legend = $("trace-legend");
   legend.replaceChildren();
   for (const g of GROUPS) {
@@ -566,19 +664,148 @@ function renderTrace() {
     }
   }
 
-  // grid columns and gridlines
-  const grid = $("trace-grid");
-  grid.style.gridTemplateColumns = multi ? "minmax(240px, 35%) max-content 1fr" : "minmax(240px, 35%) 1fr";
-  const step = axisStep(D);
-  grid.style.setProperty("--grid-step", (step / D) * 100 + "%");
+  $("trace-grid").style.gridTemplateColumns = multi ? "minmax(240px, 35%) max-content 1fr" : "minmax(240px, 35%) 1fr";
 
-  // axis
-  const axis = $("trace-axis");
-  axis.replaceChildren(d.el("div"));
+  // sections: a lone one needs no head row (the header says it all)
+  const drawn = drawnSections();
+  const heads = sections.length > 1;
+  const rows = [];
+  const allVis = [];
+  for (const x of drawn) {
+    if (x.sec.error) {
+      rows.push(errorRow(x.sec));
+      continue;
+    }
+    if (heads) rows.push(sectionHead(x.sec, { collapsed: x.collapsed, twisty: !fnode }));
+    if (x.collapsed) continue;
+    const { D, t0 } = x;
+    const step = axisStep(D);
+    const gridStep = (step / D) * 100 + "%";
+    rows.push(axisRow(D, x.len, step, multi));
+    const guides = treeGuides(x.vis);
+    x.vis.forEach((n, i) => {
+      const row = traceRow(n, guides[i], { D, t0, multi, run: runFirst.get(n.id), inRun: runOf.has(n.id) });
+      row.style.setProperty("--grid-step", gridStep);
+      if (matched.has(n.id)) row.classList.add("match");
+      rows.push(row);
+    });
+    allVis.push(...x.vis);
+  }
+  $("trace-rows").replaceChildren(...rows);
+  const steps = leafSteps(allVis, shownKids, tv.collapsed);
+  $("trace-hide-leaves").disabled = !steps.hide.length;
+  $("trace-expand-leaves").disabled = !steps.expand.length;
+  $("trace-expand").disabled = !tv.collapsedSections.size &&
+    ![...tv.collapsed].some((id) => byId.has(id) && shownKids(byId.get(id)).length);
+  renderSelfTable();
+  layoutSplit();
+}
+
+// counts is the "n spans · n logs · n events" text of answers.
+function counts(list) {
+  const sum = (k) => list.reduce((a, x) => a + (x[k] || 0), 0);
+  const events = sum("eventCount");
+  return plural(sum("spanCount"), "span") + " · " + plural(sum("logCount"), "log") + (events ? " · " + plural(events, "event") : "");
+}
+
+// startText is a span of time t, local, its ISO form as the title; null
+// when t is not a valid time.
+function startText(t) {
+  if (isNaN(t.getTime())) return null;
+  const s = d.el("span", "", d.localTime(t));
+  s.title = t.toISOString();
+  return s;
+}
+
+// renderHead draws the header above the toolbar: one trace as its ID, start,
+// duration and counts; several as their count, the failed ones and the
+// counts of the loaded ones. apps are the loaded traces' apps; fnode the
+// focused node, else null.
+function renderHead(live, apps, fnode) {
+  const head = $("trace-head");
+  head.replaceChildren();
+  if (tv.traces.length === 1) {
+    const data = live[0].data;
+    const id = d.el("span", "trace-id", data.traceId);
+    id.title = "trace ID";
+    head.append(id);
+    const start = startText(new Date(data.start));
+    if (start) head.append(start);
+    head.append(d.el("span", "", fmtMs(data.durationMs || 0)));
+  } else {
+    head.append(d.el("span", "trace-id", plural(tv.traces.length, "trace")));
+    const failed = tv.traces.length - live.length;
+    if (failed) head.append(d.el("span", "trace-note", failed.toLocaleString() + " failed"));
+    const cut = live.filter((t) => t.data.truncated).length;
+    if (cut) head.append(d.el("span", "trace-note", plural(cut, "trace") + " cut at the first 10000 spans, logs and events"));
+  }
+  head.append(d.el("span", "muted", counts(live.map((t) => t.data)) + " · " + plural(apps.length, "app")));
+  if (tv.traces.length === 1 && live[0].data.truncated) head.append(d.el("span", "trace-note", "showing the first 10000 spans, logs and events"));
+  if (fnode) {
+    const f = d.el("span", "trace-focus-note", "focused on " + (fnode.name || fnode.id) + " · " +
+      fmtMs(fnode.durationMs || 0) + " from +" + fmtMs(fnode.startMs || 0));
+    f.title = "only this span's subtree; the axis spans it. Whole trace (or Back) shows every span.";
+    head.append(f);
+  }
+}
+
+// sectionHead is the row above section s: a twisty that collapses it (when
+// twisty), on a trace's first section its trace ID and counts, the root's
+// name, the local start time, the duration and, for a later root of the same
+// trace, its offset from the first.
+function sectionHead(s, { collapsed, twisty }) {
+  const row = d.el("div", "trace-section-head" + (collapsed ? " collapsed" : ""));
+  const data = s.entry.data;
+  if (twisty) {
+    const tw = d.el("button", "twisty", collapsed ? "▸" : "▾");
+    tw.type = "button";
+    tw.title = collapsed ? "expand this section" : "collapse this section";
+    tw.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    tw.addEventListener("click", () => {
+      const k = secKey(s);
+      if (!tv.collapsedSections.delete(k)) tv.collapsedSections.add(k);
+      renderTrace();
+    });
+    row.append(tw);
+  }
+  if (s.index === 0) {
+    const id = d.el("span", "trace-id", data.traceId || s.entry.traceId);
+    id.title = "trace ID";
+    row.append(id);
+  }
+  const root = s.nodes.find((n) => n.id === s.rootId) || null;
+  let name = "logs and events";
+  if (root && root.kind === "span") name = root.name || root.id;
+  else if (root && root.kind === "missing") name = "(Missing span " + root.name + ")";
+  const label = d.el("span", "sec-root", name);
+  label.title = "the section's root";
+  row.append(label);
+  const start = startText(new Date(Date.parse(data.start) + s.t0));
+  if (start) row.append(start);
+  row.append(d.el("span", "", fmtMs(s.t1 - s.t0)));
+  if (s.index === 0) row.append(d.el("span", "muted", counts([data])));
+  else row.append(d.el("span", "sec-offset", "+" + fmtMs(s.offsetMs) + " after the first"));
+  return row;
+}
+
+// errorRow is the row in place of a trace that failed to load: its ID and
+// the error text.
+function errorRow(s) {
+  const row = d.el("div", "trace-section-error");
+  const id = d.el("span", "trace-id", s.entry.traceId);
+  id.title = "trace ID";
+  row.append(id, d.el("span", "", s.error));
+  return row;
+}
+
+// axisRow is a section's time axis: D ms long, labelled every step ms. A
+// zero-length section (len 0, one log line) gets only the 0 label.
+function axisRow(D, len, step, multi) {
+  const axis = d.el("div", "trace-axis");
+  axis.append(d.el("div"));
   if (multi) axis.append(d.el("div"));
   const track = d.el("div", "ax-track");
-  // A zero-length trace (one log line) gets only the 0 label.
-  const end = span > 0 ? D * (1 + 1e-9) : 0;
+  const end = len > 0 ? D * (1 + 1e-9) : 0;
   for (let i = 0; i * step <= end; i++) {
     const pct = ((i * step) / D) * 100;
     const lab = d.el("span", "ax-label", fmtMs(i * step));
@@ -588,22 +815,7 @@ function renderTrace() {
     track.append(lab);
   }
   axis.append(track);
-
-  // rows
-  const vis = visibleNodes();
-  const guides = treeGuides(vis);
-  const rows = vis.map((n, i) => {
-    const row = traceRow(n, guides[i], { D, t0, multi, run: runFirst.get(n.id), inRun: runOf.has(n.id) });
-    if (matched.has(n.id)) row.classList.add("match");
-    return row;
-  });
-  $("trace-rows").replaceChildren(...rows);
-  const steps = leafSteps(vis, shownKids, tv.collapsed);
-  $("trace-hide-leaves").disabled = !steps.hide.length;
-  $("trace-expand-leaves").disabled = !steps.expand.length;
-  $("trace-expand").disabled = ![...tv.collapsed].some((id) => byId.has(id) && shownKids(byId.get(id)).length);
-  renderSelfTable();
-  layoutSplit();
+  return axis;
 }
 
 // ---- splitter between the waterfall and the detail below it ----
@@ -647,10 +859,13 @@ export function treeGuides(vis) {
   });
 }
 
-// renderSelfTable draws the per-name self-time table below the detail box.
+// renderSelfTable draws the per-name self-time table below the detail box,
+// of the current trace (currentTrace).
 function renderSelfTable() {
   const box = $("trace-self");
-  const data = tv.data;
+  const cur = currentTrace();
+  const data = cur && cur.data;
+  selfOf = cur;
   box.replaceChildren();
   const rows = (data && data.selfTime) || [];
   if (!rows.length) return;
@@ -711,6 +926,7 @@ function renderSelfTable() {
   table.append(body);
   const head2 = d.el("div", "self-head");
   head2.append(copyTableBar(() => ({ headers: cols.map((c) => c[1]), rows: sorted.map(cells) })));
+  if (tv.traces.length > 1) head2.prepend(d.el("span", "muted self-of", "trace " + data.traceId));
   box.append(head2, table);
 }
 
@@ -873,13 +1089,20 @@ function selectNode(id, { scroll = false, push = false } = {}) {
   const n = byId.get(id);
   if (!n) return;
   tv.selected = id;
+  let redraw = false;
   if (scroll) {
     const hidden = [];
     for (let p = byId.get(n.parent); p; p = byId.get(p.parent)) if (tv.collapsed.has(p.id)) hidden.push(p.id);
-    if (hidden.length) {
-      expandAncestors(n);
-      renderTrace();
-    }
+    if (hidden.length) expandAncestors(n);
+    const sec = secOf.get(id);
+    redraw = hidden.length > 0 || (!!sec && tv.collapsedSections.delete(secKey(sec)));
+  }
+  if (redraw) renderTrace();
+  else if (currentTrace() !== selfOf) {
+    // A node of another trace: the self-time table and Aggregate follow it.
+    const cur = currentTrace();
+    $("trace-agg").hidden = !operationRoot(cur && cur.data);
+    renderSelfTable();
   }
   let rowEl = null;
   for (const r of $("trace-rows").children) {
@@ -926,7 +1149,7 @@ function spanLinks(n) {
   const q = {
     app: app || "*",
     range: { from: "all", to: "now" },
-    filters: [{ field: "trace_id", op: "=", values: [tv.data.traceId] }],
+    filters: [{ field: "trace_id", op: "=", values: [(traceOf.get(n.id) || currentTrace()).data.traceId] }],
     view: "samples",
   };
   const a = d.el("a", "", app ? "This trace's " + app + " spans in the table" : "This trace's spans in the table");

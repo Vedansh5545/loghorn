@@ -199,12 +199,13 @@
   <div class="trace-top">
     <div id="trace-head" class="trace-head"></div>
     <div id="trace-tools" class="trace-tools">
-      <button id="trace-reload" type="button" title="fetch this trace again">Reload</button>
+      <button id="trace-reload" type="button" title="fetch the traces again">Reload</button>
       <button id="trace-focus" type="button" disabled>Focus on span</button>
       <button id="trace-agg" type="button" title="merge every trace of this operation in the page's range">Aggregate this operation</button>
       <button id="trace-hide-leaves" type="button" title="collapse the lowest open level of the tree; click again to climb a level">Hide leaves</button>
       <button id="trace-expand-leaves" type="button" title="expand every collapsed span shown, one level per click">Expand leaves</button>
-      <button id="trace-expand" type="button" title="expand every span">Expand all</button>
+      <button id="trace-expand" type="button" title="expand every span and section">Expand all</button>
+      <button id="trace-scale" type="button" aria-pressed="true">Same scale</button>
       <button id="trace-critical" type="button" aria-pressed="false" title="dim spans that are not on the critical path">Critical path</button>
       <button id="trace-logs" type="button" title="show or hide log lines and span events in the tree">Logs &amp; events: in tree</button>
       <span class="trace-findbox">
@@ -218,7 +219,6 @@
   <div id="trace-legend" class="trace-legend"></div>
   <div id="trace-pane" class="trace-pane">
     <div id="trace-grid" class="trace-grid">
-      <div id="trace-axis" class="trace-axis"></div>
       <div id="trace-rows" class="trace-rows"></div>
     </div>
   </div>
