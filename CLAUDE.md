@@ -35,6 +35,9 @@
   restarts it when the code on main changes. After landing a change, don't
   ask the user to rebuild or restart `serve`; at most, an open page needs
   its RELOAD link (bright red in the header when serve has restarted).
+- Designing a command, flag, help text or command output: use the
+  `cli-design` skill (`.claude/skills/cli-design/`). The rules below are the
+  code's mechanics; the skill holds the design rules and their reasons.
 - Each command is a `cmdX(args, cliEnv) int` in `cmd_x.go` with its own
   `flag.FlagSet` (`newFlagSet`, `parseCmd` in `dispatch.go`). `run` parses
   flags only before the command; the others accept them anywhere. A removed
