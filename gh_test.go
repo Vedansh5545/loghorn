@@ -42,7 +42,7 @@ func TestJobLogsSkipsUnfetchable(t *testing.T) {
 		{ID: 2, Name: "b", Conclusion: "failure"},
 		{ID: 3, Name: "c", Conclusion: "skipped"},
 	}
-	logs := jobLogs(ghjob.RunRef{Repo: "o/r", Run: "9"}, jobs, map[int64][]byte{2: []byte("log")}, map[int64]bool{1: true}, io.Discard)
+	logs := jobLogs(ghjob.RunRef{Repo: "o/r", Run: "9"}, jobs, map[int64][]byte{2: []byte("log")}, map[int64]bool{1: true}, nil, io.Discard)
 	if len(logs) != 1 || logs[0].name != "b" || !logs[0].fetched || !logs[0].failed {
 		t.Fatalf("logs = %+v", logs)
 	}
@@ -366,24 +366,132 @@ func TestGHTraceAllJobsSkipped(t *testing.T) {
 	}
 }
 
-// -gh-max-mb stops -gh-all-jobs once the logs read reach it (here at once,
-// with a limit below the first log), and needs -gh-all-jobs.
+// bigLog is a job log of about 1.1 MB, past a -gh-max-mb of 1.
+var bigLog = strings.Repeat("2026-11-16T20:00:30.0000000Z filler line of a large log\n", 20000)
+
+// -gh-max-mb stops -gh-all-jobs once the logs downloaded reach it (here at
+// once, with a limit below the first log).
 func TestGHMaxMB(t *testing.T) {
-	big := strings.Repeat("2026-11-16T20:00:30.0000000Z filler line of a large log\n", 20000) // ~1.1 MB
-	env, dir := withStubGH(t, map[string]string{"log11.txt": big})
+	env, dir := withStubGH(t, map[string]string{"log11.txt": bigLog})
 	r := runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-all-jobs", "-gh-max-mb", "1")
 	if r.code != 0 {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
 	}
-	if !strings.Contains(r.stderr, "stopped after 1 job log (1.1 MB), the -gh-max-mb limit; 1 not read") {
+	if !strings.Contains(r.stderr, "1 job log not read: 1.1 MB of job logs were downloaded, the -gh-max-mb limit") {
 		t.Errorf("stderr %q", r.stderr)
 	}
 	if n := stubCalls(t, dir, "/jobs/12/logs"); n != 0 {
 		t.Errorf("job 12's log was fetched past the limit")
 	}
-	r = runWithEnv(t, env, "open", "-filter", "-gh-run", "900", "-gh-max-mb", "5")
-	if r.code != 2 || !strings.Contains(r.stderr, "-gh-max-mb needs -gh-all-jobs") {
-		t.Errorf("without -gh-all-jobs: code %d stderr %q", r.code, r.stderr)
+}
+
+// -gh-max-mb needs -gh-all-jobs or -gh-trace, and refuses a value whose
+// bytes overflow an int (issue #29).
+func TestGHMaxMBUsage(t *testing.T) {
+	env, _ := withStubGH(t, nil)
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-gh-max-mb", "5"}, "-gh-max-mb needs -gh-all-jobs or -gh-trace"},
+		{[]string{"-gh-trace", "-gh-max-mb", "-1"}, "-gh-max-mb wants 0 (no limit) to"},
+		{[]string{"-gh-trace", "-gh-max-mb", "9000000000000"}, "-gh-max-mb wants 0 (no limit) to"},
+	} {
+		r := runWithEnv(t, env, append([]string{"open", "-filter", "-gh-run", "900"}, c.args...)...)
+		if r.code != 2 || !strings.Contains(r.stderr, c.want) {
+			t.Errorf("%q: code %d stderr %q, want 2 and %q", c.args, r.code, r.stderr, c.want)
+		}
+	}
+}
+
+// -gh-max-mb bounds -gh-trace's downloads too (issue #29): once it is
+// reached, the other failed jobs' logs aren't downloaded, and their spans
+// carry no error lines.
+func TestGHTraceMaxMB(t *testing.T) {
+	jobs := strings.Replace(stubJobs, `"conclusion":"success",`, `"conclusion":"failure",`, 1) // job 11 failed too
+	env, dir := withStubGH(t, map[string]string{"jobs.json": jobs, "log11.txt": bigLog})
+	r := runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-trace", "-gh-max-mb", "1")
+	if r.code != 0 {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	if !strings.Contains(r.stderr, "the trace has no error lines for 1 failed job: 1.1 MB of job logs were downloaded, the -gh-max-mb limit") {
+		t.Errorf("stderr %q", r.stderr)
+	}
+	if n := stubCalls(t, dir, "/jobs/12/logs"); n != 0 {
+		t.Errorf("job 12's log was fetched past the limit")
+	}
+
+	// With 0 there is no limit.
+	r = runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-trace", "-gh-max-mb", "0")
+	if r.code != 0 || strings.Contains(r.stderr, "-gh-max-mb limit") || !strings.Contains(r.stdout, "panic: boom") {
+		t.Errorf("-gh-max-mb 0: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+// With -gh-trace -gh-all-jobs one limit counts the trace's downloads and the
+// rest: a log the trace kept is still read, but nothing more is downloaded.
+func TestGHTraceAllJobsShareTheLimit(t *testing.T) {
+	env, dir := withStubGH(t, map[string]string{"log12.txt": stubLog12 + bigLog})
+	r := runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-trace", "-gh-all-jobs", "-gh-max-mb", "1")
+	if r.code != 0 {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	for _, want := range []string{`loghorn: job 12 "test" (`, "1 job log not read", "loghorn: read 1 job log ("} {
+		if !strings.Contains(r.stderr, want) {
+			t.Errorf("stderr lacks %q: %q", want, r.stderr)
+		}
+	}
+	if n := stubCalls(t, dir, "/jobs/11/logs"); n != 0 {
+		t.Errorf("job 11's log was fetched past the limit")
+	}
+	if n := stubCalls(t, dir, "/jobs/12/logs"); n != 1 {
+		t.Errorf("job 12's log fetched %d times, want once", n)
+	}
+}
+
+// -filter on a GitHub job's log prints GitHub's ##[error] lines and, in a
+// failed job, Go's failure lines, which its general rule misses (issue #25);
+// another tool's FAIL and an indented subtest's are left out.
+func TestGHJobFilterPrintsFailureLines(t *testing.T) {
+	log := "2026-11-16T20:00:15.0000000Z ##[group]Run go test ./...\n" +
+		"2026-11-16T20:00:16.0000000Z === RUN   TestX\n" +
+		"2026-11-16T20:00:16.1000000Z     --- FAIL: TestX/sub (0.00s)\n" +
+		"2026-11-16T20:00:16.2000000Z --- FAIL: TestX (0.00s)\n" +
+		"2026-11-16T20:00:16.3000000Z FAIL\n" +
+		"2026-11-16T20:00:16.4000000Z FAIL\tgithub.com/o/r/pkg\t1.234s\n" +
+		"2026-11-16T20:00:16.5000000Z FAIL src/app.test.js\n" +
+		"2026-11-16T20:00:17.0000000Z ##[endgroup]\n" +
+		"2026-11-16T20:02:59.5000000Z ##[error]Process completed with exit code 1.\n"
+	env, _ := withStubGH(t, map[string]string{"log12.txt": log})
+	r := runWithEnv(t, env, "open", "-filter", "-gh-job", "https://github.com/o/r/actions/runs/900/job/12")
+	if r.code != 0 {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	want := "2026-11-16T20:00:16.2000000Z --- FAIL: TestX (0.00s)\n" +
+		"2026-11-16T20:00:16.3000000Z FAIL\n" +
+		"2026-11-16T20:00:16.4000000Z FAIL github.com/o/r/pkg 1.234s\n" +
+		"2026-11-16T20:02:59.5000000Z ##[error]Process completed with exit code 1.\n"
+	if r.stdout != want {
+		t.Errorf("stdout =\n%s\nwant\n%s", r.stdout, want)
+	}
+}
+
+// In a job that passed, Go's failure lines aren't failures (a step with
+// continue-on-error), so -filter -gh-all-jobs leaves them out; its
+// ##[error] lines still print.
+func TestGHAllJobsFilterPassingJob(t *testing.T) {
+	log := "2026-11-16T20:00:30.0000000Z --- FAIL: TestFlaky (0.00s)\n" +
+		"2026-11-16T20:00:31.0000000Z ##[error]lint found 1 problem\n"
+	env, _ := withStubGH(t, map[string]string{"log11.txt": log})
+	r := runWithEnv(t, env, "open", "-filter", "-gh-run", "https://github.com/o/r/actions/runs/900", "-gh-all-jobs")
+	if r.code != 0 {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	if strings.Contains(r.stdout, "TestFlaky") || !strings.Contains(r.stdout, "##[error]lint found 1 problem") {
+		t.Errorf("stdout %q", r.stdout)
+	}
+	if !strings.Contains(r.stdout, "##[error]Process completed with exit code 1.") {
+		t.Errorf("the failed job's ##[error] line is missing: %q", r.stdout)
 	}
 }
 
@@ -397,7 +505,8 @@ func TestGHTraceRefetchesPastTheHeldLimit(t *testing.T) {
 	t.Cleanup(func() { maxHeldLogBytes = old })
 	_, jobs := runJobs("https://github.com/o/r/actions/runs/900", io.Discard)
 	run := ghjob.RunRef{Repo: "o/r", Run: "900"}
-	logs, _, _ := fetchGHTrace(run, jobs, true, io.Discard)
+	budget := &ghBudget{}
+	logs, _, _ := fetchGHTrace(run, jobs, true, budget, io.Discard)
 	for i := range logs {
 		if _, ok := logs[i].take(); !ok {
 			t.Fatalf("log %s not read", logs[i].id)
@@ -406,12 +515,16 @@ func TestGHTraceRefetchesPastTheHeldLimit(t *testing.T) {
 	if n := stubCalls(t, dir, "/jobs/12/logs"); n != 2 {
 		t.Errorf("job 12's log fetched %d times, want 2 (trace, then read)", n)
 	}
+	// -gh-max-mb counts every download, the second fetch of job 12 too.
+	if want := 2*len(stubLog12) + len(stubLog11); budget.used != want {
+		t.Errorf("budget counted %d bytes, want %d", budget.used, want)
+	}
 
 	maxHeldLogBytes = 1 << 20
 	if err := os.Remove(filepath.Join(dir, "calls")); err != nil {
 		t.Fatal(err)
 	}
-	logs, _, _ = fetchGHTrace(run, jobs, true, io.Discard)
+	logs, _, _ = fetchGHTrace(run, jobs, true, nil, io.Discard)
 	for i := range logs {
 		logs[i].take()
 	}

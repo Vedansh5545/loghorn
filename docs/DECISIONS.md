@@ -651,9 +651,13 @@ or has not yet answered.
   be fetched (a job still running gives HTTP 404) is skipped with a
   warning. The jobs list is paged up to 1,000 jobs, with a warning past
   that. Only a run's latest attempt is read. A matrix of hundreds of jobs
-  can still download gigabytes, so `-gh-all-jobs` stops once 1 GB of logs
-  is read (`-gh-max-mb` changes that, 0 for no limit), and stderr gives
-  each job's log size and the total.
+  can still download gigabytes, so a run's import stops downloading job
+  logs once 1 GB is downloaded (`-gh-max-mb` changes that, 0 for no
+  limit), and stderr gives each job's log size and the total. The limit
+  counts every download, `-gh-trace`'s and a log fetched again included
+  (#29); it is checked before each one, so the last can take it past. A
+  log the trace kept for reading is still read past the limit, since it
+  costs no download.
 
 ## D-039 A run as a trace: run, job and step spans in the `-otel` span format
 
@@ -698,7 +702,9 @@ or has not yet answered.
   failed job none of whose steps failed, as after a timeout). In the view,
   GitHub log lines become `github-actions` records with those severities,
   plus NOTICE and DEBUG from `##[notice]` and `##[debug]`, and `gh.group`
-  naming the step's `##[group]`.
+  naming the step's `##[group]`. `-filter` on a GitHub log prints its
+  `##[error]` lines and, in a failed job, Go's lines, along with what its
+  general rule finds (`ghjob.FailureLines`, #25).
 - **Why:** On a failed `go test` step GitHub marks only its own `Process
   completed with exit code 1.`, which says that the step failed, not why.
 - **Alternatives:** loghorn's general rule (`panic` or `fatal` anywhere):

@@ -198,9 +198,8 @@ through the GitHub CLI, so `gh` must be installed and logged in; a bare ID uses 
 repository of the current directory.
 
 With a run, `-gh-all-jobs` reads every job's log, one at a time, and tags each record
-with `gh.job` and `gh.job_id`. It prints each job's log size as it goes and stops once
-1 GB of logs is read, with a warning; `-gh-max-mb N` changes the limit (0 removes
-it). `-gh-trace` shows the run as a trace instead: a span for
+with `gh.job` and `gh.job_id`. It prints each job's log size as it goes.
+`-gh-trace` shows the run as a trace instead: a span for
 the run, each job and each step, timed by GitHub's jobs API, with the error and warning
 lines of the failed jobs' logs as events on the step they came from. Only failed jobs'
 logs are downloaded (every job's with `-gh-all-jobs` too), and the trace keeps only
@@ -213,6 +212,13 @@ FAILED test / go test (2m44s, failure)
     panic: boom
     Process completed with exit code 1.
 ```
+
+Either flag stops downloading job logs once 1 GB is downloaded, with a warning that
+says how many were left out; `-gh-max-mb N` changes the limit (0 removes it). The
+limit is checked before each download, so the last log can take it past.
+
+`-filter` on a GitHub log prints its `##[error]` lines and, in a failed job, Go's own
+failure lines (below), as well as the lines it finds in any log.
 
 In the view, a GitHub log's lines are records of the `github-actions` stream: GitHub's
 `##[error]`, `##[warning]`, `##[notice]` and `##[debug]` markers become their severity,
