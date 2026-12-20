@@ -65,6 +65,30 @@ test("splitSections", () => {
   assert.deepEqual(splitSections({ traceId: "t", nodes: [] }), []);
 });
 
+test("splitSections places top-level leaves by time", () => {
+  // A late log joins the second root's section; the first keeps its length.
+  const late = splitSections({ traceId: "t", nodes: [n("a", 0, "span", 0, 100), n("b", 0, "span", 340, 60), n("l", 0, "log", 390, 0)] });
+  assert.deepEqual(late.map((s) => s.nodeIds), [["a"], ["b", "l"]]);
+  assert.equal(late[0].t1, 100);
+  assert.equal(late[1].t1, 400);
+  assert.deepEqual(sectionScales(late, "same"), [100, 100]);
+
+  // A log before every root, and one with no time, join the first section;
+  // offsets still count from the first root's start.
+  const early = splitSections({ traceId: "t", nodes: [n("l0", 0, "log", 2, 0), n("a", 0, "span", 10, 90), n("b", 0, "span", 340, 60), { id: "u", depth: 0, kind: "log" }] });
+  assert.deepEqual(early.map((s) => s.nodeIds), [["a", "l0", "u"], ["b"]]);
+  assert.equal(early[0].offsetMs, 0);
+  assert.equal(early[1].offsetMs, 330);
+  assert.equal(early[0].t0, 0); // the untimed log reads as 0, as drawn
+
+  // A leaf exactly at a root's start joins that root; roots out of order
+  // still pick the latest one at or before the leaf.
+  const tie = splitSections({ traceId: "t", nodes: [n("b", 0, "span", 340, 60), n("a", 0, "span", 0, 100), n("l", 0, "log", 340, 0), n("m", 0, "log", 50, 0)] });
+  assert.deepEqual(tie.map((s) => s.nodeIds), [["b", "l"], ["a", "m"]]);
+  assert.equal(tie[0].offsetMs, 340);
+  assert.equal(tie[1].offsetMs, 0);
+});
+
 test("sectionScales", () => {
   const secs = [{ t0: 0, t1: 100 }, { t0: 340, t1: 400 }];
   assert.deepEqual(sectionScales(secs, "same"), [100, 100]);

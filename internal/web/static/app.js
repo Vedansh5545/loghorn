@@ -637,11 +637,13 @@ function loadURL() {
       showError("ignoring an unreadable query in the URL");
     }
   }
-  // An older page's trace=/span= or agg=/aggapp= (no view in q) opens the
-  // Trace or Aggregate view; with no q, the state restored or opened at
-  // start keeps it (carry). span and focus stay URL parameters.
+  // An older page's trace=/span= or agg=/aggapp= opens the Trace or
+  // Aggregate view, unless q names one of them already: the older page wrote
+  // q.view too ("samples" by default), and this page writes span= only with
+  // q.view "trace", never trace= or agg=. With no q, the state restored or
+  // opened at start keeps it (carry). span and focus stay URL parameters.
   const legacy = legacyView(p);
-  if (legacy && !(q && typeof q === "object" && q.view)) {
+  if (legacy && !(q && typeof q === "object" && ownView(q.view))) {
     const c = { view: legacy.view, values: legacy.view === "trace" ? legacy.trace : legacy.agg };
     carry = c;
     applyCarry();

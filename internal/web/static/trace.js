@@ -297,6 +297,7 @@ export async function showTraces(values, { span = "", focus = "", force = false 
 export function hideTraces() {
   ++traceSeq;
   want = null;
+  shownKey = null; // reopening the same IDs starts with nothing collapsed
   clearView();
 }
 

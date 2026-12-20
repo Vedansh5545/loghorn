@@ -76,9 +76,11 @@ export function seedTrace(filters) {
 
 // splitSections cuts one /api/trace answer into the sections that each get
 // a timing diagram starting again at zero: every depth-0 span or placeholder
-// starts one and holds its subtree. Depth-0 leaves (logs, events) join the
-// first section, at its end. A trace with no depth-0 span or placeholder is
-// one section of everything.
+// starts one and holds its subtree. A depth-0 leaf (a log or event with no
+// span) joins, at its end, the section of the latest root that starts at or
+// before it; a leaf before every root, or one with no time, joins the first
+// section. A trace with no depth-0 span or placeholder is one section of
+// everything. offsetMs is the section's root start after the first root's.
 export function splitSections(data) {
   const nodes = (data && data.nodes) || [];
   const traceId = (data && data.traceId) || "";
@@ -99,7 +101,16 @@ export function splitSections(data) {
     if (!nodes.length) return [];
     groups.push({ rootId: nodes[0].id, list: [] });
   }
-  groups[0].list.push(...leaves);
+  const start = (n) => (Number.isFinite(n && n.startMs) ? n.startMs : NaN);
+  const roots = groups.map((g) => (g.list.length ? start(g.list[0]) : NaN)); // NaN: no root
+  for (const leaf of leaves) {
+    const at = start(leaf);
+    let best = -1;
+    roots.forEach((r, i) => {
+      if (r <= at && (best < 0 || r > roots[best])) best = i;
+    });
+    groups[Math.max(best, 0)].list.push(leaf);
+  }
   const sections = groups.map((g, index) => {
     let t0 = Infinity;
     let t1 = -Infinity;
@@ -111,7 +122,10 @@ export function splitSections(data) {
     if (!g.list.length) { t0 = 0; t1 = 0; }
     return { traceId, rootId: g.rootId, nodeIds: g.list.map((n) => n.id), t0, t1, offsetMs: 0, index };
   });
-  for (const s of sections) s.offsetMs = s.t0 - sections[0].t0;
+  const first = Math.min(...roots.filter(Number.isFinite));
+  sections.forEach((s, i) => {
+    s.offsetMs = Number.isFinite(roots[i]) && Number.isFinite(first) ? roots[i] - first : 0;
+  });
   return sections;
 }
 
