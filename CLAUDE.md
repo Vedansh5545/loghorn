@@ -107,7 +107,8 @@
   `attributes`, `_raw` or `all_instances`.
 - Every record request, facet list and app list carries the mode (app or
   test data): the page sends `focusJSON()` (`"tests":true`) or `tests=1`,
-  and `Focus.Bound`/`ModelCond` always end with `_test`. Only a trace and
+  and `Focus.Bound`/`ModelCond` always end with `_test`. Only a trace, an
+  aggregate over hand-picked traces (`/api/aggregate?trace=`) and
   `/api/context` (a log's neighbours) show both modes, and `Store.Schema`
   (the field picker, like `loghorn.fields`) covers both: change none of
   them alone.

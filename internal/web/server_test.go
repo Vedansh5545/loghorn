@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -1415,6 +1416,81 @@ func TestNoResultsHint(t *testing.T) {
 		body := fmt.Sprintf(`{"sql":"SELECT * FROM spans WHERE name = 'none'","tests":%v}`, tests)
 		if got := note(both, "/api/sql", body); got != "" {
 			t.Errorf("both modes, /api/sql tests=%v, no rows: note %q", tests, got)
+		}
+	}
+}
+
+func TestAggregateAPIPicked(t *testing.T) {
+	f := newFixture(t, aggFile)
+	var got struct {
+		Name     string
+		Traces   int
+		TraceIDs []string
+		Missing  []string
+	}
+	f.getJSON(t, "/api/aggregate?trace=A1000000000000000000000000000000&trace=a2000000000000000000000000000000", &got)
+	want := []string{"a1000000000000000000000000000000", "a2000000000000000000000000000000"}
+	if got.Traces != 2 || !reflect.DeepEqual(got.TraceIDs, want) || len(got.Missing) != 0 || got.Name != "GET /orders" {
+		t.Errorf("= %+v", got)
+	}
+}
+
+func TestAggregateAPIPickedLimit(t *testing.T) {
+	f := newFixture(t, aggFile)
+	q := strings.Repeat("&trace=a1000000000000000000000000000000", 21)
+	for _, tc := range []struct {
+		path string
+		code int
+		msg  string
+	}{
+		{"/api/aggregate?" + q[1:], 400, "at most 20 traces"},
+		{"/api/aggregate?trace=" + strings.Repeat("a", 257), 400, "id too long"},
+		{"/api/aggregate?trace=a1000000000000000000000000000000&name=" + strings.Repeat("a", 1025), 400, "name too long"},
+	} {
+		code, b := f.do(t, http.MethodGet, tc.path, "", "")
+		wantError(t, code, tc.code, b)
+		if !strings.Contains(string(b), tc.msg) {
+			t.Errorf("%.60s: %s; want %q", tc.path, b, tc.msg)
+		}
+	}
+	// 20 is allowed.
+	code, b := f.do(t, http.MethodGet, "/api/aggregate?"+q[1:len(q)-len("&trace=a1000000000000000000000000000000")], "", "")
+	if code != 200 {
+		t.Errorf("20 traces = %d %s", code, b)
+	}
+}
+
+// TestAggregateAPIPickedIgnoresFocus: a test-mode trace picked under an
+// app-mode focus is merged, beside an app-mode one.
+func TestAggregateAPIPickedIgnoresFocus(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "spans.jsonl")
+	if err := os.WriteFile(p, []byte(modeSpans), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, p)
+	var got struct {
+		Name     string
+		Traces   int
+		TraceIDs []string
+		Nodes    []struct{ Name string }
+	}
+	f.getJSON(t, "/api/aggregate?trace=000000000000000000000000000e0003&trace=000000000000000000000000000e0001&app=other&from=2030-01-01T00:00:00Z&focus="+
+		url.QueryEscape(`{"tests":false}`), &got)
+	if got.Traces != 2 || got.Name != "selected traces" || len(got.Nodes) != 3 || got.Nodes[0].Name != "selected traces" {
+		t.Errorf("= %+v", got)
+	}
+}
+
+func TestAggregateAPIPickedNone(t *testing.T) {
+	f := newFixture(t, aggFile)
+	for _, tc := range []struct{ path, msg string }{
+		{"/api/aggregate?trace=f1000000000000000000000000000000", "none of those traces has a root span"},
+		{"/api/aggregate?trace=a1000000000000000000000000000000&name=nope", "none of those traces has a root span named nope"},
+	} {
+		code, b := f.do(t, http.MethodGet, tc.path, "", "")
+		wantError(t, code, 404, b)
+		if !strings.Contains(string(b), tc.msg) {
+			t.Errorf("%s: %s; want %q", tc.path, b, tc.msg)
 		}
 	}
 }
