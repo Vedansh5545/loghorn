@@ -601,12 +601,19 @@ function operationRoot(data) {
 
 // renderTrace redraws the header, legend and, per section, its head, axis
 // and rows.
+// aggOffered is whether Aggregate this operation shows for trace entry cur:
+// it has an operation root, and the page is in Spans (Aggregate is Spans
+// only).
+function aggOffered(cur) {
+  return !!operationRoot(cur && cur.data) && d.getSource() === "otel";
+}
+
 function renderTrace() {
   const live = loadedTraces();
   if (!live.length) return;
   setTools(true);
   const cur = currentTrace();
-  $("trace-agg").hidden = !operationRoot(cur && cur.data);
+  $("trace-agg").hidden = !aggOffered(cur);
   refreshFind();
   $("trace").classList.toggle("critical-on", tv.critical);
   $("trace-critical").setAttribute("aria-pressed", tv.critical ? "true" : "false");
@@ -1098,7 +1105,7 @@ function selectNode(id, { scroll = false, push = false } = {}) {
   else if (currentTrace() !== selfOf) {
     // A node of another trace: the self-time table and Aggregate follow it.
     const cur = currentTrace();
-    $("trace-agg").hidden = !operationRoot(cur && cur.data);
+    $("trace-agg").hidden = !aggOffered(cur);
     renderSelfTable();
   }
   let rowEl = null;

@@ -471,7 +471,7 @@ function pageURL() {
 
 function saveURL() {
   const q = pageURL();
-  // history.state marks an entry a view pushed (a focus, a layer); keep it.
+  // history.state marks an entry the Trace view pushed (a focus); keep it.
   if (location.search !== q) history.replaceState(history.state, "", q);
   rememberState();
 }
@@ -5270,7 +5270,7 @@ async function init() {
   window.addEventListener("popstate", () => {
     followURL().catch((err) => showError(err.message));
   });
-  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL });
+  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL, getSource: () => state.source });
   if (state.view !== "trace") hideTraces(); // a stale span= or focus= goes with the next saveURL
   initAggregate({ api, el, showError, clearError, formatDuration, openView, getFocus: focusJSON });
   initFocus({
