@@ -169,7 +169,11 @@ type ImportHeader struct {
 
 // ImportResult is serve's answer to an import: lines stored (plain or JSON),
 // spans stored, and body lines it could not use.
-type ImportResult struct{ Records, Spans, Skipped int }
+type ImportResult struct {
+	Records int `json:"records"`
+	Spans   int `json:"spans"`
+	Skipped int `json:"skipped"`
+}
 
 // ErrStopUnsupported is RequestStop's answer from a serve older than the
 // stop request: the caller can only end its process.
