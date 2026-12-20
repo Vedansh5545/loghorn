@@ -339,22 +339,6 @@ func TestRemovedFlagsExit2(t *testing.T) {
 	}
 }
 
-func TestFileWithFilter(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(t.TempDir(), "in.log")
-	errLine := `{"severity":"ERROR","message":"e"}`
-	if err := os.WriteFile(p, []byte(errLine+"\n"+`{"severity":"INFO","message":"i"}`+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	r := runLoghorn(t, dir, nil, "open", p, "-filter")
-	if r.code != 0 || r.stdout != errLine+"\n" {
-		t.Errorf("code %d stdout %q, want 0 and the ERROR line; stderr %q", r.code, r.stdout, r.stderr)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".loghorn")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("reading a file created .loghorn (stat err %v)", err)
-	}
-}
-
 func TestMissingCommand(t *testing.T) {
 	r := runLoghorn(t, t.TempDir(), nil, "run", "-spool", "--", "no-such-binary-xyz")
 	if r.code != 127 || !strings.HasPrefix(r.stderr, "loghorn:") {
@@ -377,15 +361,6 @@ func TestDisplayWarns(t *testing.T) {
 	}
 }
 
-func TestOpenNeedsOneSource(t *testing.T) {
-	for _, args := range [][]string{{"open"}, {"open", "a.log", "-gh-job", "5"}, {"open", "a.log", "b.log"}} {
-		r := runLoghorn(t, t.TempDir(), nil, args...)
-		if r.code != 2 || !strings.Contains(r.stderr, "loghorn: open") {
-			t.Errorf("%q: code %d stderr %q", args, r.code, r.stderr)
-		}
-	}
-}
-
 func TestWrapperFilterJoinsTraceback(t *testing.T) {
 	e := newServeEnv(t)
 	e.startServe(t)
@@ -400,8 +375,8 @@ func TestWrapperFilterJoinsTraceback(t *testing.T) {
 	}
 }
 
-// -filter prints the same joined traceback live from run and from open of
-// the log file that run wrote.
+// -filter prints the same joined traceback live from run and from the log
+// file that run wrote, piped into run again.
 func TestFilterSameLiveAndReplayed(t *testing.T) {
 	e := newServeEnv(t) // no serve: run records to its own log under incoming/
 	trace := "ERROR:root:failed\nTraceback (most recent call last):\n  File \"a.py\", line 1, in <module>\n    main()\nValueError: boom"
@@ -415,11 +390,16 @@ func TestFilterSameLiveAndReplayed(t *testing.T) {
 		t.Fatalf("incoming = %v", dirs)
 	}
 	stored := filepath.Join(dirs[0], "loghorn.log")
-	replay := e.run(t, nil, nil, "open", "-filter", stored)
+	f, err := os.Open(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	replay := e.run(t, f, nil, "run", "-spool", "-filter")
 	if replay.code != 0 {
-		t.Fatalf("open: code %d stderr %q", replay.code, replay.stderr)
+		t.Fatalf("replay: code %d stderr %q", replay.code, replay.stderr)
 	}
 	if replay.stdout != live.stdout {
-		t.Errorf("open -filter = %q, want what run -filter printed: %q\nstored file:\n%s", replay.stdout, live.stdout, readFile(t, stored))
+		t.Errorf("run -filter < stored = %q, want what run -filter printed: %q\nstored file:\n%s", replay.stdout, live.stdout, readFile(t, stored))
 	}
 }

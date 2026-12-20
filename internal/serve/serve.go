@@ -88,11 +88,11 @@ type Server struct {
 	memory  bool // st keeps records in memory only (DuckDB failed to open)
 	// memoryWhy is why: the open's error, for a client refused on that account.
 	memoryWhy string
-	rcv     *otlp.Receiver
-	router  *router
-	handler http.Handler
-	webSrv  *http.Server
-	session sock.Session
+	rcv       *otlp.Receiver
+	router    *router
+	handler   http.Handler
+	webSrv    *http.Server
+	session   sock.Session
 
 	sockMu   sync.Mutex
 	sockSrvs []*http.Server

@@ -227,7 +227,7 @@ Store
 
 Capture
   run -- <cmd>     run a command, passing its output through, and record it
-  open <log>       open a finished log: a file, or a GitHub Actions run or job
+  import <log>     store a finished log: a file, or GitHub Actions runs or jobs
 
 Read
   ui               open the web explorer in your browser

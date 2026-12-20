@@ -55,6 +55,7 @@ type Job struct {
 	HTMLURL    string `json:"html_url"`
 	// RunAttempt counts re-runs of the run, from 1; 0 when GitHub omits it.
 	RunAttempt  int64  `json:"run_attempt"`
+	HeadSHA     string `json:"head_sha"`     // the run's head commit; "" when GitHub omits it
 	StartedAt   string `json:"started_at"`   // RFC 3339, "" before the job starts
 	CompletedAt string `json:"completed_at"` // RFC 3339, "" until it ends
 	Steps       []Step `json:"steps"`

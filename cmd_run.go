@@ -40,7 +40,7 @@ Run a command, passing its stdout and stderr through unchanged and exiting
 with its status, and record its output with loghorn serve; or record piped
 input, copying it to stdout. The command's OpenTelemetry SDK is pointed at
 serve too. Flags go before the command: everything from the command on is the
-command's.
+command's. To store a finished log or file instead, use 'loghorn import'.
 
 With no serve running, run fails before starting the command, unless -spool
 (or [run] spool = true in the user config) records the run to the data folder
