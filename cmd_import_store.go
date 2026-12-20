@@ -1,0 +1,118 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/ghjob"
+	"github.com/jimbeveridge/loghorn/internal/ingest"
+	"github.com/jimbeveridge/loghorn/internal/otlp"
+	"github.com/jimbeveridge/loghorn/internal/recorder"
+	"github.com/jimbeveridge/loghorn/internal/shipper"
+	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/wrap"
+)
+
+// importTarget probes the serve a stored import goes to, before anything is
+// read or fetched. Serve down, an erroring socket and a Temp store are
+// reported on stderr and ok is false, with the exit status in code.
+func importTarget(env cliEnv) (path string, sess sock.Session, code int, ok bool) {
+	path = sock.DefaultPath()
+	sess, err := sock.Probe(path)
+	switch {
+	case errors.Is(err, sock.ErrNotRunning):
+		fmt.Fprintf(env.stderr, "loghorn: %s.\n", downMessage(path))
+		fmt.Fprintln(env.stderr, "Not importing. Start serve, or rerun with -temp for a temporary store that stores nothing.")
+		return path, sess, 1, false
+	case err != nil:
+		fmt.Fprintf(env.stderr, "loghorn: serve on %s: %v\n", path, err)
+		return path, sess, 1, false
+	case sess.Temp:
+		fmt.Fprintf(env.stderr, "loghorn: %s is a temporary 'loghorn import -temp' store; not importing into it\n", path)
+		return path, sess, 1, false
+	}
+	return path, sess, 0, true
+}
+
+// importHeader is the request's first line: the app of records that name
+// none, the import's run id, serve-side input settings and the attributes
+// every record gets.
+func importHeader(app, runID string, in config.Input, attrs map[string]string) sock.ImportHeader {
+	h := sock.ImportHeader{App: app, RunID: runID, Attrs: attrs}
+	if b, err := json.Marshal(in); err == nil {
+		h.Input = b
+	}
+	return h
+}
+
+// storeLog stores a file or stdin in the serve at path: it frames the data as
+// run does and streams each record to serve, which answers once they are
+// committed. The summary goes to stderr only.
+func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) int {
+	var data io.Reader
+	frame := configuredFrame(cfg)
+	var joinQuiet time.Duration
+	switch o.src.kind {
+	case "file":
+		f, err := os.Open(o.src.value)
+		if err != nil {
+			fmt.Fprintln(env.stderr, "loghorn:", err)
+			return 1
+		}
+		defer f.Close()
+		data = f
+		joinQuiet = -1
+		if storedLogName(o.src.value) {
+			frame = ingest.Stored
+		}
+	default:
+		data = env.stdin
+	}
+	app := importApp(o.app, o.src, "")
+	runID := otlp.NewRunID(time.Now())
+	var attrs map[string]string
+	if o.tests {
+		attrs = map[string]string{"loghorn.test": "true"}
+	}
+	stream, err := shipper.Import(path, importHeader(app, runID, cfg.Input, attrs))
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return 1
+	}
+	// The first send error is kept; a broken stream ends the import.
+	var sendErr error
+	rec := recorder.New(recorder.Options{Input: cfg.Input, Sink: func(line []byte) {
+		if sendErr == nil {
+			sendErr = stream.Line(line)
+		}
+	}})
+	perr := wrap.Pipe(data, wrap.Options{Recorder: rec, Frame: frame, JoinQuiet: joinQuiet, Stdout: io.Discard})
+	if perr == nil {
+		perr = sendErr
+	}
+	if perr != nil {
+		// No Close: it would report what was sent as a finished import.
+		fmt.Fprintln(env.stderr, "loghorn:", perr)
+		return 1
+	}
+	res, err := stream.Close()
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return 1
+	}
+	mode, url := "as app "+app, sess.WebURL()
+	if o.tests {
+		mode, url = "as test data in app "+app, url+"?mode=tests"
+	}
+	fmt.Fprintf(env.stderr, "loghorn: stored %s from %s %s (import %s); web view at %s\n",
+		count(res.Records, "record"), importName(o.src, ghjob.Ref{}), mode, runID, url)
+	if res.Skipped > 0 {
+		fmt.Fprintf(env.stderr, "loghorn: %s skipped\n", count(res.Skipped, "line"))
+	}
+	return 0
+}
