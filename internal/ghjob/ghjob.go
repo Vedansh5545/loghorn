@@ -255,7 +255,11 @@ func api(host string, rest ...string) ([]byte, error) {
 	if host != "" {
 		args = append(args, "--hostname", host)
 	}
-	return runGH(append(args, rest...)...)
+	out, err := runGH(append(args, rest...)...)
+	if err != nil && rateLimited(err.Error()) {
+		return nil, fmt.Errorf("%w: %v", ErrRateLimited, err)
+	}
+	return out, err
 }
 
 // repoPath is "repos/<owner>/<name>", or gh's placeholders for the current
