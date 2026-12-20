@@ -1,4 +1,4 @@
-package serve
+package ingest
 
 import (
 	"bytes"
@@ -6,28 +6,51 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/jimbeveridge/loghorn/internal/ingest"
+	"github.com/jimbeveridge/loghorn/internal/adapter"
 )
 
 // serviceKeys are the top-level keys a record may already name its service
 // with (see record.AppKey); "resource" holds Cloud Logging's labels.
 var serviceKeys = []string{"service.name", "service.namespace", "otel.resource.service.namespace", "resource"}
 
-// tagRecord makes a run's JSON record name its service, run and identity
+// TagRecord makes a run's JSON record name its service, run and identity
 // (attrs: host.name, vcs.*), so the stored record carries them as fields. A
 // record that already names a service keeps it, and one that has an attr's
 // key (top-level or under otel.resource) keeps its value; non-JSON lines are
 // returned as they are. Plain-text lines get the same identity another way,
 // from their recorder's Options.Attrs (router.recorderFor, adopt.go): a new
 // attribute that run adds must be threaded through both paths.
-func tagRecord(rec []byte, service, runID string, attrs map[string]string) []byte {
-	c := bytes.TrimSpace(ingest.CompactRecord(rec))
+func TagRecord(rec []byte, service, runID string, attrs map[string]string) []byte {
+	if rest, _, ok := adapter.StripActionsPrefix(rec); ok {
+		// GitHub's per-line timestamp: tag the JSON object behind it and put
+		// the prefix back, so the parser still reads the stamp.
+		c := bytes.TrimSpace(rest)
+		if len(c) < 2 || c[0] != '{' {
+			return rec
+		}
+		t := tagObject(c, service, runID, attrs)
+		if t == nil {
+			return rec
+		}
+		out := append([]byte{}, rec[:len(rec)-len(rest)]...)
+		return append(out, t...)
+	}
+	c := bytes.TrimSpace(CompactRecord(rec))
 	if len(c) < 2 || c[0] != '{' {
 		return rec
 	}
+	if t := tagObject(c, service, runID, attrs); t != nil {
+		return t
+	}
+	return rec
+}
+
+// tagObject tags the JSON object c, or returns nil when c is not one or needs
+// nothing added.
+func tagObject(c []byte, service, runID string, attrs map[string]string) []byte {
 	var m map[string]json.RawMessage
 	if json.Unmarshal(c, &m) != nil {
-		return rec
+		return nil
 	}
 	var add [][]byte
 	named := false
@@ -57,7 +80,7 @@ func tagRecord(rec []byte, service, runID string, attrs map[string]string) []byt
 		}
 	}
 	if len(add) == 0 {
-		return rec
+		return nil
 	}
 	out := []byte{'{'}
 	out = append(out, bytes.Join(add, []byte{','})...)

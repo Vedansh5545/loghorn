@@ -3,6 +3,8 @@ package ghjob
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 )
@@ -15,6 +17,11 @@ type EntryOptions struct {
 	Failed bool   // the job failed, so Go's failure lines in it are errors
 	Job    string // gh.job of every line; "" = none
 	JobID  string // gh.job_id of every line; "" = none
+	// Attrs are written into every emitted line (plain lines as fields after the
+	// existing ones, in sorted key order; JSON lines into their object, prefix
+	// kept). A key a line already has, top-level, as otel.resource.<k> or under
+	// otel.resource, keeps its value; Job and JobID win over Attrs.
+	Attrs map[string]string
 }
 
 // LogEntries rewrites a job log's plain-text lines as LogEntry JSON lines in
@@ -52,14 +59,21 @@ func LogEntries(log []byte, o EntryOptions) []byte {
 		}
 		if strings.HasPrefix(strings.TrimSpace(line), "{") && json.Valid([]byte(line)) {
 			b, changed, ok := cleanJSON(line)
-			switch {
-			case !ok:
+			prefix := raw[:len(raw)-len(line)]
+			if !ok {
 				return
-			case !changed:
-				out.Write(raw) // as written, key order and all
-			default:
-				out.Write(raw[:len(raw)-len(line)]) // the timestamp prefix, if any
+			}
+			if !changed {
+				b = []byte(line) // as written, key order and all
+			}
+			if a := addAttrs(b, o.Attrs); a != nil {
+				b, changed = a, true
+			}
+			if changed {
+				out.Write(prefix) // the timestamp prefix, if any
 				out.Write(b)
+			} else {
+				out.Write(raw)
 			}
 			out.WriteByte('\n')
 			return
@@ -99,6 +113,7 @@ func LogEntries(log []byte, o EntryOptions) []byte {
 		if err != nil {
 			return
 		}
+		b = appendAttrs(b, e, o.Attrs)
 		out.Write(b)
 		out.WriteByte('\n')
 	})
@@ -161,4 +176,78 @@ func cleanValue(v any, changed *bool) any {
 		return m
 	}
 	return v
+}
+
+// appendAttrs adds attrs to the marshalled entry b as fields after the
+// existing ones, in sorted key order. A key the entry already has (its own
+// fields, and gh.job and gh.job_id when set) is skipped.
+func appendAttrs(b []byte, e entry, attrs map[string]string) []byte {
+	if len(attrs) == 0 {
+		return b
+	}
+	b = bytes.TrimSuffix(b, []byte("}"))
+	for _, k := range slices.Sorted(maps.Keys(attrs)) {
+		switch k {
+		case "timestamp", "severity", "message", "labels", "gh.group":
+			continue
+		case "gh.job":
+			if e.Job != "" {
+				continue
+			}
+		case "gh.job_id":
+			if e.JobID != "" {
+				continue
+			}
+		}
+		b = append(b, ',')
+		b = appendField(b, k, attrs[k])
+	}
+	return append(b, '}')
+}
+
+// addAttrs adds the attrs a JSON object lacks, at its end, and returns the
+// new object, or nil when it gains nothing (or is not an object). A key the
+// object has top-level, as otel.resource.<k> or under otel.resource counts as
+// present.
+func addAttrs(obj []byte, attrs map[string]string) []byte {
+	if len(attrs) == 0 {
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(obj, &m) != nil {
+		return nil
+	}
+	var res map[string]json.RawMessage
+	if r, ok := m["otel.resource"]; ok {
+		_ = json.Unmarshal(r, &res)
+	}
+	body := bytes.TrimSpace(obj)
+	body = bytes.TrimSuffix(body, []byte("}"))
+	out := append([]byte{}, body...)
+	added := false
+	for _, k := range slices.Sorted(maps.Keys(attrs)) {
+		_, top := m[k]
+		_, flat := m["otel.resource."+k]
+		_, nested := res[k]
+		if top || flat || nested {
+			continue
+		}
+		if len(m) > 0 || added {
+			out = append(out, ',')
+		}
+		out = appendField(out, k, attrs[k])
+		added = true
+	}
+	if !added {
+		return nil
+	}
+	return append(out, '}')
+}
+
+func appendField(b []byte, k, v string) []byte {
+	kb, _ := json.Marshal(k)
+	vb, _ := json.Marshal(v)
+	b = append(b, kb...)
+	b = append(b, ':')
+	return append(b, vb...)
 }
