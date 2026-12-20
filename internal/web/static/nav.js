@@ -1,12 +1,12 @@
-// nav.js keeps the stack of views opened over the query results: a trace
-// waterfall, an aggregate, a trace opened from that aggregate, and so on.
+// nav.js keeps the stack of views opened over the query results: the
+// aggregate layer. (The trace waterfall is a view of its own, state.view
+// "trace", and has no crumb.)
 //
 // The page URL names only the top view, so the stack lives in history.state:
-// each entry the trace or aggregate view writes carries { crumbs }, the views
-// open in that entry, bottom first; the last one is the view shown. A crumb
-// is { kind: "trace", trace, span } or { kind: "agg", name, app }, plus
-// pushed: whether its view added a history entry, so going down to a lower
-// crumb can use Back.
+// each entry the aggregate view writes carries { crumbs }, the views open in
+// that entry, bottom first; the last one is the view shown. A crumb is
+// { kind: "agg", name, app }, plus pushed: whether its view added a history
+// entry, so going down to a lower crumb can use Back.
 //
 // syncNav draws what follows from the stack: the breadcrumb, the back
 // buttons, the sidebar's lock and the layer edges.
@@ -32,11 +32,6 @@ export function initNav(deps) {
 // names none.
 function crumbFromURL() {
   const p = new URLSearchParams(location.search);
-  if (p.get("trace") || p.get("span")) {
-    const c = { kind: "trace", trace: p.get("trace") || "", span: p.get("span") || "" };
-    if (p.get("focus")) c.focus = p.get("focus");
-    return c;
-  }
   if (p.get("agg")) return { kind: "agg", name: p.get("agg"), app: p.get("aggapp") ?? p.get("aggsvc") ?? "" };
   return null;
 }
@@ -44,12 +39,12 @@ function crumbFromURL() {
 // currentCrumbs is the stack of the current entry; [] when no view is open.
 // An entry the views didn't write (a deep link, a reload of an older build)
 // gives the URL's view alone.
-export function currentCrumbs() {
+function currentCrumbs() {
   const top = crumbFromURL();
   if (!top) return [];
   const s = history.state;
   if (s && Array.isArray(s.crumbs) && s.crumbs.length) return s.crumbs;
-  return [{ ...top, pushed: !!(s && (s.loghornTrace || s.loghornAgg)) }];
+  return [{ ...top, pushed: !!(s && s.loghornAgg) }];
 }
 
 // navState is the history.state for showing crumb: on top of the current
@@ -66,15 +61,12 @@ export function navState(crumb, push) {
 function crumbParams(c) {
   const enc = encodeURIComponent;
   if (!c) return "";
-  if (c.kind === "trace") {
-    return (c.trace ? "&trace=" + enc(c.trace) : "") + (c.span ? "&span=" + enc(c.span) : "") + (c.focus ? "&focus=" + enc(c.focus) : "");
-  }
   return "&agg=" + enc(c.name || "") + (c.app ? "&aggapp=" + enc(c.app) : "");
 }
 
 // urlFor is the page URL for crumb c, rebuilt from q and the page-level
 // parameters. A new page-level URL parameter must be added here and in
-// trace.js and agg.js urlWith, or opening a view drops it.
+// agg.js urlWith, or opening a view drops it.
 function urlFor(c) {
   const raw = new URLSearchParams(location.search).get("q");
   let s = (raw === null ? "" : "?q=" + encodeURIComponent(raw)) + focusParams() + crumbParams(c);
@@ -107,11 +99,6 @@ export function back() {
   goTo(currentCrumbs().length - 2);
 }
 
-function shortId(id) {
-  const s = String(id || "");
-  return s.length > 10 ? s.slice(0, 8) + "…" : s;
-}
-
 function clip(s, n) {
   s = String(s ?? "");
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
@@ -120,31 +107,24 @@ function clip(s, n) {
 // crumbLabel is the short name of crumb c (-1: the results).
 function crumbLabel(c) {
   if (!c) return d.rootLabel();
-  if (c.kind === "trace" && c.focus) return "Focus " + clip(c.focusName || shortId(c.focus), 40);
-  if (c.kind === "trace") return c.trace ? "Trace " + shortId(c.trace) : "Span " + shortId(c.span);
   return "Σ " + clip(c.name || "(unnamed)", 40);
 }
 
 function crumbTitle(c) {
   if (!c) return "the query results; the sidebar's controls apply to them";
-  if (c.kind === "trace" && c.focus) return "span " + (c.focusName ? c.focusName + " (" + c.focus + ")" : c.focus) + " of trace " + c.trace;
-  if (c.kind === "trace") return c.trace ? "trace " + c.trace : "span " + c.span;
   return "aggregate of operation " + (c.name || "(unnamed)") + (c.app ? " in " + (c.app === "*" ? "every app" : c.app) : "");
 }
 
-// shownView is the view on screen: "trace", "agg" or "" (the results).
+// shownView is the layer on screen: "agg" or "" (the page's own view).
 function shownView() {
-  if (!$("trace").hidden) return "trace";
-  if (!$("agg").hidden) return "agg";
-  return "";
+  return $("agg").hidden ? "" : "agg";
 }
 
 // LOCK_KEEP are the sidebar rows each view still uses; the others are
 // locked while it is open.
-const LOCK_KEEP = { trace: [], agg: ["sb-from", "sb-to", "run-query"] };
+const LOCK_KEEP = { agg: ["sb-from", "sb-to", "run-query"] };
 
 const NOTES = {
-  trace: "A trace is the same whatever these controls say; they apply to ",
   agg: "Only From and To apply to this aggregate (it follows them); the rest apply to ",
 };
 
@@ -187,7 +167,7 @@ export function syncNav() {
   });
 
   const parent = all[all.length - 2];
-  const backBtn = $(view === "trace" ? "trace-close" : "agg-close");
+  const backBtn = $("agg-close");
   backBtn.textContent = "← " + crumbLabel(parent);
   backBtn.title = "back to " + crumbTitle(parent) + " (Esc)";
   $("crumbs-close").title = "close " + (cs.length > 1 ? "every view" : "this view") + " and go back to " + d.rootLabel();

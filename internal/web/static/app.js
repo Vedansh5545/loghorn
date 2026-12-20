@@ -4,11 +4,12 @@
 import { drawGraph } from "./graph.js";
 import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
-import { initTrace, openTrace, restoreTraceFromURL, traceURLParams } from "./trace.js";
+import { followTraceURL, hideTraces, initTrace, showTraces, traceURLParams } from "./trace.js";
+import { MAX_IDS, legacyView, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
-import { aggRangeChanged, aggURLParams, cancelAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
-import { currentCrumbs, goTo as navGoTo, initNav } from "./nav.js";
+import { aggRangeChanged, aggURLParams, cancelAggregate, hideAggregate, initAggregate, openAggregate, restoreAggregateFromURL } from "./agg.js";
+import { goTo as navGoTo, initNav } from "./nav.js";
 import { dropLegacyFocus, testsFromParams } from "./envs.js";
 import { adoptDefault, adoptEnv, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, hideBranchBanner, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
 
@@ -35,9 +36,12 @@ export const state = {
   chart: "line",
   top: 10,
   bucket: "auto",
+  // trace is the Trace view's fixed row, { ids, op }: in q only while the
+  // view is trace (stateQ), kept in memory across other views.
+  trace: { ids: [], op: "=" },
 };
 
-const VIEWS = ["samples", "table", "graph", "heatmap"];
+const VIEWS = ["samples", "table", "graph", "heatmap", "trace"];
 const SOURCES = ["otel", "log"];
 const CHARTS = ["line", "stacked"];
 const DEFAULT_TOP = 10;
@@ -419,9 +423,10 @@ function favValue() {
 }
 
 // withView stamps ref (a parsed fav=) with the view on show, the view a
-// favorite naming none opened in (see openFav); null stays null.
+// favorite naming none opened in (see openFav; Trace, a view of its own
+// values, reads as Samples); null stays null.
 function withView(ref) {
-  return ref ? Object.assign(ref, { view: state.view }) : null;
+  return ref ? Object.assign(ref, { view: state.view === "trace" ? "samples" : state.view }) : null;
 }
 
 // parseFav reads a fav= URL value. An app's key may contain ":", an id
@@ -448,12 +453,21 @@ function stateQ() {
   // A missing source means otel (Spans), so only log is written.
   if (full.source === "otel") delete full.source;
   if (!full.app) delete full.app;
+  // A view's own values go only with that view; in memory they stay.
+  if (full.view !== "trace") delete full.trace;
+  if (full.view !== "aggregate") delete full.agg;
   return JSON.stringify(full);
 }
 
+// pageURL is the page URL of the state: q, the focus, the open favorite and
+// the Trace view's span and focus (or the aggregate layer's parameters).
+function pageURL() {
+  return "?q=" + encodeURIComponent(stateQ()) + focusParams() + favParam() + traceURLParams() + aggURLParams();
+}
+
 function saveURL() {
-  const q = "?q=" + encodeURIComponent(stateQ()) + focusParams() + favParam() + traceURLParams() + aggURLParams();
-  // history.state marks an entry the trace or aggregate view pushed; keep it.
+  const q = pageURL();
+  // history.state marks an entry a view pushed (a focus, a layer); keep it.
   if (location.search !== q) history.replaceState(history.state, "", q);
   rememberState();
 }
@@ -527,7 +541,10 @@ const fromRuns = (q) => ({ app: q.app, service: q.service, range: q.range });
 function applyQuery(q) {
   if (!q || typeof q !== "object") return;
   if (q.source === OLD_RUNS) q = fromRuns(q);
+  const trace = state.trace;
   Object.assign(state, q);
+  // A q without trace (any other view's) keeps the Trace row in memory.
+  state.trace = q.trace === undefined ? trace : normTrace(q.trace);
   delete state.stream; // an old link's stream is ignored; the filters say what it held
   state.source = SOURCES.includes(q.source) ? q.source : "otel";
   // An old link names the app "service" (read for one release); saveURL
@@ -553,6 +570,31 @@ function applyQuery(q) {
   state.top = Number.isInteger(q.top) && q.top > 0 ? q.top : DEFAULT_TOP;
   state.limit = validLimit(q.limit) ? q.limit : 0;
   delete state.offset; // a batch offset is never part of a saved query
+  applyCarry();
+}
+
+// carryTrace is the Trace view's row while a switch of app or mode (App /
+// Tests), or a legacy trace URL's start, replaces the state: a trace shows
+// both modes and every app, so the view and its IDs stay (applyCarry).
+let carryTrace = null;
+
+function applyCarry() {
+  if (!carryTrace) return;
+  state.view = "trace";
+  state.trace = carryTrace;
+}
+
+// keepingTrace runs fn, a switch of app or mode, keeping the Trace view and
+// its IDs through it when it is on show.
+async function keepingTrace(fn) {
+  if (state.view !== "trace") return fn();
+  const mine = { ...state.trace, ids: state.trace.ids.slice() };
+  carryTrace = mine;
+  try {
+    return await fn();
+  } finally {
+    if (carryTrace === mine) carryTrace = null;
+  }
 }
 
 // urlHadQuery is whether the page loaded with a q: the URL's state wins over
@@ -576,13 +618,24 @@ function loadURL() {
   }
   const raw = p.get("q");
   urlHadQuery = !!raw;
+  let q = null;
   if (raw) {
     try {
-      applyQuery(JSON.parse(raw));
+      q = JSON.parse(raw);
+      applyQuery(q);
       openFav = withView(parseFav(p.get("fav")));
     } catch {
       showError("ignoring an unreadable query in the URL");
     }
+  }
+  // An older page's trace=/span= (no view in q) opens the Trace view; with
+  // no q, the state restored or opened at start keeps it (carryTrace). span
+  // and focus stay URL parameters.
+  const legacy = legacyView(p);
+  if (legacy && legacy.view === "trace" && !(q && typeof q === "object" && q.view)) {
+    state.view = "trace";
+    state.trace = legacy.trace;
+    if (!raw) carryTrace = legacy.trace;
   }
   if (!state.app && p.get("app")) state.app = p.get("app");
 }
@@ -787,6 +840,9 @@ function wireBar() {
 
 // syncView shows the current view in the View select and only the sidebar
 // sections whose data-views list the current view.
+//
+// The Trace view takes the place of the search bar, the results and their
+// header; an aggregate layer, while open, covers them all (agg.js).
 function syncView() {
   const heat = $("sb-view").querySelector('option[value="heatmap"]');
   heat.hidden = heat.disabled = state.source !== "otel"; // only spans have durations
@@ -798,15 +854,168 @@ function syncView() {
   $("table").hidden = state.view === "graph";
   $("graph").hidden = state.view !== "graph";
   $("heatmap").hidden = state.view !== "heatmap";
+  const tr = state.view === "trace";
+  const layer = !$("agg").hidden;
+  const none = !!session && session.count === 0; // loadSession's empty note shows instead
+  $("trace").hidden = !tr || layer;
+  $("bar").hidden = tr || layer;
+  $("results").hidden = tr || layer || none;
+  $("results-head").hidden = tr || layer || none;
+  $("fav-save").disabled = tr; // a view of its own values: no favorite (first version)
+  if (!tr) hideTraces();
+  drawViewFilters();
 }
 
 function setView(v) {
   if (!VIEWS.includes(v) || v === state.view) return;
   if (v === "heatmap" && state.source !== "otel") return;
   if (state.view === "heatmap") forgetHeatSelection(); // coming back starts afresh
+  // The picker opens Trace on the query's trace_id filter when the row is
+  // empty.
+  if (v === "trace" && !state.trace.ids.length) state.trace = seedTrace(state.filters);
   state.view = v;
   syncView();
   runQuery();
+}
+
+// traceOpts is the {span, focus} openView asks the next Trace load for;
+// null: the page URL's.
+let traceOpts = null;
+
+// openView switches to view with its row values (a trace ID link, a span ID
+// link with span): a history step when push (Back returns to the view and
+// query before), else in place. An aggregate layer on show is hidden first,
+// in place.
+function openView(view, values, { push = true, span = "", focus = "" } = {}) {
+  if (view !== "trace") return;
+  if (state.view === "heatmap") forgetHeatSelection();
+  state.view = "trace";
+  state.trace = normTrace(values);
+  traceOpts = { span, focus };
+  hideAggregate();
+  if (push) history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
+  syncView();
+  runQuery();
+}
+
+// setTraceIds names the trace a span ID link opened in the Trace view's row.
+function setTraceIds(ids) {
+  state.trace = normTrace({ ids, op: "=" });
+  drawViewFilters();
+}
+
+// urlSpanFocus is the page URL's span and focus, for a Trace load.
+function urlSpanFocus() {
+  const p = new URLSearchParams(location.search);
+  return { span: p.get("span") || "", focus: p.get("focus") || "" };
+}
+
+// ---- view filters ----
+// A view of its own values (Trace) shows fixed rows in Filters in place of
+// the query's filter rows, which stay as they are for the other views. A
+// fixed row is shaped like a filter row, its field a label: edits go to
+// viewRow and turn Apply green; Apply (submitQuery) commits them.
+
+const TRACE_IDS_ERROR = "at most " + MAX_IDS + " trace IDs";
+
+// viewRow is the Trace row on show, { op, tags, value, row }, else null.
+let viewRow = null;
+
+function drawViewFilters() {
+  const box = $("view-filters");
+  const fixed = state.view === "trace";
+  $("triples").hidden = fixed;
+  box.hidden = !fixed;
+  if (!fixed) {
+    box.replaceChildren();
+    viewRow = null;
+    return;
+  }
+  const t = state.trace;
+  const r = { op: t.op === "in" ? "in" : "=", tags: t.ids.slice(), value: t.op === "in" ? "" : t.ids[0] || "", row: null };
+  viewRow = r;
+  const row = el("div", "triple t-fixed");
+  r.row = row;
+  row.addEventListener("input", () => markPending());
+  const name = el("span", "t-field-fixed", "trace_id");
+  name.title = "the Trace view shows the traces of these IDs";
+  const op = el("select", "t-op");
+  op.setAttribute("aria-label", "operator");
+  for (const o of ["=", "in"]) {
+    const opt = el("option", "", o);
+    opt.value = o;
+    op.append(opt);
+  }
+  op.value = r.op;
+  op.style.width = "calc(2ch + 28px)"; // see drawTripleControls
+  op.addEventListener("change", () => {
+    const was = r.op;
+    r.op = op.value;
+    if (r.op === "in" && was !== "in") r.tags = parseIds(fixedText(r));
+    else if (r.op !== "in" && was === "in") r.value = r.tags[0] || "";
+    setFixedError(r, "");
+    drawFixedValue(r);
+    markPending(); // Apply commits the row
+  });
+  const err = el("span", "inline-error t-error");
+  err.setAttribute("role", "alert");
+  err.hidden = true;
+  row.append(name, op, el("span", "t-value"), err);
+  box.replaceChildren(row);
+  drawFixedValue(r);
+}
+
+// fixedText is the text of r's value box as typed.
+function fixedText(r) {
+  const input = r.row.querySelector(".t-value input");
+  return input ? input.value : "";
+}
+
+function drawFixedValue(r) {
+  const box = r.row.querySelector(".t-value");
+  box.replaceChildren();
+  if (r.op === "in") {
+    tagInput(box, r.tags, "trace_id", () => markPending());
+    box.querySelector("input").placeholder = "trace ID, Enter to add";
+    return;
+  }
+  const input = el("input");
+  input.type = "text";
+  input.placeholder = "trace ID";
+  input.setAttribute("aria-label", "trace ID");
+  input.spellcheck = false;
+  input.value = r.value;
+  input.addEventListener("input", () => {
+    r.value = input.value;
+  });
+  // Enter runs Apply (wireSubmit), which commits the row.
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") e.preventDefault();
+  });
+  box.append(input);
+}
+
+function setFixedError(r, msg) {
+  const e = r.row.querySelector(".t-error");
+  e.textContent = msg;
+  e.hidden = !msg;
+  r.row.classList.toggle("rejected", !!msg);
+}
+
+// commitViewRow takes the Trace row as typed into state.trace; false (the
+// row shows why) when it names too many traces.
+function commitViewRow() {
+  const r = viewRow;
+  if (!r) return true;
+  const text = fixedText(r);
+  const ids = r.op === "in" ? parseIds([...r.tags, text]) : parseIds(text);
+  if (ids.length > MAX_IDS) {
+    setFixedError(r, TRACE_IDS_ERROR);
+    return false;
+  }
+  state.trace = normTrace({ ids, op: r.op });
+  drawViewFilters();
+  return true;
 }
 
 // ---- heatmap view ----
@@ -948,8 +1157,9 @@ const GROUPED_BY = ["name", "service.name"];
 // metric's field, and over every record a field numeric in some but text in
 // others is text, so a leftover metric would fail the query.
 function request(q) {
-  if (q.view !== "samples" && q.view !== "heatmap") return withFocus(q);
-  const { groupBy, aggregates, plot, order, top, ...rest } = q;
+  const { trace, agg, ...query } = q; // the views' own values: never a record query's
+  if (query.view !== "samples" && query.view !== "heatmap") return withFocus(query);
+  const { groupBy, aggregates, plot, order, top, ...rest } = query;
   return withFocus(rest);
 }
 
@@ -1060,7 +1270,7 @@ function wireHeatList() {
     if (e.key !== "Escape" || !heatSel || state.view !== "heatmap") return;
     // An open menu, pane or dialog takes the Esc for itself. Capture runs
     // first, so a new menu or pane must be added to this check.
-    if (e.defaultPrevented || menuPath || !$("copy-link-menu").hidden || !$("trace").hidden || !$("agg").hidden || document.querySelector("dialog[open]")) return;
+    if (e.defaultPrevented || menuPath || !$("copy-link-menu").hidden || !$("agg").hidden || document.querySelector("dialog[open]")) return;
     if (e.target instanceof Element && e.target.closest("input, textarea, select, [contenteditable]")) return;
     clearHeatSelection();
   }, true);
@@ -1137,8 +1347,9 @@ async function loadSession() {
   renderHeader();
   const none = session.count === 0;
   $("empty").hidden = !none;
-  $("results").hidden = none;
-  $("results-head").hidden = none;
+  const covered = state.view === "trace" || !$("agg").hidden; // a view in their place (syncView)
+  $("results").hidden = none || covered;
+  $("results-head").hidden = none || covered;
   await chooseApp();
 }
 
@@ -1346,9 +1557,11 @@ function focusChanged() {
 // left was remembered first): the new mode's remembered state returns, or
 // the source's default built-in opens.
 async function modeChanged() {
-  if (await restoreState(state.app, state.source)) return;
-  enterMode(state.source);
-  await openDefault(state.source);
+  await keepingTrace(async () => {
+    if (await restoreState(state.app, state.source)) return;
+    enterMode(state.source);
+    await openDefault(state.source);
+  });
 }
 
 // syncNoRecords shows, when a result is empty, a note: when the focus has
@@ -1676,11 +1889,12 @@ async function openFavorite(f, { push = true } = {}) {
     if (document.body.classList.contains("in-view")) return; // the view didn't close: don't push over it
     history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
   }
-  const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range), view: state.view };
+  // A favorite opened in Trace opens in its own view, else Samples.
+  const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range), view: state.view === "trace" ? "samples" : state.view };
   // An app favorite under All switches to its app: All's state is kept
   // under All's key first, the favorite then becomes the app's.
   if (f.scope === "app" && f.app && prev.app === ALL_APPS) rememberState();
-  const q = normalizeFav(f.query, { view: state.view, range: state.range });
+  const q = normalizeFav(f.query, { view: prev.view, range: state.range });
   applyQuery(q);
   state.app = prev.app;
   if (f.scope === "app" && f.app && prev.app === ALL_APPS) {
@@ -1776,6 +1990,7 @@ function enterMode(src, q) {
   } else {
     state.source = src;
     resetQueryParts();
+    applyCarry();
   }
   openFav = null;
   $("fav-filter").value = "";
@@ -1799,10 +2014,11 @@ function switchMode(src, q) {
 }
 
 // followURL follows Back or Forward to an entry in another mode, or to an
-// entry of this mode with another query or favorite (a favorite opened): the
-// URL's query, favorite and focus replace the page's. An entry with a
-// view's crumbs (a trace, an aggregate) is left to those views: they
-// follow the URL themselves, so Back from a trace closes the trace first.
+// entry of this mode with another query or favorite (a favorite opened, a
+// view opened from a link): the URL's query, favorite and focus replace the
+// page's. Between entries of one trace (a focus on one of its spans) only
+// the span and focus follow. An aggregate layer's entry (the same q) is
+// left to agg.js, which follows the URL itself.
 async function followURL() {
   const p = new URLSearchParams(location.search);
   let q = {};
@@ -1814,9 +2030,11 @@ async function followURL() {
   if (q.source === OLD_RUNS) q = fromRuns(q); // an entry of an older page's Runs view
   const src = SOURCES.includes(q.source) ? q.source : "otel";
   if (src === state.source) {
-    if (currentCrumbs().length) return;
     const tests = !!focusFromParams(p)?.tests;
-    if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue() && tests === focus.tests) return;
+    if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue() && tests === focus.tests) {
+      if (state.view === "trace") followTraceURL();
+      return;
+    }
   }
   // An entry of another app (Back past an app favorite opened under All)
   // returns to that app, so its query is not remembered under this one.
@@ -1843,9 +2061,11 @@ async function setApp(app) {
   state.app = app;
   storeApp(app);
   syncReadOnly();
-  if (await restoreState(app, state.source)) return;
-  enterMode(state.source);
-  await openDefault(state.source);
+  await keepingTrace(async () => {
+    if (await restoreState(app, state.source)) return;
+    enterMode(state.source);
+    await openDefault(state.source);
+  });
 }
 
 // resetQueryParts clears the parts of the query that belong to one kind.
@@ -1888,8 +2108,8 @@ function aggLinked(node, cell) {
 }
 
 // traceLinked wraps node, the rendered cell of column path, in a link that
-// opens the waterfall when the cell holds a non-empty string ID; else it
-// returns node as it is.
+// opens the Trace view when the cell holds a non-empty string ID (a span ID
+// selects its span there); else it returns node as it is.
 function traceLinked(node, cell, path, row) {
   if (path === "name" && state.source === "otel" && row && row.spanRoot) return aggLinked(node, cell);
   const isTrace = TRACE_PATHS.has(path);
@@ -1903,7 +2123,8 @@ function traceLinked(node, cell, path, row) {
   a.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation(); // not the row's detail toggle
-    openTrace(isTrace ? { trace: v } : { span: v });
+    if (isTrace) openView("trace", { ids: [v], op: "=" });
+    else openView("trace", { ids: [], op: "=" }, { span: v });
   });
   return a;
 }
@@ -2744,6 +2965,14 @@ async function runResults() {
 async function runResultsIn() {
   dropClearedFav();
   syncFavHead();
+  if (state.view === "trace") {
+    ++querySeq; // a record query still out must not land
+    const opts = traceOpts || urlSpanFocus();
+    traceOpts = null;
+    const done = showTraces(state.trace, opts); // sets the span and focus saveURL keeps
+    saveURL();
+    return done;
+  }
   saveURL();
   const mine = ++querySeq;
   const owners = filterOwners();
@@ -3269,6 +3498,10 @@ function commitTriple(t) {
 // row and the search box as typed, then runs the query once.
 async function submitQuery(e) {
   if (e) flashSubmit(); // a click; an Enter flashed already
+  if (state.view === "trace") {
+    if (commitViewRow()) runQuery(); // the query's own rows wait for their views
+    return;
+  }
   const rows = allTriples();
   for (const t of rows) {
     const v = t.row && t.row.querySelector(".t-value > input, .t-value > select");
@@ -4952,17 +5185,21 @@ async function init() {
   window.addEventListener("popstate", () => {
     followURL().catch((err) => showError(err.message));
   });
-  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, cancelAggregate, openAggregate });
-  initAggregate({ api, el, showError, clearError, formatDuration, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getApp: () => state.app, getFocus: focusJSON });
+  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, cancelAggregate, openAggregate, openView, setTraceIds, pageURL });
+  if (state.view !== "trace") hideTraces(); // a stale span= or focus= goes with the next saveURL
+  initAggregate({ api, el, showError, clearError, formatDuration, openView, syncView, getRange: () => ({ from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" }), getApp: () => state.app, getFocus: focusJSON });
   initFocus({
     api,
     onChange: focusChanged,
     beforeMode: rememberState,
     onMode: () => modeChanged().catch((err) => showError(err.message)),
   });
-  await start();
-  restoreTraceFromURL();
-  restoreAggregateFromURL(); // a URL never names both views
+  try {
+    await start();
+  } finally {
+    carryTrace = null; // a legacy trace URL's view is in the state now
+  }
+  restoreAggregateFromURL();
   rebuildExplore();
 }
 

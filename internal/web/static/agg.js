@@ -3,7 +3,7 @@
 // reaches the DOM through textContent or attributes, never innerHTML. app.js
 // passes its helpers to initAggregate, so this module does not import app.js.
 
-import { GROUPS, cancelTrace, leafSteps, openTrace, plural, traceLoading, treeGuides, typeGroup } from "./trace.js";
+import { GROUPS, leafSteps, plural, treeGuides, typeGroup } from "./trace.js";
 import { copyTableBar } from "./copy.js";
 import { back, navState, syncNav } from "./nav.js";
 import { focusParams } from "./focus.js";
@@ -134,16 +134,22 @@ export function restoreAggregateFromURL() {
 }
 
 // aggRangeChanged aggregates the open view again over the page's new range;
-// the view follows the sidebar's From and To. A trace being opened from the
-// view wins: re-aggregating would cancel it.
+// the view follows the sidebar's From and To.
 export function aggRangeChanged() {
-  if (isOpen() && !traceLoading()) openAggregate({ name: av.name, app: av.app }, { push: false });
+  if (isOpen()) openAggregate({ name: av.name, app: av.app }, { push: false });
 }
 
 // cancelAggregate supersedes a pending openAggregate, so its answer is
 // dropped (opening a trace does this).
 export function cancelAggregate() {
   ++av.seq;
+}
+
+// hideAggregate hides the view in place, without going Back, and drops a
+// pending answer (the Trace view opened from it takes the page).
+export function hideAggregate() {
+  ++av.seq;
+  if (!$("agg").hidden) hideAgg();
 }
 
 // openAggregate shows the aggregate of the operation name (root spans of that
@@ -153,7 +159,6 @@ export function cancelAggregate() {
 // unless reload. A newer call supersedes this one.
 export async function openAggregate({ name, app: wanted }, { push = true, reload = false } = {}) {
   const mine = ++av.seq;
-  cancelTrace(); // a pending trace must not cover this view
   const r = d.getRange() || {};
   const range = { from: String(r.from || ""), to: String(r.to || "") };
   const app = normApp(wanted);
@@ -213,18 +218,12 @@ function showAgg() {
   $("agg").hidden = false;
 }
 
-// hideAgg hides the view, keeping its answer for a later Back. The table
-// shows again only when the URL names no other view (the waterfall shows
-// itself).
+// hideAgg hides the view, keeping its answer for a later Back; the page's
+// view (the results or the Trace view) shows again (d.syncView).
 function hideAgg() {
   $("agg").hidden = true;
   $("agg-rows").replaceChildren();
-  const p = urlParams();
-  if (!(p.trace || p.span || p.agg)) {
-    $("bar").hidden = false;
-    $("results").hidden = false;
-    $("results-head").hidden = false;
-  }
+  d.syncView();
   syncNav();
 }
 
@@ -368,7 +367,7 @@ function aggRow(n, guides, N) {
     a.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openTrace({ trace: n.slowest.traceId, span: n.slowest.spanId });
+      d.openView("trace", { ids: [n.slowest.traceId], op: "=" }, { span: n.slowest.spanId || "" });
     });
     name.append(a);
   }
