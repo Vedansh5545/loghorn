@@ -736,14 +736,102 @@ or has not yet answered.
   (which older `gh` doesn't know) and then passes it for the rest of the
   run, and removes the sequences itself.
 
-## D-042 A GitHub run's records and spans belong to the repository's app
+## D-042 A GitHub run's records and spans belong to the repository's app (superseded by D-046)
 
-- **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
+- **Date:** 2026-12-14 · **Status:** Superseded by D-046 (the repository's name, not `owner/name`) · **Decided by:** user
 - **Decision:** A GitHub import's records name no app, so `open` sets the
   view's fallback app to the repository (`owner/name`, as GitHub spells
   it), and the run's spans carry it as their service.
 - **Why:** Logs and trace of one run sit together, and the app says which
   repository a view shows.
+
+## D-043 `import` replaces `open`, and stores by default
+
+- **Date:** 2026-12-16 · **Status:** Accepted (provisional, until the design doc is approved) · **Decided by:** user
+- **Decision:** `loghorn import` takes `open`'s sources (a file, stdin, a
+  GitHub Actions URL, `-gh-job`, `-gh-run`) and stores the records in the
+  running serve. `open` is removed with no migration message.
+- **Why:** A command's verb must name the whole operation, so a person or
+  an LLM knows before running it what happens to the data. `open` says
+  nothing about where the data goes or what can read it; it stored nothing,
+  so `query -sql`, `ui` and favorites could not reach it (issue #26).
+- **Alternatives:** keep `open`; `preview` or `view` as a second verb over
+  the same sources and flags; a `removedCommands` message for `open`
+  (no users yet). Spec: `2026-12-16-import-command-design.md`, "Rejected
+  alternatives".
+
+## D-044 `-temp` is a private store every client can reach
+
+- **Date:** 2026-12-16 · **Status:** Accepted (provisional) · **Decided by:** user
+- **Decision:** `import -temp` loads into an in-memory store that listens on
+  its own socket, `/tmp/loghorn-<random>.sock`. `import -temp <src> --
+  <cmd>` runs the command with `LOGHORN_SOCKET` set to it, then exits and
+  discards the store. `import -temp -serve <src>` serves until Ctrl-C,
+  with the socket path as the one line on stdout (all else on stderr).
+  `-temp` with neither is refused. An AI agent may run all of them.
+- **Why:** Clients find serve only through its socket, so a socket makes
+  `query`, `query -sql`, `ui`, `here` and `status` work with no change.
+  Staying up after loading is surprising unless asked for, and `-serve`
+  already means "keep a server up until Ctrl-C". The agent rule protects
+  the user's serve and data folder, which a temporary store doesn't have.
+- **Alternatives:** a URL-only view (today's `open`); an interactive mode
+  that keeps running by default; `-preview` as the name; a private 0700
+  directory for the socket (single-user machines only).
+
+## D-045 `-filter` is dropped from `import`
+
+- **Date:** 2026-12-16 · **Status:** Accepted (provisional) · **Decided by:** user
+- **Decision:** `import` has no `-filter` and no `-view`. Issue #25 is
+  superseded, and #30's `-filter`-only code for it (`ghjob.FailureLines`,
+  `wrap.Options.Important`) goes with the flag: `LogEntries` already marks
+  those lines ERROR (D-040), so `log_errors` finds them once stored.
+  #30's `-gh-max-mb` budget stays, made once per import.
+- **Why:** Its criterion is ambiguous (`engine.IsImportant`: severity,
+  HTTP status and a fixed regex, with a different meaning under
+  `-gh-trace`); printing records to stdout is unexpected from a command that
+  loads data; loghorn is no longer a TUI command. Failures are found by a
+  query over the loaded data, with a criterion the user writes.
+- **Alternatives:** keep it as a mode of `import` that implies `-temp`.
+
+## D-046 GitHub imports: test mode, the repository's name, dedup by job
+
+- **Date:** 2026-12-16 · **Status:** Accepted (provisional) · **Decided by:** user
+- **Decision:** Every record from GitHub is test data. Unstructured lines
+  take `-app`, which defaults to the repository's name (`loghorn` for
+  `jimbeveridge/loghorn`), the file's base name for a file, and `default`
+  for stdin; structured records keep the app they name. A stored GitHub
+  import skips jobs already stored, by job ID; a file imported twice is
+  stored twice. A file or stdin takes `-tests` to store its records as
+  test data. Supersedes D-042's `owner/name` app.
+- **Why:** CI output is test output. The repository's name is almost always
+  the app a user means. Repeated windows (`-gh-since 3d` each day) must cost
+  only the new jobs.
+- **Alternatives:** require `-app` for unstructured input; a fixed `gh` app;
+  dedup files by content hash.
+
+## D-047 `-gh-since` imports a time window into the store
+
+- **Date:** 2026-12-16 · **Status:** Accepted (provisional) · **Decided by:** user
+- **Decision:** `-gh-since <3d | RFC 3339>`, narrowed by `-gh-workflow` and
+  `-gh-branch`, imports every run's jobs in the window, stored or with `-temp`,
+  bounded by one `-gh-max-mb` budget for the whole window.
+- **Why:** Hundreds of runs held in memory cost gigabytes and a large share
+  of GitHub's rate limit on every look; a stored, deduplicated window costs
+  only what is new.
+- **Alternatives:** replace `-gh-all-jobs` (it covers one run, not many)
+  with `-gh-jobs-since` in an in-memory view.
+
+## D-048 Output is the same for people and AI agents
+
+- **Date:** 2026-12-16 · **Status:** Proposed · **Decided by:** user
+- **Decision:** loghorn does not change its output format when it detects
+  an AI agent. Machine-readable output is an opt-in `-json` per command
+  (issue #31). Agent detection only guards serve and the data folder.
+- **Why:** The same command must print the same thing for the user and the
+  agent, so transcripts, bug reports and examples match; the tests run
+  under an agent.
+- **Alternatives:** JSON by default under an agent; a top-level `loghorn
+  -json`.
 
 ---
 
