@@ -83,20 +83,31 @@ page, or paste their `[[field]]` entries into `fields-log.toml` /
 
 ## Trace waterfall
 
-In the web view, click a `trace_id` or `span_id` cell to see
-that trace as a tree of timed bars, with its log lines, span events, serial query runs, the
-critical path and a self-time table. The page URL carries the view, so it can be
-shared or reloaded: `/?q=<json>&trace=<id>&span=<id>`.
+The Trace view shows traces as trees of timed bars, with their log lines,
+span events, serial query runs, the critical path and a self-time table. Pick
+`Trace` in View, or click a `trace_id` or `span_id` cell. Filters then holds
+one fixed row, `trace_id`, with `=` (one ID) or `in` (up to 20, separated by
+commas, spaces or newlines); Apply shows them. Each trace, and each top-level
+span of a trace, gets its own waterfall starting at zero; a later one says
+how long after the first it started. `Same scale` (the default) draws every
+waterfall on the longest one's axis; `Fill width` gives each the full width.
+Browser Back returns to the view and query you came from. The page URL
+carries the view, so it can be shared or reloaded.
 
 ## Aggregate operation view
 
-Merge every trace of one operation into a single
-tree. In Spans mode, click the `∑` after the name of a root span (a span with no
-parent), press `Aggregate this operation` in a waterfall, or open
-`/?agg=<name>&aggapp=<app>`. Each row is a span name at one path below the
+The Aggregate view (Spans mode) merges traces of one operation into a single
+tree. Pick `Aggregate` in View, click the `∑` after the name of a root span
+(a span with no parent), or press `Aggregate this operation` in a waterfall.
+Filters holds three fixed rows: `name` (the root span name), `app` (an app or
+All) and `trace_id`. With a name alone it merges every trace of that
+operation in the page's From and To, at most the 1000 most recent. With
+trace IDs (up to 20) it merges just those traces, whatever the range, app or
+mode, and the name is optional; roots of different names go under one
+`selected traces` node, and the header lists traces with no root of the
+name. Each row is a span name at one path below the
 root, with the number of traces holding it, calls per trace, p50 and p95, total
 and self time as shares of the operation's time, and an errors badge; `slowest`
-opens the slowest trace holding that span. It aggregates the page's time range,
-at most the 1000 most recent traces. A trace's spans are read from that range
+opens the slowest trace holding that span. A trace's spans are read from the range
 widened on each side by the longest span stored, plus a second, so a span that
 starts after its trace's root span has ended (an async follow-up, say) can be left out.

@@ -115,10 +115,8 @@ export function traceURLParams() {
 
 // writeURL pushes (push) or replaces the history entry with the page's URL
 // (app.js pageURL, which takes traceURLParams). A pushed entry is a focus on
-// a span: unfocus goes Back over it. Under an aggregate layer the URL is the
-// layer's, so it is left alone.
+// a span: unfocus goes Back over it.
 function writeURL(push) {
-  if (!$("agg").hidden) return;
   const url = d.pageURL();
   if (push) history.pushState({ traceFocus: true }, "", url);
   else history.replaceState(history.state, "", url);
@@ -141,7 +139,7 @@ export function initTrace(deps) {
   $("trace-agg").addEventListener("click", () => {
     const cur = currentTrace();
     const root = operationRoot(cur && cur.data);
-    if (root && d.openAggregate) d.openAggregate({ name: root.name || "", app: root.app || "" });
+    if (root) d.openView("aggregate", { name: root.name || "", app: root.app || "*", ids: [], op: "=" });
   });
   try {
     if (localStorage.getItem(LOGS_KEY) === "hidden") tv.logs = "hidden";
@@ -234,7 +232,6 @@ export async function showTraces(values, { span = "", focus = "", force = false 
     return;
   }
   want = { span, focus };
-  if (d.cancelAggregate) d.cancelAggregate(); // a pending aggregate must not cover this view
   let entries;
   if (ids.length) {
     const cached = new Map(force ? [] : loadedTraces().map((t) => [t.traceId, t.data]));
@@ -937,7 +934,7 @@ const SVC_COLORS = 16;
 
 // svcHue is the hue of colour index i. Within a band, consecutive indexes are
 // 135° apart, so the first apps of a trace never get neighbouring hues.
-export function svcHue(i) {
+function svcHue(i) {
   i %= SVC_COLORS;
   return (((i * 3) % 8) * 45 + (i >= 8 ? 22.5 : 0) + 25) % 360;
 }
