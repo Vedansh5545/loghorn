@@ -89,6 +89,9 @@ func (t *tempStore) listen() error {
 	mux.HandleFunc("POST "+sock.StopPath, func(w http.ResponseWriter, r *http.Request) {
 		if t.serving {
 			w.WriteHeader(http.StatusAccepted)
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush() // the 202 is out before cleanup closes the connection
+			}
 			t.stopOnce.Do(func() { close(t.stop) })
 			return
 		}

@@ -390,7 +390,7 @@ func TestImportTempServeUnderAgent(t *testing.T) {
 	}
 	line = strings.Replace(line, " loghorn query", " '"+buildLoghorn(t)+"' query", 1)
 	cmd := exec.Command("sh", "-c", line)
-	cmd.Env = append(append(os.Environ(), "CLAUDECODE=1"), testenv.HomeEnv(t.TempDir())...)
+	cmd.Env = append(append(os.Environ(), "CLAUDECODE=1", "LOGHORN_DATA_DIR="+t.TempDir()), testenv.HomeEnv(t.TempDir())...)
 	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "count_star()\n3\n" && string(out) != "count(*)\n3\n" {
 		t.Errorf("query line: %v, %q", err, out)
 	}
@@ -428,7 +428,13 @@ func TestImportTempCommandStop409(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	done := false
+	defer func() {
+		if !done {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
 	select {
 	case <-out.seen:
 	case <-time.After(10 * time.Second):
@@ -442,6 +448,13 @@ func TestImportTempCommandStop409(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(b), "ends with that command") {
 		t.Errorf("stop = %s %q, want 409 with the message", resp.Status, b)
+	}
+	path := strings.TrimSpace(out.String())
+	_ = terminate(cmd)
+	_ = cmd.Wait()
+	done = true
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("socket %s left behind (lstat err %v)", path, err)
 	}
 }
 
