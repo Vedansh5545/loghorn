@@ -69,6 +69,10 @@ type Options struct {
 	// "stdin", a GitHub job): /api/session reports it and the page shows it
 	// beside the title. Empty for serve.
 	Source string
+	// Temp marks the store of 'loghorn import -temp': /api/session reports
+	// it, so 'run' refuses it and 'status' says so, and /api/focus/locate
+	// drops the checkout's repo and branch when nothing matches.
+	Temp bool
 	// Host is serve's own host.name (what it gives OTLP that names none):
 	// /api/session reports it, and /api/focus/locate prefers it by default.
 	Host string
@@ -290,6 +294,7 @@ type sessionJSON struct {
 	OneShot    bool       `json:"oneShot,omitempty"`
 	Host       string     `json:"host"`
 	Source     string     `json:"source,omitempty"`
+	Temp       bool       `json:"temp,omitempty"`
 	// Error is why the counts are missing (zero): the store couldn't be
 	// read.
 	Error string `json:"error,omitempty"`
@@ -309,7 +314,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		Latest: timePtr(in.Latest), Count: in.Count, ConfigBase: s.o.ConfigBase,
 		PID: s.o.PID, Cwd: s.o.Cwd, Port: s.o.Port, Started: s.o.Started,
 		Version: s.o.Version, DataDir: s.o.DataDir, Socket: s.o.Socket, OTLPPort: s.o.OTLPPort,
-		OTLPGRPC: s.o.OTLPGRPCPort, OneShot: s.o.OneShot, Host: s.o.Host, Source: s.o.Source,
+		OTLPGRPC: s.o.OTLPGRPCPort, OneShot: s.o.OneShot, Host: s.o.Host, Source: s.o.Source, Temp: s.o.Temp,
 	})
 }
 

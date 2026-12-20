@@ -83,6 +83,11 @@ func cmdStatus(args []string, env cliEnv) int {
 		return 0
 	}
 
+	if up && sess.Temp {
+		fmt.Fprintf(env.stdout, "serve: a temporary store of 'loghorn import -temp' (pid %d, since %s); nothing is stored\nsource: %s\nsocket: %s\nweb: %s\n",
+			sess.PID, sess.Started.Local().Format("2006-01-02 15:04:05"), sess.Source, sess.Socket, sess.WebURL())
+		return 0
+	}
 	dataDir := sess.DataDir
 	if up {
 		inside := ""

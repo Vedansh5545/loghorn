@@ -131,6 +131,10 @@ type Session struct {
 	OneShot bool `json:"oneShot,omitempty"`
 	// Host is serve's own host.name; "" from a serve older than the focus.
 	Host string `json:"host,omitempty"`
+	// Temp is the store of 'loghorn import -temp': it takes no records.
+	Temp bool `json:"temp,omitempty"`
+	// Source is what a non-live view opened (a file, "stdin", a GitHub job).
+	Source string `json:"source,omitempty"`
 }
 
 // WebURL is the web page's address.

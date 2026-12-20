@@ -37,6 +37,12 @@ type fixture struct {
 
 func newFixture(t *testing.T, files ...string) *fixture {
 	t.Helper()
+	return newFixtureWith(t, func(*Options) {}, files...)
+}
+
+// newFixtureWith is newFixture with mod applied to the handler's options.
+func newFixtureWith(t *testing.T, mod func(*Options), files ...string) *fixture {
+	t.Helper()
 	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	st := store.New(store.ModeHistorical)
@@ -51,7 +57,9 @@ func newFixture(t *testing.T, files ...string) *fixture {
 		f.logs = append(f.logs, fmt.Sprintf(format, args...))
 		f.mu.Unlock()
 	}
-	f.srv = httptest.NewServer(New(Options{Store: st, ConfigBase: base, Now: func() time.Time { return now }, Logf: logf}))
+	o := Options{Store: st, ConfigBase: base, Now: func() time.Time { return now }, Logf: logf}
+	mod(&o)
+	f.srv = httptest.NewServer(New(o))
 	t.Cleanup(f.srv.Close)
 	return f
 }

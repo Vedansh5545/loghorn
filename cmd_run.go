@@ -136,6 +136,10 @@ func cmdRun(args []string, env cliEnv) int {
 	default:
 		fmt.Fprintln(env.stderr, "loghorn: -serve ignored: something is on the socket but isn't answering")
 	}
+	if err == nil && sess.Temp {
+		fmt.Fprintf(env.stderr, "loghorn: the socket %s is a temporary 'loghorn import -temp' store, which takes no records; unset LOGHORN_SOCKET to record to serve\n", path)
+		return 1
+	}
 	if err == nil && srv == nil && sess.OneShot {
 		fmt.Fprintf(env.stderr, "loghorn: warning: the running serve is the one inside another 'loghorn run -serve' (pid %d); it stops when that run ends, and this run's records after that are lost. Start 'loghorn serve' for one that stays up.\n", sess.PID)
 	}

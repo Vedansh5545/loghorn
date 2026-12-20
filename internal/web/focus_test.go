@@ -267,3 +267,39 @@ func TestFocusURL(t *testing.T) {
 	code, b := fx.do(t, http.MethodGet, "/api/focus/locate?branch=x&tests=maybe", "", "")
 	wantError(t, code, 400, b)
 }
+
+// TestFocusLocateTempDropsWorktree: a temporary store's locate that finds
+// nothing answers app and env only; a match is the same as serve's.
+func TestFocusLocateTempDropsWorktree(t *testing.T) {
+	line := strings.Replace(focusSpanLine("1", "11", "", "GET /a", "server", "01", "main", "I1"),
+		`"otel.resource.vcs.ref.head.name"`, `"otel.resource.vcs.repository.url.full":"https://github.com/me/shop","otel.resource.vcs.ref.head.name"`, 1)
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(p, []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	type located struct {
+		Step  string
+		App   string
+		Focus map[string]*string
+	}
+	none := "/api/focus/locate?repo=" + url.QueryEscape("git@github.com:me/other.git") + "&branch=new&host=laptop&app=shop"
+	match := "/api/focus/locate?repo=" + url.QueryEscape("https://github.com/me/shop") + "&branch=main&host=laptop"
+	for _, temp := range []bool{false, true} {
+		f := newFixtureWith(t, func(o *Options) { o.Temp = temp }, p)
+		var got located
+		f.getJSON(t, none, &got)
+		_, hasRepo := got.Focus["repo"]
+		_, hasBranch := got.Focus["branch"]
+		if got.Step != "none" || got.App != "shop-api" || got.Focus["env"] == nil {
+			t.Errorf("temp=%v none: %+v", temp, got)
+		}
+		if hasRepo == temp || hasBranch == temp {
+			t.Errorf("temp=%v none: focus %v (repo %v, branch %v)", temp, got.Focus, hasRepo, hasBranch)
+		}
+		got = located{}
+		f.getJSON(t, match, &got)
+		if got.Step != "repo+branch" || got.Focus["repo"] == nil || *got.Focus["branch"] != "main" {
+			t.Errorf("temp=%v match: %+v", temp, got)
+		}
+	}
+}
