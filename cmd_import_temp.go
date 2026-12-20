@@ -40,6 +40,9 @@ type tempStore struct {
 	command  []string       // the command run against it, for /api/stop's refusal
 	sigs     chan os.Signal // signal.Notify'd from just before the socket exists
 	once     sync.Once
+	serving  bool          // -serve: /api/stop ends it (202) instead of refusing (409)
+	stop     chan struct{} // closed by an accepted /api/stop
+	stopOnce sync.Once
 }
 
 // tempLoad is what a -temp loader filled.
@@ -84,6 +87,11 @@ func (t *tempStore) listen() error {
 	t.ln = ln
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+sock.StopPath, func(w http.ResponseWriter, r *http.Request) {
+		if t.serving {
+			w.WriteHeader(http.StatusAccepted)
+			t.stopOnce.Do(func() { close(t.stop) })
+			return
+		}
 		http.Error(w, fmt.Sprintf("this store belongs to 'loghorn import -temp -- %s' and ends with that command", strings.Join(t.command, " ")), http.StatusConflict)
 	})
 	mux.Handle("/", t.ws.handler)
@@ -275,6 +283,8 @@ func importTemp(o importOpts, cfg config.Config, cwd string, env cliEnv) int {
 	if load.github {
 		app = ""
 	}
+	t.serving = o.serve
+	t.stop = make(chan struct{})
 	t.notifySignals()
 	if err := t.listen(); err != nil {
 		t.cleanup()
@@ -282,9 +292,44 @@ func importTemp(o importOpts, cfg config.Config, cwd string, env cliEnv) int {
 		return 1
 	}
 	fmt.Fprintln(env.stderr, loadLine(n, load.spans, load.from, app, load.github || o.tests))
+	if o.serve {
+		return serveTemp(t, load.github || o.tests, env)
+	}
 	status := runTempCommand(t, o.command, env)
 	t.cleanup()
 	return status
+}
+
+// serveTemp is -temp -serve once the load line is out: the socket path alone
+// on stdout (what a script captures), the web view and a query line on
+// stderr, then it keeps the store up until SIGINT, SIGTERM, SIGHUP or an
+// accepted POST /api/stop, cleans up and returns 0. It serves whether or not
+// stdin is a terminal, and makes no agent check: it only reads.
+func serveTemp(t *tempStore, tests bool, env cliEnv) int {
+	fmt.Fprintln(env.stdout, t.sockPath)
+	if f, ok := env.stdout.(interface{ Sync() error }); ok {
+		_ = f.Sync()
+	}
+	url, flag := t.ws.url, ""
+	if tests {
+		url += "?mode=tests"
+		flag = " -tests"
+	}
+	fmt.Fprintf(env.stderr, "loghorn: web view at %s\n", url)
+	fmt.Fprintln(env.stderr, "loghorn: query it with")
+	fmt.Fprintf(env.stderr, "  LOGHORN_SOCKET=%s loghorn query -sql%s 'SELECT count(*) FROM logs'\n", t.sockPath, flag)
+	fmt.Fprintf(env.stderr, "loghorn: serving until Ctrl-C (pid %d); nothing is stored\n", os.Getpid())
+	for {
+		select {
+		case s := <-t.sigs:
+			if s == syscall.SIGQUIT {
+				continue // the terminal's quit is not a stop
+			}
+		case <-t.stop:
+		}
+		t.cleanup()
+		return 0
+	}
 }
 
 // tempLog loads one finished log into the temporary store: a file, stdin,

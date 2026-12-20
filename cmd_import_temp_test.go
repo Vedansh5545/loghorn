@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -285,5 +286,182 @@ func TestTempSocketPath(t *testing.T) {
 	p, err := tempSocketPath()
 	if err != nil || !tempSockRE.MatchString(p) || len(p) > sock.MaxPath {
 		t.Fatalf("tempSocketPath = %q, %v", p, err)
+	}
+}
+
+// tempServe is a running 'import -temp -serve': stdout and stderr as they
+// arrive, with a pipe held open on stdin (a script's, not a terminal's).
+type tempServe struct {
+	cmd    *exec.Cmd
+	out    *watchWriter
+	stderr *watchWriter
+	path   string
+	stdin  io.WriteCloser
+}
+
+// startTempServe starts import -temp -serve with args and waits for its last
+// stderr line. extraEnv comes after the test environment, so it wins.
+func startTempServe(t *testing.T, extraEnv []string, args ...string) *tempServe {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	t.Cleanup(cancel)
+	cmd := loghornCmd(t, ctx, t.TempDir(), append([]string{"import", "-temp", "-serve"}, args...)...)
+	cmd.Env = append(cmd.Env, extraEnv...)
+	s := &tempServe{cmd: cmd, out: newWatchWriter("\n"), stderr: newWatchWriter("nothing is stored\n")}
+	cmd.Stdout, cmd.Stderr = s.out, s.stderr
+	var err error
+	if s.stdin, err = cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	select {
+	case <-s.stderr.seen:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("not serving; stderr %q", s.stderr.String())
+	}
+	<-s.out.seen
+	s.path = strings.TrimSuffix(s.out.String(), "\n")
+	if !tempSockRE.MatchString(s.path) {
+		t.Fatalf("stdout %q is not a temporary socket path alone", s.out.String())
+	}
+	return s
+}
+
+// wait expects the exit code 0 within 10 s and the socket gone.
+func (s *tempServe) wait(t *testing.T) {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- s.cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("import did not exit; stderr %q", s.stderr.String())
+	}
+	if c := s.cmd.ProcessState.ExitCode(); c != 0 {
+		t.Errorf("exit %d, want 0; stderr %q", c, s.stderr.String())
+	}
+	if _, err := os.Lstat(s.path); !os.IsNotExist(err) {
+		t.Errorf("socket %s left behind (lstat err %v)", s.path, err)
+	}
+}
+
+func TestImportTempServeStdout(t *testing.T) {
+	unixOnly(t, "SIGTERM")
+	s := startTempServe(t, nil, captureFile(t))
+	if got := s.out.String(); got != s.path+"\n" {
+		t.Errorf("stdout while serving %q, want %q", got, s.path+"\n")
+	}
+	for _, want := range []string{
+		"loghorn: loaded 3 records from capture.json, as app capture\n",
+		"loghorn: web view at http://127.0.0.1:",
+		"loghorn: query it with\n  LOGHORN_SOCKET=" + s.path + " loghorn query -sql 'SELECT count(*) FROM logs'\n",
+		"loghorn: serving until Ctrl-C (pid ",
+		"); nothing is stored\n",
+	} {
+		if !strings.Contains(s.stderr.String(), want) {
+			t.Errorf("stderr %q lacks %q", s.stderr.String(), want)
+		}
+	}
+	if err := terminate(s.cmd); err != nil {
+		t.Fatal(err)
+	}
+	s.wait(t)
+	if got := s.out.String(); got != s.path+"\n" {
+		t.Errorf("stdout after exit %q, want %q", got, s.path+"\n")
+	}
+}
+
+// Under an AI agent import -temp -serve still serves (only serve and
+// run -serve refuse), and the printed query line works against it.
+func TestImportTempServeUnderAgent(t *testing.T) {
+	unixOnly(t, "SIGTERM and sh")
+	s := startTempServe(t, []string{"CLAUDECODE=1"}, captureFile(t))
+	var line string
+	for _, l := range strings.Split(s.stderr.String(), "\n") {
+		if strings.HasPrefix(l, "  LOGHORN_SOCKET=") {
+			line = strings.TrimSpace(l)
+		}
+	}
+	if line == "" {
+		t.Fatalf("no query line in %q", s.stderr.String())
+	}
+	line = strings.Replace(line, " loghorn query", " '"+buildLoghorn(t)+"' query", 1)
+	cmd := exec.Command("sh", "-c", line)
+	cmd.Env = append(append(os.Environ(), "CLAUDECODE=1"), testenv.HomeEnv(t.TempDir())...)
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "count_star()\n3\n" && string(out) != "count(*)\n3\n" {
+		t.Errorf("query line: %v, %q", err, out)
+	}
+	sess, err := sock.Probe(s.path)
+	if err != nil || !sess.Temp || sess.DataDir != "" || sess.OTLPPort != 0 {
+		t.Errorf("session %+v, %v", sess, err)
+	}
+	if err := terminate(s.cmd); err != nil {
+		t.Fatal(err)
+	}
+	s.wait(t)
+}
+
+func TestImportTempServeStop(t *testing.T) {
+	unixOnly(t, "unix sockets in /tmp")
+	s := startTempServe(t, nil, captureFile(t))
+	resp, err := sock.Client(s.path).Post("http://loghorn"+sock.StopPath, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Errorf("stop = %s, want 202", resp.Status)
+	}
+	s.wait(t)
+}
+
+func TestImportTempCommandStop409(t *testing.T) {
+	unixOnly(t, "sleep")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := loghornCmd(t, ctx, t.TempDir(), "import", "-temp", captureFile(t), "--", "sh", "-c", `echo "$LOGHORN_SOCKET"; exec sleep 30`)
+	out := newWatchWriter(".sock\n")
+	cmd.Stdout = out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+	select {
+	case <-out.seen:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no socket path")
+	}
+	resp, err := sock.Client(strings.TrimSpace(out.String())).Post("http://loghorn"+sock.StopPath, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(string(b), "ends with that command") {
+		t.Errorf("stop = %s %q, want 409 with the message", resp.Status, b)
+	}
+}
+
+// The web URL opens test mode for a GitHub load and for a file with -tests.
+func TestImportTempServeModeTests(t *testing.T) {
+	unixOnly(t, "SIGTERM")
+	env, _ := withStubGH(t, nil)
+	for name, tc := range map[string]struct {
+		env  []string
+		args []string
+	}{
+		"github": {env, []string{"-gh-run", "900", "-gh-all-jobs"}},
+		"file":   {nil, []string{"-tests", captureFile(t)}},
+	} {
+		s := startTempServe(t, tc.env, tc.args...)
+		if !regexp.MustCompile(`web view at http://127\.0\.0\.1:\d+/\?mode=tests\n`).MatchString(s.stderr.String()) ||
+			!strings.Contains(s.stderr.String(), "loghorn query -sql -tests 'SELECT") {
+			t.Errorf("%s: stderr %q lacks mode=tests and -tests", name, s.stderr.String())
+		}
+		_ = terminate(s.cmd)
+		s.wait(t)
 	}
 }

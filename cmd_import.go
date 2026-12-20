@@ -241,7 +241,7 @@ func cmdImport(args []string, env cliEnv) int {
 	case !o.temp:
 		fmt.Fprintln(env.stderr, "loghorn: import without -temp is not built yet")
 		return 1
-	case o.serve, since:
+	case since:
 		fmt.Fprintln(env.stderr, "loghorn: this form of import -temp is not built yet")
 		return 1
 	}
