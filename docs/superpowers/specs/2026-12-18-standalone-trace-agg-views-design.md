@@ -1,6 +1,6 @@
 # Trace and Aggregate as standalone views — design
 
-Date: 2026-12-18. Status: draft, awaiting approval.
+Date: 2026-12-18. Status: approved 2026-12-20.
 
 Decided with the user 2026-12-18: approach A; Trace filter fixed to
 `trace_id`; same scale by default; Aggregate takes `trace_id in [...]`;
