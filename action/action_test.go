@@ -532,7 +532,8 @@ func TestActionYAML(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(data)
+	// A checkout on Windows has CRLF line ends.
+	text := strings.ReplaceAll(string(data), "\r\n", "\n")
 	runs := regexp.MustCompile(`(?m)^\s+(?:- )?run: (.*)$`).FindAllStringSubmatch(text, -1)
 	if len(runs) != 3 {
 		t.Errorf("%d run: lines, want 3", len(runs))
