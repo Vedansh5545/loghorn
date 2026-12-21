@@ -50,6 +50,19 @@ func unwrapLines(err error) error {
 	return rewrite(err, msg)
 }
 
+// memoryHint is err, when DuckDB ran out of memory, with the way out in
+// place of DuckDB's own advice, which is to change settings -sql can't.
+func memoryHint(err error) error {
+	if err == nil || !strings.HasPrefix(err.Error(), "Out of Memory Error") {
+		return err
+	}
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	return rewrite(err, first+`
+A sort, join or GROUP BY holds every column it carries. Name fewer columns (raw and attributes
+are the widest), bound time, or pick the rows by seq first and read their columns after:
+  SELECT * FROM spans WHERE seq IN (SELECT seq FROM spans WHERE … ORDER BY time DESC LIMIT 20)`)
+}
+
 var (
 	// DuckDB's answer to a.b where no table or alias a exists.
 	missingTableRE = regexp.MustCompile(`Referenced table "([^"]+)" not found`)

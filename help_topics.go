@@ -247,7 +247,16 @@ attributes; attributes->>'$.a.b' reads the nested form, which is not stored.
 
 Wide columns: raw and attributes each hold a whole record, often over a
 kilobyte, as can events, exception.stacktrace and db.query.text: name the
-columns that you need instead of SELECT *. To see which attribute paths a query's
+columns that you need instead of SELECT *. A sort holds every column it
+carries, so one over many rows can run out of memory. A plain SELECT … FROM
+spans or logs WHERE … ORDER BY … LIMIT n does not: only the rows shown are
+read whole. In a query of another shape (a join, a WITH, a subquery, a window
+function), pick the rows by seq first and read their wide columns after:
+  loghorn query -sql @- <<'SQL'
+  WITH slow AS (SELECT seq FROM spans WHERE "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 20)
+  SELECT time, name, attributes FROM spans WHERE seq IN (SELECT seq FROM slow)
+  SQL
+To see which attribute paths a query's
 rows carry, in what share of rows, and how long their values run (biggest
 first):
   loghorn query -sql @- <<'SQL'
