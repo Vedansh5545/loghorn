@@ -31,6 +31,9 @@ loghorn query '/?q=…'                            # no host: the running serve,
   (built-ins included) is also a view, `favorites."<id>"`, holding those columns, with
   both names where OTel renamed an attribute. `loghorn.fields` lists field paths with their SQL names
   and counts per day, and `loghorn.attr(attributes, 'key')` reads a flat dotted key.
+  `loghorn.columns` lists the columns of `logs` and `spans`, marking the fast ones: those stored on
+  their own rather than parsed from each record's JSON. `DESCRIBE` before any query lists its
+  result's columns without running it.
   `logs`, `spans` and `loghorn.instances` hold app data only, or test data only with
   `-tests`. Under `-tests`, `loghorn.test_cases` has a row per test case, and
   `loghorn.flaky_tests` and `loghorn.test_regressions` are built over it (`loghorn help tests`).

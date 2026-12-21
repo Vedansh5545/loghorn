@@ -76,14 +76,59 @@ func TestStoreSQLTopNFallsBack(t *testing.T) {
 
 func TestMemoryHint(t *testing.T) {
 	in := errors.New("Out of Memory Error: failed to allocate data of size 16.0 MiB (4.0 GiB/4.0 GiB used)\n\nPossible solutions:\n* Reducing the number of threads (SET threads=X)")
-	err := memoryHint(in)
+	err := memoryHint(in, "SELECT name FROM spans", 1)
 	if got := err.Error(); !strings.Contains(got, "4.0 GiB used") || !strings.Contains(got, "WHERE seq IN (SELECT seq FROM spans") || strings.Contains(got, "SET threads") {
 		t.Errorf("hint: %s", got)
 	}
 	if !errors.Is(err, in) {
 		t.Error("the cause is lost")
 	}
-	if other := errors.New("Binder Error: x"); memoryHint(other) != other || memoryHint(nil) != nil {
+	if other := errors.New("Binder Error: x"); memoryHint(other, "", 300) != other || memoryHint(nil, "", 300) != nil {
 		t.Error("another error changed")
+	}
+}
+
+// TestMemoryHintWide: a wide result is told its column count and how to list
+// the columns, with SQL that runs.
+func TestMemoryHintWide(t *testing.T) {
+	in := errors.New("Out of Memory Error: failed to allocate\n\nPossible solutions:\n* x")
+	s := sqlStore(t, 3)
+	for _, c := range []struct{ q, source string }{
+		{"SELECT * FROM logs", "logs"},
+		{"SELECT * FROM spans", "spans"},
+		{"SELECT s.* FROM spans s JOIN logs l USING (trace_id)", "spans"},
+	} {
+		got := memoryHint(in, c.q, 237).Error()
+		if !strings.Contains(got, "returns 237 columns") || !strings.Contains(got, "DESCRIBE <this query>") || !strings.Contains(got, "source = '"+c.source+"'") {
+			t.Errorf("%s: %s", c.q, got)
+		}
+		for _, line := range strings.Split(got, "\n") {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, "SELECT * FROM loghorn.columns") {
+				res := sqlRows(t, s, line, 100)
+				if c.source == "logs" && len(res.Rows) == 0 {
+					t.Errorf("no columns: %s", line)
+				}
+			}
+		}
+	}
+}
+
+// TestCountColumns: the count is of the query's own result, whatever its
+// shape, and 0 for one that can't be described.
+func TestCountColumns(t *testing.T) {
+	s := sqlStore(t, 3)
+	all := len(sqlRows(t, s, "SELECT * FROM logs", 1).Columns) // makes the model too
+	if all < wideResult/2 {
+		t.Fatalf("logs has %d columns", all)
+	}
+	for q, want := range map[string]int{
+		"SELECT * FROM logs ORDER BY time -- all":                    all,
+		"WITH l AS (SELECT * FROM logs) SELECT l.*, 1 AS one FROM l": all + 1,
+		"SELECT seq, time FROM (SELECT * FROM logs)":                 2,
+		"SELECT nope FROM logs":                                      0,
+	} {
+		if got := s.countColumns(context.Background(), q); got != want {
+			t.Errorf("%s: %d columns, want %d", q, got, want)
+		}
 	}
 }

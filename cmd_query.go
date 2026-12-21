@@ -40,6 +40,7 @@ With -sql, run one read-only DuckDB query over the running serve's records
 value cut to 500 bytes (-max-cell), about 64 KiB in all (-max-bytes), and
 10 s (-timeout); a note on stderr says when rows or values were cut.
   loghorn query -sql 'SELECT * FROM loghorn.tables'
+  loghorn query -sql 'SELECT * FROM loghorn.columns'
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
 
 -tests  test data instead of app data ('loghorn help tests')

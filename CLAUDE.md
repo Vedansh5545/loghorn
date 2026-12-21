@@ -393,6 +393,9 @@ float64 math.
   archives (`timeBound` in `internal/query/sqlrun.go`). A test of it must
   not wrap the query in `count(*)`: that drops the wide columns, and it
   looks fast.
+- `loghorn.columns` (`columnsView`) marks a column `fast` when `storedRead`
+  reads it from a stored column; the help and the out-of-memory hint send
+  callers there, so never hand-write that list elsewhere.
 - `relation` reads a field from its own column where the writer (`row`)
   fills it with exactly what the JSON read gives (`storedRead`); a
   `TestStoredReadParity` case must cover any new one, and a writer change

@@ -116,6 +116,7 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite, 
 	core, views := duckstore.ModelDDL(model)
 	defer s.read()()
 	var res SQLResult
+	columns := 0 // of a result that ran out of memory
 	err = s.e.WithModel(ctx, core, views, func() error {
 		done := false
 		err := s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
@@ -137,12 +138,28 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite, 
 			return err
 		}
 		// A transaction of its own: a failed step has ended the first.
-		return s.e.ReadOnly(ctx, func(conn *sql.Conn) (err error) {
+		err = s.e.ReadOnly(ctx, func(conn *sql.Conn) (err error) {
 			res, err = runCapped(ctx, conn, q, max)
 			return err
 		})
+		if outOfMemory(err) {
+			columns = s.countColumns(ctx, q)
+		}
+		return err
 	})
-	return res, memoryHint(dottedHint(err, q, tables))
+	return res, memoryHint(dottedHint(err, q, tables), q, columns)
+}
+
+// countColumns is how many columns q's result has, without running q, or 0
+// when that can't be told (ctx has ended, say).
+func (s *Store) countColumns(ctx context.Context, q string) (n int) {
+	err := s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
+		return conn.QueryRowContext(ctx, "SELECT count(*) FROM (DESCRIBE\n"+q+"\n)").Scan(&n)
+	})
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 // capped is q as SQL runs it: at most max+1 rows, one more than it returns,

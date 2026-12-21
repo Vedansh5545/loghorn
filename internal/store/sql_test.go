@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -164,7 +165,7 @@ func TestStoreSQLOneTablePerSource(t *testing.T) {
 	if n := sqlRows(t, s, `SELECT count(*) FROM logs`, 10).Rows[0][0]; n != int64(4) {
 		t.Fatalf("logs has %v records, want 4", n)
 	}
-	if got := fmt.Sprint(sqlRows(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, 10).Rows); got != "[[loghorn.favorites] [loghorn.fields] [loghorn.flaky_tests] [loghorn.instances] [loghorn.test_cases] [loghorn.test_regressions] [logs] [spans]]" {
+	if got := fmt.Sprint(sqlRows(t, s, `SELECT name FROM loghorn.tables ORDER BY name`, 10).Rows); got != "[[loghorn.\"columns\"] [loghorn.favorites] [loghorn.fields] [loghorn.flaky_tests] [loghorn.instances] [loghorn.test_cases] [loghorn.test_regressions] [logs] [spans]]" {
 		t.Fatalf("loghorn.tables = %s", got)
 	}
 }
@@ -292,6 +293,52 @@ func TestModelAttributesColumn(t *testing.T) {
 	res := sqlRows(t, s, `SELECT attributes->>'http.route', attributes->>'$.http.route', list_contains(json_keys(attributes), '_nested.http.route') FROM logs`, 10)
 	if got := fmt.Sprint(res.Rows); got != "[[b <nil> true]]" {
 		t.Fatalf("rows %s", got)
+	}
+}
+
+// TestColumnsView: loghorn.columns lists each column of logs and spans once,
+// with the type DuckDB gives it; fast ones are those stored on their own.
+func TestColumnsView(t *testing.T) {
+	s := New(ModeLive)
+	s.Add(logRecord(t, sqlLine(1, "api", `,"http.route":"/a","end":"x","seq":7,"process.pid":5`)), time.Time{})
+	s.Flush()
+	for _, tbl := range []string{"logs", "spans"} {
+		got := sqlRows(t, s, `SELECT sql_name, sql_type FROM loghorn.columns WHERE source = '`+tbl+`' ORDER BY ALL`, 500).Rows
+		// The columns of tbl as loghorn.tables' own name rule and DuckDB give them.
+		want := sqlRows(t, s, `SELECT DISTINCT unnest(string_split(columns, ', ')) AS c FROM loghorn.tables WHERE name = '`+tbl+`' ORDER BY c`, 500).Rows
+		var a, b []string
+		for _, r := range got {
+			a = append(a, fmt.Sprintf("%v %v", r[0], r[1]))
+		}
+		for _, r := range want {
+			b = append(b, fmt.Sprint(r[0]))
+		}
+		slices.Sort(a)
+		slices.Sort(b)
+		if !slices.Equal(a, b) {
+			t.Errorf("%s:\n got %q\nwant %q", tbl, a, b)
+		}
+	}
+	const promoted = `"deployment.environment.name", "otel.scope.name", "process.pid", "service.instance.id", "service.name", "service.namespace", `
+	const vcs = `"vcs.ref.head.name", "vcs.repository.url.full"`
+	for tbl, want := range map[string]string{
+		"logs":  promoted + vcs + `, app_key, env_key, seq, severity, test, "time"`,
+		"spans": promoted + `"span.kind", ` + vcs + `, app_key, duration_ms, env_key, parent_span_id, seq, severity, span_id, test, "time", trace_id`,
+	} {
+		got := fmt.Sprint(sqlRows(t, s, `SELECT string_agg(sql_name, ', ' ORDER BY trim(sql_name, '"') <> sql_name AND sql_name LIKE '%.%' DESC, trim(sql_name, '"')) FROM loghorn.columns WHERE fast AND source = '`+tbl+`'`, 1).Rows[0][0])
+		if got != want {
+			t.Errorf("fast columns of %s:\n got %s\nwant %s", tbl, got, want)
+		}
+	}
+	// n is the count of a field; unused is 0, and a column not read from the
+	// key of its name has none, whatever that key's own tally (here seq).
+	for col, want := range map[string]string{
+		`"http.route"`: "[[false 1]]", "trace_id": "[[false 0]]", "seq": "[[true <nil>]]",
+		`"process.pid"`: "[[true <nil>]]", `"service.namespace"`: "[[true <nil>]]", `"host.name"`: "[[false <nil>]]",
+	} {
+		if got := fmt.Sprint(sqlRows(t, s, `SELECT fast, n FROM loghorn.columns WHERE source = 'logs' AND sql_name = '`+col+`'`, 5).Rows); got != want {
+			t.Errorf("%s: fast, n = %s, want %s", col, got, want)
+		}
 	}
 }
 
