@@ -297,16 +297,26 @@ values win, as today. On GitHub Actions (`GITHUB_ACTIONS=true`):
   `cicd.pipeline.run.url.full` (with the attempt), from `GITHUB_WORKFLOW`,
   `GITHUB_RUN_ID` and friends. `import` puts the same run ID on job logs.
 
-An app may ignore the variable, so the summary's `resource` holds the same
-keys and a reader can fill them in.
+**Every row carries them.** An SDK may ignore the variable, or drop all of it
+over one bad character, and an app may build its own resource. So `collect`
+also adds the whole set, the user's `OTEL_RESOURCE_ATTRIBUTES` pairs included,
+to each resource it receives, for logs, spans and metrics alike, before the
+line is written. A key the resource already has keeps the app's value. A
+workflow can so tag everything a job emits:
+
+```yaml
+env:
+  OTEL_RESOURCE_ATTRIBUTES: team=payments,test.tier=unit
+```
+
+The summary's `resource` holds the same set.
 
 ## What later work can rely on
 
 For whoever builds the artifact import (#45):
 
 - `loghorn.run.id` identifies one `collect`: the key for skipping what is
-  already stored. It is on the records of an app that honours the variable,
-  and always in the summary.
+  already stored. `collect` puts it on every resource, and in the summary.
 - A missing `ended` marks a run cut short.
 - The summary is the one file in loghorn's own format. It is a help, not a
   requirement: the data files must import without it, or with a `version`
@@ -373,6 +383,8 @@ wrapping command, OTLP/JSON Lines as the artifact format, and the slim build.
   HTTP/protobuf and gRPC on the one port, and from posted OTLP/JSON fixtures.
 - The same from Node's HTTP and gRPC exporters, run by a CI workflow that
   installs them at pinned versions (no Node project is added to the Go tests).
+- Every row carries the `OTEL_RESOURCE_ATTRIBUTES` pairs and
+  `loghorn.run.id`, also from an app that ignores the variable.
 - The status table above holds, each row with a test.
 - `collect` killed with SIGKILL mid-run leaves every acknowledged request as
   a whole, valid line (at most one unterminated line follows, at the end of a

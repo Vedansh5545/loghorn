@@ -137,6 +137,9 @@ Review: full
   - `func NewCaptureReceiver(capture Capture, refused func()) *Receiver`:
     `refused` runs once per request turned away as too large or malformed.
   - `func (r *Receiver) ServeBoth(ln net.Listener)`: HTTP and gRPC on `ln`.
+  - `func FillResource(req proto.Message, attrs []ResourceAttr)`: adds each
+    attribute, as a string value, to every resource of the request that lacks
+    its key; a missing `Resource` is created; all three signals.
   - `Drain` works on it with its documented contract: no `Capture` call
     starts or is running once it returns.
 
@@ -153,6 +156,9 @@ Review: full
     protocol, each call `refused` once and `Capture` never.
   - `TestCaptureDrain`: `Drain(0, 200ms)` with a `Capture` blocked in flight
     on gRPC returns, does not panic, and no `Capture` starts after it returns.
+  - `TestFillResource`, for each signal: a resource without the keys, one that
+    has `team` set to another value (kept), and a nil resource; two resources
+    in one request are both filled.
   - `TestCaptureHostGuard`: an HTTP request with `Host: example.com` gets 403.
 - [ ] **Step 2:** Run `go test ./internal/otlp -run Capture`. Expected: build failure.
 - [ ] **Step 3: Implement.** `ServeBoth` uses one `http.Server` with
@@ -291,6 +297,12 @@ Review: full
   - `TestRunCapturesSDK`: a child using the Go SDK sends a span over gRPC and a
     log record over HTTP. Both files hold them with `loghorn.run.id` equal to
     the summary's `run_id`, and stderr ends `loghorn: collected 1 log record, 1 span and 0 metric points`.
+  - `TestRunFillsAttributes`: with
+    `OTEL_RESOURCE_ATTRIBUTES=team=payments,note=a%20b` in `collect`'s
+    environment, a child that posts OTLP/JSON by hand for all three signals,
+    ignoring the variable, gets `team=payments`, `note=a b` and
+    `loghorn.run.id` on every resource; a resource that sets `team` itself
+    keeps its value; the summary's `resource` has the same pairs.
   - `TestRunNothingReceived`: stderr has a warning naming the OpenTelemetry SDK and `OTEL_SDK_DISABLED`.
   - `TestRunForwardsSIGTERM` (Unix): signalling `collect` ends the child, and the summary has `ended`.
   - `TestRunKilled` (Unix): SIGKILL `collect` after 20 acknowledged requests:
@@ -307,7 +319,11 @@ Review: full
   `MkdirAll` (0700); summary; `otlp.Listen`; `ServeBoth`; signals; child;
   wait; `Drain(500*time.Millisecond, 3*time.Second)`; close files; final
   summary; closing message. `signal.Notify` takes SIGINT, SIGTERM and SIGHUP
-  before the child starts. SIGTERM and SIGHUP are forwarded; SIGINT only when
+  before the child starts. The capture passed to the receiver calls
+  `otlp.FillResource` and then `files.capture`; the attributes are the
+  `otlp.ParseResourceAttrs` pairs of the user's `OTEL_RESOURCE_ATTRIBUTES`,
+  then `identity.Collect`'s, then `loghorn.run.id`, in a fixed order. SIGTERM
+  and SIGHUP are forwarded; SIGINT only when
   stdin is not a terminal (`term.IsTerminal`), and is otherwise ignored, as
   the terminal sends it to the child. Do not import `internal/wrap`. The job
   in the stem is `GITHUB_JOB`. Opening line:
@@ -456,7 +472,7 @@ Review: full
 - Modify: `README.md`, `docs/guide/commands.md`, `docs/DECISIONS.md`, `CLAUDE.md`
 
 - [ ] **Step 1: Write `docs/guide/ci.md`**: the three-line action example; the
-  inputs table; several test steps or jobs; `output-dir` with crash reports;
+  inputs table; tagging every row with `OTEL_RESOURCE_ATTRIBUTES`; several test steps or jobs; `output-dir` with crash reports;
   what the files are; and the limits from the spec: a killed process loses its
   last batch, artifacts aren't masked, containers can't reach the receiver
   (#46). Say that importing the artifacts is not built yet (#45), and that the
