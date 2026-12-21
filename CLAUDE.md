@@ -280,6 +280,12 @@ nothing. When deleting code, grep the comments for its names too: comments in
 `tosql.go` and `sqlrun.go` once defined SQL behaviour by naming the Go
 functions they mirrored.
 
+## Tests that read repository files
+
+CI runs `go test ./...` on a Windows checkout, where git may write CRLF line
+ends. A Go test that reads a text file of the repository must turn CRLF into
+LF before it compares or parses it.
+
 ## Config lookups that walk up the tree
 
 A helper that searches upward for a repo's `.config/loghorn/` must stop at the
