@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,10 +16,16 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
-// importServer serves h on a unix socket under /tmp and returns its path.
+// importServer serves h on a unix socket under /tmp (short enough for
+// macOS's sun_path; Windows has no /tmp, so its temp dir there) and returns
+// its path.
 func importServer(t *testing.T, h http.HandlerFunc) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "lhimp")
+	base := "/tmp"
+	if runtime.GOOS == "windows" {
+		base = ""
+	}
+	dir, err := os.MkdirTemp(base, "lhimp")
 	if err != nil {
 		t.Fatal(err)
 	}

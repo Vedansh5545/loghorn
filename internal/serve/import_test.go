@@ -132,7 +132,9 @@ func TestImportNotOnWebPort(t *testing.T) {
 func TestImportUnderTinyQueue(t *testing.T) {
 	s := start(t, testOpts(t))
 	s.st.SetMaxQueue(1)
-	const n = 2000
+	// Every line past the first waits for room; with a queue of one each is
+	// its own write, so 2000 outlasted the client's minute on Windows CI.
+	const n = 300
 	lines := make([]string, n)
 	for i := range lines {
 		lines[i] = lineOf(fmt.Sprintf("line %d", i))
