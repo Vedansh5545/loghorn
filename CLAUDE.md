@@ -249,7 +249,8 @@
   filters: `state.trace` (`{ids, op}`), which `stateQ` writes into `q`
   only while Trace is on show and which survives other views in memory.
   Aggregate's rows are the query's own `state.filters` (`#triples`, Apply,
-  `filterRefused`), its Group by a fixed `trace_id`; an older page's
+  `filterRefused`), its GROUP BY a fixed `trace_id` (with a draft
+  `trace_id =` row, `syncAggDraft`, while no row names a field); an older page's
   `q.agg` or `agg=` URL is read once into filters (`aggToFilters`). The Trace view's
   span and focus stay URL parameters (`traceURLParams`); a focus on a span
   is its own entry, marked `history.state.traceFocus`. There is no view

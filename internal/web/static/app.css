@@ -274,8 +274,10 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .badge { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 11px; line-height: 16px; color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
 .badge-saved { color: var(--sev-notice); border-color: var(--sev-notice); }
 .tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-/* a fixed tag (Aggregate's Group by trace_id): read-only, greyed */
-.tag.tag-fixed { padding-right: 8px; color: var(--muted); background: transparent; border-style: dashed; cursor: default; }
+/* a fixed value (Aggregate's GROUP BY trace_id): shaped as the selects
+   above it, so its text lines up with theirs, and greyed as read-only */
+.sb-fixed { color: var(--muted); background: color-mix(in srgb, var(--line) 40%, var(--input-bg)); cursor: default; }
+.sb-fixed:focus { outline: none; }
 .suggestions { display: flex; flex-wrap: wrap; gap: 4px; flex-basis: 100%; max-height: 120px; overflow-y: auto; }
 .suggestion { font-family: var(--mono); font-size: 12px; padding: 1px 6px; }
 .field-menu { position: fixed; z-index: 30; overflow-y: auto; max-width: 420px; padding: 2px 0; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18); }
