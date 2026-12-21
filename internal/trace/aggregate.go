@@ -12,24 +12,20 @@ import (
 // AggCap is the most traces one aggregate merges; the most recent are kept.
 const AggCap = 1000
 
-// MaxPicked is the most traces an aggregate over hand-picked traces merges.
-const MaxPicked = 20
-
-// pickedName names the synthetic root over hand-picked traces whose roots
-// carry more than one name.
+// pickedName names the synthetic root over traces whose roots carry more
+// than one name.
 const pickedName = "selected traces"
 
 // AggOptions selects the traces Aggregate merges.
 type AggOptions struct {
-	Name string
-	App  string    // "" or "*": every app
-	From time.Time // zero: open
-	To   time.Time // zero: open
-	Cap  int       // <= 0 means AggCap
-	// TraceIDs, when non-empty, are the only candidate traces (the first
-	// MaxPicked after normalizing and deduping); App, From, To and Cap are
-	// ignored and Name is optional (see aggregatePicked).
+	// TraceIDs are the traces to merge, in order (normalized and deduped
+	// here): the query's trace set, most recent first.
 	TraceIDs []string
+	// Capped reports that more traces matched than TraceIDs holds.
+	Capped bool
+	// From and To are the query's resolved range (zero: open); they are
+	// reported, not applied.
+	From, To time.Time
 }
 
 // Slowest names the longest call of a merged node.
@@ -66,7 +62,7 @@ type OpNode struct {
 	Slowest        Slowest  `json:"slowest"`
 }
 
-// Operation is the aggregate of the traces whose operation root is named Name.
+// Operation is the aggregate of a set of traces.
 type Operation struct {
 	Name             string    `json:"name"`
 	App              string    `json:"app"`
@@ -82,8 +78,8 @@ type Operation struct {
 	TruncatedTraces  int       `json:"truncatedTraces"`
 	NodesTruncated   bool      `json:"nodesTruncated"`
 	Nodes            []OpNode  `json:"nodes"` // pre-order; never null
-	// Hand-picked traces only: the normalized IDs merged, and those named
-	// with no merged root (absent, or no root named Name).
+	// The normalized IDs merged, and those listed with no root (absent from
+	// the records, or with no span to merge).
 	TraceIDs []string `json:"traceIds,omitempty"`
 	Missing  []string `json:"missing,omitempty"`
 }
@@ -123,113 +119,19 @@ type merged struct {
 	slowSeq   int
 }
 
-// Aggregate merges the traces whose operation root (a span named o.Name whose
-// parent is absent or not in recs) matches o. One root per trace, the
-// earliest; the most recent o.Cap traces. It reports false when no root
-// matches. With o.TraceIDs it merges those traces instead (aggregatePicked).
+// Aggregate merges the traces o.TraceIDs names, in that order. A trace's
+// roots are its spans with no parent (or itself as parent), and, for each
+// parent ID absent from the trace, its earliest child (as opRoot.later
+// orders them). Every root of a trace merges: a second root of one name is a
+// second call of its node. Roots of more than one name go under a synthetic
+// root named pickedName, whose calls are the traces' extents (earliest root
+// start to latest root end). It reports false when no trace has a root.
 func Aggregate(recs []record.Record, o AggOptions) (Operation, bool) {
-	if len(o.TraceIDs) > 0 {
-		return aggregatePicked(recs, o)
-	}
-	limit := o.Cap
-	if limit <= 0 {
-		limit = AggCap
-	}
-	anyApp := o.App == "" || o.App == "*"
-
-	// Pass 1: every span ID, and the candidate roots.
-	ids := map[string]bool{}
-	var cands []opRoot
-	for i := range recs {
-		r := &recs[i]
-		if r.Source != record.SourceOtel {
-			continue
-		}
-		tid, sid := record.TraceRef(r.Fields)
-		if sid == "" {
-			continue
-		}
-		ids[sid] = true
-		if tid == "" {
-			continue
-		}
-		if name, _ := r.Fields["name"].(string); name != o.Name {
-			continue
-		}
-		if !anyApp && appOf(r) != o.App {
-			continue
-		}
-		if (!o.From.IsZero() && r.Time.Before(o.From)) || (!o.To.IsZero() && r.Time.After(o.To)) {
-			continue
-		}
-		p, _ := r.Fields["parent_span_id"].(string)
-		cands = append(cands, opRoot{tid, sid, record.NormalizeSpanID(p), r.Time, r.Seq})
-	}
-	first := map[string]opRoot{}
-	for _, c := range cands {
-		if c.parent != "" && c.parent != c.spanID && ids[c.parent] {
-			continue // a nested call
-		}
-		if f, ok := first[c.traceID]; !ok || f.later(c) {
-			first[c.traceID] = c
-		}
-	}
-	if len(first) == 0 {
-		return Operation{}, false
-	}
-	roots := make([]opRoot, 0, len(first))
-	for _, c := range first {
-		roots = append(roots, c)
-	}
-	sort.Slice(roots, func(i, j int) bool { return roots[i].later(roots[j]) })
-	out := Operation{Name: o.Name, App: o.App, From: o.From, To: o.To, Matched: len(roots), Cap: limit, Nodes: []OpNode{}}
-	if len(roots) > limit {
-		roots, out.Capped = roots[:limit], true
-	}
-
-	// Pass 2: the span records of the kept traces.
-	slot := make(map[string]int, len(roots))
-	for i, c := range roots {
-		slot[c.traceID] = i
-	}
-	groups := make([][]record.Record, len(roots))
-	for i := range recs {
-		r := &recs[i]
-		if r.Source != record.SourceOtel {
-			continue
-		}
-		tid, _ := record.TraceRef(r.Fields)
-		if k, ok := slot[tid]; ok {
-			groups[k] = append(groups[k], *r)
-		}
-	}
-
-	// Merge each trace's operation subtree, most recent trace first.
-	mg := newMerger(&out)
-	for ti, c := range roots {
-		tr, ok := Build(groups[ti], c.traceID, Limit)
-		groups[ti] = nil
-		if ok {
-			mg.add(tr, map[string]bool{c.spanID: true}, ti)
-		}
-	}
-	return mg.finish()
-}
-
-// aggregatePicked merges the traces o.TraceIDs names, in that order. A
-// trace's roots are its spans with no parent (or itself as parent), and, for
-// each parent ID absent from the trace, its earliest child (as opRoot.later
-// orders them); with o.Name, only those of that name. Every root of a trace
-// merges: a second root of one name is a second call of its node. Roots of
-// more than one name go under a synthetic root named pickedName, whose calls
-// are the traces' extents (earliest root start to latest root end). It
-// reports false when no trace has a root.
-func aggregatePicked(recs []record.Record, o AggOptions) (Operation, bool) {
 	var want []string
 	slot := map[string]int{}
 	for _, id := range o.TraceIDs {
 		n := record.NormalizeTraceID(id)
-		if _, dup := slot[n]; n == "" || dup || len(want) >= MaxPicked {
+		if _, dup := slot[n]; n == "" || dup {
 			continue
 		}
 		slot[n] = len(want)
@@ -246,10 +148,10 @@ func aggregatePicked(recs []record.Record, o AggOptions) (Operation, bool) {
 			groups[k] = append(groups[k], *r)
 		}
 	}
-	out := Operation{Name: o.Name, Cap: MaxPicked, Nodes: []OpNode{}}
+	out := Operation{From: o.From, To: o.To, Matched: len(want), Capped: o.Capped, Cap: AggCap, Nodes: []OpNode{}}
 	mg := newMerger(&out)
 	for ti, tid := range want {
-		rootIDs := pickedRoots(groups[ti], o.Name)
+		rootIDs := pickedRoots(groups[ti])
 		merged := false
 		if len(rootIDs) > 0 {
 			if tr, ok := Build(groups[ti], tid, Limit); ok {
@@ -263,22 +165,19 @@ func aggregatePicked(recs []record.Record, o AggOptions) (Operation, bool) {
 			out.Missing = append(out.Missing, tid)
 		}
 	}
-	out.Matched = out.Traces
 	op, ok := mg.finish()
 	if !ok {
 		return Operation{}, false
 	}
-	if op.Name == "" {
-		op.Name = pickedName
-		if roots := mg.roots(); len(roots) == 1 {
-			op.Name = mg.ms[roots[0]].name
-		}
+	op.Name = pickedName
+	if roots := mg.roots(); len(roots) == 1 {
+		op.Name = mg.ms[roots[0]].name
 	}
 	return op, true
 }
 
-// pickedRoots is the span IDs of one trace's roots (see aggregatePicked).
-func pickedRoots(recs []record.Record, name string) map[string]bool {
+// pickedRoots is the span IDs of one trace's roots (see Aggregate).
+func pickedRoots(recs []record.Record) map[string]bool {
 	ids := map[string]bool{}
 	for i := range recs {
 		if _, sid := record.TraceRef(recs[i].Fields); sid != "" {
@@ -291,9 +190,6 @@ func pickedRoots(recs []record.Record, name string) map[string]bool {
 		r := &recs[i]
 		tid, sid := record.TraceRef(r.Fields)
 		if sid == "" {
-			continue
-		}
-		if n, _ := r.Fields["name"].(string); name != "" && n != name {
 			continue
 		}
 		p, _ := r.Fields["parent_span_id"].(string)

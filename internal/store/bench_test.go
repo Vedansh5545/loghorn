@@ -123,7 +123,7 @@ func TestSpeedAtScale(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if _, ok := trace.Aggregate(set.Records, trace.AggOptions{Name: "op0", App: service, From: from, To: to}); !ok {
+				if _, ok := trace.Aggregate(set.Records, trace.AggOptions{TraceIDs: set.TraceIDs, Capped: set.Capped, From: from, To: to}); !ok {
 					return fmt.Errorf("no op0 roots")
 				}
 				return nil

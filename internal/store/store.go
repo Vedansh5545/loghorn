@@ -566,26 +566,6 @@ func (s *Store) TraceRecords(traceID string) ([]record.Record, error) {
 	return s.e.Records(context.Background(), "trace_id = ?", id)
 }
 
-// TracesRecords returns the records of every trace ids names (normalized;
-// empty and duplicate IDs dropped), of both modes and every app, as
-// TraceRecords does for one: the aggregate over hand-picked traces.
-func (s *Store) TracesRecords(ids []string) ([]record.Record, error) {
-	var args []any
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if n := record.NormalizeTraceID(id); n != "" && !seen[n] {
-			seen[n] = true
-			args = append(args, n)
-		}
-	}
-	if len(args) == 0 {
-		return nil, nil
-	}
-	where := "trace_id IN (?" + strings.Repeat(",?", len(args)-1) + ")"
-	defer s.read()()
-	return s.e.Records(context.Background(), where, args...)
-}
-
 // AggregateSet is what trace.Aggregate merges for a query (AggregateRecords).
 type AggregateSet struct {
 	// Records are every span of the traces in TraceIDs, of every app but

@@ -61,7 +61,7 @@ func TestDefaultFocus(t *testing.T) {
 		t.Errorf("nope: %d", n)
 	}
 	var agg struct{ Traces int }
-	f.getJSON(t, "/api/aggregate?name=GET%20%2Fa&app=shop-api&from=all", &agg)
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"shop-api"`, aSpans), &agg)
 	if agg.Traces != 3 {
 		t.Errorf("aggregate: %d traces; want 3", agg.Traces)
 	}
@@ -75,12 +75,10 @@ func TestDefaultFocusNotUnderAll(t *testing.T) {
 	if n := matched(t, f, "*", `,"focus":{"branch":"main"}`); n != 5 {
 		t.Errorf("all apps with a focus: %d; want 5", n)
 	}
-	for _, app := range []string{"", "*"} {
-		var agg struct{ Traces int }
-		f.getJSON(t, "/api/aggregate?name=GET%20%2Fa&from=all&app="+app+"&focus="+url.QueryEscape(`{"branch":"main"}`), &agg)
-		if agg.Traces != 4 {
-			t.Errorf("aggregate app %q: %d traces; want 4", app, agg.Traces)
-		}
+	var agg struct{ Traces int }
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"*"`, aSpans, `"focus":{"branch":"main"}`), &agg)
+	if agg.Traces != 4 {
+		t.Errorf("aggregate under All: %d traces; want 4", agg.Traces)
 	}
 	var got struct{ Favorites []listedResp }
 	f.getJSON(t, "/api/favorites?app=*&source=otel&from=all", &got)
