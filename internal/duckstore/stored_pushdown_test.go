@@ -50,7 +50,7 @@ func openStoredFixture(t *testing.T) *Engine {
 func TestStoredReadPushdown(t *testing.T) {
 	e := openStoredFixture(t)
 	min := plantest.Scans{Tables: 1, Parquet: 1}
-	fs := []schema.Field{{Path: "duration_ms", Type: schema.TFloat}, {Path: "service.name", Type: schema.TString}}
+	fs := []schema.Field{{Path: "duration_ms", Type: schema.TFloat}, {Path: "service.name", Type: schema.TString}, {Path: "span_id", Type: schema.TString}}
 	rel, args := e.Relation(record.SourceOtel, "*", false, fs, "", nil)
 	for _, c := range []struct {
 		name, q, col string
@@ -59,6 +59,7 @@ func TestStoredReadPushdown(t *testing.T) {
 	}{
 		{"relation duration", "SELECT _id FROM (" + rel + ") WHERE v0 > ?", "duration_ms", append(args[:len(args):len(args)], 5.5), 9},
 		{"relation service", "SELECT _id FROM (" + rel + ") WHERE v1 = ?", "service.name", append(args[:len(args):len(args)], "svc-1"), 9},
+		{"relation span_id", "SELECT _id FROM (" + rel + ") WHERE v2 = ?", "span_id", append(args[:len(args):len(args)], "0000000000000003"), 3},
 	} {
 		got := countRows(t, e, c.q, c.args)
 		if got != c.want {
@@ -80,7 +81,7 @@ func TestStoredReadPushdown(t *testing.T) {
 	for _, c := range []struct {
 		cond, col string
 		arg       any
-	}{{"v0 > ?", "duration_ms", 5.5}, {"v1 = ?", "service.name", "svc-1"}} {
+	}{{"v0 > ?", "duration_ms", 5.5}, {"v1 = ?", "service.name", "svc-1"}, {"v2 = ?", "span_id", "0000000000000003"}} {
 		if _, err := plantest.Check(e.DB(), "SELECT _id FROM ("+old+") WHERE "+c.cond, append(oargs[:len(oargs):len(oargs)], c.arg), c.col, min); err == nil {
 			t.Errorf("the JSON read of %s reached the scans: the check proves nothing", c.col)
 		}
@@ -89,12 +90,22 @@ func TestStoredReadPushdown(t *testing.T) {
 
 	core, views := ModelDDL(Model{Tables: []ModelTable{{Source: record.SourceOtel, Fields: fs}}})
 	err := e.WithModel(context.Background(), core, views, func() error {
-		q := "SELECT seq FROM spans WHERE duration_ms > 5.5"
-		if got := countRows(t, e, q, nil); got != 9 {
-			t.Errorf("spans: %d rows, want 9", got)
+		for _, c := range []struct {
+			q, col string
+			want   int
+		}{
+			{"SELECT seq FROM spans WHERE duration_ms > 5.5", "duration_ms", 9},
+			// A lookup by ID that also reads the wide columns (issue #37).
+			{"SELECT * FROM spans WHERE span_id = '0000000000000003'", "span_id", 3},
+		} {
+			if got := countRows(t, e, c.q, nil); got != c.want {
+				t.Errorf("%s: %d rows, want %d", c.q, got, c.want)
+			}
+			if _, err := plantest.Check(e.DB(), c.q, nil, c.col, min); err != nil {
+				return fmt.Errorf("%s: %w", c.q, err)
+			}
 		}
-		_, err := plantest.Check(e.DB(), q, nil, "duration_ms", min)
-		return err
+		return nil
 	})
 	if err != nil {
 		t.Error(err)

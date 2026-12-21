@@ -30,7 +30,9 @@ var storedFields = []string{
 // TestStoredReadParity: for every field storedRead reads from a column, as
 // every type, each row's value and bad flag are what reading the JSON gives
 // (the promoted columns as JSON, as before), for logs made from any fields
-// and for spans as record.NormalizeSpan makes them.
+// and for spans as record.NormalizeSpan makes them. The fields read bare
+// that are not promoted (severity, a span's IDs) are equal where the column
+// is set, and NULL and not bad where the field is not a string.
 func TestStoredReadParity(t *testing.T) {
 	g := newRig(t)
 	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
@@ -77,7 +79,7 @@ func TestStoredReadParity(t *testing.T) {
 		return "", readJSON
 	}
 	types := []schema.Type{"", schema.TString, schema.TJSON, schema.TInt, schema.TFloat, schema.TBool, schema.TDuration, schema.TTimestamp}
-	used := 0
+	used, set := 0, 0
 	for _, src := range []string{record.SourceLog, record.SourceOtel} {
 		for _, path := range storedFields {
 			for _, typ := range types {
@@ -92,7 +94,21 @@ func TestStoredReadParity(t *testing.T) {
 				if len(gotV) != len(storedValues) || len(wantV) != len(storedValues) {
 					t.Fatalf("%s %s: %d and %d rows", src, path, len(gotV), len(wantV))
 				}
+				_, form := storedRead(src, f)
+				bare := form == readColumn && !promoted(src, path)
 				for i := range gotV {
+					if bare && gotV[i] == nil && !normalizes(path, storedValues[i]) {
+						// Read bare, a value that is not a string, or an ID
+						// that doesn't normalize (all zeros), is NULL
+						// (storedRead); attributes still hold it.
+						if gotX[i] {
+							t.Errorf("%s %s as %q, value %s: bad", src, path, typ, storedValues[i])
+						}
+						continue
+					}
+					if bare && gotV[i] != nil {
+						set++
+					}
 					if !reflect.DeepEqual(gotV[i], wantV[i]) || gotX[i] != wantX[i] {
 						t.Errorf("%s %s as %q, value %s: column gives %#v bad %v, JSON %#v bad %v",
 							src, path, typ, storedValues[i], gotV[i], gotX[i], wantV[i], wantX[i])
@@ -104,6 +120,25 @@ func TestStoredReadParity(t *testing.T) {
 	if used < 20 {
 		t.Errorf("only %d fields read from a column", used)
 	}
+	if set < 50 {
+		t.Errorf("only %d values read bare from a set column: the check proves little", set)
+	}
+}
+
+// normalizes reports whether JSON value v of field path is one the writer
+// keeps in its column: a string, and for an ID one that normalizes to an ID.
+func normalizes(path, v string) bool {
+	var s string
+	if json.Unmarshal([]byte(v), &s) != nil {
+		return false
+	}
+	switch path {
+	case "trace_id":
+		return record.NormalizeTraceID(s) != ""
+	case "span_id", "parent_span_id":
+		return record.NormalizeSpanID(s) != ""
+	}
+	return true
 }
 
 // TestStoredReadForms: the fields read from a column, and how.
@@ -122,11 +157,14 @@ func TestStoredReadForms(t *testing.T) {
 		{record.SourceOtel, "duration_ms", schema.TFloat, readColumnOrBad},
 		{record.SourceOtel, "duration_ms", schema.TDuration, readJSON},
 		{record.SourceLog, "duration_ms", schema.TFloat, readJSON},
-		{record.SourceOtel, "trace_id", schema.TString, readColumnElseJSON},
+		{record.SourceOtel, "trace_id", schema.TString, readColumn},
+		{record.SourceOtel, "span_id", schema.TJSON, readColumn},
+		{record.SourceOtel, "parent_span_id", "", readColumn},
 		{record.SourceLog, "trace_id", schema.TString, readJSON},
 		{record.SourceOtel, "message", schema.TString, readJSON},
 		{record.SourceLog, "message", schema.TString, readColumnElseJSON},
-		{record.SourceLog, "severity", schema.TString, readColumnElseJSON},
+		{record.SourceLog, "severity", schema.TString, readColumn},
+		{record.SourceOtel, "severity", schema.TString, readColumn},
 		{record.SourceLog, "severity", schema.TInt, readJSON},
 		{record.SourceLog, "status", schema.TString, readJSON},
 	} {
