@@ -257,6 +257,12 @@ func (e *Engine) Records(ctx context.Context, where string, args ...any) ([]reco
 	return e.rowsToRecords(ctx, "SELECT "+carried+" FROM "+sessionSchema+"all_records WHERE "+where+" ORDER BY _id", args...)
 }
 
+// ModeRecords is Records over one mode's records (RecordsView(tests)): test
+// data when tests is true, app data otherwise.
+func (e *Engine) ModeRecords(ctx context.Context, tests bool, where string, args ...any) ([]record.Record, error) {
+	return e.rowsToRecords(ctx, "SELECT "+carried+" FROM "+recordsView(tests)+" WHERE "+where+" ORDER BY _id", args...)
+}
+
 // Context returns the log records just before and after the record with id
 // anchor, in _id order, that share its run (runID != "") or else its app key:
 // at most nBefore before and nAfter after, each oldest first. moreBefore and

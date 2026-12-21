@@ -767,12 +767,22 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	recs, err := s.o.Store.AggregateRecords(name, app, from, to, focus)
+	// Interim: the traces holding a span named name, as the query form
+	// of /api/aggregate will select them.
+	sch, err := s.effective(focusApp, record.SourceOtel)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	op, ok := trace.Aggregate(recs, trace.AggOptions{Name: name, App: app, From: from, To: to})
+	set, err := s.o.Store.AggregateRecords(r.Context(), sch, query.Query{
+		Source: record.SourceOtel, App: focusApp, Range: rng, Focus: focus,
+		Filters: []query.Filter{{Field: "name", Op: "=", Values: []string{name}}},
+	}, s.o.Now(), trace.AggCap)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	op, ok := trace.Aggregate(set.Records, trace.AggOptions{Name: name, App: app, From: from, To: to})
 	if !ok {
 		writeError(w, http.StatusNotFound, "no root spans with that name in range")
 		return

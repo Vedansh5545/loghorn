@@ -112,12 +112,18 @@ func TestSpeedAtScale(t *testing.T) {
 		measure(label+" schema (cache cold)", func() error { s.cache = map[[2]string]cached{}; _, err := s.Schema("*", "log"); return err })
 		measure(label+" trace", func() error { s.TraceRecords(fmt.Sprintf("%032x", 1000)); return nil })
 		agg := func(name, service string, from, to time.Time) {
+			sch, err := s.Schema(service, record.SourceOtel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sch = schema.Effective(sch, nil)
+			q := query.Query{App: service, Range: rng(from, to), Filters: named("op0")}
 			measure(label+" "+name, func() error {
-				recs, err := s.AggregateRecords("op0", service, from, to, nil)
+				set, err := s.AggregateRecords(context.Background(), sch, q, now, trace.AggCap)
 				if err != nil {
 					return err
 				}
-				if _, ok := trace.Aggregate(recs, trace.AggOptions{Name: "op0", App: service, From: from, To: to}); !ok {
+				if _, ok := trace.Aggregate(set.Records, trace.AggOptions{Name: "op0", App: service, From: from, To: to}); !ok {
 					return fmt.Errorf("no op0 roots")
 				}
 				return nil

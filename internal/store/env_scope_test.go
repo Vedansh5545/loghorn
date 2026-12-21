@@ -150,14 +150,13 @@ func TestAllAppsKeepsMode(t *testing.T) {
 		f    *query.Focus
 		want []int
 	}{{nil, apps}, {&query.Focus{Tests: true}, tests}} {
-		recs, err := s.AggregateRecords("op", "", time.Time{}, time.Time{}, c.f)
 		var got []int
-		for _, r := range recs {
+		for _, r := range aggregate(t, s, query.Query{Range: rng(time.Time{}, time.Time{}), Filters: named("op"), Focus: c.f}).Records {
 			got = append(got, r.Seq)
 		}
 		sort.Ints(got)
-		if err != nil || !reflect.DeepEqual(got, c.want) {
-			t.Errorf("aggregate %+v = %v, %v; want %v", c.f, got, err, c.want)
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("aggregate %+v = %v; want %v", c.f, got, c.want)
 		}
 	}
 }
