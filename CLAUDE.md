@@ -122,6 +122,11 @@
   `Store.AddWait` (`recorder.Options.Wait`), never `Store.Add`: `Add` skips
   records past the queue bound, and with no text logs a skipped record is
   lost. A memory-fallback serve adopts nothing.
+- `internal/collect` stays free of DuckDB, `wrap` and `recorder`
+  (`cmd/loghorn-ci` builds without cgo). A failed write answers a status SDKs
+  don't retry (500, `Internal`). `ServeBoth` never `GracefulStop`s its gRPC
+  server (it panics on `ServeHTTP` connections). `CollectEnv` differs from
+  `ChildEnv` on purpose: it overrides the user's OTLP endpoint and protocol.
 
 ## Web view (`internal/web`)
 

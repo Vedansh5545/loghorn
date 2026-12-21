@@ -833,6 +833,56 @@ or has not yet answered.
 - **Alternatives:** JSON by default under an agent; a top-level `loghorn
   -json`.
 
+## D-050 CI capture is one GitHub action step that wraps the command
+
+- **Date:** 2026-12-21 · **Status:** Accepted · **Decided by:** user
+- **Decision:** A composite action at the repository root: a workflow author
+  swaps a test step for it, gives `run`, and gets the telemetry as an artifact.
+  It installs `loghorn-ci`, runs the command under `collect`, uploads whether or
+  not the command passed, and passes or fails as the command did.
+- **Why:** The receiver lives exactly as long as the tests, with no readiness
+  check, stop step or fixed port. Bash scripts need no JavaScript build.
+- **Alternatives:** a background receiver across steps with a `post:` upload
+  (needs start, readiness, stop and flush; can be added later over the same
+  binary and files); the OTel Collector's file exporter (a config file and the
+  same lifecycle); an action that only installs the binary (leaves the prefix
+  and the `if: always()` upload to the author).
+
+## D-051 `collect` is its own command that wraps another
+
+- **Date:** 2026-12-21 · **Status:** Accepted · **Decided by:** Claude
+- **Decision:** `collect -output-dir DIR -- <command>` receives the command's
+  OTLP and writes files. It has no `-app`, `-tests` or `-serve`, needs no
+  serve, and telemetry never changes its exit status.
+- **Why:** `run` records to serve, and a flag must not turn it into another
+  command. Storing and reading flags don't apply to writing files.
+- **Alternatives:** `run -collect`; `collect` without a command, to capture
+  across several steps.
+
+## D-052 The artifact format is OTLP/JSON Lines
+
+- **Date:** 2026-12-21 · **Status:** Accepted · **Decided by:** user
+- **Decision:** One export request per line, one file per signal, plus a small
+  `.collect.json` summary that readers must not require.
+- **Why:** A standard, versioned by OTel, that keeps metrics and that other
+  tools read, so the `loghorn-ci` a workflow pins and the loghorn that imports
+  can be upgraded apart.
+- **Alternatives:** Parquet (it would carry loghorn's versioned archive schema,
+  so both sides would have to match); loghorn's own record lines (drop
+  metrics, and only loghorn reads them).
+
+## D-053 CI gets a slim build, `loghorn-ci`
+
+- **Date:** 2026-12-21 · **Status:** Accepted · **Decided by:** Claude (the
+  build); user (its name)
+- **Decision:** A second main package, `cmd/loghorn-ci`, holds only `collect`,
+  built without cgo or DuckDB for Linux and macOS (x64, ARM64) and Windows x64.
+- **Why:** About 14 MB against about 100 MB for the full binary, which also
+  needs glibc 2.35 on Linux and has no ARM or macOS release.
+- **Alternatives:** ship the full binary; names `loghorn-collector` (reads as a
+  log collector or OTel's service) or `-lite` / `-slim` (suggest it stores and
+  shows logs).
+
 ---
 
 ## Open questions

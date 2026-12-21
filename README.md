@@ -253,6 +253,7 @@ topic. The details are in `docs/`:
 |---|---|
 | [Running loghorn](docs/guide/running.md) | `serve` and `service install`, wrapping a command, recording a pipe, `-filter`, apps that send OpenTelemetry themselves, what `run` does when serve is down, one-shot `run -serve`, `import` for finished logs and GitHub Actions jobs |
 | [Configuration](docs/guide/configuration.md) | `config.toml` keys, which file wins, gcloud's JSON and YAML output |
+| [Capture telemetry in CI](docs/guide/ci.md) | the GitHub action that saves a test run's logs, spans and metrics as an artifact |
 | [Where data lives](docs/guide/data.md) | the data folder, the Parquet archive, `keep-days` and `archive-cap`, a second instance |
 | [Environments and worktrees](docs/guide/focus.md) | the focus (app › environment › worktree), app data versus test data |
 | [The web view](docs/guide/web-view.md) | Samples, Table and Graph, favorites and field settings, the trace waterfall, the aggregate operation view |
