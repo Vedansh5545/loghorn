@@ -86,11 +86,13 @@ type Server struct {
 	release func() error // releases the data folder's lock (logfile.LockDir)
 	st      *store.Store
 	memory  bool // st keeps records in memory only (DuckDB failed to open)
-	rcv     *otlp.Receiver
-	router  *router
-	handler http.Handler
-	webSrv  *http.Server
-	session sock.Session
+	// memoryWhy is why: the open's error, for a client refused on that account.
+	memoryWhy string
+	rcv       *otlp.Receiver
+	router    *router
+	handler   http.Handler
+	webSrv    *http.Server
+	session   sock.Session
 
 	sockMu   sync.Mutex
 	sockSrvs []*http.Server
@@ -290,6 +292,7 @@ func (s *Server) socketHandler() http.Handler {
 		})
 		w.WriteHeader(http.StatusAccepted)
 	})
+	mux.HandleFunc("POST "+sock.ImportPath, s.handleImport)
 	mux.Handle("/", s.handler)
 	return mux
 }
@@ -366,6 +369,7 @@ func (s *Server) openStore() error {
 	}
 	s.logf("DuckDB: %v; records are kept in memory for this session only, and runs recorded while serve was down stay in the incoming folder", err)
 	s.memory = true
+	s.memoryWhy = firstLine(err)
 	s.st = store.NewWithInput(store.ModeLive, s.o.Config.Input)
 	s.st.SetRunAttrs(runAttrs)
 	return nil

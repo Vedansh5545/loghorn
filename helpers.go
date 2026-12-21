@@ -40,11 +40,13 @@ func notifier(o opts) func(entry.Entry) {
 	}
 }
 
-// webServer is open's temporary view; the zero value (nil) is "no view".
+// webServer is the web side of 'loghorn import -temp”s temporary store;
+// the zero value (nil) is "no view".
 type webServer struct {
-	st  *store.Store
-	srv *http.Server
-	url string
+	st      *store.Store
+	srv     *http.Server
+	handler http.Handler // also served on the temporary socket
+	url     string
 }
 
 func (w *webServer) store() *store.Store {
@@ -61,11 +63,13 @@ func (w *webServer) close() {
 }
 
 // startView listens on port (0 picks a free one) and serves an empty store of
-// the given mode for open to fill; it does not print the URL. It has no
-// socket: only serve is found that way, and query reaches this view by its
-// full URL. A config base or listen failure exits; open launches nothing, so
-// there is nothing to clean up.
-func startView(port int, cwd, source string, mode store.Mode, in config.Input) *webServer {
+// the given mode for import -temp to fill; it does not print the URL. socket
+// is the temporary socket /api/session names, which import binds only after
+// the load (so a failed load leaves no socket behind), and temp marks the
+// session as a temporary store. A config base or listen failure exits:
+// nothing is launched and no socket exists yet, so there is nothing to
+// clean up.
+func startView(port int, cwd, source string, mode store.Mode, in config.Input, socket string, temp bool) *webServer {
 	base, err := svcconf.BaseFromEnv()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "loghorn: config dir:", err)
@@ -85,11 +89,12 @@ func startView(port int, cwd, source string, mode store.Mode, in config.Input) *
 	handler := web.New(web.Options{
 		Store: st, ConfigBase: base, Source: source,
 		PID: os.Getpid(), Cwd: cwd, Port: ln.Addr().(*net.TCPAddr).Port, Started: time.Now(),
+		Socket: socket, Version: version(), Temp: temp,
 		Logf: func(format string, a ...any) { fmt.Fprintf(os.Stderr, "loghorn: "+format+"\n", a...) },
 	})
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
-	return &webServer{st: st, srv: srv, url: "http://" + ln.Addr().String() + "/"}
+	return &webServer{st: st, srv: srv, handler: handler, url: "http://" + ln.Addr().String() + "/"}
 }
 
 // childService returns the value of the last OTEL_SERVICE_NAME entry in env,

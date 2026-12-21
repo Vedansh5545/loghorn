@@ -17,7 +17,7 @@ loghorn query '/?q=…'                            # no host: the running serve,
 - The URL (`http://127.0.0.1` or `http://localhost` only) names the view: table, graph,
   heatmap or samples, with its filters, range and service. `@file` and `@-` read a long
   URL from a file or stdin. A trace or aggregate in the URL is not exported; the main
-  view is. A URL from an `open` view works while that view is up.
+  view is. A URL from an `import -temp` view works while that view is up.
 - `-format` is one of `tsv` (default), `csv`, `md`, `json`, `jsonl`, `yaml`, `toon` or
   `sql`. `-o FILE` writes a file instead of stdout and picks the format from the
   extension (`.csv`, `.md`, `.json`, `.jsonl`, `.yaml`, `.toon`, `.sql`).

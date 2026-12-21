@@ -65,7 +65,7 @@ type helpNode struct {
 }
 
 // helpOrder is the commands in topHelp's order.
-var helpOrder = []string{"serve", "service", "run", "open", "ui", "here", "query", "status", "config", "docs"}
+var helpOrder = []string{"serve", "service", "run", "import", "ui", "here", "query", "status", "config", "docs"}
 
 // helpTree is the whole help: loghorn, then its commands, each with its own
 // topics under it, then the shared topics.
@@ -389,9 +389,11 @@ on stderr when the other mode has records.
 
 What makes a test: a record marks one when it has a key starting test.
 (test.case.name, test.suite.name, or the resource's otel.resource.test.*),
-or its deployment.environment.name is test. The process is the unit: once
-one record of a process (its service.instance.id, else its pid, else its
-loghorn run) marks a test, all of that process's records are test
+or one of gh.job_id, gh.run_attempt or loghorn.test (whatever its value; a
+GitHub import's records carry the first two, and 'loghorn import -tests'
+adds the last), or its deployment.environment.name is test. The process is
+the unit: once one record of a process (its service.instance.id, else its pid,
+else its loghorn run) marks a test, all of that process's records are test
 records, those that it sent before the mark included.
 
 The environment stays a facet in either mode ('loghorn help focus'):

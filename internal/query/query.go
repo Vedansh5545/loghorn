@@ -230,7 +230,7 @@ func parseOperand(t schema.Type, v string) (target, error) {
 		}
 		out.f = n
 	case schema.TTimestamp:
-		tm, err := parseTime(v)
+		tm, err := ParseTime(v)
 		if err != nil {
 			return out, fmt.Errorf("%q is not a timestamp", v)
 		}
@@ -247,8 +247,8 @@ func parseOperand(t schema.Type, v string) (target, error) {
 	return out, nil
 }
 
-// parseTime accepts RFC 3339 or "2006-01-02 15:04:05[.000]" in local time.
-func parseTime(v string) (time.Time, error) {
+// ParseTime accepts RFC 3339 or "2006-01-02 15:04:05[.000]" in local time.
+func ParseTime(v string) (time.Time, error) {
 	v = strings.TrimSpace(v)
 	if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
 		return t, nil

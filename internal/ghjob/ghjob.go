@@ -55,6 +55,7 @@ type Job struct {
 	HTMLURL    string `json:"html_url"`
 	// RunAttempt counts re-runs of the run, from 1; 0 when GitHub omits it.
 	RunAttempt  int64  `json:"run_attempt"`
+	HeadSHA     string `json:"head_sha"`     // the run's head commit; "" when GitHub omits it
 	StartedAt   string `json:"started_at"`   // RFC 3339, "" before the job starts
 	CompletedAt string `json:"completed_at"` // RFC 3339, "" until it ends
 	Steps       []Step `json:"steps"`
@@ -255,7 +256,11 @@ func api(host string, rest ...string) ([]byte, error) {
 	if host != "" {
 		args = append(args, "--hostname", host)
 	}
-	return runGH(append(args, rest...)...)
+	out, err := runGH(append(args, rest...)...)
+	if err != nil && rateLimited(err.Error()) {
+		return nil, fmt.Errorf("%w: %v", ErrRateLimited, err)
+	}
+	return out, err
 }
 
 // repoPath is "repos/<owner>/<name>", or gh's placeholders for the current
@@ -328,18 +333,26 @@ const maxJobPages = 10
 // gh, so a missing gh, a failed login or an unknown job is an error here,
 // before anything is shown.
 func Fetch(r Ref) (Job, []byte, error) {
-	base := repoPath(r.Repo) + "/actions/jobs/" + r.Job
-	meta, err := api(r.Host, base)
+	job, err := LookUp(r)
 	if err != nil {
 		return Job{}, nil, err
 	}
-	var job Job
-	if err := json.Unmarshal(meta, &job); err != nil {
-		return Job{}, nil, fmt.Errorf("reading job %s: %w", r.Job, err)
-	}
-	job.sanitize()
 	logs, err := FetchLog(r)
 	return job, logs, err
+}
+
+// LookUp reads the job's record without its log.
+func LookUp(r Ref) (Job, error) {
+	meta, err := api(r.Host, repoPath(r.Repo)+"/actions/jobs/"+r.Job)
+	if err != nil {
+		return Job{}, err
+	}
+	var job Job
+	if err := json.Unmarshal(meta, &job); err != nil {
+		return Job{}, fmt.Errorf("reading job %s: %w", r.Job, err)
+	}
+	job.sanitize()
+	return job, nil
 }
 
 // FetchLog downloads a job's whole log without looking the job up, for a

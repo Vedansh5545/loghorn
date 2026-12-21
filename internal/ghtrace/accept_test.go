@@ -8,7 +8,7 @@ import (
 
 // Every span line is one the store accepts as a span, in the repo's app.
 func TestSpansAreAcceptedAsSpans(t *testing.T) {
-	lines, _, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(testLog)}), Options{})
+	lines, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(testLog)}), Options{})
 	for _, l := range lines {
 		r, ok := record.NormalizeSpan(l)
 		if !ok {

@@ -11,7 +11,7 @@ and every topic, and `loghorn docs` prints the same as Markdown, a heading per p
 |---|---|
 | `serve` | `-data`, `-socket`, `-web-port`, `-otlp-http-port`, `-otlp-grpc-port`, `-log FILE` |
 | `run` | `-filter`, `-serve`, `-service`, `-spool`, `-grpc`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
-| `open` | `-filter`, `-view`, `-web-port`, `-gh-job`, `-gh-run`, `-gh-all-jobs`, `-gh-max-mb`, `-gh-trace` |
+| `import` | `-app`, `-tests`, `-temp`, `-serve`, `-web-port`, `-gh-job`, `-gh-run`, `-gh-all-jobs`, `-gh-since`, `-gh-workflow`, `-gh-branch`, `-gh-max-mb`, `-gh-trace` |
 | `query` | `-tests`, `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows), `-max-cell`, `-max-bytes`, `-timeout` (10 s, at most 60 s) |
 | `ui` | `-tests`, `-print` |
 | `here` | `-tests`, `-json` |
@@ -27,9 +27,9 @@ used:
 | `loghorn -web` | `loghorn serve`, then `loghorn ui` |
 | `-web` with a command | `run` always sends to `serve` |
 | `-otel` | `run` always points the command at `serve` |
-| `loghorn -filter < file` | `loghorn open -filter file` |
-| `-historical` | `serve` keeps the stored days; `open` reads one file |
-| `-gh-job`, `-gh-run` | `loghorn open -gh-job …`, `-gh-run …`, or the URL |
+| `loghorn -filter < file` | `loghorn run -filter < file` (which also records the file) |
+| `-historical` | `serve` keeps the stored days; `loghorn import` stores one file |
+| `-gh-job`, `-gh-run` | `loghorn import -gh-job …`, `-gh-run …`, or the URL |
 | `-config` | `loghorn config` |
 | `-url`, `-o`, `-format`, `-limit`, `-to-sql` | `loghorn query …` |
 | `-instances` | `loghorn status` |

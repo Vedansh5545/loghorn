@@ -227,6 +227,12 @@ func (s *Store) readSeq(day int) {
 // Flush waits until everything added is written.
 func (s *Store) Flush() { s.e.Sync(time.Hour) }
 
+// Synced reports whether everything added is written, without waiting.
+func (s *Store) Synced() bool { return s.e.Sync(0) }
+
+// SetMaxQueue changes the writer's queue bound (for tests and tuning).
+func (s *Store) SetMaxQueue(n int) { s.e.SetMaxQueue(n) }
+
 // HasMode reports whether the store holds a record of a process in the mode
 // (tests: a test process; else an app one), by the instance index. An error
 // reads as false: it only decides whether to hint at the other mode.

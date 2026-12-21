@@ -198,6 +198,12 @@ func (s *server) focusLocate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if s.o.Temp && res.Step == store.StepNone {
+		// An import holds no records of this checkout: keep the app and
+		// environment, not a repo and branch that match nothing in it.
+		res.Focus = query.WorktreeFocus(res.App, res.Focus.Constraints[query.FacetEnv], nil, nil)
+		res.Focus.Tests = req.Tests
+	}
 	if res.Candidates == nil {
 		res.Candidates = []store.Candidate{}
 	}

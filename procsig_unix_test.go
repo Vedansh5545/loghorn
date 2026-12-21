@@ -16,7 +16,8 @@ func inGroup(*exec.Cmd) {}
 // interrupt is Ctrl-C: SIGINT.
 func interrupt(cmd *exec.Cmd) error { return cmd.Process.Signal(syscall.SIGINT) }
 
-// terminate is SIGTERM.
+// terminate is SIGTERM. End an import child with it, not Kill, which leaks
+// /tmp/loghorn-*.sock; then assert the socket is gone.
 func terminate(cmd *exec.Cmd) error { return cmd.Process.Signal(syscall.SIGTERM) }
 
 // ttyStdin gives a command a terminal on stdin.
