@@ -6,6 +6,7 @@ import (
 	"math"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,5 +220,153 @@ func BenchmarkAggregate(b *testing.B) {
 		if op, ok := Aggregate(recs, AggOptions{Name: "GET /orders"}); !ok || op.Traces != 1000 {
 			b.Fatalf("ok=%v traces=%d", ok, op.Traces)
 		}
+	}
+}
+
+// pspan is span in trace tid.
+func pspan(tid string, seq int, id, parent, name string, startMs, endMs int) record.Record {
+	r := span(seq, id, parent, name, startMs, endMs)
+	r.Fields["trace_id"] = tid
+	return r
+}
+
+const (
+	pt1 = "b1000000000000000000000000000000"
+	pt2 = "b2000000000000000000000000000000"
+	pt3 = "b3000000000000000000000000000000"
+)
+
+func names(op Operation) []string {
+	var out []string
+	for _, n := range op.Nodes {
+		out = append(out, fmt.Sprintf("%d:%s", n.Depth, n.Name))
+	}
+	return out
+}
+
+func TestAggregatePickedSameName(t *testing.T) {
+	recs := []record.Record{
+		pspan(pt1, 1, "r1", "", "GET /x", 0, 40),
+		pspan(pt1, 2, "c1", "r1", "db", 5, 15),
+		pspan(pt2, 3, "r2", "", "GET /x", 100, 160),
+	}
+	op, ok := Aggregate(recs, AggOptions{TraceIDs: []string{pt1, strings.ToUpper(pt2)}})
+	if !ok || op.Traces != 2 || op.Name != "GET /x" || len(op.Missing) != 0 ||
+		!reflect.DeepEqual(op.TraceIDs, []string{pt1, pt2}) {
+		t.Fatalf("ok=%v %+v", ok, op)
+	}
+	if got := names(op); !reflect.DeepEqual(got, []string{"0:GET /x", "1:db"}) {
+		t.Errorf("nodes %v", got)
+	}
+	if n := op.Nodes[0]; n.Traces != 2 || n.Calls != 2 || !near(n.TotalMs, 100) || !near(op.OpTotalMs, 100) || n.Parent != "" {
+		t.Errorf("root %+v opTotal %v", n, op.OpTotalMs)
+	}
+}
+
+func TestAggregatePickedEveryRoot(t *testing.T) {
+	recs := []record.Record{
+		pspan(pt1, 1, "a1", "", "a", 0, 30),
+		pspan(pt1, 2, "k1", "a1", "kid", 5, 10),
+		pspan(pt1, 3, "b1", "", "b", 50, 100),
+		pspan(pt2, 4, "a2", "", "a", 0, 20),
+	}
+	op, ok := Aggregate(recs, AggOptions{TraceIDs: []string{pt1, pt2}})
+	if !ok || op.Traces != 2 || op.Name != "selected traces" {
+		t.Fatalf("ok=%v %+v", ok, op)
+	}
+	if got := names(op); !reflect.DeepEqual(got, []string{"0:selected traces", "1:a", "2:kid", "1:b"}) {
+		t.Fatalf("nodes %v", got)
+	}
+	s, a, b := op.Nodes[0], op.Nodes[1], op.Nodes[3]
+	// Extents: pt1 0–100, pt2 0–20.
+	if s.Parent != "" || s.Type != "span" || s.Traces != 2 || s.Calls != 2 || s.Children != 2 ||
+		!near(s.TotalMs, 120) || !near(s.P50Ms, 20) || !near(s.P95Ms, 100) || !near(s.TotalPct, 100) || s.SelfPct != 0 ||
+		s.Slowest.TraceID != pt1 || s.Slowest.SpanID != "a1" {
+		t.Errorf("synthetic %+v", s)
+	}
+	if !near(op.OpTotalMs, 120) {
+		t.Errorf("opTotalMs %v", op.OpTotalMs)
+	}
+	if a.Parent != "n0" || a.Traces != 2 || b.Parent != "n0" || b.Traces != 1 || op.Nodes[2].Parent != a.ID {
+		t.Errorf("a %+v b %+v", a, b)
+	}
+	if !near(b.TotalPct, 50.0/120*100) {
+		t.Errorf("b pct %v", b.TotalPct)
+	}
+}
+
+func TestAggregatePickedSecondRootSameName(t *testing.T) {
+	recs := []record.Record{
+		pspan(pt1, 1, "a1", "", "a", 0, 10),
+		pspan(pt1, 2, "a2", "", "a", 20, 50),
+	}
+	op, ok := Aggregate(recs, AggOptions{TraceIDs: []string{pt1}})
+	if !ok || len(op.Nodes) != 1 || op.Nodes[0].Traces != 1 || op.Nodes[0].Calls != 2 || !near(op.OpTotalMs, 40) || op.OutsideSpans != 0 {
+		t.Fatalf("ok=%v %+v", ok, op)
+	}
+}
+
+func TestAggregatePickedOrphanRoot(t *testing.T) {
+	recs := []record.Record{
+		pspan(pt1, 1, "o1", "gone", "first", 0, 30),
+		pspan(pt1, 2, "o2", "gone", "second", 40, 60),
+		pspan(pt1, 3, "k1", "o1", "kid", 5, 10),
+	}
+	op, ok := Aggregate(recs, AggOptions{TraceIDs: []string{pt1}})
+	if !ok || op.Name != "first" {
+		t.Fatalf("ok=%v %+v", ok, op)
+	}
+	if got := names(op); !reflect.DeepEqual(got, []string{"0:first", "1:kid"}) || op.OutsideSpans != 1 {
+		t.Errorf("nodes %v outside %d", got, op.OutsideSpans)
+	}
+}
+
+func TestAggregatePickedWithName(t *testing.T) {
+	recs := []record.Record{
+		pspan(pt1, 1, "a1", "", "a", 0, 30),
+		pspan(pt2, 2, "b2", "", "b", 0, 30),
+		pspan(pt2, 3, "a2", "b2", "a", 5, 10), // nested: not a root
+	}
+	op, ok := Aggregate(recs, AggOptions{Name: "a", TraceIDs: []string{pt1, pt2}})
+	if !ok || op.Traces != 1 || op.Name != "a" || len(op.Nodes) != 1 ||
+		!reflect.DeepEqual(op.Missing, []string{pt2}) || !reflect.DeepEqual(op.TraceIDs, []string{pt1}) {
+		t.Fatalf("ok=%v %+v", ok, op)
+	}
+}
+
+func TestAggregatePickedIgnoresAppAndRange(t *testing.T) {
+	recs := []record.Record{pspan(pt1, 1, "a1", "", "a", 0, 30)}
+	far := ts(0).Add(time.Hour)
+	op, ok := Aggregate(recs, AggOptions{App: "other", From: far, To: far.Add(time.Hour), TraceIDs: []string{pt1}})
+	if !ok || op.Traces != 1 || op.App != "" || !op.From.IsZero() {
+		t.Fatalf("ok=%v %+v", ok, op)
+	}
+}
+
+func TestAggregatePickedUnknown(t *testing.T) {
+	recs := []record.Record{pspan(pt1, 1, "a1", "", "a", 0, 30)}
+	op, ok := Aggregate(recs, AggOptions{TraceIDs: []string{pt1, pt3, " ", pt1}})
+	if !ok || !reflect.DeepEqual(op.Missing, []string{pt3}) || !reflect.DeepEqual(op.TraceIDs, []string{pt1}) {
+		t.Fatalf("ok=%v %+v", ok, op)
+	}
+	if _, ok := Aggregate(recs, AggOptions{TraceIDs: []string{pt2, pt3}}); ok {
+		t.Error("all unknown merged")
+	}
+	if _, ok := Aggregate(recs, AggOptions{Name: "zzz", TraceIDs: []string{pt1}}); ok {
+		t.Error("no root of that name merged")
+	}
+}
+
+func TestAggregatePickedZeroDuration(t *testing.T) {
+	recs := []record.Record{
+		pspan(pt1, 1, "a1", "", "a", 0, 0),
+		pspan(pt1, 2, "b1", "", "b", 0, 0),
+	}
+	op, ok := Aggregate(recs, AggOptions{TraceIDs: []string{pt1}})
+	if !ok || op.OpTotalMs != 0 || op.Nodes[0].TotalPct != 0 {
+		t.Fatalf("ok=%v %+v", ok, op)
+	}
+	if _, err := json.Marshal(op); err != nil {
+		t.Error(err)
 	}
 }

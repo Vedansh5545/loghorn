@@ -47,6 +47,8 @@
       <option value="table">Table</option>
       <option value="graph">Graph</option>
       <option value="heatmap" hidden disabled>Heatmap</option>
+      <option value="trace">Trace</option>
+      <option value="aggregate" hidden disabled>Aggregate</option>
     </select>
   </div>
   <div class="rail-head">
@@ -64,7 +66,7 @@
     <div id="fav-hidden-list" class="fav-list" hidden></div>
   </div>
   <div id="sb-cols" class="sb-pane" role="tabpanel" aria-label="columns" hidden>
-    <p class="muted sb-cols-note" data-views="table graph">Columns apply to the Samples and Heatmap views.</p>
+    <p class="muted sb-cols-note" data-views="table graph trace aggregate">Columns apply to the Samples and Heatmap views.</p>
     <section id="sb-columns" class="sb" data-views="samples heatmap">
       <div class="sb-row">
         <button id="col-az" type="button" title="order the columns by their last name part, A to Z; timestamp stays first">A→Z</button>
@@ -84,7 +86,6 @@
     <button id="sb-reset" type="button" title="no filters and no search; From, To, LIMIT and ORDER back to their defaults: the newest spans or logs">Reset</button>
     <button id="run-query" type="button" class="apply" title="apply the filters, search and settings and run the query (Enter in any text box); green when a change is waiting">Apply <span class="kbd" aria-hidden="true">↵</span></button>
   </div>
-  <p id="sb-note" class="sb-note" role="status" hidden><span id="sb-note-text"></span><button id="sb-note-back" type="button" class="link"></button>.</p>
   <div class="sb-form">
     <div id="sb-mode" class="sb-field">
       <span class="sb-l" id="sb-mode-label">Mode</span>
@@ -93,7 +94,7 @@
         <button type="button" class="tab" data-source="log">Logs<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/><path d="M9.5 1.5v3h3"/><path d="M6 8h4.5"/><path d="M6 11h4.5"/></svg></button>
       </div>
     </div>
-    <div id="sb-from" class="sb-field">
+    <div id="sb-from" class="sb-field" data-views="samples table graph heatmap aggregate">
       <label class="sb-l" for="from">From</label>
       <div class="sb-body">
         <select id="from">
@@ -109,7 +110,7 @@
         <input id="from-custom" type="datetime-local" step="0.001" aria-label="from time" hidden>
       </div>
     </div>
-    <div id="sb-to" class="sb-field">
+    <div id="sb-to" class="sb-field" data-views="samples table graph heatmap aggregate">
       <label class="sb-l" for="to">To</label>
       <div class="sb-body">
         <select id="to">
@@ -159,11 +160,12 @@
   <section id="sb-filters" class="sb">
     <h2>Filters</h2>
     <div id="triples" class="triples"></div>
+    <div id="view-filters" class="triples" hidden></div>
   </section>
   </div>
 </aside>
 <div class="content">
-<form id="bar" class="bar" autocomplete="off">
+<form id="bar" class="bar" autocomplete="off" data-views="samples table graph heatmap">
   <label class="grow">Search <input id="search" type="search" placeholder="text in any field; Enter to run"></label>
   <button id="refresh" type="button">Refresh</button>
 </form>
@@ -189,21 +191,17 @@
   <div id="more" class="more" hidden><button id="more-first" type="button">◀ First</button><button id="more-btn" type="button"></button></div>
   <div id="graph" hidden></div>
 </main>
-<nav id="crumbs" class="crumbs" aria-label="open views" hidden>
-  <ol id="crumbs-list" class="crumbs-list"></ol>
-  <button id="crumbs-close" type="button" class="crumbs-close" aria-label="close every view">✕</button>
-</nav>
 <section id="trace" class="trace" aria-label="trace waterfall" hidden>
   <div class="trace-top">
     <div id="trace-head" class="trace-head"></div>
     <div id="trace-tools" class="trace-tools">
-      <button id="trace-close" type="button" class="back-btn" title="back (Esc)">← Back</button>
-      <button id="trace-reload" type="button" title="fetch this trace again">Reload</button>
+      <button id="trace-reload" type="button" title="fetch the traces again">Reload</button>
       <button id="trace-focus" type="button" disabled>Focus on span</button>
       <button id="trace-agg" type="button" title="merge every trace of this operation in the page's range">Aggregate this operation</button>
       <button id="trace-hide-leaves" type="button" title="collapse the lowest open level of the tree; click again to climb a level">Hide leaves</button>
       <button id="trace-expand-leaves" type="button" title="expand every collapsed span shown, one level per click">Expand leaves</button>
-      <button id="trace-expand" type="button" title="expand every span">Expand all</button>
+      <button id="trace-expand" type="button" title="expand every span and section">Expand all</button>
+      <button id="trace-scale" type="button" aria-pressed="true">Same scale</button>
       <button id="trace-critical" type="button" aria-pressed="false" title="dim spans that are not on the critical path">Critical path</button>
       <button id="trace-logs" type="button" title="show or hide log lines and span events in the tree">Logs &amp; events: in tree</button>
       <span class="trace-findbox">
@@ -217,7 +215,6 @@
   <div id="trace-legend" class="trace-legend"></div>
   <div id="trace-pane" class="trace-pane">
     <div id="trace-grid" class="trace-grid">
-      <div id="trace-axis" class="trace-axis"></div>
       <div id="trace-rows" class="trace-rows"></div>
     </div>
   </div>
@@ -231,8 +228,7 @@
   <div class="trace-top">
     <div id="agg-head" class="trace-head"></div>
     <div id="agg-tools" class="trace-tools">
-      <button id="agg-close" type="button" class="back-btn" title="back (Esc)">← Back</button>
-      <button id="agg-reload" type="button" title="aggregate again over the same range (a relative range moves to now)">Reload</button>
+      <button id="agg-reload" type="button" title="aggregate again (a relative range moves to now)">Reload</button>
       <button id="agg-hide-leaves" type="button" title="collapse the lowest open level of the tree; click again to climb a level">Hide leaves</button>
       <button id="agg-expand-leaves" type="button" title="expand every collapsed span shown, one level per click">Expand leaves</button>
       <button id="agg-expand" type="button" title="expand every span">Expand all</button>

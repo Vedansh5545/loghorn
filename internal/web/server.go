@@ -729,9 +729,17 @@ func (s *server) trace(w http.ResponseWriter, r *http.Request) {
 // the old ?service= is read too) restricts the roots only; from/to are query
 // range values. ?focus=<focus JSON> narrows the roots too, for a single app
 // (with none, the app's default focus: see focusFor).
+//
+// With ?trace=<id> (repeated, at most trace.MaxPicked) it merges those
+// traces instead, of both modes and every app: name is optional, and app,
+// from, to and focus are ignored (see trace.Aggregate).
 func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	name := q.Get("name")
+	if ids := q["trace"]; len(ids) > 0 {
+		s.aggregatePicked(w, ids, name)
+		return
+	}
 	if name == "" {
 		writeError(w, http.StatusBadRequest, "name is required")
 		return
@@ -767,6 +775,40 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 	op, ok := trace.Aggregate(recs, trace.AggOptions{Name: name, App: app, From: from, To: to})
 	if !ok {
 		writeError(w, http.StatusNotFound, "no root spans with that name in range")
+		return
+	}
+	writeJSON(w, http.StatusOK, op)
+}
+
+// aggregatePicked answers /api/aggregate?trace=…[&name=]: the merge of the
+// named traces, mode and focus aside.
+func (s *server) aggregatePicked(w http.ResponseWriter, ids []string, name string) {
+	if len(ids) > trace.MaxPicked {
+		writeError(w, http.StatusBadRequest, "at most "+strconv.Itoa(trace.MaxPicked)+" traces")
+		return
+	}
+	for _, id := range ids {
+		if len(id) > 256 {
+			writeError(w, http.StatusBadRequest, "id too long")
+			return
+		}
+	}
+	if len(name) > 1024 {
+		writeError(w, http.StatusBadRequest, "name too long")
+		return
+	}
+	recs, err := s.o.Store.TracesRecords(ids)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	op, ok := trace.Aggregate(recs, trace.AggOptions{Name: name, TraceIDs: ids})
+	if !ok {
+		msg := "none of those traces has a root span"
+		if name != "" {
+			msg += " named " + name
+		}
+		writeError(w, http.StatusNotFound, msg)
 		return
 	}
 	writeJSON(w, http.StatusOK, op)

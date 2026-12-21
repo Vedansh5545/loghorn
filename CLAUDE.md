@@ -112,7 +112,8 @@
   `attributes`, `_raw` or `all_instances`.
 - Every record request, facet list and app list carries the mode (app or
   test data): the page sends `focusJSON()` (`"tests":true`) or `tests=1`,
-  and `Focus.Bound`/`ModelCond` always end with `_test`. Only a trace and
+  and `Focus.Bound`/`ModelCond` always end with `_test`. Only a trace, an
+  aggregate over hand-picked traces (`/api/aggregate?trace=`) and
   `/api/context` (a log's neighbours) show both modes, and `Store.Schema`
   (the field picker, like `loghorn.fields`) covers both: change none of
   them alone.
@@ -216,12 +217,13 @@
 - Tests and demos must not touch the real `~/.config/loghorn`. Point `HOME`
   at a temp dir (`svcconf` puts config under `$HOME/.config/loghorn` when
   `XDG_CONFIG_HOME` is unset).
-- A loader's success path calls `clearError` (`runQuery`, `openTrace`,
-  `openAggregate`), which wipes a banner another loader just showed. Run a
-  deep-link load after the table query, as `restoreTraceFromURL` does.
+- A loader's success path calls `clearError` (`runQuery`, `showTraces`,
+  `showAggregate`), which wipes a banner another loader just showed. A
+  load that must keep its banner runs after the table query (as the Trace
+  and Aggregate views do: `runQuery` dispatches to them).
 - A browser check of a view with no button yet can call it directly:
   `await import('/static/agg.js')` (or `trace.js`) in Playwright's evaluate
-  shares the page's module instance.
+  shares the page's module instance (`showAggregate`, `showTraces`).
 - Playwright's evaluate can't drive the field picker (setting a value
   doesn't fire its commit); use `browser_run_code_unsafe` with
   `locator.fill(...)` and then a Tab.
@@ -235,11 +237,16 @@
   resolved `from`, use the next bucket's start as `to`, and omit `lo` for
   the lowest band (it holds zero and negative durations). Never send `cell`
   on the heatmap request itself: it narrows every view.
-- The trace and aggregate views stack, and the URL names only the top one;
-  the stack is `history.state.crumbs` (`nav.js`). A view that writes history
-  must use `navState(crumb, push)` for the state and call `syncNav()` after
-  any show, hide or URL write, or the breadcrumb, back labels and sidebar
-  lock go stale. Close through `nav.back()`, never `history.back()` directly.
+- Trace and Aggregate are views (`state.view` `trace`, `aggregate`) with
+  fixed rows in Filters (`drawViewFilters`) in place of the query's
+  filters. A link enters one through `openView(view, values, {push, span,
+  focus})`, which pushes a history entry, so Back returns to the view and
+  query before. Their rows are `state.trace` (`{ids, op}`) and `state.agg`
+  (`{name, app, ids, op}`): `stateQ` writes each into `q` only while its
+  view is on show, and in memory they survive other views. The Trace view's
+  span and focus stay URL parameters (`traceURLParams`); a focus on a span
+  is its own entry, marked `history.state.traceFocus`. There is no view
+  stack, breadcrumb or sidebar lock: Back is the browser's.
 - The demo loads spans with `-spans FILE` (one span JSON per line, as
   `loghorn run`'s incoming spool writes them).
 - Table and graph groups that tie order by count descending, then by the
