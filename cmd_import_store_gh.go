@@ -258,8 +258,6 @@ func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o
 	return res, nil
 }
 
-// storeFailure is the error for a request that failed while storing what:
-// serve's refusal as it is, a broken connection with what it means.
 // listsJob reports whether jobs holds the job with ID id.
 func listsJob(jobs []ghjob.Job, id int64) bool {
 	for _, j := range jobs {
@@ -270,6 +268,8 @@ func listsJob(jobs []ghjob.Job, id int64) bool {
 	return false
 }
 
+// storeFailure is the error for a request that failed while storing what:
+// serve's refusal as it is, a broken connection with what it means.
 func storeFailure(what string, err error) error {
 	if errors.Is(err, shipper.ErrRefused) {
 		return err

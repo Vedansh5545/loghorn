@@ -327,6 +327,7 @@ func fetchJobLog(run ghjob.RunRef, j ghjob.Job, budget *ghBudget, stderr io.Writ
 	return data, ok
 }
 
+// warnSkip warns that job j is skipped, its log unfetched for err.
 func warnSkip(stderr io.Writer, j ghjob.Job, err error) {
 	fmt.Fprintf(stderr, "loghorn: skipping job %d %q: %v\n", j.ID, ghjob.CleanText(j.Name), err)
 }
