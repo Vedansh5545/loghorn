@@ -1,4 +1,4 @@
-# `loghorn collect`: capture a CI run's telemetry — design
+# A GitHub action that captures a CI run's telemetry — design
 
 **Date:** 2026-12-21 · **Status:** draft, for the user's review ·
 **Issue:** #40 · **Related:** `2026-12-20-import-archive-design.md` (branch
@@ -12,11 +12,14 @@ each app under test needs its own exporter and its own setting, different in
 each language. Every SDK can send OTLP over the network, so loghorn can be
 the receiver in the job and write the files itself.
 
-The whole path, of which this spec is steps 1 and 2:
+The product is a **GitHub action**: a workflow author swaps a test step for
+it and the run's telemetry is an artifact. Inside it is a small binary,
+`loghorn-ci`, whose `collect` command wraps the tests. `loghorn collect` in the
+full binary is the same command, for trying it on a dev machine.
 
-1. A workflow step runs the tests: `loghorn collect -output-dir DIR -- npm test`.
-2. `collect` writes what it receives to files in `DIR`.
-3. A later step uploads `DIR` as an artifact.
+1. The action runs the tests under `loghorn-ci collect`.
+2. `collect` writes what it receives to files in a directory.
+3. The action uploads the directory as an artifact.
 4. On the dev machine, `loghorn import` fetches the run's artifacts and job
    logs. **Later work, not this spec.**
 
@@ -27,7 +30,8 @@ The whole path, of which this spec is steps 1 and 2:
 - The job's result is the command's result. Telemetry never fails a job.
 - What the SDK was told is stored is in a file, even if `collect` is killed.
 - The files are standard OTLP/JSON Lines, readable by other tools.
-- A workflow gets `loghorn-ci` with one `uses:` line.
+- A workflow author changes only the steps that run tests, and need give
+  nothing but the command.
 - A small build runs on GitHub's Linux and macOS runners (x64 and ARM64) and
   its Windows x64 ones.
 
@@ -39,8 +43,6 @@ The whole path, of which this spec is steps 1 and 2:
   another command (cli-design rule 3).
 - Recording the command's stdout and stderr: GitHub's job log has them, and
   `import` already reads it.
-- An action that runs the tests or uploads the files. The action here only
-  installs `loghorn-ci`; the other two are ordinary steps.
 - Receiving from containers. The receivers listen on 127.0.0.1 only.
 
 ## Anti-goals
@@ -54,14 +56,17 @@ The whole path, of which this spec is steps 1 and 2:
 
 How the job receives telemetry:
 
-- **A. Wrap the command (chosen).** The receiver lives exactly as long as
+- **A. Wrap the command, in one action step (chosen by the user).** The receiver lives exactly as long as
   the tests. No readiness check, stop step or fixed port.
-- **B. A background receiver across steps**, or a GitHub action that starts
-  one and uploads in a `post:` step. It covers several steps, but needs
-  start, readiness, stop and flush handled in the workflow. Can be added
-  later over the same code.
+- **B. A background receiver across steps**, from a JavaScript action that
+  starts one and uploads in a `post:` step. One line per job and no test step
+  changes, but it needs start, readiness, stop and flush across steps, and a
+  built JavaScript bundle. It can be added later over the same binary and files.
 - **C. The OTel Collector with its file exporter.** Does the capture today,
   but needs a config file and all of B's lifecycle.
+- **D. An action that only installs `loghorn-ci`.** Leaves the author to
+  prefix the command and add the upload with `if: always()`. Covered by A
+  with no `run`.
 
 What the files hold:
 
@@ -74,6 +79,75 @@ What the files hold:
   `loghorn-ci` a workflow pins and the loghorn on the dev machine would have
   to match. OTLP/JSON is far more stable, so the two can be upgraded apart.
 
+## The action
+
+```yaml
+- uses: jimbeveridge/loghorn@v0.4.0
+  with:
+    run: npm test
+```
+
+`action.yml` at the root of this repository: a composite action with bash
+scripts, so there is no JavaScript to build. It installs `loghorn-ci`, runs
+the command under `collect`, uploads the directory whether or not the command
+passed, and passes or fails as the command did.
+
+Only steps that run tests change. Each job needs its own, since jobs run on
+separate machines; a matrix job needs one, which every shard gets.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `run` | none | The command, one or more lines, run by `bash -eo pipefail` on every OS. Without it the action only installs `loghorn-ci` on the PATH, and uploads nothing. |
+| `working-directory` | the workspace | Where `run` runs |
+| `output-dir` | a new folder under `RUNNER_TEMP` | Where the files go |
+| `grpc` | `false` | `collect`'s `-grpc` |
+| `upload` | `true` | Upload the directory as an artifact |
+| `artifact-name` | `loghorn-<job>-<8 hex>` | |
+| `retention-days` | the repository's setting | |
+| `version` | the tag the action is used at | The `loghorn-ci` release to install |
+
+Outputs: `output-dir`, `artifact-name`, `version`.
+
+- **`output-dir` is an input, not a loghorn environment variable.** A
+  workflow that keeps the path in its own variable passes it:
+  `output-dir: ${{ env.OTEL_OUT }}`. A second, built-in way to set it would
+  need precedence rules, and a leftover value would redirect files silently.
+- **The upload takes everything in the directory**, not only `collect`'s
+  files, so a workflow can send crash reports to the same place.
+- **The artifact name is unique by default.** GitHub refuses a second
+  artifact of the same name in a run, and the action may be used by several
+  steps, jobs and shards. The name is not something `import` may rely on.
+- **The upload never fails the job**: it runs with `always()` and
+  `continue-on-error`, and an empty directory is a warning.
+- **`run` reaches the script through the environment**, never pasted into it,
+  so its text can't change the action's own script.
+
+### Installing
+
+- **Version.** Pinning the action pins the binary. Used at a branch or commit
+  SHA, it takes the latest stable release and says which.
+- It picks the archive from the runner's OS and architecture, downloads it
+  and `checksums.txt` from that release, checks the SHA-256, unpacks into a
+  new folder under `RUNNER_TEMP` and adds that to `GITHUB_PATH`. It needs no
+  root and leaves nothing on a self-hosted runner.
+- Archive names carry no version (`loghorn-ci_linux_amd64.tar.gz`, and so on),
+  so the latest release's URL is fixed.
+- **When it can't install.** An unsupported platform, a version that doesn't
+  exist or a wrong checksum fails the step, before the tests, with a message
+  that says what to do. A download that fails after retries (GitHub is down)
+  does not: the action warns and runs the command without capture. With no
+  `run` it fails, as installing was all it had to do.
+- The download address can be overridden, so this repository's CI runs the
+  action (`uses: ./`) on archives it has just built, before any release.
+
+### It needs a release
+
+The repository has none yet. So this work is done only when a release holds
+`loghorn-ci` and another repository has used the action from it. Branch
+`release-ci` (not merged), which rewrites the release workflow for five
+targets and adds nightly builds, lands first; the `loghorn-ci` job is added
+on top of it.
+
 ## The command
 
 ```
@@ -83,26 +157,11 @@ Usage: loghorn collect -output-dir DIR [-grpc] [--] <command> [args...]
 - Flags go before the command, as for `run`.
 - `-output-dir` is required. The directory is made if missing. Files already
   in it are left alone, so several `collect`s can share one.
-- `-grpc` means what it means for `run`: point the command's SDK at the
-  OTLP/gRPC port, for apps whose code builds a gRPC exporter. Both receivers
-  always run; the flag only chooses what the environment names.
+- `-grpc` tells SDKs that take the protocol from the environment to use gRPC
+  (default: HTTP with protobuf). An app whose code builds a gRPC or HTTP
+  exporter works either way, since one port takes both (below).
 - No `-app`, `-tests` or `-serve`: they belong to storing and reading.
 - It works the same under an AI agent; it starts no serve.
-
-In a workflow:
-
-```yaml
-- uses: jimbeveridge/loghorn/setup-ci@v0.4.0
-- name: Tests
-  run: loghorn-ci collect -output-dir otel-out -- npm test
-- name: Upload telemetry
-  if: always()
-  continue-on-error: true
-  uses: actions/upload-artifact@v7
-  with:
-    name: otel-${{ github.job }}-${{ strategy.job-index }}
-    path: otel-out
-```
 
 ### Exit status and messages
 
@@ -111,7 +170,7 @@ In a workflow:
 | The command ran | its own status; 128+N when signal N killed it |
 | Command not found | 127 |
 | No `-output-dir`, or no command | 2, naming what is missing |
-| Directory or ports can't be set up | 1, before the command starts |
+| Directory or port can't be set up | 1, before the command starts |
 | Telemetry was lost during the run | the command's status, with a warning |
 
 `collect` prints only to stderr; stdout is the command's.
@@ -122,24 +181,32 @@ loghorn: collected 1,204 log records, 8,310 spans and 96 metric points
 ```
 
 When nothing arrived, the last line is a warning that says what to check:
-that the app starts an OpenTelemetry SDK, that `OTEL_SDK_DISABLED` isn't
-`true`, and `-grpc`. The existing hint for gRPC sent to the HTTP port is
-printed too.
+that the app starts an OpenTelemetry SDK, and that `OTEL_SDK_DISABLED` isn't
+`true`.
 
 ## Running the command
 
 Order, by the rule in `CLAUDE.md` that everything that can fail comes before
 the child: parse flags, make the directory, write the summary file (below),
-bind both ports, start the receivers, start the command.
+bind the port, start the receiver, start the command.
 
 - **Streams.** The command inherits stdin, stdout and stderr directly; there
   is no pipe or pty, so its output, colours and buffering are as without
   `collect`. `runner.StartChild` always pipes, so it needs an option for this.
-- **Ports.** Two free ports on 127.0.0.1 (`otlp.Listen`), never 4317/4318.
-- **Environment.** `otlp.ChildEnv` as for `run`, plus the metrics variables
-  (`OTEL_METRICS_EXPORTER=otlp`, and the metrics endpoint, protocol and, with
-  gRPC, insecure). `run` must keep not setting those: serve discards metrics.
-  As with `run`, a generic `OTEL_EXPORTER_OTLP_ENDPOINT` the user set is kept.
+- **One port for both protocols**, free, on 127.0.0.1, never 4317/4318. A
+  request over HTTP/2 with an `application/grpc` content type goes to the
+  gRPC service, any other to the HTTP handler. Checked with the Go SDK: a
+  gRPC trace exporter and an HTTP log exporter given the same
+  `OTEL_EXPORTER_OTLP_ENDPOINT` both got through. `run` and `serve` keep
+  their two ports.
+- **Environment.** `OTEL_EXPORTER_OTLP_ENDPOINT` names the port, overriding a
+  value already set: HTTP exporters add `/v1/<signal>` to it, gRPC ones use it
+  as it is. The per-signal endpoint, protocol and insecure variables are
+  removed, since they would win over it. `OTEL_EXPORTER_OTLP_PROTOCOL` is
+  `http/protobuf`, or `grpc` with `-grpc`; `OTEL_EXPORTER_OTLP_INSECURE` is
+  `true`; the logs, traces and metrics exporters are `otlp`. This is not
+  `otlp.ChildEnv`, whose rules `run` keeps, but shares its handling of
+  `OTEL_RESOURCE_ATTRIBUTES`.
 - **Normal end.** The command exits by itself. `collect` waits for requests
   in flight (`Receiver.Drain`, 500 ms idle, 3 s at most, as `run` does),
   finishes the summary and exits.
@@ -280,41 +347,6 @@ Windows x64, and adds the archives to the release and its `checksums.txt`.
 - `readGit` and `runIdentity` are in the main package; they move to an
   internal package both mains can use.
 
-## The setup action
-
-`uses: jimbeveridge/loghorn/setup-ci@<tag>` puts `loghorn-ci` on the PATH of
-the job's later steps. It is a composite action in this repository
-(`setup-ci/action.yml` and one bash script), so there is no JavaScript to
-build and nothing else to publish.
-
-- **Version.** Input `version`, a release tag. Its default is the tag the
-  action itself is used at, so pinning the action pins the binary. Used at a
-  branch or a commit SHA it takes the latest stable release, and says which.
-- **Install.** It picks the archive from the runner's OS and architecture,
-  downloads it and `checksums.txt` from that release, checks the SHA-256,
-  unpacks into a new folder under `RUNNER_TEMP` and adds that to
-  `GITHUB_PATH`. It needs no root and leaves nothing on a self-hosted runner.
-- **Output.** `version`, the version installed.
-- **Failure.** An unsupported platform, a missing release or a wrong checksum
-  fails the step with a message that says what to do. This is setup, not
-  telemetry: a silent pass would only move the error to the test step, where
-  `loghorn-ci` is not found.
-- **Archive names carry no version** (`loghorn-ci_linux_amd64.tar.gz`, and so
-  on), so the latest release's URL is fixed.
-- **Tests.** The script's download address can be overridden, so this
-  repository's CI installs from archives it has just built, on Linux, macOS
-  and Windows, before any release has them.
-
-Uploading stays an ordinary `actions/upload-artifact` step: a composite
-action can't have a step that runs after the tests, and the workflow already
-chooses the artifact's name and retention.
-
-**It needs a release.** The repository has none yet, so the action works for
-other repositories only once the first tag that includes `loghorn-ci` is
-published. Branch `release-ci` (not merged) rewrites the release workflow for
-five targets and adds nightly builds; the release job here is written against
-whichever version is on `main` by then.
-
 ## Limits to document
 
 - **A killed process loses its last batch.** An SDK sends in batches, so a
@@ -329,17 +361,18 @@ whichever version is on `main` by then.
 ## Documentation
 
 `topHelp` (and its README copy) gets a `collect` line under Capture;
-`collect` gets its help text; a guide page covers the workflow above, the
-setup action and the limits. `docs/DECISIONS.md` gets entries, at the
-next free numbers, for: `collect` as its own wrapping command, OTLP/JSON
-Lines as the artifact format, and the slim build.
+`collect` gets its help text; a guide page covers the action, its
+inputs and the limits. `docs/DECISIONS.md` gets entries, at the
+next free numbers, for: the one-step action, `collect` as its own
+wrapping command, OTLP/JSON Lines as the artifact format, and the slim build.
 
 ## Done when
 
 - Logs, spans and metrics land in the three files with correct IDs, and
   decode back to the request that was sent: from the Go SDK over
-  HTTP/protobuf and gRPC, and from posted OTLP/JSON fixtures (no Node
-  project is added for this).
+  HTTP/protobuf and gRPC on the one port, and from posted OTLP/JSON fixtures.
+- The same from Node's HTTP and gRPC exporters, run by a CI workflow that
+  installs them at pinned versions (no Node project is added to the Go tests).
 - The status table above holds, each row with a test.
 - `collect` killed with SIGKILL mid-run leaves every acknowledged request as
   a whole, valid line (at most one unterminated line follows, at the end of a
@@ -349,13 +382,14 @@ Lines as the artifact format, and the slim build.
   and doesn't stall an SDK that flushes at exit.
 - A test shows what survives when a process under the command is killed.
 - It runs beside a live `serve` without touching its socket, ports or data.
-- The setup action installs a working `loghorn-ci` on Linux, macOS and
-  Windows runners, and refuses a wrong checksum.
+- The action, on Linux, macOS and Windows runners: a passing and a failing
+  command each upload an artifact and give the step the command's result; two
+  uses in one job don't collide; `output-dir` and a file the tests put there
+  are honoured; a wrong checksum fails; a failed download still runs the tests.
 - `internal/collect` has no DuckDB dependency, and the slim build
   cross-compiles without cgo.
-- On GitHub Actions, a workflow in this repository uses the action, runs
-  `collect`, uploads
-  the artifact, and a later job checks the files.
+- A release holds `loghorn-ci`, and a workflow in another repository has
+  captured a real test run with `uses: jimbeveridge/loghorn@<tag>`.
 
 ## Claude's calls (for the user to check)
 
@@ -367,11 +401,12 @@ Lines as the artifact format, and the slim build.
 5. The job name is in the file name.
 6. The command's own stdout and stderr are not recorded.
 7. A failed write is not retried, so a full disk can't stall a job.
-8. The action only installs; it is `setup-ci` in this repository, and its tag
-   picks the binary's version.
+8. A GitHub outage during install runs the tests without capture, with a
+   warning, rather than failing them.
+9. `run` uses bash on every OS, Windows included.
 
 ## Left to the builder
 
 - Whether IDs are rewritten on the decoded document or while encoding.
-- How `ChildEnv` takes the metrics choice.
+- How requests in flight are drained when gRPC is served over the HTTP server.
 - Package names, other than `internal/collect` and `cmd/loghorn-ci`.
