@@ -65,7 +65,7 @@ type helpNode struct {
 }
 
 // helpOrder is the commands in topHelp's order.
-var helpOrder = []string{"serve", "service", "run", "import", "ui", "here", "query", "status", "config", "docs"}
+var helpOrder = []string{"serve", "service", "run", "collect", "import", "ui", "here", "query", "status", "config", "docs"}
 
 // helpTree is the whole help: loghorn, then its commands, each with its own
 // topics under it, then the shared topics.

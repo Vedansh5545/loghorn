@@ -122,6 +122,11 @@
   `Store.AddWait` (`recorder.Options.Wait`), never `Store.Add`: `Add` skips
   records past the queue bound, and with no text logs a skipped record is
   lost. A memory-fallback serve adopts nothing.
+- `internal/collect` stays free of DuckDB, `wrap` and `recorder`
+  (`cmd/loghorn-ci` builds without cgo). A failed write answers a status SDKs
+  don't retry (500, `Internal`). `ServeBoth` never `GracefulStop`s its gRPC
+  server (it panics on `ServeHTTP` connections). `CollectEnv` differs from
+  `ChildEnv` on purpose: it overrides the user's OTLP endpoint and protocol.
 
 ## Web view (`internal/web`)
 
@@ -274,6 +279,12 @@ To find dead code, run
 nothing. When deleting code, grep the comments for its names too: comments in
 `tosql.go` and `sqlrun.go` once defined SQL behaviour by naming the Go
 functions they mirrored.
+
+## Tests that read repository files
+
+CI runs `go test ./...` on a Windows checkout, where git may write CRLF line
+ends. A Go test that reads a text file of the repository must turn CRLF into
+LF before it compares or parses it.
 
 ## Config lookups that walk up the tree
 

@@ -20,6 +20,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/datadir"
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/identity"
 	"github.com/jimbeveridge/loghorn/internal/incoming"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
 	"github.com/jimbeveridge/loghorn/internal/otlp"
@@ -103,8 +104,8 @@ func cmdRun(args []string, env cliEnv) int {
 	runID := otlp.NewRunID(time.Now())
 	svc := runService(*service, os.Environ(), cwd, pos)
 	host, _ := os.Hostname()
-	g, inGit := readGit(cwd)
-	ident := runIdentity(os.Environ(), host, g, inGit)
+	g, inGit := identity.ReadGit(cwd)
+	ident := identity.Run(os.Environ(), host, g, inGit)
 
 	// Decide where records go before anything starts.
 	path := sock.DefaultPath()
@@ -372,7 +373,7 @@ func runChild(o opts, cfg config.Config, rec *recorder.Recorder, target runTarge
 // connectServe sends the run's records to serve and points the command's
 // OpenTelemetry SDK at serve's OTLP port: the gRPC one with grpc, unless that
 // serve predates OTLP/gRPC, in which case it warns and uses the HTTP one.
-// ident (runIdentity) goes on the run's resource and into the command's
+// ident (identity.Run) goes on the run's resource and into the command's
 // OTEL_RESOURCE_ATTRIBUTES.
 func connectServe(sess sock.Session, svc, runID string, ident []otlp.ResourceAttr, in config.Input, grpc bool, stderr io.Writer) runTarget {
 	sh := shipper.New(sess.OTLPEndpoint(), shipper.Resource{Service: svc, RunID: runID, Input: in, Attrs: ident}, func(err error) {

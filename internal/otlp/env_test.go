@@ -195,3 +195,58 @@ func TestParseResourceAttrs(t *testing.T) {
 		t.Fatalf("ParseResourceAttrs = %v, want %v", got, want)
 	}
 }
+
+func TestCollectEnv(t *testing.T) {
+	in := []string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT=https://backend",
+		"OTEL_TRACES_EXPORTER=console",
+		"OTEL_SDK_DISABLED=true",
+		"PATH=/bin",
+	}
+	// Every name CollectEnv removes.
+	for _, name := range []string{
+		"ENDPOINT", "PROTOCOL", "INSECURE",
+	} {
+		for _, signal := range []string{"LOGS", "TRACES", "METRICS"} {
+			in = append(in, "OTEL_EXPORTER_OTLP_"+signal+"_"+name+"=x")
+		}
+	}
+	for _, name := range []string{"CERTIFICATE", "CLIENT_CERTIFICATE", "CLIENT_KEY"} {
+		for _, signal := range []string{"", "LOGS_", "TRACES_", "METRICS_"} {
+			in = append(in, "OTEL_EXPORTER_OTLP_"+signal+name+"=/tls.pem")
+		}
+	}
+	const ep = "http://127.0.0.1:9"
+	for grpc, protocol := range map[bool]string{false: "http/protobuf", true: "grpc"} {
+		m := envMap(t, CollectEnv(in, ep, "R", nil, grpc))
+		want := map[string]string{
+			"OTEL_EXPORTER_OTLP_ENDPOINT": ep,
+			"OTEL_EXPORTER_OTLP_PROTOCOL": protocol,
+			"OTEL_EXPORTER_OTLP_INSECURE": "true",
+			"OTEL_LOGS_EXPORTER":          "otlp",
+			"OTEL_TRACES_EXPORTER":        "otlp",
+			"OTEL_METRICS_EXPORTER":       "otlp",
+			"OTEL_RESOURCE_ATTRIBUTES":    "loghorn.run.id=R",
+			"OTEL_SDK_DISABLED":           "true",
+			"PATH":                        "/bin",
+		}
+		// Nothing else, so none of the per-signal or TLS variables.
+		if !maps.Equal(m, want) {
+			t.Errorf("grpc %v: CollectEnv = %v\nwant %v", grpc, m, want)
+		}
+	}
+}
+
+func TestCollectEnvResourceAttributes(t *testing.T) {
+	attrs := []ResourceAttr{
+		{"host.name", "laptop"},
+		{"vcs.ref.head.name", "fix=1"},
+		{"service.namespace", "shop"},
+	}
+	m := envMap(t, CollectEnv([]string{"OTEL_RESOURCE_ATTRIBUTES=host.name=box,service.namespace=shop"},
+		"http://127.0.0.1:1", "R", attrs, false))
+	want := "host.name=box,service.namespace=shop,loghorn.run.id=R,vcs.ref.head.name=fix%3D1"
+	if got := m["OTEL_RESOURCE_ATTRIBUTES"]; got != want {
+		t.Errorf("OTEL_RESOURCE_ATTRIBUTES = %q, want %q", got, want)
+	}
+}

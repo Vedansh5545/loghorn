@@ -1,0 +1,145 @@
+name: action
+
+# Runs action.yml as a workflow would, on every runner it supports, with
+# loghorn-ci built from this commit instead of a release.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "action.yml"
+      - "action/**"
+      - "cmd/loghorn-ci/**"
+      - "internal/collect/**"
+      - "internal/otlp/**"
+      - "internal/runner/**"
+      - "internal/identity/**"
+      - "scripts/build-loghorn-ci.sh"
+      - ".github/workflows/action.yml"
+  pull_request:
+    paths:
+      - "action.yml"
+      - "action/**"
+      - "cmd/loghorn-ci/**"
+      - "internal/collect/**"
+      - "internal/otlp/**"
+      - "internal/runner/**"
+      - "internal/identity/**"
+      - "scripts/build-loghorn-ci.sh"
+      - ".github/workflows/action.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build the archives
+        run: bash scripts/build-loghorn-ci.sh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: loghorn-ci-dist
+          path: dist
+          if-no-files-found: error
+
+  use:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: loghorn-ci-dist
+          path: ${{ runner.temp }}/dist
+      # The server lives until the job ends.
+      - name: Serve the archives
+        run: |
+          python=python3
+          if [ "$RUNNER_OS" = Windows ]; then python=python; fi
+          "$python" -m http.server 8000 --bind 127.0.0.1 --directory "$RUNNER_TEMP/dist" > "$RUNNER_TEMP/http.log" 2>&1 &
+          curl -sSf --retry 10 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8000/checksums.txt
+          echo LOGHORN_CI_BASE_URL=http://127.0.0.1:8000 >> "$GITHUB_ENV"
+      - name: Install the test program
+        run: npm ci --prefix action/testdata/node
+
+      - name: HTTP
+        uses: ./
+        with:
+          run: node action/testdata/node/emit.mjs http
+          artifact-name: telemetry-${{ matrix.os }}-http
+
+      - name: gRPC
+        uses: ./
+        with:
+          run: node action/testdata/node/emit.mjs grpc
+          grpc: true
+          artifact-name: telemetry-${{ matrix.os }}-grpc
+
+      # Its telemetry is uploaded all the same.
+      - name: A failing command
+        id: fail
+        continue-on-error: true
+        uses: ./
+        with:
+          run: |
+            node action/testdata/node/emit.mjs http
+            exit 3
+          artifact-name: telemetry-${{ matrix.os }}-fail
+      - name: The failing command failed its step
+        if: steps.fail.outcome != 'failure'
+        env:
+          OUTCOME: ${{ steps.fail.outcome }}
+        run: |
+          echo "::error::A command that exits 3 left its step with the outcome $OUTCOME."
+          exit 1
+
+      # output-dir is relative to the workspace, whatever working-directory is.
+      - name: A folder of its own
+        uses: ./
+        with:
+          run: |
+            node emit.mjs http
+            echo written > "../../../otel out/wrote.txt"
+          working-directory: action/testdata/node
+          output-dir: otel out
+          artifact-name: telemetry-${{ matrix.os }}-dir
+
+  check:
+    needs: use
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: telemetry-*
+          path: telemetry
+      # The names are listed, so an artifact that was never uploaded fails.
+      - name: Check the artifacts
+        run: |
+          status=0
+          for os in ubuntu-latest ubuntu-24.04-arm macos-latest windows-latest; do
+            for use in http grpc fail dir; do
+              bash action/testdata/check.sh "telemetry/telemetry-$os-$use" logs traces metrics || status=1
+            done
+            if [ ! -f "telemetry/telemetry-$os-dir/wrote.txt" ]; then
+              echo "telemetry-$os-dir: the file the command wrote is not there" >&2
+              status=1
+            fi
+          done
+          exit $status

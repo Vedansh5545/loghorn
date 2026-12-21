@@ -40,6 +40,8 @@ func runHelper(name string) int {
 		return otelChild()
 	case "otel-grpc-child":
 		return otelGRPCChild()
+	case "collect-child":
+		return collectChild()
 	}
 	fmt.Fprintln(os.Stderr, "unknown helper", name)
 	return 99

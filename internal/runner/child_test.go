@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -76,6 +77,33 @@ func TestEnvPassed(t *testing.T) {
 	c := sh(t, "echo $LH_X", Options{Env: append(os.Environ(), "LH_X=1")})
 	if got := readAll(t, c.Stdout()); got != "1\n" {
 		t.Errorf("stdout = %q", got)
+	}
+}
+
+func TestInheritPassesStreams(t *testing.T) {
+	swap := func(std **os.File, name string) string {
+		f, err := os.Create(filepath.Join(t.TempDir(), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := *std
+		*std = f
+		t.Cleanup(func() { *std = old; f.Close() })
+		return f.Name()
+	}
+	out, errOut := swap(&os.Stdout, "out"), swap(&os.Stderr, "err")
+	c := sh(t, "echo out; echo err >&2; exit 3", Options{Inherit: true})
+	if c.Stdout() != nil || c.Stderr() != nil {
+		t.Error("Stdout and Stderr should be nil")
+	}
+	wait(t, c)
+	if c.ExitStatus() != 3 {
+		t.Errorf("status = %d, want 3", c.ExitStatus())
+	}
+	for path, want := range map[string]string{out: "out\n", errOut: "err\n"} {
+		if b, err := os.ReadFile(path); err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v; want %q", filepath.Base(path), b, err, want)
+		}
 	}
 }
 
