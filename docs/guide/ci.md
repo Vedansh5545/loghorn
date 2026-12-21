@@ -41,7 +41,7 @@ command's result.
 | `upload` | `true` | Upload the folder as an artifact |
 | `artifact-name` | `loghorn-<job>-<8 hex digits>` | The artifact's name, unique in the workflow run |
 | `retention-days` | the repository's setting | How long GitHub keeps the artifact |
-| `version` | the tag the action is used at | The `loghorn-ci` release to install; at a branch or commit, the latest release |
+| `version` | the tag the action is used at | The `loghorn-ci` release to install; at a branch, the latest release. Required when the action is pinned to a commit |
 
 The outputs are `output-dir`, `artifact-name` and `version` (empty when the command ran
 without `loghorn-ci`).

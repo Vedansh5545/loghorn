@@ -86,6 +86,9 @@ if [ -z "$version" ] && [[ $ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
 fi
 if [ -n "${LOGHORN_CI_BASE_URL:-}" ]; then
 	version=${version:-latest}
+elif [ -z "$version" ] && [[ $ref =~ ^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$ ]]; then
+	# Installing the latest release would change what a pinned job runs.
+	fail "The action is pinned to a commit, which doesn't say which loghorn-ci to install. Also set its version to a release's tag, such as v1.2.3: $repo/releases"
 elif [ -z "$version" ]; then
 	# The latest release's page redirects to its tag's.
 	get "$repo/releases/latest" "$download/latest"

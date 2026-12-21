@@ -251,7 +251,7 @@ func TestInstallVersion(t *testing.T) {
 		{"tag", "", "v1.2.3", "v1.2.3", false},
 		{"branch", "", "main", "v9.9.9", true},
 		{"major tag", "", "v1", "v9.9.9", true},
-		{"commit", "", sha, "v9.9.9", true},
+		{"input at a commit", "v1.2.3", sha, "v1.2.3", false},
 		{"none", "", "", "v9.9.9", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -333,6 +333,28 @@ func TestInstallFails(t *testing.T) {
 			}
 			if data, _ := os.ReadFile(j.pathFile); len(data) != 0 {
 				t.Errorf("GITHUB_PATH got %q", data)
+			}
+		})
+	}
+
+	// Whoever pins a commit wants nothing to change under them, so the latest
+	// release must not be installed, or even asked for.
+	for name, ref := range map[string]string{
+		"commit without a version":           "a2ac741f0b1c2d3e4f5061728394a5b6c7d8e9f0",
+		"SHA-256 commit without a version":   strings.Repeat("a2ac741f", 8),
+		"uppercase commit without a version": "A2AC741F0B1C2D3E4F5061728394A5B6C7D8E9F0",
+	} {
+		t.Run(name, func(t *testing.T) {
+			j := newJob(t)
+			j.script("curl", fakeCurl)
+			log := filepath.Join(j.home, "curl.log")
+			out, code := j.run("install.sh", "LOGHORN_ACTION_HAS_RUN=true", "LOGHORN_ACTION_REF="+ref,
+				"FAKE_LOG="+log, "FAKE_FILES=/nonexistent", "FAKE_LATEST=tag/v9.9.9")
+			if code != 1 || !regexp.MustCompile(`(?m)^::error::.*set its version`).MatchString(out) {
+				t.Errorf("exit %d, want 1 and an ::error:: line about version:\n%s", code, out)
+			}
+			if data, _ := os.ReadFile(log); len(data) != 0 {
+				t.Errorf("asked for\n%s", data)
 			}
 		})
 	}

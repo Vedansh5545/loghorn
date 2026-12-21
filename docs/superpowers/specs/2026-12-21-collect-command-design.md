@@ -124,8 +124,10 @@ Outputs: `output-dir`, `artifact-name`, `version`.
 
 ### Installing
 
-- **Version.** Pinning the action pins the binary. Used at a branch or commit
-  SHA, it takes the latest stable release and says which.
+- **Version.** Pinning the action pins the binary. Used at a branch, it takes
+  the latest stable release and says which. Pinned to a commit SHA, it needs
+  `version` and fails without it: the latest release would change what a
+  pinned job runs.
 - It picks the archive from the runner's OS and architecture, downloads it
   and `checksums.txt` from that release, checks the SHA-256, unpacks into a
   new folder under `RUNNER_TEMP` and adds that to `GITHUB_PATH`. It needs no

@@ -842,6 +842,9 @@ or has not yet answered.
   not the command passed, and passes or fails as the command did.
 - **Why:** The receiver lives exactly as long as the tests, with no readiness
   check, stop step or fixed port. Bash scripts need no JavaScript build.
+- **Version (user):** the action installs the release whose tag it is used at.
+  Pinned to a commit it requires `version`, because installing the latest
+  release would change what a pinned job runs.
 - **Alternatives:** a background receiver across steps with a `post:` upload
   (needs start, readiness, stop and flush; can be added later over the same
   binary and files); the OTel Collector's file exporter (a config file and the

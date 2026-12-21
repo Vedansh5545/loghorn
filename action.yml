@@ -21,7 +21,7 @@ inputs:
   retention-days:
     description: How long GitHub keeps the artifact. The default is the repository's setting.
   version:
-    description: The release of loghorn-ci to install. The default is the tag the action is used at, or the latest release at a branch or commit.
+    description: The release of loghorn-ci to install. The default is the tag the action is used at, or the latest release at a branch. Required when the action is pinned to a commit.
 
 outputs:
   output-dir:
