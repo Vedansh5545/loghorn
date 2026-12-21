@@ -44,18 +44,25 @@ type Receiver struct {
 	now      func() time.Time
 	host     string // "": no host.name fill
 
+	// A capturing receiver (NewCaptureReceiver) uses capture and refused
+	// in place of the line callbacks.
+	capture Capture
+	refused func()
+
 	// dmu orders delivery against Drain: handlers hold the read side while
 	// they deliver, Drain takes the write side to close, so no delivery can
 	// start after Drain returns or overlap its close.
 	dmu    sync.RWMutex
 	closed bool
 
-	mu       sync.Mutex // guards inflight, last, srv, gsrv, lastHint
+	mu       sync.Mutex // guards inflight, last, srv, gsrv, hgsrv, lastHint
 	inflight int
 	last     time.Time
 
 	srv  *http.Server
-	gsrv *grpc.Server
+	gsrv *grpc.Server // from ServeGRPC
+	// hgsrv is ServeBoth's gRPC server, served through srv.
+	hgsrv *grpc.Server
 
 	wrongTransport func()    // nil: no hint
 	lastHint       time.Time // when wrongTransport last ran
@@ -118,8 +125,8 @@ func (r *Receiver) Serve(lns ...net.Listener) {
 // Drain blocks until no request has been in flight or started for idle
 // (measured from the call or the last request's end, whichever is later), or
 // max has passed since the call. It then closes the receiver, so neither the
-// logs nor the spans callback is called again once Drain returns, and shuts the
-// server down.
+// logs, spans nor capture callback is running or called again once Drain
+// returns, and shuts the server down.
 //
 // Call Drain before closing whatever the callbacks write to (the log writer,
 // whose Close also closes the span writer): a batch the SDK flushes as the
@@ -146,7 +153,7 @@ func (r *Receiver) Drain(idle, max time.Duration) {
 	r.dmu.Unlock()
 
 	r.mu.Lock()
-	srv, gsrv := r.srv, r.gsrv
+	srv, gsrv, hgsrv := r.srv, r.gsrv, r.hgsrv
 	r.mu.Unlock()
 	remaining := max - time.Since(start)
 	if remaining < 50*time.Millisecond {
@@ -171,6 +178,9 @@ func (r *Receiver) Drain(idle, max time.Duration) {
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		_ = srv.Close()
+	}
+	if hgsrv != nil {
+		hgsrv.Stop()
 	}
 }
 
@@ -268,18 +278,24 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if enc == "gzip" {
 		gr, err := gzip.NewReader(src)
 		if err != nil {
-			readFailed(w, err)
+			r.readFailed(w, err)
 			return
 		}
 		src = gr
 	}
 	body, err := io.ReadAll(io.LimitReader(src, MaxBody+1))
 	if err != nil {
-		readFailed(w, err)
+		r.readFailed(w, err)
 		return
 	}
 	if len(body) > MaxBody {
+		r.refuse()
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	if r.capture != nil {
+		r.serveCapture(w, req.URL.Path, ct, body)
 		return
 	}
 
@@ -324,8 +340,14 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	writeResponse(w, ct, resp)
+}
+
+// writeResponse answers an export request with resp, encoded as ct.
+func writeResponse(w http.ResponseWriter, ct string, resp proto.Message) {
 	var out []byte
-	if isJSON {
+	var err error
+	if ct == ctJSON {
 		out, err = protojson.Marshal(resp)
 	} else {
 		out, err = proto.Marshal(resp)
@@ -339,7 +361,8 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	_, _ = w.Write(out)
 }
 
-func readFailed(w http.ResponseWriter, err error) {
+func (r *Receiver) readFailed(w http.ResponseWriter, err error) {
+	r.refuse()
 	var mb *http.MaxBytesError
 	if errors.As(err, &mb) {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)

@@ -21,13 +21,7 @@ import (
 // HTTP/2 prior-knowledge preface or the required trailers), so the DNS
 // rebinding and cross-origin attacks the HTTP guard stops do not apply.
 func (r *Receiver) ServeGRPC(lns ...net.Listener) {
-	srv := grpc.NewServer(
-		grpc.MaxRecvMsgSize(MaxBody),
-		grpc.UnaryInterceptor(r.interceptor),
-	)
-	collogspb.RegisterLogsServiceServer(srv, grpcLogs{r: r})
-	coltracepb.RegisterTraceServiceServer(srv, grpcTraces{r: r})
-	colmetricspb.RegisterMetricsServiceServer(srv, grpcMetrics{})
+	srv := r.newGRPC()
 	r.mu.Lock()
 	r.gsrv = srv
 	r.mu.Unlock()
@@ -36,8 +30,27 @@ func (r *Receiver) ServeGRPC(lns ...net.Listener) {
 	}
 }
 
+// newGRPC returns a gRPC server with the three OTLP services.
+func (r *Receiver) newGRPC() *grpc.Server {
+	opts := []grpc.ServerOption{
+		grpc.MaxRecvMsgSize(MaxBody),
+		grpc.UnaryInterceptor(r.interceptor),
+	}
+	if r.refused != nil {
+		opts = append(opts, grpc.StatsHandler(refusals{r}))
+	}
+	srv := grpc.NewServer(opts...)
+	collogspb.RegisterLogsServiceServer(srv, grpcLogs{r: r})
+	coltracepb.RegisterTraceServiceServer(srv, grpcTraces{r: r})
+	colmetricspb.RegisterMetricsServiceServer(srv, grpcMetrics{r: r})
+	return srv
+}
+
 // interceptor counts every call as in flight, so Drain waits for it.
 func (r *Receiver) interceptor(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
+	if handled, ok := ctx.Value(handledKey{}).(*bool); ok {
+		*handled = true
+	}
 	r.begin()
 	defer r.end()
 	return h(ctx, req)
@@ -51,6 +64,12 @@ type grpcLogs struct {
 }
 
 func (s grpcLogs) Export(_ context.Context, req *collogspb.ExportLogsServiceRequest) (*collogspb.ExportLogsServiceResponse, error) {
+	if s.r.capture != nil {
+		if err := s.r.grpcCapture(Logs, req); err != nil {
+			return nil, err
+		}
+		return &collogspb.ExportLogsServiceResponse{}, nil
+	}
 	s.r.fillHostLogs(req)
 	var runLines []RunLine
 	if s.r.runLines != nil {
@@ -69,6 +88,12 @@ type grpcTraces struct {
 }
 
 func (s grpcTraces) Export(_ context.Context, req *coltracepb.ExportTraceServiceRequest) (*coltracepb.ExportTraceServiceResponse, error) {
+	if s.r.capture != nil {
+		if err := s.r.grpcCapture(Traces, req); err != nil {
+			return nil, err
+		}
+		return &coltracepb.ExportTraceServiceResponse{}, nil
+	}
 	s.r.fillHostSpans(req)
 	var spanLines [][]byte
 	if s.r.spans != nil {
@@ -81,9 +106,15 @@ func (s grpcTraces) Export(_ context.Context, req *coltracepb.ExportTraceService
 }
 
 type grpcMetrics struct {
+	r *Receiver
 	colmetricspb.UnimplementedMetricsServiceServer
 }
 
-func (grpcMetrics) Export(context.Context, *colmetricspb.ExportMetricsServiceRequest) (*colmetricspb.ExportMetricsServiceResponse, error) {
+func (s grpcMetrics) Export(_ context.Context, req *colmetricspb.ExportMetricsServiceRequest) (*colmetricspb.ExportMetricsServiceResponse, error) {
+	if s.r.capture != nil {
+		if err := s.r.grpcCapture(Metrics, req); err != nil {
+			return nil, err
+		}
+	}
 	return &colmetricspb.ExportMetricsServiceResponse{}, nil
 }
