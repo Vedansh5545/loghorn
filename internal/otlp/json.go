@@ -143,7 +143,8 @@ func eachObject(v any, f func(map[string]any)) {
 // 32-char hex string as base64 without error and produce a wrong id.
 
 // hexToBase64 rewrites m[key] from hex to base64 when it is a hex string of
-// exactly want characters, and leaves it alone otherwise.
+// exactly want characters, and leaves it alone otherwise. A shorter
+// one would be read as base64, so IDs in test fixtures need their full length.
 func hexToBase64(m map[string]any, key string, want int) {
 	s, ok := m[key].(string)
 	if !ok || len(s) != want {
