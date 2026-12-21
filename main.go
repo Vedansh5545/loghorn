@@ -3,7 +3,7 @@
 //
 //	loghorn serve           the store: OTLP receiver, data folder, web explorer
 //	loghorn run -- <cmd>    run a command transparently and send its output to serve
-//	loghorn open <log>      show a finished log (a file, stdin, GitHub Actions)
+//	loghorn import <log>    store a finished log (a file, stdin, GitHub Actions)
 //	loghorn query <url>     print a web view's data
 //	loghorn status | ui     serve's state and OTEL environment; open the explorer
 //

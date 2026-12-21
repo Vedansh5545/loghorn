@@ -131,6 +131,10 @@ type Session struct {
 	OneShot bool `json:"oneShot,omitempty"`
 	// Host is serve's own host.name; "" from a serve older than the focus.
 	Host string `json:"host,omitempty"`
+	// Temp is the store of 'loghorn import -temp': it takes no records.
+	Temp bool `json:"temp,omitempty"`
+	// Source is what a non-live view opened (a file, "stdin", a GitHub job).
+	Source string `json:"source,omitempty"`
 }
 
 // WebURL is the web page's address.
@@ -148,6 +152,28 @@ func (s Session) OTLPGRPCEndpoint() string {
 
 // StopPath is serve's stop request, taken on the socket only (POST).
 const StopPath = "/api/stop"
+
+// ImportPath is serve's stored import, taken on the socket only (POST). The
+// body is application/x-ndjson: line 1 an ImportHeader, then one
+// {"line":"…"} or {"span":{…}} per input line. The answer is 200 with an
+// ImportResult, sent once everything is written.
+const ImportPath = "/api/import"
+
+// ImportHeader is the first line of an import body.
+type ImportHeader struct {
+	App   string            `json:"app"`
+	RunID string            `json:"run_id"`
+	Input json.RawMessage   `json:"input,omitempty"` // config.Input as JSON
+	Attrs map[string]string `json:"attrs,omitempty"`
+}
+
+// ImportResult is serve's answer to an import: lines stored (plain or JSON),
+// spans stored, and body lines it could not use.
+type ImportResult struct {
+	Records int `json:"records"`
+	Spans   int `json:"spans"`
+	Skipped int `json:"skipped"`
+}
 
 // ErrStopUnsupported is RequestStop's answer from a serve older than the
 // stop request: the caller can only end its process.

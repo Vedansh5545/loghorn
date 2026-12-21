@@ -227,7 +227,7 @@ Store
 
 Capture
   run -- <cmd>     run a command, passing its output through, and record it
-  open <log>       open a finished log: a file, or a GitHub Actions run or job
+  import <log>     store a finished log: a file, or GitHub Actions runs or jobs
 
 Read
   ui               open the web explorer in your browser
@@ -250,7 +250,7 @@ topic. The details are in `docs/`:
 
 | Doc | What it covers |
 |---|---|
-| [Running loghorn](docs/guide/running.md) | `serve` and `service install`, wrapping a command, recording a pipe, `-filter`, apps that send OpenTelemetry themselves, what `run` does when serve is down, one-shot `run -serve`, `open` for finished logs and GitHub Actions jobs |
+| [Running loghorn](docs/guide/running.md) | `serve` and `service install`, wrapping a command, recording a pipe, `-filter`, apps that send OpenTelemetry themselves, what `run` does when serve is down, one-shot `run -serve`, `import` for finished logs and GitHub Actions jobs |
 | [Configuration](docs/guide/configuration.md) | `config.toml` keys, which file wins, gcloud's JSON and YAML output |
 | [Where data lives](docs/guide/data.md) | the data folder, the Parquet archive, `keep-days` and `archive-cap`, a second instance |
 | [Environments and worktrees](docs/guide/focus.md) | the focus (app › environment › worktree), app data versus test data |

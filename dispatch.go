@@ -30,7 +30,7 @@ Store
 
 Capture
   run -- <cmd>     run a command, passing its output through, and record it
-  open <log>       open a finished log: a file, or a GitHub Actions run or job
+  import <log>     store a finished log: a file, or GitHub Actions runs or jobs
 
 Read
   ui               open the web explorer in your browser
@@ -49,7 +49,7 @@ prints everything; 'loghorn help <command> all', one command and its topics.
 
 // pipeHint follows the help when bare loghorn has input waiting on stdin,
 // which earlier versions recorded.
-const pipeHint = "to record piped input use 'loghorn run'; to view a file use 'loghorn open'\n"
+const pipeHint = "to record piped input use 'loghorn run'; to store a file use 'loghorn import'\n"
 
 // commands maps each command to its entry point. Each parses its own flags
 // and returns the process's exit status.
@@ -57,7 +57,7 @@ func commands() map[string]func(args []string, env cliEnv) int {
 	return map[string]func([]string, cliEnv) int{
 		"serve":   cmdServe,
 		"run":     cmdRun,
-		"open":    cmdOpen,
+		"import":  cmdImport,
 		"query":   cmdQuery,
 		"status":  cmdStatus,
 		"ui":      cmdUI,
@@ -152,19 +152,19 @@ func commandNames() string {
 
 // migrations names where each removed top-level flag went.
 var migrations = map[string]string{
-	"web":            "-web was removed: run 'loghorn serve' for the web view; 'loghorn run' sends to it, and 'loghorn open <log>' shows a finished log",
-	"web-port":       "-web-port is now a flag of 'loghorn serve' and 'loghorn open'",
+	"web":            "-web was removed: run 'loghorn serve' for the web view; 'loghorn run' sends to it, and 'loghorn import -temp -serve <log>' shows a finished log without storing it",
+	"web-port":       "-web-port is now a flag of 'loghorn serve' and 'loghorn import -temp'",
 	"otel":           "-otel was removed: 'loghorn run' always points the command's OpenTelemetry SDK at 'loghorn serve'",
-	"filter":         "-filter is now a flag of 'loghorn run' and 'loghorn open'",
+	"filter":         "-filter is now a flag of 'loghorn run'",
 	"notify":         "-notify is now a flag of 'loghorn run'",
 	"notify-max-age": "-notify-max-age is now a flag of 'loghorn run'",
 	"notify-reset":   "-notify-reset is now a flag of 'loghorn run'",
 	"notify-sound":   "-notify-sound is now a flag of 'loghorn run'",
 	"shutdown-grace": "-shutdown-grace is now a flag of 'loghorn run'",
 	"exclusive":      "-exclusive was removed: 'loghorn run' no longer writes a log file in the current directory",
-	"historical":     "-historical was removed: 'loghorn serve' shows the stored days; 'loghorn open <file>' reads one",
-	"gh-job":         "-gh-job is now a flag of 'loghorn open'",
-	"gh-run":         "-gh-run is now a flag of 'loghorn open'",
+	"historical":     "-historical was removed: 'loghorn serve' shows the stored days; 'loghorn import <file>' stores one",
+	"gh-job":         "-gh-job is now a flag of 'loghorn import'",
+	"gh-run":         "-gh-run is now a flag of 'loghorn import'",
 	"config":         "-config is now a command: 'loghorn config'",
 	"url":            "-url was removed: 'loghorn query <url>' takes the URL",
 	"o":              "-o is now a flag of 'loghorn query'",

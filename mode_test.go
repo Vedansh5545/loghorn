@@ -15,7 +15,7 @@ func TestDescribeJobs(t *testing.T) {
 	}
 	var b strings.Builder
 	describeJobs(&b, "900", jobs, 1)
-	want := "loghorn: run 900 has 3 jobs; showing the first failed one (pick another with -gh-job <id>):\n" +
+	want := "loghorn: run 900 has 3 jobs; importing the first failed one (pick another with -gh-job <id>):\n" +
 		"    11  lint        success\n" +
 		"  * 22  test-linux  failure\n" +
 		"    33  build       in_progress\n"
@@ -29,7 +29,7 @@ func TestDescribeJobs(t *testing.T) {
 	}
 	b.Reset()
 	describeJobs(&b, "901", ok, 0)
-	want = "loghorn: run 901 has 2 jobs; showing the first one (pick another with -gh-job <id>):\n" +
+	want = "loghorn: run 901 has 2 jobs; importing the first one (pick another with -gh-job <id>):\n" +
 		"  * 11  lint  success\n" +
 		"    22  test  success\n"
 	if b.String() != want {

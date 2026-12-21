@@ -252,3 +252,56 @@ func TestLogLinesLoseBidiMarks(t *testing.T) {
 		t.Errorf("CleanLog kept a bidi mark: %q", out)
 	}
 }
+
+func TestLogEntriesAttrs(t *testing.T) {
+	const ts = "2026-11-17T17:00:30.0000000Z "
+	attrs := map[string]string{"cicd.pipeline.run.id": "900", "gh.job_id": "12", "vcs.ref.head.name": "main"}
+	log := ts + "plain line\n" +
+		ts + `{"msg":"m","gh.job_id":"own"}` + "\n" +
+		ts + `{"otel.resource":{"vcs.ref.head.name":"dev"},"msg":"r"}` + "\n"
+	lines := strings.Split(strings.TrimSpace(string(LogEntries([]byte(log), EntryOptions{Attrs: attrs}))), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("lines = %q", lines)
+	}
+	var plain map[string]any
+	if err := json.Unmarshal([]byte(lines[0]), &plain); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range attrs {
+		if plain[k] != v {
+			t.Errorf("plain %s = %v, want %s", k, plain[k], v)
+		}
+	}
+	if plain["message"] != "plain line" {
+		t.Errorf("plain = %v", plain)
+	}
+
+	if !strings.HasPrefix(lines[1], ts+"{") {
+		t.Fatalf("prefix lost: %s", lines[1])
+	}
+	var js map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(lines[1], ts)), &js); err != nil {
+		t.Fatal(err)
+	}
+	if js["gh.job_id"] != "own" || js["cicd.pipeline.run.id"] != "900" || js["vcs.ref.head.name"] != "main" || js["msg"] != "m" {
+		t.Errorf("json line = %v", js)
+	}
+
+	var res map[string]any
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(lines[2], ts)), &res); err != nil {
+		t.Fatal(err)
+	}
+	if _, has := res["vcs.ref.head.name"]; has {
+		t.Errorf("otel.resource value overridden: %v", res)
+	}
+
+	// Job and JobID win over Attrs.
+	one := LogEntries([]byte("x\n"), EntryOptions{Job: "j", JobID: "7", Attrs: map[string]string{"gh.job": "a", "gh.job_id": "b"}})
+	var m map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(one), &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["gh.job"] != "j" || m["gh.job_id"] != "7" {
+		t.Errorf("job fields = %v", m)
+	}
+}

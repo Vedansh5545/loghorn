@@ -139,3 +139,25 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 		})
 	}
 }
+
+// TestDedupQueryPrunesArchives: the SQL a stored GitHub import checks which
+// jobs are stored with (StoredSpansSQL, test mode) reads every records scan
+// with a filter on _ts, so its time bound skips archives outside the run's
+// window, and it finds the test spans whose IDs it names.
+func TestDedupQueryPrunesArchives(t *testing.T) {
+	e := duckstoretest.OpenPushdown(t, t.TempDir())
+	defer e.Close()
+	s := wrap(e, ModeHistorical)
+	// Strictly inside every part's times (the plantest statistics trap).
+	q := StoredSpansSQL([]string{"0000000000000007", "00000000000000ff"}, duckstoretest.PushdownFrom, duckstoretest.PushdownTo)
+	res, err := s.SQL(context.Background(), q, 100000, nil, SQLOptions{Tests: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fixture's test span (span_id 7) at each of its four days' middles.
+	if len(res.Rows) != 4 {
+		t.Errorf("got %d rows %v, want the 4 test spans in the window", len(res.Rows), res.Rows)
+	}
+	// s.SQL left the test-mode model's views in place.
+	plantest.TimeFilters(t, e.DB(), q, nil, "_ts", duckstoretest.PushdownScans)
+}

@@ -3,7 +3,7 @@
 [← README](../../README.md) · Samples, Table and Graph, favorites and field settings, the trace waterfall and the aggregate view.
 
 `serve` serves a browser view of the stored records at `http://127.0.0.1:4380/`
-(`loghorn ui` opens it), and `open` serves the same page for one finished log. The
+(`loghorn ui` opens it), and `import -temp -serve` serves the same page for one finished log. The
 server listens on loopback only and refuses requests for any other Host, and writes
 that do not come from its own origin. The unix socket is reachable only by you
 (mode 0600).

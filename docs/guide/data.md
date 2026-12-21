@@ -37,4 +37,4 @@ LOGHORN_SOCKET=/tmp/loghorn-b.sock loghorn run -- make test
 ```
 
 Earlier versions wrote `.loghorn/` in each project; those files are left where they
-are, and `loghorn open` reads them.
+are, and `loghorn import` reads them.

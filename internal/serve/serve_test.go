@@ -767,22 +767,6 @@ func TestStartFailsOnNewerSchema(t *testing.T) {
 	start(t, o)
 }
 
-func TestTagRecordAttrs(t *testing.T) {
-	attrs := map[string]string{"host.name": "laptop"}
-	for in, want := range map[string]string{
-		`{"msg":"x"}`:                           `{"host.name":"laptop","msg":"x"}`,
-		`{"otel.resource":{"host.name":"box"}}`: `{"otel.resource":{"host.name":"box"}}`,
-		`{"otel.resource.host.name":"box"}`:     `{"otel.resource.host.name":"box"}`,
-		`{"host.name":"box"}`:                   `{"host.name":"box"}`,
-		`plain text`:                            `plain text`,
-		`{"msg":"x","otel.resource":{"a":"b"}}`: `{"host.name":"laptop","msg":"x","otel.resource":{"a":"b"}}`,
-	} {
-		if got := string(tagRecord([]byte(in), "", "", attrs)); got != want {
-			t.Errorf("tagRecord(%s) = %s, want %s", in, got, want)
-		}
-	}
-}
-
 // TestAdoptKeepsAttrs: a run recorded while serve was down keeps its identity
 // attrs on adoption, on JSON and plain-text lines; an old run.json without
 // attrs still adopts.
