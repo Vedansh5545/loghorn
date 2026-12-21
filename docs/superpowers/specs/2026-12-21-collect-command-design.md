@@ -301,8 +301,13 @@ values win, as today. On GitHub Actions (`GITHUB_ACTIONS=true`):
 over one bad character, and an app may build its own resource. So `collect`
 also adds the whole set, the user's `OTEL_RESOURCE_ATTRIBUTES` pairs included,
 to each resource it receives, for logs, spans and metrics alike, before the
-line is written. A key the resource already has keeps the app's value. A
-workflow can so tag everything a job emits:
+line is written. A key the resource already has keeps the app's value, even
+an empty one: that is OTel's own order, where the variable is secondary to
+what the app sets. The one exception is `service.name`: a value of
+`unknown_service`, alone or as `unknown_service:<process>`, is the SDK's
+placeholder for "not set", so a known name replaces it. `OTEL_SERVICE_NAME`
+counts as `service.name` here and beats one in `OTEL_RESOURCE_ATTRIBUTES`, as
+in the OTel specification. A workflow can so tag everything a job emits:
 
 ```yaml
 env:

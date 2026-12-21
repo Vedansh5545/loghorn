@@ -139,7 +139,10 @@ Review: full
   - `func (r *Receiver) ServeBoth(ln net.Listener)`: HTTP and gRPC on `ln`.
   - `func FillResource(req proto.Message, attrs []ResourceAttr)`: adds each
     attribute, as a string value, to every resource of the request that lacks
-    its key; a missing `Resource` is created; all three signals.
+    its key; a missing `Resource` is created; all three signals. A key that is
+    present is kept, even when its value is empty, except a string
+    `service.name` equal to `unknown_service` or starting `unknown_service:`
+    (the SDK's placeholder), which is replaced when `attrs` has `service.name`.
   - `Drain` works on it with its documented contract: no `Capture` call
     starts or is running once it returns.
 
@@ -158,7 +161,11 @@ Review: full
     on gRPC returns, does not panic, and no `Capture` starts after it returns.
   - `TestFillResource`, for each signal: a resource without the keys, one that
     has `team` set to another value (kept), and a nil resource; two resources
-    in one request are both filled.
+    in one request are both filled; `team` set to `""` stays empty.
+  - `TestFillResourceServiceName`: `unknown_service` and
+    `unknown_service:node` become `api` when attrs has `service.name=api` (one
+    `service.name` in the result), and stay when attrs has none; `web` and
+    `unknown_services` stay.
   - `TestCaptureHostGuard`: an HTTP request with `Host: example.com` gets 403.
 - [ ] **Step 2:** Run `go test ./internal/otlp -run Capture`. Expected: build failure.
 - [ ] **Step 3: Implement.** `ServeBoth` uses one `http.Server` with
@@ -302,7 +309,9 @@ Review: full
     environment, a child that posts OTLP/JSON by hand for all three signals,
     ignoring the variable, gets `team=payments`, `note=a b` and
     `loghorn.run.id` on every resource; a resource that sets `team` itself
-    keeps its value; the summary's `resource` has the same pairs.
+    keeps its value; the summary's `resource` has the same pairs. With
+    `OTEL_SERVICE_NAME=api` and `service.name=other` in the variable, a
+    resource naming `unknown_service:node` is written as `api`.
   - `TestRunNothingReceived`: stderr has a warning naming the OpenTelemetry SDK and `OTEL_SDK_DISABLED`.
   - `TestRunForwardsSIGTERM` (Unix): signalling `collect` ends the child, and the summary has `ended`.
   - `TestRunKilled` (Unix): SIGKILL `collect` after 20 acknowledged requests:
@@ -321,8 +330,9 @@ Review: full
   summary; closing message. `signal.Notify` takes SIGINT, SIGTERM and SIGHUP
   before the child starts. The capture passed to the receiver calls
   `otlp.FillResource` and then `files.capture`; the attributes are the
-  `otlp.ParseResourceAttrs` pairs of the user's `OTEL_RESOURCE_ATTRIBUTES`,
-  then `identity.Collect`'s, then `loghorn.run.id`, in a fixed order. SIGTERM
+  `otlp.ParseResourceAttrs` pairs of the user's `OTEL_RESOURCE_ATTRIBUTES`
+  (with `service.name` from a non-empty `OTEL_SERVICE_NAME` in place of
+  theirs), then `identity.Collect`'s, then `loghorn.run.id`, in a fixed order. SIGTERM
   and SIGHUP are forwarded; SIGINT only when
   stdin is not a terminal (`term.IsTerminal`), and is otherwise ignored, as
   the terminal sends it to the child. Do not import `internal/wrap`. The job
