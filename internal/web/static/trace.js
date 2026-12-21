@@ -139,7 +139,7 @@ export function initTrace(deps) {
   $("trace-agg").addEventListener("click", () => {
     const cur = currentTrace();
     const root = operationRoot(cur && cur.data);
-    if (root) d.openView("aggregate", { name: root.name || "", app: root.app || "*", ids: [], op: "=" });
+    if (root) d.openView("aggregate", { name: root.name || "" });
   });
   try {
     if (localStorage.getItem(LOGS_KEY) === "hidden") tv.logs = "hidden";

@@ -33,20 +33,23 @@ export function normTrace(raw) {
   return { ids, op: opFor(ids, raw.op) };
 }
 
-// normAgg reads q.agg; an empty app reads as All ("*").
-export function normAgg(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { name: "", app: "*", ids: [], op: "=" };
-  const ids = parseIds(Array.isArray(raw.ids) ? raw.ids : []);
-  return {
-    name: typeof raw.name === "string" ? raw.name : "",
-    app: typeof raw.app === "string" && raw.app !== "" ? raw.app : "*",
-    ids,
-    op: opFor(ids, raw.op),
-  };
+// aggToFilters reads an older page's Aggregate rows (q.agg, { name, app,
+// ids, op }) as the filter rows that replaced them, in state.filters' shape:
+// name = <name> if set, then trace_id = <id> (in for more than one) if set.
+// The app is dropped (the header's app scopes the view now); bad input is no
+// rows.
+export function aggToFilters(agg) {
+  if (!agg || typeof agg !== "object" || Array.isArray(agg)) return [];
+  const out = [];
+  if (typeof agg.name === "string" && agg.name !== "") out.push({ field: "name", op: "=", values: [agg.name] });
+  const ids = parseIds(Array.isArray(agg.ids) ? agg.ids : []);
+  if (ids.length) out.push({ field: "trace_id", op: ids.length > 1 ? "in" : "=", values: ids });
+  return out;
 }
 
 // legacyView maps an older page's URL (trace=, span=, focus=; agg=, aggapp=,
-// aggsvc=) to the view that replaced it, for one release.
+// aggsvc=) to the view that replaced it: Trace on its IDs, or Aggregate on
+// the filter rows of its name (the app is dropped).
 export function legacyView(params) {
   if (params.has("trace") || params.has("span")) {
     return {
@@ -56,10 +59,7 @@ export function legacyView(params) {
       focus: params.get("focus") || "",
     };
   }
-  if (params.has("agg")) {
-    const app = params.get("aggapp") || params.get("aggsvc") || "*";
-    return { view: "aggregate", agg: normAgg({ name: params.get("agg") || "", app, ids: [], op: "=" }) };
-  }
+  if (params.has("agg")) return { view: "aggregate", filters: aggToFilters({ name: params.get("agg") || "" }) };
   return null;
 }
 

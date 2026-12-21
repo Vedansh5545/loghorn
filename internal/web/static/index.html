@@ -128,9 +128,10 @@
       <span class="sb-l" id="sb-sort-label">ORDER</span>
       <div id="sb-sort-body" class="sb-body" role="group" aria-labelledby="sb-sort-label"></div>
     </div>
-    <div id="sb-group" class="sb-field" data-views="table graph">
+    <div id="sb-group" class="sb-field" data-views="table graph aggregate">
       <span class="sb-l" id="sb-group-label">Group by</span>
-      <div id="sb-group-body" class="sb-body" role="group" aria-labelledby="sb-group-label"></div>
+      <div id="sb-group-body" class="sb-body" role="group" aria-labelledby="sb-group-label" data-views="table graph"></div>
+      <div id="sb-group-fixed" class="sb-body" data-views="aggregate"><span class="tags"><span class="tag tag-fixed" title="Aggregate merges the traces the filters match">trace_id</span></span></div>
     </div>
     <div id="sb-order" class="sb-field" data-views="table graph">
       <span class="sb-l" id="sb-order-label">Order by</span>

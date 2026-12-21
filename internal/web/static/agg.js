@@ -1,6 +1,6 @@
-// loghorn Aggregate view (state.view "aggregate"): the traces of one
-// operation in the page's range, or the hand-picked traces of its trace_id
-// row, merged into one tree of per-span statistics. Every name reaches the
+// loghorn Aggregate view (state.view "aggregate"): the traces that hold a
+// span the query's filters match (in the header's app, mode and focus, over
+// From and To), merged into one tree of per-span statistics. Every name reaches the
 // DOM through textContent or attributes, never innerHTML. app.js passes its
 // helpers to initAggregate, so this module does not import app.js.
 
@@ -13,29 +13,30 @@ let d = null; // deps from initAggregate
 
 // av is the view's state. data is the last /api/aggregate answer, kept while
 // another view shows so Back from a trace shows it again without a fetch;
-// key is the request it answers. values and range are the last
+// key is the request it answers. body and refused are the last
 // showAggregate's, for Reload.
 const av = {
   data: null,
   key: "",
-  values: null, // { name, app, ids, op } as normAgg gives them
-  range: { from: "", to: "" },
+  body: null, // the POST /api/aggregate body
+  refused: null, // the last showAggregate's refused, or null
   collapsed: new Set(), // node ids
   seq: 0, // the newest showAggregate; older answers are dropped
 };
 
 let kidsOf = new Map(); // node id -> child nodes, in order
 
-const enc = encodeURIComponent;
 const fmtMs = (ms) => d.formatDuration(ms / 1000, "ms");
 const pct = (x) => (Number(x) || 0).toFixed(1) + "%";
 
-const EMPTY_TEXT = "Enter a root span name or trace_id in Filters, or use ∑ on a root span in Samples.";
+// NO_MATCH is the view's text when no trace holds a matching span (a 404):
+// no filters is a valid query, so there is no other empty state.
+const NO_MATCH = "No traces match the filters in this range.";
 
 export function initAggregate(deps) {
   d = deps;
   $("agg-reload").addEventListener("click", () => {
-    if (av.values) showAggregate(av.values, av.range, { reload: true });
+    if (av.body) showAggregate(av.body, { reload: true, refused: av.refused });
   });
   $("agg-hide-leaves").addEventListener("click", () => {
     if (!av.data) return;
@@ -54,45 +55,31 @@ export function initAggregate(deps) {
   });
 }
 
-// aggPath is the /api/aggregate request of values over range: with trace
-// IDs, those traces (and the name, if any) whatever the range, app, mode and
-// focus; else the operation name in the app over range, under focus.
-function aggPath(values, range, focus) {
-  if (values.ids.length) {
-    let path = "/api/aggregate?" + values.ids.map((id) => "trace=" + enc(id)).join("&");
-    if (values.name) path += "&name=" + enc(values.name);
-    return path;
-  }
-  let path = "/api/aggregate?name=" + enc(values.name) + "&app=" + enc(values.app || "*") +
-    "&from=" + enc(range.from) + "&to=" + enc(range.to);
-  if (focus) path += "&focus=" + enc(JSON.stringify(focus));
-  return path;
-}
-
-// showAggregate shows the aggregate of values ({ name, app, ids, op }, as
-// normAgg gives them) over range ({ from, to }; unused with trace IDs). With
-// neither a name nor an ID it shows the empty state. The last answer is
-// reused when its request matches, unless reload. A newer call, or
-// hideAggregate, supersedes this one.
-export async function showAggregate(values, range, { reload = false } = {}) {
+// showAggregate shows the aggregate of the traces body selects (body is the
+// page's query request without what only shapes the records views, as
+// /api/query takes it). The last answer is reused when its request matches,
+// unless reload. A 404 (no traces match) shows NO_MATCH. refused(err), if
+// given, may take a refused filter (it marks the row and runs the query
+// again) and returns whether it did. A newer call, or hideAggregate,
+// supersedes this one.
+export async function showAggregate(body, { reload = false, refused = null } = {}) {
   const mine = ++av.seq;
-  const v = { name: values.name || "", app: values.app || "*", ids: (values.ids || []).slice(), op: values.op || "=" };
-  const r = { from: String((range && range.from) || ""), to: String((range && range.to) || "") };
-  av.values = v;
-  av.range = r;
-  if (!v.name && !v.ids.length) {
-    showEmpty(EMPTY_TEXT);
-    return;
-  }
-  const focus = v.ids.length ? null : d.getFocus ? d.getFocus() : null;
-  const path = aggPath(v, r, focus);
-  let data = !reload && av.data && av.key === path ? av.data : null;
+  const key = JSON.stringify(body);
+  av.body = body;
+  av.refused = refused;
+  let data = !reload && av.data && av.key === key ? av.data : null;
   if (!data) {
     setTools(false);
     try {
-      data = await d.api("GET", path);
+      data = await d.api("POST", "/api/aggregate", body);
     } catch (err) {
       if (mine !== av.seq) return;
+      if (err.status === 404) {
+        d.clearError();
+        showEmpty(NO_MATCH);
+        return;
+      }
+      if (refused && refused(err)) return;
       d.showError(err.detail || err.message);
       showEmpty("");
       return;
@@ -100,9 +87,9 @@ export async function showAggregate(values, range, { reload = false } = {}) {
     if (mine !== av.seq) return;
   }
   d.clearError();
-  if (path !== av.key) av.collapsed = new Set();
+  if (key !== av.key) av.collapsed = new Set();
   av.data = data;
-  av.key = path;
+  av.key = key;
   kidsOf = new Map();
   for (const n of data.nodes || []) {
     if (!n.parent) continue;
@@ -186,27 +173,29 @@ function renderAgg() {
   // header
   const head = $("agg-head");
   head.replaceChildren();
-  const v = av.values;
-  const name = d.el("span", "trace-id", data.name || v.name);
-  name.title = "operation (root span name)";
+  const body = av.body || {};
+  const name = d.el("span", "trace-id", data.name || "selected traces");
+  name.title = data.name ? "operation (root span name)" : "the merged traces' roots differ in name";
   head.append(name);
   // The scope: what the numbers are over, so they are not read as the
   // results' app or a range the sidebar no longer shows.
   const scope = (label, value, title) => {
     const s = d.el("span", "agg-scope");
-    s.append(d.el("span", "muted", label + " "), d.el("span", "", value));
+    if (label) s.append(d.el("span", "muted", label + " "));
+    s.append(d.el("span", "", value));
     s.title = title;
     return s;
   };
-  if (v.ids.length) {
-    head.append(scope("picked", plural(v.ids.length, "trace"), (data.traceIds || v.ids).join("\n") + "\nthe trace_id row's traces, whatever the range, app and mode"));
-  } else {
-    head.append(scope("app", v.app === "*" ? "all" : v.app, "the app whose root spans are merged"));
-    head.append(scope("range", (av.range.from || "…") + " → " + (av.range.to || "…"),
-      (data.from || "start") + " → " + (data.to || "end") + "\nfollows the sidebar's From and To"));
-  }
+  const app = body.app === "*" ? "all" : body.app || "default";
+  head.append(scope("app", app, "the header's app: the matching spans are its; each trace is merged whole, every app"));
+  const range = body.range || {};
+  head.append(scope("range", (range.from || "…") + " → " + (range.to || "…"),
+    (data.from || "start") + " → " + (data.to || "end") + "\nfollows the sidebar's From and To"));
+  const filters = Array.isArray(body.filters) ? body.filters : [];
+  head.append(scope("", filters.length ? plural(filters.length, "filter") : "no filters",
+    filters.length ? filters.map(filterText).join("\n") : "every trace with a span in range"));
   const count = data.capped
-    ? N.toLocaleString() + " of " + plural(data.matched || 0, "trace") + " (capped, most recent)"
+    ? (data.cap || N).toLocaleString() + "+ traces (capped, most recent)"
     : plural(N, "trace");
   head.append(d.el("span", "", count));
   if (nodes.length) head.append(d.el("span", "muted", "p50 " + fmtMs(nodes[0].p50Ms || 0) + " · p95 " + fmtMs(nodes[0].p95Ms || 0)));
@@ -218,12 +207,6 @@ function renderAgg() {
     head.append(d.el("span", "trace-note", plural(data.truncatedTraces, "trace") + " cut at 10000 spans, logs and events"));
   }
   if (data.nodesTruncated) head.append(d.el("span", "trace-note", "showing the first 10000 merged spans"));
-  const missing = Array.isArray(data.missing) ? data.missing : [];
-  if (missing.length) {
-    const note = d.el("span", "trace-note", plural(missing.length, "trace") + " had no root" + (v.name ? " named " + v.name : ""));
-    note.title = missing.join("\n");
-    head.append(note);
-  }
 
   // legend: only the groups present
   const present = new Set(nodes.map((n) => typeGroup(n.type)));
@@ -244,6 +227,13 @@ function renderAgg() {
   $("agg-hide-leaves").disabled = !steps.hide.length;
   $("agg-expand-leaves").disabled = !steps.expand.length;
   $("agg-expand").disabled = ![...av.collapsed].some((id) => kidsOf.has(id));
+}
+
+// filterText is one filter row for a title: its field, operator and values,
+// then each alternative after "or".
+function filterText(f) {
+  const one = (x) => [x.field, x.op, ...(Array.isArray(x.values) ? [x.values.join(", ")] : [])].filter((s) => s !== "").join(" ");
+  return [f, ...(Array.isArray(f.or) ? f.or : [])].map(one).join(" or ");
 }
 
 // aggRow is one grid row of merged node n; guides are its connector cells
