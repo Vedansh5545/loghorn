@@ -281,6 +281,12 @@ func runJobs(value string, stderr io.Writer) (ghjob.RunRef, []ghjob.Job) {
 		fmt.Fprintln(stderr, "loghorn:", err)
 		os.Exit(2)
 	}
+	return run, listJobs(run, stderr)
+}
+
+// listJobs lists the run's jobs; every failure exits. A run with more jobs
+// than the list holds goes on with those, after a warning.
+func listJobs(run ghjob.RunRef, stderr io.Writer) []ghjob.Job {
 	jobs, err := ghjob.Jobs(run)
 	if errors.Is(err, ghjob.ErrJobListCut) {
 		fmt.Fprintf(stderr, "loghorn: warning: %v; using the first %d\n", err, len(jobs))
@@ -297,7 +303,7 @@ func runJobs(value string, stderr io.Writer) (ghjob.RunRef, []ghjob.Job) {
 		fmt.Fprintf(stderr, "loghorn: run %s has no jobs\n", run.Run)
 		os.Exit(1)
 	}
-	return run, jobs
+	return jobs
 }
 
 // repoOf is the run's "owner/name" as GitHub spells it in the jobs' URLs,
@@ -314,13 +320,26 @@ func repoOf(run ghjob.RunRef, jobs []ghjob.Job) string {
 // fetchJobLog downloads one job's log, counting it toward budget (nil: none);
 // a failure is a warning, and false.
 func fetchJobLog(run ghjob.RunRef, j ghjob.Job, budget *ghBudget, stderr io.Writer) ([]byte, bool) {
-	data, err := ghjob.FetchLog(run.JobRef(j.ID))
+	data, ok, err := fetchJobLogOrStop(run, j, budget, stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "loghorn: skipping job %d %q: %v\n", j.ID, ghjob.CleanText(j.Name), err)
-		return nil, false
+	}
+	return data, ok
+}
+
+// fetchJobLogOrStop is fetchJobLog for an import that stops at GitHub's rate
+// limit: that failure is returned (ghjob.ErrRateLimited), not warned about.
+func fetchJobLogOrStop(run ghjob.RunRef, j ghjob.Job, budget *ghBudget, stderr io.Writer) ([]byte, bool, error) {
+	data, err := ghjob.FetchLog(run.JobRef(j.ID))
+	if errors.Is(err, ghjob.ErrRateLimited) {
+		return nil, false, err
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "loghorn: skipping job %d %q: %v\n", j.ID, ghjob.CleanText(j.Name), err)
+		return nil, false, nil
 	}
 	budget.add(len(data))
-	return data, true
+	return data, true, nil
 }
 
 // describeAllJobs lists the run's jobs for -gh-all-jobs, which reads every

@@ -238,9 +238,15 @@ func cmdImport(args []string, env cliEnv) int {
 		return code
 	}
 	switch {
-	case !o.temp && o.src.github():
-		fmt.Fprintln(env.stderr, "loghorn: import without -temp is not built yet")
+	case !o.temp && since:
+		fmt.Fprintln(env.stderr, "loghorn: import -gh-since without -temp is not built yet")
 		return 1
+	case !o.temp && o.src.github():
+		path, sess, code, ok := importTarget(env)
+		if !ok {
+			return code
+		}
+		return storeGH(o, path, sess, cfg, env)
 	case !o.temp:
 		path, sess, code, ok := importTarget(env)
 		if !ok {
@@ -326,16 +332,23 @@ func pickRunJob(run ghjob.RunRef, stderr io.Writer) ghjob.Ref {
 		}
 		os.Exit(1)
 	}
-	switch len(jobs) {
-	case 0:
+	if len(jobs) == 0 {
 		fmt.Fprintf(stderr, "loghorn: run %s has no jobs\n", run.Run)
 		os.Exit(1)
-	case 1:
-		return run.JobRef(jobs[0].ID)
+	}
+	return run.JobRef(jobs[chooseRunJob(run, jobs, stderr)].ID)
+}
+
+// chooseRunJob is the index of the job of a run (jobs, not empty) that
+// importing the run reads: its only job, or else the first failed one (the
+// first job when none failed), after listing them all on stderr.
+func chooseRunJob(run ghjob.RunRef, jobs []ghjob.Job, stderr io.Writer) int {
+	if len(jobs) == 1 {
+		return 0
 	}
 	chosen := ghjob.FirstFailed(jobs)
 	describeJobs(stderr, run.Run, jobs, chosen)
-	return run.JobRef(jobs[chosen].ID)
+	return chosen
 }
 
 // describeJobs tells which of a run's jobs -gh-run is importing, and lists

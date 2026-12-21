@@ -74,9 +74,11 @@ const stubJob12 = `{"id":12,"name":"test","workflow_name":"ci","run_id":900,"run
  "html_url":"https://github.com/o/r/actions/runs/900/job/12","started_at":"2026-11-16T20:00:10Z","completed_at":"2026-11-16T20:03:00Z","steps":[]}`
 
 // withStubGH puts a gh on PATH that answers run 900's job list, job 12's
-// record and the job logs from files; any other call fails. files replaces
-// the default files (jobs.json, job12.json, log11.txt, log12.txt); an empty
-// body removes one, so a request for it fails as a missing log does. Each
+// record and the job logs from files (log<id>.txt); any other call fails.
+// files replaces the default files (jobs.json, job12.json, log11.txt,
+// log12.txt) or adds others (log13.txt, say); an empty body removes one, so a
+// request for it fails as a missing log does. A file ratelimit<id> makes the
+// request for that job's log fail as GitHub's rate limit does. Each
 // request's path is appended to <dir>/calls. It returns the environment to
 // run loghorn with, and the stub's directory.
 func withStubGH(t *testing.T, files map[string]string) ([]string, string) {
@@ -103,9 +105,11 @@ d=$(dirname "$0")
 echo "$last" >> "$d/calls"
 case "$last" in
   *"/actions/runs/900/jobs?"*) cat "$d/jobs.json" ;;
+  *"/actions/jobs/"*"/logs")
+    id=${last%/logs}; id=${id##*/}
+    if [ -f "$d/ratelimit$id" ]; then echo "API rate limit exceeded for user ID 1. (HTTP 403)" >&2; exit 1; fi
+    if [ -f "$d/log$id.txt" ]; then cat "$d/log$id.txt"; else echo "HTTP 404: no log $id" >&2; exit 1; fi ;;
   *"/actions/jobs/12") cat "$d/job12.json" ;;
-  *"/actions/jobs/11/logs") cat "$d/log11.txt" ;;
-  *"/actions/jobs/12/logs") cat "$d/log12.txt" ;;
   *) echo "HTTP 404: unexpected $last" >&2; exit 1 ;;
 esac
 `
@@ -413,3 +417,31 @@ func TestGHJobTemp(t *testing.T) {
 		t.Errorf("stderr %q lacks %q", r.stderr, want)
 	}
 }
+
+// stubJobsAttempt2 is run 900 listed again after "re-run failed jobs": job 11
+// carried over from attempt 1, and "test" re-run in attempt 2 as job 13.
+const stubJobsAttempt2 = `{"total_count":2,"jobs":[
+{"id":11,"name":"build","workflow_name":"ci","run_id":900,"run_attempt":1,"head_branch":"main","status":"completed","conclusion":"success",
+ "html_url":"https://github.com/o/r/actions/runs/900/job/11","started_at":"2026-11-16T20:00:00Z","completed_at":"2026-11-16T20:01:00Z",
+ "steps":[{"number":1,"name":"Set up job","status":"completed","conclusion":"success","started_at":"2026-11-16T20:00:00Z","completed_at":"2026-11-16T20:00:05Z"},
+          {"number":2,"name":"go build","status":"completed","conclusion":"success","started_at":"2026-11-16T20:00:05Z","completed_at":"2026-11-16T20:01:00Z"}]},
+{"id":13,"name":"test","workflow_name":"ci","run_id":900,"run_attempt":2,"head_branch":"main","status":"completed","conclusion":"success",
+ "html_url":"https://github.com/o/r/actions/runs/900/job/13","started_at":"2026-11-16T21:00:00Z","completed_at":"2026-11-16T21:02:00Z",
+ "steps":[{"number":1,"name":"go test","status":"completed","conclusion":"success","started_at":"2026-11-16T21:00:00Z","completed_at":"2026-11-16T21:02:00Z"}]}]}`
+
+const stubLog13 = "2026-11-16T21:00:30.0000000Z ok test\n"
+
+// stubJobsRunning is run 900 while job 12 "test" still runs.
+var stubJobsRunning = strings.Replace(stubJobs,
+	`"status":"completed","conclusion":"failure",
+ "html_url":"https://github.com/o/r/actions/runs/900/job/12","started_at":"2026-11-16T20:00:10Z","completed_at":"2026-11-16T20:03:00Z",`,
+	`"status":"in_progress","conclusion":null,
+ "html_url":"https://github.com/o/r/actions/runs/900/job/12","started_at":"2026-11-16T20:00:10Z","completed_at":null,`, 1)
+
+// stubJobsNeverStarted is run 900 with job 12 cancelled while queued: it
+// completed without ever starting.
+var stubJobsNeverStarted = strings.Replace(stubJobs,
+	`"status":"completed","conclusion":"failure",
+ "html_url":"https://github.com/o/r/actions/runs/900/job/12","started_at":"2026-11-16T20:00:10Z","completed_at":"2026-11-16T20:03:00Z",`,
+	`"status":"completed","conclusion":"cancelled",
+ "html_url":"https://github.com/o/r/actions/runs/900/job/12","started_at":null,"completed_at":"2026-11-16T20:03:00Z",`, 1)

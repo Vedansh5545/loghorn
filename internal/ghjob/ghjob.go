@@ -333,18 +333,26 @@ const maxJobPages = 10
 // gh, so a missing gh, a failed login or an unknown job is an error here,
 // before anything is shown.
 func Fetch(r Ref) (Job, []byte, error) {
-	base := repoPath(r.Repo) + "/actions/jobs/" + r.Job
-	meta, err := api(r.Host, base)
+	job, err := LookUp(r)
 	if err != nil {
 		return Job{}, nil, err
 	}
-	var job Job
-	if err := json.Unmarshal(meta, &job); err != nil {
-		return Job{}, nil, fmt.Errorf("reading job %s: %w", r.Job, err)
-	}
-	job.sanitize()
 	logs, err := FetchLog(r)
 	return job, logs, err
+}
+
+// LookUp reads the job's record without its log.
+func LookUp(r Ref) (Job, error) {
+	meta, err := api(r.Host, repoPath(r.Repo)+"/actions/jobs/"+r.Job)
+	if err != nil {
+		return Job{}, err
+	}
+	var job Job
+	if err := json.Unmarshal(meta, &job); err != nil {
+		return Job{}, fmt.Errorf("reading job %s: %w", r.Job, err)
+	}
+	job.sanitize()
+	return job, nil
 }
 
 // FetchLog downloads a job's whole log without looking the job up, for a

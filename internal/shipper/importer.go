@@ -55,6 +55,10 @@ func Import(sockPath string, h sock.ImportHeader) (*Stream, error) {
 	return s, nil
 }
 
+// ErrRefused is in the error of an import serve answered with an error
+// status (a refusal), as opposed to one whose connection broke.
+var ErrRefused = errors.New("serve answered")
+
 func doImport(c *http.Client, req *http.Request) (sock.ImportResult, error) {
 	var res sock.ImportResult
 	resp, err := c.Do(req)
@@ -71,7 +75,7 @@ func doImport(c *http.Client, req *http.Request) (sock.ImportResult, error) {
 		if len(t) > maxErrText {
 			t = t[:maxErrText]
 		}
-		return res, fmt.Errorf("import: serve answered %d: %s", resp.StatusCode, t)
+		return res, fmt.Errorf("import: %w %d: %s", ErrRefused, resp.StatusCode, t)
 	}
 	if err := json.Unmarshal(b, &res); err != nil {
 		return res, fmt.Errorf("import: bad answer: %w", err)
