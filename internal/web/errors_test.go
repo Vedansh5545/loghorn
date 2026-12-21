@@ -33,7 +33,7 @@ func TestStoreErrorsAreServerErrors(t *testing.T) {
 		{"GET", "/api/record?seq=1", ""},
 		{"GET", "/api/trace?trace=0af7651916cd43dd8448eb211c80319c", ""},
 		{"GET", "/api/trace?span=a000000000000001", ""},
-		{"GET", "/api/aggregate?name=chat", ""},
+		{"POST", "/api/aggregate", `{"source":"otel","app":"*","range":{"from":"all"}}`},
 		{"POST", "/api/query", `{"stream":"*","source":"log"}`},
 	} {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, strings.NewReader(c.body))

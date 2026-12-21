@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
 	"github.com/jimbeveridge/loghorn/internal/duckstore/plantest"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/schema"
 	"github.com/jimbeveridge/loghorn/internal/trace"
 )
 
@@ -48,11 +51,57 @@ func spanIDs(recs []record.Record) []string {
 	return out
 }
 
-// TestAggregateRecordsScoped: only candidate roots in the service and range
-// pick traces, and a picked trace comes whole (its spans in other services
-// and at other times), with a parent span from another trace. Each child
-// starts within its parent's span, as real traces do: the aggregate reads
-// spans from the range widened by the longest span.
+// aggregate is s.AggregateRecords over q's spans, against the inferred
+// schema of q's app (every app for "" or "*"), at most trace.AggCap traces.
+func aggregate(t *testing.T, s *Store, q query.Query) AggregateSet {
+	t.Helper()
+	app := q.App
+	if app == "" {
+		app = "*"
+	}
+	sch, err := s.Schema(app, record.SourceOtel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := s.AggregateRecords(context.Background(), schema.Effective(sch, nil), q, t0.Add(24*time.Hour), trace.AggCap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return set
+}
+
+// rng is the query range [from, to].
+func rng(from, to time.Time) query.Range {
+	r := query.Range{From: "all"}
+	if !from.IsZero() {
+		r.From = from.Format(time.RFC3339Nano)
+	}
+	if !to.IsZero() {
+		r.To = to.Format(time.RFC3339Nano)
+	}
+	return r
+}
+
+// named is the filter name = n.
+func named(n string) []query.Filter {
+	return []query.Filter{{Field: "name", Op: "=", Values: []string{n}}}
+}
+
+// tids is ids as stored: hex digits, padded to a trace id.
+func tids(ids ...string) []string {
+	var out []string
+	for _, id := range ids {
+		out = append(out, fmt.Sprintf("%032s", id))
+	}
+	return out
+}
+
+// TestAggregateRecordsScoped: only spans the query matches (its filters,
+// app and range) pick traces, newest first, and a picked trace comes whole:
+// its spans in other services and at other times. Each child starts within
+// its parent's span, as real traces do: the trace is read from the range
+// widened by the longest span. A span whose parent is in another trace
+// does not bring that trace.
 func TestAggregateRecordsScoped(t *testing.T) {
 	s := New(ModeHistorical)
 	from, to := t0, t0.Add(time.Hour)
@@ -64,43 +113,54 @@ func TestAggregateRecordsScoped(t *testing.T) {
 		span(t, "4", "41", "", "GET /a", "a", to),                                     // on to: inclusive
 		span(t, "5", "51", "0000000000000061", "GET /a", "a", from),                   // on from, parent in trace 6
 		spanFor(t, "6", "61", "", "gw", "gw", t0.Add(-time.Hour), 2*time.Hour),
-		span(t, "6", "62", "", "other", "gw", t0.Add(-time.Hour)),     // trace 6's other span: not needed
 		span(t, "7", "71", "", "GET /b", "a", t0.Add(10*time.Minute)), // other name
 	} {
 		s.Add(r, time.Time{})
 	}
 
-	got, err := s.AggregateRecords("GET /a", "a", from, to, nil)
-	if err != nil {
-		t.Fatal(err)
+	got := aggregate(t, s, query.Query{App: "a", Range: rng(from, to), Filters: named("GET /a")})
+	if want := tids("4", "1", "5"); !reflect.DeepEqual(got.TraceIDs, want) || got.Capped {
+		t.Fatalf("scoped: traces %v capped %v, want %v", got.TraceIDs, got.Capped, want)
 	}
-	if want := []string{"11", "12", "41", "51", "61"}; !reflect.DeepEqual(spanIDs(got), want) {
-		t.Fatalf("scoped: spans %v, want %v", spanIDs(got), want)
+	if want := []string{"11", "12", "41", "51"}; !reflect.DeepEqual(spanIDs(got.Records), want) {
+		t.Fatalf("scoped: spans %v, want %v", spanIDs(got.Records), want)
 	}
-	op, ok := trace.Aggregate(got, trace.AggOptions{Name: "GET /a", App: "a", From: from, To: to})
-	if !ok || op.Matched != 2 { // 1 and 4; 5 is nested under 61
-		t.Fatalf("scoped aggregate: ok=%v matched=%d", ok, op.Matched)
-	}
-
-	for _, svc := range []string{"", "*"} {
-		got, err = s.AggregateRecords("GET /a", svc, time.Time{}, time.Time{}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := []string{"11", "12", "21", "31", "41", "51", "61"}; !reflect.DeepEqual(spanIDs(got), want) {
-			t.Fatalf("unscoped %q: spans %v, want %v", svc, spanIDs(got), want)
-		}
+	if !got.From.Equal(from) || !got.To.Equal(to) {
+		t.Errorf("range %v..%v, want %v..%v", got.From, got.To, from, to)
 	}
 
-	if got, err = s.AggregateRecords("GET /a", "a", time.Time{}, t0.Add(-time.Second), nil); err != nil || !reflect.DeepEqual(spanIDs(got), []string{"31"}) {
-		t.Fatalf("to only: spans %v, err %v", spanIDs(got), err)
+	for _, app := range []string{"", "*"} {
+		got = aggregate(t, s, query.Query{App: app, Range: rng(time.Time{}, time.Time{}), Filters: named("GET /a")})
+		if want := []string{"11", "12", "21", "31", "41", "51"}; !reflect.DeepEqual(spanIDs(got.Records), want) {
+			t.Fatalf("unscoped %q: spans %v, want %v", app, spanIDs(got.Records), want)
+		}
+		if !got.From.IsZero() || !got.To.IsZero() {
+			t.Errorf("unscoped %q: range %v..%v, want open", app, got.From, got.To)
+		}
+	}
+
+	got = aggregate(t, s, query.Query{App: "a", Range: rng(time.Time{}, t0.Add(-time.Second)), Filters: named("GET /a")})
+	if !reflect.DeepEqual(spanIDs(got.Records), []string{"31"}) {
+		t.Fatalf("to only: spans %v", spanIDs(got.Records))
+	}
+
+	// No filters: every trace with a span in range.
+	got = aggregate(t, s, query.Query{App: "*", Range: rng(t0.Add(-time.Second), t0.Add(time.Second))})
+	if want := tids("5"); !reflect.DeepEqual(got.TraceIDs, want) {
+		t.Fatalf("no filters: traces %v, want %v", got.TraceIDs, want)
+	}
+
+	// Nothing matches: an empty set, not an error.
+	got = aggregate(t, s, query.Query{App: "a", Range: rng(from, to), Filters: named("GET /none")})
+	if got.TraceIDs != nil || got.Records != nil {
+		t.Fatalf("no match: %+v", got)
 	}
 }
 
 // TestAggregateRecordsKeepsSpansBeforeRange: a trace whose root starts
-// before the range still comes whole when a candidate is in the range (its
-// untimed spans too, and a span whose clock runs a little behind), and a
-// trace with no candidate in it stays out.
+// before the range still comes whole when a matching span is in the range
+// (its untimed spans too, and a span whose clock runs a little behind), and
+// a trace with no match in it stays out.
 func TestAggregateRecordsKeepsSpansBeforeRange(t *testing.T) {
 	s := New(ModeHistorical)
 	at := t0
@@ -115,30 +175,89 @@ func TestAggregateRecordsKeepsSpansBeforeRange(t *testing.T) {
 	} {
 		s.Add(r, time.Time{})
 	}
-	got, err := s.AggregateRecords("work", "*", at, at.Add(time.Minute), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"11", "12", "13", "14", "15"}; !reflect.DeepEqual(spanIDs(got), want) {
-		t.Fatalf("spans %v, want %v", spanIDs(got), want)
+	got := aggregate(t, s, query.Query{App: "*", Range: rng(at, at.Add(time.Minute)), Filters: named("work")})
+	if want := []string{"11", "12", "13", "14", "15"}; !reflect.DeepEqual(spanIDs(got.Records), want) {
+		t.Fatalf("spans %v, want %v", spanIDs(got.Records), want)
 	}
 }
 
-// TestAggregateRecordsPushTimeDown: the aggregate's outer scan and both
-// candidate subqueries filter on _time, so a range skips archives outside
-// it. The outer scan reads both modes' files, each subquery its mode's.
+// TestAggregateRecordsMode: a test-mode focus aggregates only test traces,
+// app mode (no focus, or one without Tests) only app traces, under one app
+// and under All.
+func TestAggregateRecordsMode(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	base := focusBase()
+	addAll(s, []record.Record{
+		modeSpan(t, "shop", "a1", "1", "", base, false),
+		modeSpan(t, "shop", "a1", "2", "1", base.Add(time.Millisecond), false),
+		modeSpan(t, "shop", "b1", "3", "", base.Add(time.Minute), true),
+		modeSpan(t, "shop", "b1", "4", "3", base.Add(time.Minute+time.Millisecond), true),
+		modeSpan(t, "cart", "c1", "5", "", base.Add(2*time.Minute), true),
+	})
+	for _, c := range []struct {
+		app    string
+		f      *query.Focus
+		traces []string
+		spans  []string
+	}{
+		{"shop", nil, tids("a1"), []string{"1", "2"}},
+		{"shop", &query.Focus{}, tids("a1"), []string{"1", "2"}},
+		{"shop", &query.Focus{Tests: true}, tids("b1"), []string{"3", "4"}},
+		{"*", &query.Focus{Tests: true}, tids("c1", "b1"), []string{"3", "4", "5"}},
+		{"*", nil, tids("a1"), []string{"1", "2"}},
+	} {
+		got := aggregate(t, s, query.Query{App: c.app, Range: rng(time.Time{}, time.Time{}), Focus: c.f})
+		if !reflect.DeepEqual(got.TraceIDs, c.traces) || !reflect.DeepEqual(spanIDs(got.Records), c.spans) {
+			t.Errorf("app %q focus %+v: traces %v spans %v; want %v %v", c.app, c.f, got.TraceIDs, spanIDs(got.Records), c.traces, c.spans)
+		}
+	}
+}
+
+// TestAggregateRecordsWholeAcrossApps: a trace picked under one app comes
+// with its spans of other apps.
+func TestAggregateRecordsWholeAcrossApps(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	base := focusBase()
+	child := modeSpan(t, "pricing", "d1", "2", "1", base.Add(time.Millisecond), false)
+	addAll(s, []record.Record{
+		modeSpan(t, "shop", "d1", "1", "", base, false),
+		child,
+		modeSpan(t, "pricing", "e1", "3", "", base.Add(time.Second), false), // pricing's own trace
+	})
+	got := aggregate(t, s, query.Query{App: "shop", Range: rng(time.Time{}, time.Time{})})
+	if want := tids("d1"); !reflect.DeepEqual(got.TraceIDs, want) {
+		t.Fatalf("traces %v, want %v", got.TraceIDs, want)
+	}
+	if want := []string{"1", "2"}; !reflect.DeepEqual(spanIDs(got.Records), want) {
+		t.Fatalf("spans %v, want %v", spanIDs(got.Records), want)
+	}
+	for _, r := range got.Records {
+		if _, sid := record.TraceRef(r.Fields); strings.HasSuffix(sid, "2") && r.AppKey != "pricing" {
+			t.Errorf("child span app %q, want pricing", r.AppKey)
+		}
+	}
+}
+
+// TestAggregateRecordsPushTimeDown: the read of whole traces filters on
+// _time, so a range skips archives outside it, and reads only its mode's
+// files. (The trace-set statement is a TestPageQueriesPushTimeDown case.)
 func TestAggregateRecordsPushTimeDown(t *testing.T) {
 	e := duckstoretest.OpenPushdown(t, t.TempDir())
 	defer e.Close()
 	s := wrap(e, ModeHistorical)
-	for _, f := range []*query.Focus{nil, {App: "shop", Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}}, {App: "shop", Tests: true}} {
+	for _, tests := range []bool{false, true} {
 		func() {
 			defer s.read()()
-			where, args, err := s.aggregateWhere(context.Background(), "GET /x", "shop", duckstoretest.PushdownFrom, duckstoretest.PushdownTo, f)
-			if err != nil {
-				t.Fatal(err)
+			bound, args := s.outerBound(context.Background(), duckstoretest.PushdownFrom, duckstoretest.PushdownTo)
+			if bound == "" {
+				t.Fatal("no outer bound")
 			}
-			plantest.TimeFilters(t, e.DB(), "SELECT _id FROM all_records WHERE "+where, args, "_time", plantest.Scans{Tables: 4, Parquet: 8})
+			// trace_id IS NOT NULL stands for the read's trace_id IN (…): ids
+			// outside a file's trace_id statistics would drop its scan.
+			q := "SELECT _id FROM " + duckstore.RecordsView(tests) + " WHERE _source = 'otel' AND trace_id IS NOT NULL" + bound
+			plantest.TimeFilters(t, e.DB(), q, args, "_time", duckstoretest.PushdownScans)
 		}()
 	}
 }

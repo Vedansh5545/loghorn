@@ -59,9 +59,65 @@ func RunSQL(ctx context.Context, b Backend, s schema.Schema, q Query, now time.T
 	return res, nil
 }
 
+// TraceSetResult is the traces a query's spans belong to (TraceSet).
+type TraceSetResult struct {
+	// IDs are the trace ids as stored (normalized), most recent first: by
+	// the latest matching span's time, then by id. At most the limit.
+	IDs []string
+	// Capped is true when more traces than the limit match.
+	Capped bool
+	// From and To are the resolved range; To is zero when it is open.
+	From, To time.Time
+}
+
+// traceIDField is the span field TraceSet groups by.
+var traceIDField = schema.Field{Path: "trace_id", Type: schema.TString}
+
+// TraceSet returns the distinct trace ids of the records q matches (its
+// range, search, filters and focus, as RunSQL matches them), the most
+// recent limit (> 0) of them by the latest matching span. A record with no
+// trace id is in no trace. Only q's matching takes part: its view, sort,
+// groups, metrics, columns, limit and offset are ignored. The statement
+// projects the trace id alone (and the _time the relation carries), never
+// the wide columns.
+func TraceSet(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time, limit int) (TraceSetResult, error) {
+	if limit < 1 {
+		return TraceSetResult{}, fmt.Errorf("trace set limit %d: must be positive", limit)
+	}
+	q = q.MatchOnly()
+	x, res, err := newSQLRun(ctx, b, s, q, now, traceIDField)
+	if err != nil {
+		return TraceSetResult{}, err
+	}
+	out := TraceSetResult{From: res.From, To: x.to}
+	tid := v(x.need(traceIDField))
+	rows, err := x.query("SELECT "+tid+" FROM m WHERE "+tid+" IS NOT NULL GROUP BY "+tid+
+		" ORDER BY max(_time) DESC NULLS LAST, "+tid+" LIMIT ?", []any{int64(limit) + 1})
+	if err != nil {
+		return TraceSetResult{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return TraceSetResult{}, err
+		}
+		out.IDs = append(out.IDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return TraceSetResult{}, err
+	}
+	if len(out.IDs) > limit {
+		out.IDs, out.Capped = out.IDs[:limit], true
+	}
+	return out, nil
+}
+
 // newSQLRun validates q and builds its run: the WITH clause (relation and
 // matches) and the result's range and view, which RunSQL and Edges share.
-func newSQLRun(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time) (*sqlRun, Result, error) {
+// pre are fields projected before the relation is built, for a statement
+// of the caller's own (TraceSet).
+func newSQLRun(ctx context.Context, b Backend, s schema.Schema, q Query, now time.Time, pre ...schema.Field) (*sqlRun, Result, error) {
 	if err := q.Validate(s); err != nil {
 		return nil, Result{}, err
 	}
@@ -76,6 +132,9 @@ func newSQLRun(ctx context.Context, b Backend, s schema.Schema, q Query, now tim
 	src, _ = record.ParseSource(src)
 
 	x := &sqlRun{ctx: ctx, b: b, s: s, q: q}
+	for _, f := range pre {
+		x.need(f)
+	}
 	conds := x.where(from, to)
 	view := q.view()
 	switch view {

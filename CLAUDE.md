@@ -112,9 +112,10 @@
   `attributes`, `_raw` or `all_instances`.
 - Every record request, facet list and app list carries the mode (app or
   test data): the page sends `focusJSON()` (`"tests":true`) or `tests=1`,
-  and `Focus.Bound`/`ModelCond` always end with `_test`. Only a trace, an
-  aggregate over hand-picked traces (`/api/aggregate?trace=`) and
-  `/api/context` (a log's neighbours) show both modes, and `Store.Schema`
+  and `Focus.Bound`/`ModelCond` always end with `_test`. Only a trace and
+  `/api/context` (a log's neighbours) show both modes (an aggregate is an
+  ordinary record request: its filters select spans in the focus's mode
+  and app, and their traces are read from that mode), and `Store.Schema`
   (the field picker, like `loghorn.fields`) covers both: change none of
   them alone.
 - Input that is deleted once recorded (the incoming spool) must go through
@@ -127,6 +128,9 @@
 - The page (`internal/web/static/`) is embedded with `go:embed`. After editing
   any `app.js`, `app.css` or `index.html`, rebuild the binary (or re-run
   `go run ./internal/web/demo <logfile>`) before checking it in a browser.
+  For repeated checks, build the demo once
+  (`go build -o <scratch>/lhdemo ./internal/web/demo`) and run that binary
+  with a temp `HOME`, rather than `go run` per check.
 - Keep the `[hidden]{display:none!important}` rule in `app.css`: a
   `display:flex` rule otherwise overrides the `hidden` attribute and hidden
   panels show.
@@ -237,13 +241,16 @@
   resolved `from`, use the next bucket's start as `to`, and omit `lo` for
   the lowest band (it holds zero and negative durations). Never send `cell`
   on the heatmap request itself: it narrows every view.
-- Trace and Aggregate are views (`state.view` `trace`, `aggregate`) with
-  fixed rows in Filters (`drawViewFilters`) in place of the query's
-  filters. A link enters one through `openView(view, values, {push, span,
-  focus})`, which pushes a history entry, so Back returns to the view and
-  query before. Their rows are `state.trace` (`{ids, op}`) and `state.agg`
-  (`{name, app, ids, op}`): `stateQ` writes each into `q` only while its
-  view is on show, and in memory they survive other views. The Trace view's
+- Trace and Aggregate are views (`state.view` `trace`, `aggregate`). A
+  link enters one through `openView(view, values, {push, span, focus})`,
+  which pushes a history entry, so Back returns to the view and query
+  before (a ∑ link replaces the filters with `name = <root name>`). Trace
+  shows a fixed row in Filters (`drawViewFilters`) in place of the query's
+  filters: `state.trace` (`{ids, op}`), which `stateQ` writes into `q`
+  only while Trace is on show and which survives other views in memory.
+  Aggregate's rows are the query's own `state.filters` (`#triples`, Apply,
+  `filterRefused`), its Group by a fixed `trace_id`; an older page's
+  `q.agg` or `agg=` URL is read once into filters (`aggToFilters`). The Trace view's
   span and focus stay URL parameters (`traceURLParams`); a focus on a span
   is its own entry, marked `history.state.traceFocus`. There is no view
   stack, breadcrumb or sidebar lock: Back is the browser's.

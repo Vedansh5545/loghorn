@@ -5,7 +5,7 @@ import { drawGraph } from "./graph.js";
 import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceURLParams } from "./trace.js";
-import { MAX_IDS, legacyView, normAgg, normTrace, parseIds, seedTrace } from "./viewstate.js";
+import { MAX_IDS, aggToFilters, legacyView, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
@@ -38,14 +38,14 @@ export const state = {
   // trace is the Trace view's fixed row, { ids, op }: in q only while the
   // view is trace (stateQ), kept in memory across other views.
   trace: { ids: [], op: "=" },
-  // agg is the Aggregate view's fixed rows, { name, app, ids, op } (app "*"
-  // for All): in q only while the view is aggregate, kept in memory too.
-  agg: { name: "", app: "*", ids: [], op: "=" },
 };
 
 const VIEWS = ["samples", "table", "graph", "heatmap", "trace", "aggregate"];
-// ownView: a view of its own values (its fixed rows), not of the query.
+// ownView: a view in place of the results (no search bar, no favorite).
 const ownView = (v) => v === "trace" || v === "aggregate";
+// fixedFilters: a view of its own values, whose fixed rows (viewRows) stand
+// in Filters for the query's filter rows. Aggregate reads the query's rows.
+const fixedFilters = (v) => v === "trace";
 const SOURCES = ["otel", "log"];
 const CHARTS = ["line", "stacked"];
 const DEFAULT_TOP = 10;
@@ -459,7 +459,6 @@ function stateQ() {
   if (!full.app) delete full.app;
   // A view's own values go only with that view; in memory they stay.
   if (full.view !== "trace") delete full.trace;
-  if (full.view !== "aggregate") delete full.agg;
   return JSON.stringify(full);
 }
 
@@ -545,12 +544,12 @@ const fromRuns = (q) => ({ app: q.app, service: q.service, range: q.range });
 function applyQuery(q) {
   if (!q || typeof q !== "object") return;
   if (q.source === OLD_RUNS) q = fromRuns(q);
-  const { trace, agg } = state;
+  const { trace } = state;
   Object.assign(state, q);
-  // A q without trace or agg (any other view's) keeps that view's rows in
+  // A q without trace (any other view's) keeps the Trace view's row in
   // memory.
   state.trace = q.trace === undefined ? trace : normTrace(q.trace);
-  state.agg = q.agg === undefined ? agg : normAgg(q.agg);
+  delete state.agg; // an older page's Aggregate rows: read into the filters below
   delete state.stream; // an old link's stream is ignored; the filters say what it held
   state.source = SOURCES.includes(q.source) ? q.source : "otel";
   // An old link names the app "service" (read for one release); saveURL
@@ -567,6 +566,10 @@ function applyQuery(q) {
   if (typeof q.fill !== "boolean") delete state.fill; // unset: on exactly when nothing is pinned
   state.view = VIEWS.includes(q.view) ? q.view : "samples";
   if ((state.view === "heatmap" || state.view === "aggregate") && state.source !== "otel") state.view = "samples"; // logs have no durations or root spans
+  // An older page's Aggregate rows (q.agg: name, app, trace IDs) become the
+  // filters, once (saveURL writes no agg); its app is dropped. They were
+  // the view's whole query, so they replace the filters it ignored.
+  if (q.agg !== undefined && state.view === "aggregate") state.filters = aggToFilters(q.agg);
   state.groupBy = Array.isArray(q.groupBy) ? q.groupBy : [];
   state.aggregates = Array.isArray(q.aggregates) ? q.aggregates : [];
   state.plot = q.plot && typeof q.plot === "object" && q.plot.op ? q.plot : { op: "count" };
@@ -582,7 +585,8 @@ function applyQuery(q) {
 // carry is a view and its rows, { view, values }, kept while the state is
 // replaced (applyCarry): the Trace view's row through a switch of app or
 // mode (App / Tests), since a trace shows both modes and every app, and a
-// legacy trace= or agg= URL's view through the start.
+// legacy trace= or agg= URL's view through the start (for Aggregate, values
+// are the filters its name became).
 let carry = null;
 
 function applyCarry() {
@@ -590,7 +594,7 @@ function applyCarry() {
   if (carry.view === "aggregate" && state.source !== "otel") return; // Aggregate is Spans only
   state.view = carry.view;
   if (carry.view === "trace") state.trace = carry.values;
-  else state.agg = carry.values;
+  else state.filters = carry.values.map((f) => ({ ...f, values: f.values.slice() }));
 }
 
 // keepingTrace runs fn, a switch of app or mode, keeping the Trace view and
@@ -644,7 +648,7 @@ function loadURL() {
   // opened at start keeps it (carry). span and focus stay URL parameters.
   const legacy = legacyView(p);
   if (legacy && !(q && typeof q === "object" && ownView(q.view))) {
-    const c = { view: legacy.view, values: legacy.view === "trace" ? legacy.trace : legacy.agg };
+    const c = { view: legacy.view, values: legacy.view === "trace" ? legacy.trace : legacy.filters };
     carry = c;
     applyCarry();
     if (raw) carry = null; // the URL's q is the state: nothing replaces it
@@ -900,9 +904,10 @@ function setView(v) {
 // null: the page URL's.
 let traceOpts = null;
 
-// openView switches to view ("trace" or "aggregate") with its row values (a
-// trace ID link, a span ID link with span, a ∑ link): a history step when
-// push (Back returns to the view and query before), else in place.
+// openView switches to view ("trace" or "aggregate") with its values (a
+// trace ID link, a span ID link with span; a ∑ link's { name }, which
+// replaces the filters with name = <name>): a history step when push (Back
+// returns to the view and query before, filters too), else in place.
 function openView(view, values, { push = true, span = "", focus = "" } = {}) {
   if (view !== "trace" && view !== "aggregate") return;
   if (view === "aggregate" && state.source !== "otel") return;
@@ -912,7 +917,9 @@ function openView(view, values, { push = true, span = "", focus = "" } = {}) {
     state.trace = normTrace(values);
     traceOpts = { span, focus };
   } else {
-    state.agg = normAgg(values);
+    const name = values && typeof values.name === "string" ? values.name : "";
+    state.filters = aggToFilters({ name });
+    rebuildTriples();
   }
   if (push) history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
   syncView();
@@ -932,23 +939,20 @@ function urlSpanFocus() {
 }
 
 // ---- view filters ----
-// A view of its own values (Trace, Aggregate) shows fixed rows in Filters
-// in place of the query's filter rows, which stay as they are for the other
-// views. A fixed row is shaped like a filter row, its field a label: edits
-// stay in the rows (viewRows) and turn Apply green; Apply (submitQuery)
-// commits them. Trace has one row, trace_id; Aggregate has name, app and
-// trace_id, and while trace_id names traces its app row and From/To hide.
+// The Trace view shows a fixed row in Filters in place of the query's filter
+// rows, which stay as they are for the other views (Aggregate uses them). A
+// fixed row is shaped like a filter row, its field a label: edits stay in
+// the row (viewRows) and turn Apply green; Apply (submitQuery) commits it.
 
 const TRACE_IDS_ERROR = "at most " + MAX_IDS + " trace IDs";
 
 // viewRows are the fixed rows on show, else null: ids, the trace_id row
-// ({ op, tags, value, row }); name and app, the Aggregate view's name input
-// and app select (null in Trace).
+// ({ op, tags, value, row }).
 let viewRows = null;
 
 function drawViewFilters() {
   const box = $("view-filters");
-  const fixed = ownView(state.view);
+  const fixed = fixedFilters(state.view);
   $("triples").hidden = fixed;
   box.hidden = !fixed;
   if (!fixed) {
@@ -956,28 +960,10 @@ function drawViewFilters() {
     viewRows = null;
     return;
   }
-  const agg = state.view === "aggregate";
-  const t = agg ? state.agg : state.trace;
+  const t = state.trace;
   const r = { op: t.op === "in" ? "in" : "=", tags: t.ids.slice(), value: t.op === "in" ? "" : t.ids[0] || "", row: null };
-  viewRows = { ids: r, name: null, app: null };
+  viewRows = { ids: r };
   const rows = [];
-  if (agg) {
-    const name = el("input");
-    name.type = "text";
-    name.placeholder = "root span name";
-    name.setAttribute("aria-label", "root span name");
-    name.spellcheck = false;
-    name.value = state.agg.name;
-    rows.push(fixedRow("name", "merge the root spans of this name (optional with trace IDs)", eqOp(), name));
-    const app = el("select");
-    app.setAttribute("aria-label", "app");
-    fillAppSelect(app, state.agg.app);
-    const appRow = fixedRow("app", "the app whose root spans are merged; hand-picked traces take every app", eqOp(), app);
-    appRow.classList.add("t-app");
-    rows.push(appRow);
-    viewRows.name = name;
-    viewRows.app = app;
-  }
   const op = el("select", "t-op");
   op.setAttribute("aria-label", "operator");
   for (const o of ["=", "in"]) {
@@ -994,10 +980,9 @@ function drawViewFilters() {
     else if (r.op !== "in" && was === "in") r.value = r.tags[0] || "";
     setFixedError(r, "");
     drawFixedValue(r);
-    syncFixedRows();
     markPending(); // Apply commits the row
   });
-  r.row = fixedRow("trace_id", agg ? "merge the traces of these IDs, whatever the range, app and mode" : "the Trace view shows the traces of these IDs", op, el("span"));
+  r.row = fixedRow("trace_id", "the Trace view shows the traces of these IDs", op, el("span"));
   const err = el("span", "inline-error t-error");
   err.setAttribute("role", "alert");
   err.hidden = true;
@@ -1005,17 +990,13 @@ function drawViewFilters() {
   rows.push(r.row);
   box.replaceChildren(...rows);
   drawFixedValue(r);
-  syncFixedRows();
 }
 
 // fixedRow is a fixed row: the field's label, then op (a control or a
 // fixed "="), then control, the value. An edit turns Apply green.
 function fixedRow(field, title, op, control) {
   const row = el("div", "triple t-fixed");
-  row.addEventListener("input", () => {
-    syncFixedRows();
-    markPending();
-  });
+  row.addEventListener("input", () => markPending());
   row.addEventListener("change", () => markPending());
   const name = el("span", "t-field-fixed", field);
   name.title = title;
@@ -1025,48 +1006,10 @@ function fixedRow(field, title, op, control) {
   return row;
 }
 
-// eqOp is the operator of a row that takes "=" alone.
-function eqOp() {
-  const op = el("span", "t-op t-op-fixed", "=");
-  op.style.width = "calc(2ch + 28px)"; // as the trace_id row's select
-  return op;
-}
-
-// fillAppSelect lists All and the apps (as the header's app picker does)
-// in sel, value selected; an app no longer listed stays, marked.
-function fillAppSelect(sel, value) {
-  sel.replaceChildren();
-  const all = el("option", "", "All");
-  all.value = ALL_APPS;
-  sel.append(all);
-  const keys = apps.map((a) => a.key).sort();
-  for (const k of keys) {
-    const o = el("option", "", k);
-    o.value = k;
-    sel.append(o);
-  }
-  if (value !== ALL_APPS && !keys.includes(value)) {
-    const o = el("option", "", value + " (none in range)");
-    o.value = value;
-    sel.append(o);
-  }
-  sel.value = value;
-}
-
 // fixedIds are the trace IDs of the trace_id row r as typed.
 function fixedIds(r) {
   const text = fixedText(r);
   return r.op === "in" ? parseIds([...r.tags, text]) : parseIds(text);
-}
-
-// syncFixedRows hides, in Aggregate, the app row and From/To while the
-// trace_id row names traces (they are read whatever the app and range).
-function syncFixedRows() {
-  if (!viewRows || state.view !== "aggregate") return;
-  const picked = fixedIds(viewRows.ids).length > 0;
-  viewRows.app.closest(".triple").hidden = picked;
-  $("sb-from").hidden = picked;
-  $("sb-to").hidden = picked;
 }
 
 // fixedText is the text of r's value box as typed.
@@ -1079,10 +1022,7 @@ function drawFixedValue(r) {
   const box = r.row.querySelector(".t-value");
   box.replaceChildren();
   if (r.op === "in") {
-    tagInput(box, r.tags, "trace_id", () => {
-      syncFixedRows();
-      markPending();
-    });
+    tagInput(box, r.tags, "trace_id", () => markPending());
     box.querySelector("input").placeholder = "trace ID, Enter to add";
     return;
   }
@@ -1109,8 +1049,8 @@ function setFixedError(r, msg) {
   r.row.classList.toggle("rejected", !!msg);
 }
 
-// commitViewRow takes the fixed rows as typed into state.trace or state.agg;
-// false (the trace_id row shows why) when it names too many traces.
+// commitViewRow takes the fixed row as typed into state.trace; false (the
+// trace_id row shows why) when it names too many traces.
 function commitViewRow() {
   if (!viewRows) return true;
   const r = viewRows.ids;
@@ -1119,11 +1059,7 @@ function commitViewRow() {
     setFixedError(r, TRACE_IDS_ERROR);
     return false;
   }
-  if (state.view === "aggregate") {
-    state.agg = normAgg({ name: viewRows.name.value, app: viewRows.app.value, ids, op: r.op });
-  } else {
-    state.trace = normTrace({ ids, op: r.op });
-  }
+  state.trace = normTrace({ ids, op: r.op });
   drawViewFilters();
   return true;
 }
@@ -1267,7 +1203,7 @@ const GROUPED_BY = ["name", "service.name"];
 // metric's field, and over every record a field numeric in some but text in
 // others is text, so a leftover metric would fail the query.
 function request(q) {
-  const { trace, agg, ...query } = q; // the views' own values: never a record query's
+  const { trace, ...query } = q; // the Trace view's own values: never a record query's
   if (query.view !== "samples" && query.view !== "heatmap") return withFocus(query);
   const { groupBy, aggregates, plot, order, top, ...rest } = query;
   return withFocus(rest);
@@ -1746,7 +1682,6 @@ function renderApps() {
   sel.value = cur;
   fullTitle(sel);
   syncReadOnly();
-  if (viewRows && viewRows.app) fillAppSelect(viewRows.app, viewRows.app.value); // the Aggregate view's app row
 }
 
 const NEED_APP = "Choose an app to save";
@@ -2178,8 +2113,8 @@ const TRACE_PATHS = new Set(["trace_id", "trace"]);
 const SPAN_PATHS = new Set(["span_id", "spanId", "parent_span_id"]);
 
 // aggLinked follows node, the name cell of a root span, with a link to the
-// Aggregate view of that operation in the page's app. The name goes to the
-// view's name row as data.
+// Aggregate view of that operation in the page's app: the filters become
+// name = <the name>, as data.
 function aggLinked(node, cell) {
   const v = cell && !cell.bad ? cell.v : undefined;
   if (typeof v !== "string" || !v.trim()) return node;
@@ -2190,7 +2125,7 @@ function aggLinked(node, cell) {
   a.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation(); // not the row's detail toggle
-    openView("aggregate", { name: v, app: state.app === ALL_APPS ? ALL_APPS : state.app, ids: [], op: "=" });
+    openView("aggregate", { name: v });
   });
   wrap.append(node, a);
   return wrap;
@@ -3059,7 +2994,8 @@ async function runResultsIn() {
   if (state.view === "aggregate") {
     ++querySeq; // a record query still out must not land
     saveURL();
-    return showAggregate(state.agg, { from: state.range.from || DEFAULT_FROM, to: state.range.to || "now" });
+    const owners = filterOwners();
+    return showAggregate(aggRequest(), { refused: (err) => filterRefused(err, owners) });
   }
   saveURL();
   const mine = ++querySeq;
@@ -3077,6 +3013,17 @@ async function runResultsIn() {
   } catch (err) {
     if (mine === querySeq && !filterRefused(err, owners)) showError(err.message);
   }
+}
+
+// aggRequest is the Aggregate view's POST /api/aggregate body: the query's
+// request without what only shapes the records views (the view, columns,
+// sort, LIMIT, grouping and metrics, the graph's settings) and without the
+// search, whose box the view hides.
+function aggRequest() {
+  const {
+    view, columns, hide, fill, sort, limit, offset, groupBy, aggregates, plot, order, top, chart, bucket, search, ...rest
+  } = request(Object.assign({}, state));
+  return rest;
 }
 
 // filterOwners lists, in state.filters' order (syncFilters), the row behind
@@ -3586,7 +3533,7 @@ function commitTriple(t) {
 // row and the search box as typed, then runs the query once.
 async function submitQuery(e) {
   if (e) flashSubmit(); // a click; an Enter flashed already
-  if (ownView(state.view)) {
+  if (fixedFilters(state.view)) {
     if (commitViewRow()) runQuery(); // the query's own rows wait for their views
     return;
   }
@@ -5274,7 +5221,7 @@ async function init() {
   });
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL, getSource: () => state.source });
   if (state.view !== "trace") hideTraces(); // a stale span= or focus= goes with the next saveURL
-  initAggregate({ api, el, showError, clearError, formatDuration, openView, getFocus: focusJSON });
+  initAggregate({ api, el, showError, clearError, formatDuration, openView });
   initFocus({
     api,
     onChange: focusChanged,

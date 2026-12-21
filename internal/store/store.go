@@ -566,113 +566,99 @@ func (s *Store) TraceRecords(traceID string) ([]record.Record, error) {
 	return s.e.Records(context.Background(), "trace_id = ?", id)
 }
 
-// TracesRecords returns the records of every trace ids names (normalized;
-// empty and duplicate IDs dropped), of both modes and every app, as
-// TraceRecords does for one: the aggregate over hand-picked traces.
-func (s *Store) TracesRecords(ids []string) ([]record.Record, error) {
-	var args []any
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if n := record.NormalizeTraceID(id); n != "" && !seen[n] {
-			seen[n] = true
-			args = append(args, n)
-		}
-	}
-	if len(args) == 0 {
-		return nil, nil
-	}
-	where := "trace_id IN (?" + strings.Repeat(",?", len(args)-1) + ")"
-	defer s.read()()
-	return s.e.Records(context.Background(), where, args...)
+// AggregateSet is what trace.Aggregate merges for a query (AggregateRecords).
+type AggregateSet struct {
+	// Records are every span of the traces in TraceIDs, of every app but
+	// only of the focus's mode.
+	Records []record.Record
+	// TraceIDs are the traces the query's spans belong to, most recent
+	// first (query.TraceSetResult.IDs).
+	TraceIDs []string
+	// Capped is true when more traces than the limit matched.
+	Capped bool
+	// From and To are the query's resolved range; To is zero when open.
+	From, To time.Time
 }
 
-// AggregateRecords returns what trace.Aggregate needs for operation name
-// with the same service ("" or "*": every service) and from/to (zero: open,
-// both inclusive): the spans of every trace holding a candidate root (a span
-// with that name, in service and range), and the spans those candidates name
-// as parents. Only the candidates are scoped; their traces come whole, read
-// from the range widened by the longest stored span on each side (see
-// aggregateWhere). f, when service is a single app, narrows the candidates
-// to its focus too; its mode (nil: app mode) holds for every app.
-func (s *Store) AggregateRecords(name, service string, from, to time.Time, f *query.Focus) ([]record.Record, error) {
+// AggregateRecords returns the spans trace.Aggregate merges for q (its
+// source forced to spans): the most recent limit traces that hold a span q
+// matches (query.TraceSet: range, search, filters and focus, the focus's
+// facets for a single app and its mode always; nil is app mode), each read
+// whole, every app's spans of it, but only of the focus's mode. A trace's
+// spans are read from the range widened by the longest stored span on each
+// side (outerBound), with its untimed spans always. sch is the effective
+// schema q is checked against.
+func (s *Store) AggregateRecords(ctx context.Context, sch schema.Schema, q query.Query, now time.Time, limit int) (out AggregateSet, err error) {
+	q.Source = record.SourceOtel
 	defer s.read()()
-	ctx := context.Background()
-	where, args, err := s.aggregateWhere(ctx, name, service, from, to, f)
+	q.Focus = q.Focus.ForApp(q.App)
+	var set query.TraceSetResult
+	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
+		set, err = query.TraceSet(ctx, queryBackend(onConn{s.e, conn}), sch, q, now, limit)
+		return err
+	})
 	if err != nil {
-		return nil, err
+		return AggregateSet{}, err
 	}
-	return s.e.Records(ctx, where, args...)
+	out = AggregateSet{TraceIDs: set.IDs, Capped: set.Capped, From: set.From, To: set.To}
+	if len(set.IDs) == 0 {
+		return out, nil
+	}
+	// The traces are read whole, after the transaction: the engine's own
+	// connections, as TraceRecords reads one trace.
+	where := "_source = 'otel' AND trace_id IN (?" + strings.Repeat(",?", len(set.IDs)-1) + ")"
+	args := make([]any, 0, len(set.IDs)+2)
+	for _, id := range set.IDs {
+		args = append(args, id)
+	}
+	bound, boundArgs := s.outerBound(ctx, set.From, set.To)
+	where += bound
+	args = append(args, boundArgs...)
+	out.Records, err = s.e.ModeRecords(ctx, q.Focus.Mode(), where, args...)
+	return out, err
 }
 
-// aggregateWhere is AggregateRecords' condition over all_records and its
-// arguments; the caller holds s.read().
+// outerBound is the time bound of AggregateRecords' read of whole traces
+// (" AND …", or "" for none) and its arguments; the caller holds s.read().
 //
-// With a range, the outer scan is bounded too, so it skips archives outside
-// it: a trace's spans start within its root's span, so every span of a trace
-// with a candidate in [from, to] starts in [from − D, to + D], D the longest
+// It bounds the scan so it skips archives outside the range: a trace's
+// spans start within its root's span, so every span of a trace with a
+// matching span in [from, to] starts in [from − D, to + D], D the longest
 // stored span, plus spanSlack for clock skew and rounding. A span outside
 // that (an async span starting after its root ended) is left out. Untimed
-// spans of a picked trace always come with it. When D can't be told, the
-// outer scan stays unbounded.
-func (s *Store) aggregateWhere(ctx context.Context, name, service string, from, to time.Time, f *query.Focus) (string, []any, error) {
-	cand := "_source = 'otel' AND message = ?"
-	args := []any{name}
-	if service != "" && service != "*" {
-		cand += " AND _app_key = ?"
-		args = append(args, service)
+// spans always come with their trace (_time IS NULL OR …, on every side). With
+// no range, or when D can't be told, there is no bound.
+func (s *Store) outerBound(ctx context.Context, from, to time.Time) (string, []any) {
+	if from.IsZero() && to.IsZero() {
+		return "", nil
 	}
-	// The focus's facets narrow a single app's roots; its mode (nil: app
-	// mode) holds under All apps too.
-	cond, condArgs := f.ForApp(service).Bound()
-	cand += " AND " + cond
-	args = append(args, condArgs...)
-	if !from.IsZero() {
-		cand += " AND _time >= make_timestamp_ns(CAST(? AS BIGINT))"
-		args = append(args, from.UnixNano())
+	d, ok := s.e.MaxSpanDuration(ctx)
+	if !ok {
+		return "", nil
 	}
-	if !to.IsZero() {
-		cand += " AND (_time IS NULL OR _time <= make_timestamp_ns(CAST(? AS BIGINT)))"
-		args = append(args, to.UnixNano())
+	if d < 1<<62 {
+		d += spanSlack
 	}
-	// The outer bound keeps untimed rows on every side (_time IS NULL OR
-	// …), not only on the to side: a picked trace's untimed spans belong to
-	// it, and a bare _time >= drops them.
-	where := "_source = 'otel'"
-	var outer []any
-	if !from.IsZero() || !to.IsZero() {
-		if d, ok := s.e.MaxSpanDuration(ctx); ok {
-			if d < 1<<62 {
-				d += spanSlack
-			}
-			lo, loOK := padNanos(from, -d)
-			hi, hiOK := padNanos(to, d)
-			switch {
-			case from.IsZero():
-				if hiOK {
-					where += " AND (_time IS NULL OR _time <= make_timestamp_ns(CAST(? AS BIGINT)))"
-					outer = append(outer, hi)
-				}
-			case loOK:
-				bound := "_time >= make_timestamp_ns(CAST(? AS BIGINT))"
-				outer = append(outer, lo)
-				if !to.IsZero() && hiOK {
-					bound += " AND _time <= make_timestamp_ns(CAST(? AS BIGINT))"
-					outer = append(outer, hi)
-				}
-				where += " AND (_time IS NULL OR " + bound + ")"
-			}
+	lo, loOK := padNanos(from, -d)
+	hi, hiOK := padNanos(to, d)
+	switch {
+	case from.IsZero():
+		if hiOK {
+			return " AND (_time IS NULL OR _time <= make_timestamp_ns(CAST(? AS BIGINT)))", []any{hi}
 		}
+	case loOK:
+		bound, args := "_time >= make_timestamp_ns(CAST(? AS BIGINT))", []any{lo}
+		if !to.IsZero() && hiOK {
+			bound += " AND _time <= make_timestamp_ns(CAST(? AS BIGINT))"
+			args = append(args, hi)
+		}
+		return " AND (_time IS NULL OR " + bound + ")", args
 	}
-	// The candidates are of the focus's mode; their traces are read whole.
-	roots := duckstore.RecordsView(f.Mode())
-	where += " AND (trace_id IN (SELECT trace_id FROM " + roots + " WHERE " + cand + " AND span_id IS NOT NULL AND trace_id IS NOT NULL)" +
-		" OR span_id IN (SELECT parent_span_id FROM " + roots + " WHERE " + cand + " AND parent_span_id IS NOT NULL))"
-	return where, append(append(outer, args...), args...), nil
+	return "", nil
 }
 
-// spanSlack widens the aggregate's outer bound past the longest span, for a
-// child whose clock runs a little off its root's, or a duration_ms rounded
-// as a float.
+// spanSlack widens outerBound past the longest span, for a child whose
+// clock runs a little off its root's, or a duration_ms rounded as a float.
 const spanSlack = time.Second
 
 // padNanos is t moved by d, in Unix nanoseconds; ok is false when that

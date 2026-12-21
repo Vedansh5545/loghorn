@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -111,6 +112,17 @@ func (f *fixture) do(t *testing.T, method, path, body, origin string) (int, []by
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, b
+}
+
+func (f *fixture) postJSON(t *testing.T, path, body string, v any) {
+	t.Helper()
+	code, b := f.do(t, http.MethodPost, path, body, "")
+	if code != 200 {
+		t.Fatalf("POST %s = %d %s", path, code, b)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *fixture) getJSON(t *testing.T, path string, v any) {
@@ -905,48 +917,112 @@ func TestTraceAPIErrors(t *testing.T) {
 
 const aggFile = "../../testdata/web/aggregate.jsonl"
 
+// nameFilter selects the spans named GET /orders; kindFilter the server ones
+// (a7's nested GET /orders is internal).
+const (
+	nameFilter = `{"field":"name","op":"=","values":["GET /orders"]}`
+	kindFilter = `{"field":"kind","op":"=","values":["server"]}`
+)
+
+// aggBody is an /api/aggregate body over all time: parts are JSON members.
+func aggBody(parts ...string) string {
+	return `{"source":"otel","range":{"from":"all"},` + strings.Join(parts, ",") + `}`
+}
+
 func TestAggregateAPI(t *testing.T) {
 	f := newFixture(t, aggFile)
 	var got struct {
+		Name   string
 		Traces int
 		Nodes  []struct {
 			Name        string
 			SerialCalls int
 		}
 	}
-	f.getJSON(t, "/api/aggregate?name=GET%20%2Forders&from=all", &got)
-	if got.Traces != 5 || len(got.Nodes) != 6 {
-		t.Fatalf("traces %d, %d nodes", got.Traces, len(got.Nodes))
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"*"`, `"filters":[`+nameFilter+`,`+kindFilter+`]`), &got)
+	if got.Traces != 5 || len(got.Nodes) != 8 || got.Name != "selected traces" {
+		t.Fatalf("name %q traces %d, %d nodes", got.Name, got.Traces, len(got.Nodes))
 	}
-	if n := got.Nodes[2]; n.Name != "SELECT orders" || n.SerialCalls != 9 {
-		t.Errorf("nodes[2] = %+v", n)
+	if n := got.Nodes[3]; n.Name != "SELECT orders" || n.SerialCalls != 9 {
+		t.Errorf("nodes[3] = %+v", n)
+	}
+	// A view's own parts are ignored, not refused.
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"*"`, `"view":"table"`, `"groupBy":["name"]`, `"limit":3`, `"filters":[`+nameFilter+`,`+kindFilter+`]`), &got)
+	if got.Traces != 5 {
+		t.Errorf("with table parts: %d traces", got.Traces)
+	}
+}
+
+// TestAggregateAPINoFilters: no filters is every trace in range.
+func TestAggregateAPINoFilters(t *testing.T) {
+	f := newFixture(t, aggFile)
+	var got struct{ Traces int }
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"*"`), &got)
+	if got.Traces < 6 {
+		t.Errorf("no filters: %d traces", got.Traces)
+	}
+}
+
+// TestAggregateAPIAnyFilter: a filter on a field other than name selects
+// the traces by those spans; roots of more than one name merge under the
+// synthetic root.
+func TestAggregateAPIAnyFilter(t *testing.T) {
+	f := newFixture(t, aggFile)
+	var got struct {
+		Name     string
+		Traces   int
+		TraceIDs []string
+	}
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"*"`, `"filters":[{"field":"duration_ms","op":">","values":["150"]}]`), &got)
+	if got.Traces == 0 || got.Name != "selected traces" && got.Traces > 1 {
+		t.Errorf("= %+v", got)
+	}
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"*"`, `"filters":[{"field":"trace_id","op":"in","values":["a1000000000000000000000000000000","a2000000000000000000000000000000"]}]`), &got)
+	want := []string{"a2000000000000000000000000000000", "a1000000000000000000000000000000"} // most recent first
+	if got.Traces != 2 || !reflect.DeepEqual(got.TraceIDs, want) || got.Name != "GET /orders" {
+		t.Errorf("trace_id in = %+v", got)
 	}
 }
 
 func TestAggregateAPIErrors(t *testing.T) {
 	f := newFixture(t, aggFile)
 	for _, tc := range []struct {
-		path string
+		body string
 		code int
 		msg  string
 	}{
-		{"/api/aggregate", 400, "name is required"},
-		{"/api/aggregate?name=" + strings.Repeat("a", 1025), 400, "name too long"},
-		{"/api/aggregate?name=GET%20%2Forders&from=yesterday", 400, "range from"},
-		{"/api/aggregate?name=nope", 404, "no root spans with that name in range"},
-		{"/api/aggregate?app=pricing&name=GET%20%2Forders", 404, "no root spans with that name in range"},
+		{`{`, 400, "bad query"},
+		{`{"source":"log"}`, 400, "aggregate needs spans"},
+		{`{"app":"*"}`, 400, "aggregate needs spans"},
+		{aggBody(`"range":{"from":"yesterday"}`), 400, "range from"},
+		{aggBody(`"app":"*"`, `"filters":[{"field":"name","op":"=","values":["nope"]}]`), 404, "no traces match"},
+		{aggBody(`"app":"pricing"`, `"filters":[`+nameFilter+`]`), 404, "no traces match"},
+		{aggBody(`"focus":{"bogus":1}`), 400, "bad focus"},
 	} {
-		code, b := f.do(t, http.MethodGet, tc.path, "", "")
+		code, b := f.do(t, http.MethodPost, "/api/aggregate", tc.body, "")
 		wantError(t, code, tc.code, b)
-		var e struct{ Error string }
-		_ = json.Unmarshal(b, &e)
-		if !strings.Contains(e.Error, tc.msg) {
-			t.Errorf("%s: error %q; want %q", tc.path, e.Error, tc.msg)
+		if !strings.Contains(string(b), tc.msg) {
+			t.Errorf("%s: %s; want %q", tc.body, b, tc.msg)
 		}
 	}
-	// 1024 bytes is not too long.
-	code, b := f.do(t, http.MethodGet, "/api/aggregate?name="+strings.Repeat("a", 1024), "", "")
-	wantError(t, code, 404, b)
+	if code, b := f.do(t, http.MethodGet, "/api/aggregate", "", ""); code != http.StatusNotFound {
+		t.Errorf("GET = %d %s; want 404 (the form is gone)", code, b)
+	}
+}
+
+// TestAggregateAPIRefusedFilter: a refused filter answers 400 with its place,
+// as /api/query does, so the page can mark its row.
+func TestAggregateAPIRefusedFilter(t *testing.T) {
+	f := newFixture(t, aggFile)
+	code, b := f.do(t, http.MethodPost, "/api/aggregate", aggBody(`"app":"*"`, `"filters":[{"field":"duration_ms","op":"=","values":["abc"]}]`), "")
+	wantError(t, code, 400, b)
+	var e struct {
+		Error  string
+		Filter *int
+	}
+	if err := json.Unmarshal(b, &e); err != nil || e.Filter == nil || *e.Filter != 0 {
+		t.Errorf("= %s; want filter 0", b)
+	}
 }
 
 func TestAggregateAPIRange(t *testing.T) {
@@ -955,9 +1031,33 @@ func TestAggregateAPIRange(t *testing.T) {
 		Traces int
 		From   string
 	}
-	f.getJSON(t, "/api/aggregate?name=GET%20%2Forders&from=2026-11-17T17:02:30Z", &got)
+	f.postJSON(t, "/api/aggregate", `{"source":"otel","app":"*","range":{"from":"2026-11-17T17:02:30Z"},"filters":[`+nameFilter+`,`+kindFilter+`]}`, &got)
 	if got.Traces != 2 || got.From != "2026-11-17T17:02:30Z" {
 		t.Errorf("traces %d from %q", got.Traces, got.From)
+	}
+}
+
+// TestAggregateAPIMode: a test-mode query aggregates test traces only, and an
+// app-mode one app traces only.
+func TestAggregateAPIMode(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "spans.jsonl")
+	if err := os.WriteFile(p, []byte(modeSpans), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, p)
+	var app, tst struct {
+		Traces   int
+		TraceIDs []string
+	}
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"*"`, `"focus":{"tests":false}`), &app)
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"*"`, `"focus":{"tests":true}`), &tst)
+	if app.Traces == 0 || tst.Traces == 0 {
+		t.Fatalf("app %+v, tests %+v", app, tst)
+	}
+	for _, id := range app.TraceIDs {
+		if slices.Contains(tst.TraceIDs, id) {
+			t.Errorf("trace %s in both modes", id)
+		}
 	}
 }
 
@@ -1144,15 +1244,15 @@ func TestAppParamAlias(t *testing.T) {
 
 	g := newFixture(t, aggFile)
 	for _, c := range []struct {
-		query string
-		code  int
+		app  string
+		code int
 	}{
-		{"app=api-server", 200}, {"service=api-server", 200}, {"app=*", 200},
-		{"app=pricing", 404}, {"service=pricing", 404}, {"app=api-server&service=pricing", 200},
+		{`"app":"api-server"`, 200}, {`"service":"api-server"`, 200}, {`"app":"*"`, 200},
+		{`"app":"pricing"`, 404}, {`"service":"pricing"`, 404}, {`"app":"api-server","service":"pricing"`, 200},
 	} {
-		code, b := g.do(t, http.MethodGet, "/api/aggregate?name=GET%20%2Forders&from=all&"+c.query, "", "")
+		code, b := g.do(t, http.MethodPost, "/api/aggregate", aggBody(c.app, `"filters":[`+nameFilter+`]`), "")
 		if code != c.code {
-			t.Errorf("aggregate ?%s = %d %s; want %d", c.query, code, b, c.code)
+			t.Errorf("aggregate %s = %d %s; want %d", c.app, code, b, c.code)
 		}
 	}
 }
@@ -1229,30 +1329,6 @@ func TestQueryEndpointFocus(t *testing.T) {
 		if !strings.Contains(string(b), "bad focus") {
 			t.Errorf("focus %s: %s", bad, b)
 		}
-	}
-}
-
-func TestAggregateFocusParam(t *testing.T) {
-	f := newFocusFixture(t)
-	traces := func(q string) int {
-		t.Helper()
-		var got struct{ Traces int }
-		f.getJSON(t, "/api/aggregate?name=GET%20%2Fa&app=shop-api&from=all"+q, &got)
-		return got.Traces
-	}
-	if n := traces(""); n != 2 { // the default focus: main
-		t.Errorf("no focus: %d traces; want 2", n)
-	}
-	if n := traces("&focus=" + url.QueryEscape(`{}`)); n != 3 {
-		t.Errorf("empty focus: %d traces; want 3", n)
-	}
-	if n := traces("&focus=" + url.QueryEscape(mainFocus)); n != 2 {
-		t.Errorf("main: %d traces; want 2", n)
-	}
-	code, b := f.do(t, http.MethodGet, "/api/aggregate?name=GET%20%2Fa&app=shop-api&focus="+url.QueryEscape(`{"bogus":1}`), "", "")
-	wantError(t, code, 400, b)
-	if !strings.Contains(string(b), "bad focus") {
-		t.Errorf("bad focus: %s", b)
 	}
 }
 
@@ -1428,77 +1504,29 @@ func TestNoResultsHint(t *testing.T) {
 	}
 }
 
-func TestAggregateAPIPicked(t *testing.T) {
-	f := newFixture(t, aggFile)
-	var got struct {
-		Name     string
-		Traces   int
-		TraceIDs []string
-		Missing  []string
-	}
-	f.getJSON(t, "/api/aggregate?trace=A1000000000000000000000000000000&trace=a2000000000000000000000000000000", &got)
-	want := []string{"a1000000000000000000000000000000", "a2000000000000000000000000000000"}
-	if got.Traces != 2 || !reflect.DeepEqual(got.TraceIDs, want) || len(got.Missing) != 0 || got.Name != "GET /orders" {
-		t.Errorf("= %+v", got)
-	}
-}
+// aSpans selects the GET /a spans of the focus fixtures.
+const aSpans = `"filters":[{"field":"name","op":"=","values":["GET /a"]}]`
 
-func TestAggregateAPIPickedLimit(t *testing.T) {
-	f := newFixture(t, aggFile)
-	q := strings.Repeat("&trace=a1000000000000000000000000000000", 21)
-	for _, tc := range []struct {
-		path string
-		code int
-		msg  string
-	}{
-		{"/api/aggregate?" + q[1:], 400, "at most 20 traces"},
-		{"/api/aggregate?trace=" + strings.Repeat("a", 257), 400, "id too long"},
-		{"/api/aggregate?trace=a1000000000000000000000000000000&name=" + strings.Repeat("a", 1025), 400, "name too long"},
-	} {
-		code, b := f.do(t, http.MethodGet, tc.path, "", "")
-		wantError(t, code, tc.code, b)
-		if !strings.Contains(string(b), tc.msg) {
-			t.Errorf("%.60s: %s; want %q", tc.path, b, tc.msg)
-		}
+func TestAggregateFocusParam(t *testing.T) {
+	f := newFocusFixture(t)
+	traces := func(extra ...string) int {
+		t.Helper()
+		var got struct{ Traces int }
+		f.postJSON(t, "/api/aggregate", aggBody(append([]string{`"app":"shop-api"`, aSpans}, extra...)...), &got)
+		return got.Traces
 	}
-	// 20 is allowed.
-	code, b := f.do(t, http.MethodGet, "/api/aggregate?"+q[1:len(q)-len("&trace=a1000000000000000000000000000000")], "", "")
-	if code != 200 {
-		t.Errorf("20 traces = %d %s", code, b)
+	if n := traces(); n != 2 { // the default focus: main
+		t.Errorf("no focus: %d traces; want 2", n)
 	}
-}
-
-// TestAggregateAPIPickedIgnoresFocus: a test-mode trace picked under an
-// app-mode focus is merged, beside an app-mode one.
-func TestAggregateAPIPickedIgnoresFocus(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "spans.jsonl")
-	if err := os.WriteFile(p, []byte(modeSpans), 0o644); err != nil {
-		t.Fatal(err)
+	if n := traces(`"focus":{}`); n != 3 {
+		t.Errorf("empty focus: %d traces; want 3", n)
 	}
-	f := newFixture(t, p)
-	var got struct {
-		Name     string
-		Traces   int
-		TraceIDs []string
-		Nodes    []struct{ Name string }
+	if n := traces(`"focus":` + mainFocus); n != 2 {
+		t.Errorf("main: %d traces; want 2", n)
 	}
-	f.getJSON(t, "/api/aggregate?trace=000000000000000000000000000e0003&trace=000000000000000000000000000e0001&app=other&from=2030-01-01T00:00:00Z&focus="+
-		url.QueryEscape(`{"tests":false}`), &got)
-	if got.Traces != 2 || got.Name != "selected traces" || len(got.Nodes) != 3 || got.Nodes[0].Name != "selected traces" {
-		t.Errorf("= %+v", got)
-	}
-}
-
-func TestAggregateAPIPickedNone(t *testing.T) {
-	f := newFixture(t, aggFile)
-	for _, tc := range []struct{ path, msg string }{
-		{"/api/aggregate?trace=f1000000000000000000000000000000", "none of those traces has a root span"},
-		{"/api/aggregate?trace=a1000000000000000000000000000000&name=nope", "none of those traces has a root span named nope"},
-	} {
-		code, b := f.do(t, http.MethodGet, tc.path, "", "")
-		wantError(t, code, 404, b)
-		if !strings.Contains(string(b), tc.msg) {
-			t.Errorf("%s: %s; want %q", tc.path, b, tc.msg)
-		}
+	code, b := f.do(t, http.MethodPost, "/api/aggregate", aggBody(`"app":"shop-api"`, `"focus":{"bogus":1}`), "")
+	wantError(t, code, 400, b)
+	if !strings.Contains(string(b), "bad focus") {
+		t.Errorf("bad focus: %s", b)
 	}
 }
