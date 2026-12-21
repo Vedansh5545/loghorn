@@ -1,11 +1,8 @@
 package otlp
 
 import (
-	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -351,28 +348,6 @@ func readFailed(w http.ResponseWriter, err error) {
 	http.Error(w, "unreadable body", http.StatusBadRequest)
 }
 
-// unmarshal decodes a protobuf or OTLP/JSON body into m. pre, when non-nil,
-// rewrites the JSON document first.
-func unmarshal(body []byte, isJSON bool, m proto.Message, pre func(map[string]any)) error {
-	if !isJSON {
-		return proto.Unmarshal(body, m)
-	}
-	if pre != nil {
-		dec := json.NewDecoder(bytes.NewReader(body))
-		dec.UseNumber()
-		var doc map[string]any
-		if err := dec.Decode(&doc); err != nil {
-			return err
-		}
-		pre(doc)
-		var err error
-		if body, err = json.Marshal(doc); err != nil {
-			return err
-		}
-	}
-	return protojson.UnmarshalOptions{DiscardUnknown: true}.Unmarshal(body, m)
-}
-
 // validate checks a body that will be discarded: protobuf must parse, JSON
 // need only be well-formed.
 func validate(body []byte, isJSON bool, m proto.Message) error {
@@ -383,62 +358,6 @@ func validate(body []byte, isJSON bool, m proto.Message) error {
 		return nil
 	}
 	return proto.Unmarshal(body, m)
-}
-
-// The OTLP/JSON id rewrites below turn the hex the spec uses into the base64
-// protojson expects for a bytes field; protojson would otherwise decode a
-// 32-char hex string as base64 without error and produce a wrong id.
-
-// eachObject calls f for every object in the JSON array v.
-func eachObject(v any, f func(map[string]any)) {
-	arr, _ := v.([]any)
-	for _, e := range arr {
-		if m, ok := e.(map[string]any); ok {
-			f(m)
-		}
-	}
-}
-
-// hexToBase64 rewrites m[key] from hex to base64 when it is a hex string of
-// exactly want characters, and leaves it alone otherwise.
-func hexToBase64(m map[string]any, key string, want int) {
-	s, ok := m[key].(string)
-	if !ok || len(s) != want {
-		return
-	}
-	if b, err := hex.DecodeString(s); err == nil {
-		m[key] = base64.StdEncoding.EncodeToString(b)
-	}
-}
-
-// fixHexIDs rewrites the traceId/spanId of every log record.
-func fixHexIDs(doc map[string]any) {
-	eachObject(doc["resourceLogs"], func(rl map[string]any) {
-		eachObject(rl["scopeLogs"], func(sl map[string]any) {
-			eachObject(sl["logRecords"], func(lr map[string]any) {
-				hexToBase64(lr, "traceId", 32)
-				hexToBase64(lr, "spanId", 16)
-			})
-		})
-	})
-}
-
-// fixSpanHexIDs rewrites every span's traceId, spanId and parentSpanId, and
-// each of its links' traceId and spanId.
-func fixSpanHexIDs(doc map[string]any) {
-	eachObject(doc["resourceSpans"], func(rs map[string]any) {
-		eachObject(rs["scopeSpans"], func(ss map[string]any) {
-			eachObject(ss["spans"], func(sp map[string]any) {
-				hexToBase64(sp, "traceId", 32)
-				hexToBase64(sp, "spanId", 16)
-				hexToBase64(sp, "parentSpanId", 16)
-				eachObject(sp["links"], func(ln map[string]any) {
-					hexToBase64(ln, "traceId", 32)
-					hexToBase64(ln, "spanId", 16)
-				})
-			})
-		})
-	})
 }
 
 // fillHostLogs and fillHostSpans give each Resource of req host.name = r.host
