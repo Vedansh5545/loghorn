@@ -958,6 +958,7 @@ function drawViewFilters() {
   if (!fixed) {
     box.replaceChildren();
     viewRows = null;
+    syncAggDraft();
     return;
   }
   const t = state.trace;
@@ -3472,6 +3473,7 @@ function rebuildTriples() {
   });
   $("triples").replaceChildren(...allTriples().map(tripleRow));
   ensureEmptyTriple();
+  syncAggDraft();
 }
 
 function ensureEmptyTriple() {
@@ -3621,6 +3623,22 @@ function wireSubmit() {
     flashSubmit();
     setTimeout(submitQuery, 0);
   });
+}
+
+// syncAggDraft offers, in Aggregate, a starter "trace_id =" row while no
+// row names a field: a draft, out of the query until a value is given (no
+// filter still merges every trace in range). Outside Aggregate, a draft
+// left without a value goes.
+function syncAggDraft() {
+  const draft = triples.find((t) => t.draft);
+  if (state.view === "aggregate") {
+    if (draft || triples.some((t) => t.path)) return;
+    const t = Object.assign(newTriple(), { path: "trace_id", op: "=", draft: true });
+    triples.unshift(t);
+    $("triples").prepend(tripleRow(t));
+    return;
+  }
+  if (draft && !draft.filter && !draft.value && !draft.tags.length && !draft.alts.length) removeTriple(draft);
 }
 
 // removeTriple drops row t. An alternative leaves its group; a main row
@@ -3940,7 +3958,7 @@ function drawTop() {
   const box = $("sb-top-body");
   const sel = el("select");
   sel.id = "top";
-  sel.title = "groups shown, ranked by Order by; the graph draws at most " + MAX_GRAPH_TOP;
+  sel.title = "groups shown, ranked by ORDER BY; the graph draws at most " + MAX_GRAPH_TOP;
   const list = TOPS.includes(state.top) ? TOPS : [...TOPS, state.top].sort((a, b) => a - b);
   for (const n of list) {
     const o = el("option", "", String(n));

@@ -50,7 +50,7 @@ The sidebar uses Scuba's layout: labels right-aligned in a fixed column, so ever
 | Group By | Group-by fields | **done** | Several fields allowed (Table and Graph). |
 | Order By | Sort groups by a metric | **done** | Table and Graph: count or any metric, ↓ desc / ↑ asc. Groups with no value sort last. Ranks groups before the limit and picks the graph's top 10. (Samples still sorts by clicking a column.) |
 | Aggregate | Avg / Sum / Min / Max / percentiles | **done** | count, sum, avg, min, max, p50, p95, p99. Possible additions: count-distinct, p90, p99.9, stddev. |
-| Limit | Number of rows or groups | **done** | **Top** (5 … 1000, default 10) for Table and Graph, ranked by Order by. The graph draws at most 50 groups and folds the rest into "other". The footer says when groups were cut. Samples still has no row-limit control. |
+| Limit | Number of rows or groups | **done** | **Top** (5 … 1000, default 10) for Table and Graph, ranked by ORDER BY. The graph draws at most 50 groups and folds the rest into "other". The footer says when groups were cut. Samples still has no row-limit control. |
 | Axes (Linked / Separate) | Whether several metrics share a y-axis | **todo** | The graph plots one metric (`plot`). Plotting several metrics needs a choice between shared and separate axes. |
 | Granularity | Time bucket size | **done** | auto, 1s … 1d. |
 | Opsfeed Overlay | Draws event markers (deploys, incidents) on the graph | **todo** | For loghorn this could mark child restarts, run boundaries, or records matching a saved filter (e.g. panics). |
