@@ -21,7 +21,7 @@ full binary is the same command, for trying it on a dev machine.
 2. `collect` writes what it receives to files in a directory.
 3. The action uploads the directory as an artifact.
 4. On the dev machine, `loghorn import` fetches the run's artifacts and job
-   logs. **Later work, not this spec.**
+   logs. **Later work, not this spec: #45.**
 
 ## Goals
 
@@ -43,7 +43,7 @@ full binary is the same command, for trying it on a dev machine.
   another command (cli-design rule 3).
 - Recording the command's stdout and stderr: GitHub's job log has them, and
   `import` already reads it.
-- Receiving from containers. The receivers listen on 127.0.0.1 only.
+- Receiving from containers (#46). The receiver listens on 127.0.0.1 only.
 
 ## Anti-goals
 
@@ -302,7 +302,7 @@ keys and a reader can fill them in.
 
 ## What later work can rely on
 
-For whoever builds the artifact import:
+For whoever builds the artifact import (#45):
 
 - `loghorn.run.id` identifies one `collect`: the key for skipping what is
   already stored. It is on the records of an app that honours the variable,
@@ -356,7 +356,7 @@ Windows x64, and adds the archives to the release and its `checksums.txt`.
 - **Artifacts aren't masked.** GitHub hides secrets in logs, not in
   artifacts, and anyone who can read a repository can download them. An app
   that puts secrets in telemetry would expose them.
-- **Containers can't reach the receiver**, since it listens on 127.0.0.1.
+- **Containers can't reach the receiver**, since it listens on 127.0.0.1 (#46).
 
 ## Documentation
 
