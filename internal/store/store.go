@@ -677,10 +677,8 @@ func (s *Store) outerBound(ctx context.Context, from, to time.Time) (string, []a
 	return "", nil
 }
 
-// AggregateRecords returns what trace.Aggregate needs for operation name
-// spanSlack widens outerBound past the longest span, for a
-// child whose clock runs a little off its root's, or a duration_ms rounded
-// as a float.
+// spanSlack widens outerBound past the longest span, for a child whose
+// clock runs a little off its root's, or a duration_ms rounded as a float.
 const spanSlack = time.Second
 
 // padNanos is t moved by d, in Unix nanoseconds; ok is false when that
