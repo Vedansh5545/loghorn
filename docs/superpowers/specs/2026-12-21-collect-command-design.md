@@ -27,6 +27,7 @@ The whole path, of which this spec is steps 1 and 2:
 - The job's result is the command's result. Telemetry never fails a job.
 - What the SDK was told is stored is in a file, even if `collect` is killed.
 - The files are standard OTLP/JSON Lines, readable by other tools.
+- A workflow gets `loghorn-ci` with one `uses:` line.
 - A small build runs on GitHub's Linux and macOS runners (x64 and ARM64) and
   its Windows x64 ones.
 
@@ -38,7 +39,8 @@ The whole path, of which this spec is steps 1 and 2:
   another command (cli-design rule 3).
 - Recording the command's stdout and stderr: GitHub's job log has them, and
   `import` already reads it.
-- A GitHub action. The workflow uses an ordinary step.
+- An action that runs the tests or uploads the files. The action here only
+  installs `loghorn-ci`; the other two are ordinary steps.
 - Receiving from containers. The receivers listen on 127.0.0.1 only.
 
 ## Anti-goals
@@ -87,6 +89,7 @@ Usage: loghorn collect -output-dir DIR [-grpc] [--] <command> [args...]
 In a workflow:
 
 ```yaml
+- uses: jimbeveridge/loghorn/setup-ci@v0.4.0
 - name: Tests
   run: loghorn-ci collect -output-dir otel-out -- npm test
 - name: Upload telemetry
@@ -271,6 +274,41 @@ Windows x64, and adds the archives to the release and its `checksums.txt`.
 - `readGit` and `runIdentity` are in the main package; they move to an
   internal package both mains can use.
 
+## The setup action
+
+`uses: jimbeveridge/loghorn/setup-ci@<tag>` puts `loghorn-ci` on the PATH of
+the job's later steps. It is a composite action in this repository
+(`setup-ci/action.yml` and one bash script), so there is no JavaScript to
+build and nothing else to publish.
+
+- **Version.** Input `version`, a release tag. Its default is the tag the
+  action itself is used at, so pinning the action pins the binary. Used at a
+  branch or a commit SHA it takes the latest stable release, and says which.
+- **Install.** It picks the archive from the runner's OS and architecture,
+  downloads it and `checksums.txt` from that release, checks the SHA-256,
+  unpacks into a new folder under `RUNNER_TEMP` and adds that to
+  `GITHUB_PATH`. It needs no root and leaves nothing on a self-hosted runner.
+- **Output.** `version`, the version installed.
+- **Failure.** An unsupported platform, a missing release or a wrong checksum
+  fails the step with a message that says what to do. This is setup, not
+  telemetry: a silent pass would only move the error to the test step, where
+  `loghorn-ci` is not found.
+- **Archive names carry no version** (`loghorn-ci_linux_amd64.tar.gz`, and so
+  on), so the latest release's URL is fixed.
+- **Tests.** The script's download address can be overridden, so this
+  repository's CI installs from archives it has just built, on Linux, macOS
+  and Windows, before any release has them.
+
+Uploading stays an ordinary `actions/upload-artifact` step: a composite
+action can't have a step that runs after the tests, and the workflow already
+chooses the artifact's name and retention.
+
+**It needs a release.** The repository has none yet, so the action works for
+other repositories only once the first tag that includes `loghorn-ci` is
+published. Branch `release-ci` (not merged) rewrites the release workflow for
+five targets and adds nightly builds; the release job here is written against
+whichever version is on `main` by then.
+
 ## Limits to document
 
 - **A killed process loses its last batch.** An SDK sends in batches, so a
@@ -286,7 +324,7 @@ Windows x64, and adds the archives to the release and its `checksums.txt`.
 
 `topHelp` (and its README copy) gets a `collect` line under Capture;
 `collect` gets its help text; a guide page covers the workflow above, the
-slim build's install and the limits. `docs/DECISIONS.md` gets entries, at the
+setup action and the limits. `docs/DECISIONS.md` gets entries, at the
 next free numbers, for: `collect` as its own wrapping command, OTLP/JSON
 Lines as the artifact format, and the slim build.
 
@@ -305,9 +343,12 @@ Lines as the artifact format, and the slim build.
   and doesn't stall an SDK that flushes at exit.
 - A test shows what survives when a process under the command is killed.
 - It runs beside a live `serve` without touching its socket, ports or data.
+- The setup action installs a working `loghorn-ci` on Linux, macOS and
+  Windows runners, and refuses a wrong checksum.
 - `internal/collect` has no DuckDB dependency, and the slim build
   cross-compiles without cgo.
-- On GitHub Actions, a workflow in this repository runs `collect`, uploads
+- On GitHub Actions, a workflow in this repository uses the action, runs
+  `collect`, uploads
   the artifact, and a later job checks the files.
 
 ## Claude's calls (for the user to check)
@@ -320,6 +361,8 @@ Lines as the artifact format, and the slim build.
 5. The job name is in the file name.
 6. The command's own stdout and stderr are not recorded.
 7. A failed write is not retried, so a full disk can't stall a job.
+8. The action only installs; it is `setup-ci` in this repository, and its tag
+   picks the binary's version.
 
 ## Left to the builder
 
