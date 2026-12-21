@@ -88,7 +88,7 @@ In a workflow:
 
 ```yaml
 - name: Tests
-  run: loghorn collect -output-dir otel-out -- npm test
+  run: loghorn-ci collect -output-dir otel-out -- npm test
 - name: Upload telemetry
   if: always()
   continue-on-error: true
@@ -243,9 +243,13 @@ For whoever builds the artifact import:
 ## The slim build
 
 `collect` needs no DuckDB, web view or cgo. Its code goes in
-`internal/collect`, and a second main package, `cmd/loghorn-collect`, is only
-that command: `loghorn-collect -output-dir DIR -- <cmd>`, same flags, help
-and behaviour.
+`internal/collect`, and a second main package, `cmd/loghorn-ci`, has it as a
+subcommand: `loghorn-ci collect -output-dir DIR -- <cmd>`, with the same
+arguments, help and behaviour as `loghorn collect`.
+
+The name says where it is used. Not `loghorn-collector`: log collectors
+usually read stdout, and OpenTelemetry's Collector is a long-running service.
+Not `-lite` or `-slim`: they suggest it can store and show logs.
 
 Measured on a throwaway main with both receivers and the child runner,
 `CGO_ENABLED=0`, stripped:
@@ -308,7 +312,8 @@ Lines as the artifact format, and the slim build.
 
 ## Claude's calls (for the user to check)
 
-1. The slim build is part of this work, as `loghorn-collect`.
+1. The slim build is part of this work (its name, `loghorn-ci`, is the user's
+   choice).
 2. A fourth, small summary file per `collect`.
 3. A failure to write telemetry never changes the exit status.
 4. GitHub's run, branch and repository are added to records automatically.
@@ -316,14 +321,8 @@ Lines as the artifact format, and the slim build.
 6. The command's own stdout and stderr are not recorded.
 7. A failed write is not retried, so a full disk can't stall a job.
 
-## Open question
-
-- **The slim build's name.** `loghorn-collect` here is a placeholder.
-  Proposed: `loghorn-ci`, with `collect` as its subcommand, so both builds
-  take the same arguments.
-
 ## Left to the builder
 
 - Whether IDs are rewritten on the decoded document or while encoding.
 - How `ChildEnv` takes the metrics choice.
-- Package names, other than `internal/collect` and `cmd/loghorn-collect`.
+- Package names, other than `internal/collect` and `cmd/loghorn-ci`.
