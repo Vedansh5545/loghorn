@@ -13,9 +13,10 @@ import (
 
 // Options configures StartChild.
 type Options struct {
-	PTY   bool     // child's stdout and stderr share one pty; else two separate pipes
-	Stdin *os.File // child's stdin, passed directly; nil means os.Stdin
-	Env   []string // child's environment; nil means os.Environ()
+	PTY     bool     // child's stdout and stderr share one pty; else two separate pipes
+	Inherit bool     // child's stdout and stderr are loghorn's own, in place of a pty or pipes
+	Stdin   *os.File // child's stdin, passed directly; nil means os.Stdin
+	Env     []string // child's environment; nil means os.Environ()
 }
 
 // Child is a wrapped command. It is deliberately not given its own process
@@ -59,7 +60,10 @@ func StartChild(argv []string, o Options) (*Child, error) {
 		return nil, err
 	}
 
-	if o.PTY {
+	switch {
+	case o.Inherit:
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	case o.PTY:
 		ptmx, pts, err := pty.Open()
 		if err != nil {
 			return nil, fmt.Errorf("allocating a pty for %s: %w", argv[0], err)
@@ -69,7 +73,7 @@ func StartChild(argv []string, o Options) (*Child, error) {
 		c.ptmx = ptmx
 		c.closer = append(c.closer, ptmx)
 		c.out = eofOnEIO{ptmx}
-	} else {
+	default:
 		// Plain os.Pipe ends rather than cmd.StdoutPipe: Wait closes the
 		// latter, which would cut off output still unread when the child exits.
 		or, ow, err := os.Pipe()
@@ -135,10 +139,11 @@ func (r eofOnEIO) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Stdout is the pty master in PTY mode (both streams), else the stdout pipe.
+// Stdout is the pty master in PTY mode (both streams), nil with Inherit, else
+// the stdout pipe.
 func (c *Child) Stdout() io.Reader { return c.out }
 
-// Stderr is nil in PTY mode.
+// Stderr is nil in PTY mode and with Inherit.
 func (c *Child) Stderr() io.Reader { return c.err }
 
 // Pid is the child's process id.
