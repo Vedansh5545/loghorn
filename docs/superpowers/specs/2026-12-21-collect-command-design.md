@@ -1,6 +1,6 @@
 # A GitHub action that captures a CI run's telemetry — design
 
-**Date:** 2026-12-21 · **Status:** draft, for the user's review ·
+**Date:** 2026-12-21 · **Status:** approved by the user ·
 **Issue:** #40 · **Related:** `2026-12-20-import-archive-design.md` (branch
 `import-parquet`: how imported test data is stored)
 
