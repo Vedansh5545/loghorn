@@ -547,8 +547,9 @@ func TestRunSignalWhileDraining(t *testing.T) {
 	t.Setenv(markVar, mark)
 	cmd, stderr := startCollect(t, dir, "leave-sender")
 	waitForFile(t, mark)
-	// The command ends at once, and its sender keeps collect draining for 3 s.
-	time.Sleep(time.Second)
+	// The command ends at once, or after 1 s when built with -race, which sleeps
+	// at exit. Its sender then keeps collect draining for 3 s.
+	time.Sleep(2 * time.Second)
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}

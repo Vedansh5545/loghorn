@@ -202,7 +202,10 @@ bind the port, start the receiver, start the command.
 - **Environment.** `OTEL_EXPORTER_OTLP_ENDPOINT` names the port, overriding a
   value already set: HTTP exporters add `/v1/<signal>` to it, gRPC ones use it
   as it is. The per-signal endpoint, protocol and insecure variables are
-  removed, since they would win over it. `OTEL_EXPORTER_OTLP_PROTOCOL` is
+  removed, since they would win over it. So are
+  `OTEL_EXPORTER_OTLP_CERTIFICATE`, `_CLIENT_CERTIFICATE` and `_CLIENT_KEY`,
+  generic and per signal: with an `http://` endpoint Go's HTTP log exporter
+  refuses to start when one is set. `OTEL_EXPORTER_OTLP_PROTOCOL` is
   `http/protobuf`, or `grpc` with `-grpc`; `OTEL_EXPORTER_OTLP_INSECURE` is
   `true`; the logs, traces and metrics exporters are `otlp`. This is not
   `otlp.ChildEnv`, whose rules `run` keeps, but shares its handling of

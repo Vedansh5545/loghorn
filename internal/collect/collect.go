@@ -61,6 +61,9 @@ export request per line, and a summary file says how the run ended:
   <run ID>.metrics.jsonl
   <run ID>.collect.json
 
+On GitHub Actions the job's ID follows the run ID, as in
+<run ID>.<job ID>.logs.jsonl.
+
 Every record carries the host, the git checkout, the GitHub Actions run and
 whatever OTEL_RESOURCE_ATTRIBUTES sets, unless the app sets the same key.
 

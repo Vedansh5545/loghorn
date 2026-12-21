@@ -77,8 +77,10 @@ func ChildEnv(environ []string, endpoint, runID string, attrs []ResourceAttr, gr
 // metrics all go to the one receiver at endpoint (http://127.0.0.1:<port>),
 // over HTTP or, with grpc, gRPC. Unlike ChildEnv it overrides a generic
 // endpoint, protocol and insecure setting the user has, and removes the
-// per-signal ones, which would win over them. OTEL_RESOURCE_ATTRIBUTES is as
-// ChildEnv sets it.
+// per-signal ones, which would win over them. It also removes the TLS
+// certificate and key variables, generic and per signal: an SDK may refuse to
+// start an exporter that has them with an http endpoint.
+// OTEL_RESOURCE_ATTRIBUTES is as ChildEnv sets it.
 func CollectEnv(environ []string, endpoint, runID string, attrs []ResourceAttr, grpc bool) []string {
 	protocol := "http/protobuf"
 	if grpc {
@@ -100,6 +102,12 @@ func CollectEnv(environ []string, endpoint, runID string, attrs []ResourceAttr, 
 		"OTEL_RESOURCE_ATTRIBUTES":    resourceAttributes(user, runID, attrs),
 	}
 	drop := map[string]bool{}
+	for _, name := range []string{"CERTIFICATE", "CLIENT_CERTIFICATE", "CLIENT_KEY"} {
+		drop["OTEL_EXPORTER_OTLP_"+name] = true
+		for _, signal := range []string{"LOGS", "TRACES", "METRICS"} {
+			drop["OTEL_EXPORTER_OTLP_"+signal+"_"+name] = true
+		}
+	}
 	for _, signal := range []string{"LOGS", "TRACES", "METRICS"} {
 		for _, name := range []string{"ENDPOINT", "PROTOCOL", "INSECURE"} {
 			drop["OTEL_EXPORTER_OTLP_"+signal+"_"+name] = true

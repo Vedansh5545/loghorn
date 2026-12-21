@@ -199,12 +199,22 @@ func TestParseResourceAttrs(t *testing.T) {
 func TestCollectEnv(t *testing.T) {
 	in := []string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT=https://backend",
-		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://other",
-		"OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=grpc",
-		"OTEL_EXPORTER_OTLP_METRICS_INSECURE=false",
 		"OTEL_TRACES_EXPORTER=console",
 		"OTEL_SDK_DISABLED=true",
 		"PATH=/bin",
+	}
+	// Every name CollectEnv removes.
+	for _, name := range []string{
+		"ENDPOINT", "PROTOCOL", "INSECURE",
+	} {
+		for _, signal := range []string{"LOGS", "TRACES", "METRICS"} {
+			in = append(in, "OTEL_EXPORTER_OTLP_"+signal+"_"+name+"=x")
+		}
+	}
+	for _, name := range []string{"CERTIFICATE", "CLIENT_CERTIFICATE", "CLIENT_KEY"} {
+		for _, signal := range []string{"", "LOGS_", "TRACES_", "METRICS_"} {
+			in = append(in, "OTEL_EXPORTER_OTLP_"+signal+name+"=/tls.pem")
+		}
 	}
 	const ep = "http://127.0.0.1:9"
 	for grpc, protocol := range map[bool]string{false: "http/protobuf", true: "grpc"} {
@@ -220,7 +230,7 @@ func TestCollectEnv(t *testing.T) {
 			"OTEL_SDK_DISABLED":           "true",
 			"PATH":                        "/bin",
 		}
-		// Nothing else, so none of the per-signal variables.
+		// Nothing else, so none of the per-signal or TLS variables.
 		if !maps.Equal(m, want) {
 			t.Errorf("grpc %v: CollectEnv = %v\nwant %v", grpc, m, want)
 		}

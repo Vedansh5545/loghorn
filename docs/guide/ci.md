@@ -94,7 +94,9 @@ reports to the same place:
 ```
 
 Give it a folder of its own. It may not be, or hold, the workspace or `RUNNER_TEMP`, which
-can contain the job's token.
+can contain the job's token. For the same reason it may not hold a git checkout or be
+inside a `.git` folder. Its path can't hold `[ ] * ?`, and an `artifact-name` can't hold
+`" : < > | * ? \ /`, so a branch name such as `feature/x` won't do in one.
 
 ## The files
 

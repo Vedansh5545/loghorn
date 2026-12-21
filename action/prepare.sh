@@ -32,6 +32,14 @@ true | false) ;;
 *) fail "The action's upload must be true or false." ;;
 esac
 
+# GitHub refuses these in an artifact's name, and would only say so after the
+# command had run.
+case $name in
+*'"'* | *:* | *'<'* | *'>'* | *'|'* | *'*'* | *'?'* | *\\* | */*)
+	fail "The action's artifact-name can't hold any of \" : < > | * ? \\ /, which GitHub refuses: $name"
+	;;
+esac
+
 temp=$RUNNER_TEMP
 workspace=$GITHUB_WORKSPACE
 if [ "$RUNNER_OS" = Windows ]; then
@@ -47,6 +55,10 @@ else
 	/*) ;;
 	*) dir=$workspace/$dir ;;
 	esac
+	# upload-artifact reads its path as a pattern, and would upload nothing.
+	case $dir in
+	*'['* | *']'* | *'*'* | *'?'*) fail "The action's output-dir can't hold any of [ ] * ?, which the upload reads as a pattern: $dir" ;;
+	esac
 	# Made here, so it is there for the command even without loghorn-ci.
 	mkdir -p "$dir" || fail "The action's output-dir can't be made: $dir"
 	# The whole folder is uploaded. The workspace and RUNNER_TEMP can hold the
@@ -57,6 +69,14 @@ else
 		"${real%/}"/*) fail "The action's output-dir must be a folder of its own, as all of it is uploaded: $dir holds $keep" ;;
 		esac
 	done
+	# Git's own files can hold the job's token too, and hidden files are
+	# uploaded.
+	case $real/ in
+	*/.git/*) fail "The action's output-dir can't be in a .git folder, as all of it is uploaded: $dir" ;;
+	esac
+	if [ -n "$(find "$real" -name .git 2>/dev/null)" ]; then
+		fail "The action's output-dir can't hold a git checkout, as all of it is uploaded, .git included: $dir"
+	fi
 fi
 
 if [ -z "$name" ]; then

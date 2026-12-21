@@ -511,9 +511,39 @@ func TestPrepare(t *testing.T) {
 		"above the workspace":        "LOGHORN_ACTION_OUTPUT_DIR=..",
 		"grpc isn't a boolean":       "LOGHORN_ACTION_GRPC=yes",
 		"upload isn't a boolean":     "LOGHORN_ACTION_UPLOAD=1",
+
+		"artifact-name with a quote":     `LOGHORN_ACTION_ARTIFACT_NAME=a"b`,
+		"artifact-name with a colon":     "LOGHORN_ACTION_ARTIFACT_NAME=a:b",
+		"artifact-name with <":           "LOGHORN_ACTION_ARTIFACT_NAME=a<b",
+		"artifact-name with >":           "LOGHORN_ACTION_ARTIFACT_NAME=a>b",
+		"artifact-name with a bar":       "LOGHORN_ACTION_ARTIFACT_NAME=a|b",
+		"artifact-name with a star":      "LOGHORN_ACTION_ARTIFACT_NAME=a*b",
+		"artifact-name with ?":           "LOGHORN_ACTION_ARTIFACT_NAME=a?b",
+		"artifact-name with a backslash": `LOGHORN_ACTION_ARTIFACT_NAME=a\b`,
+		"artifact-name with a slash":     "LOGHORN_ACTION_ARTIFACT_NAME=telemetry-feature/x",
+
+		"output-dir with [":      "LOGHORN_ACTION_OUTPUT_DIR=a[b",
+		"output-dir with ]":      "LOGHORN_ACTION_OUTPUT_DIR=a]b",
+		"output-dir with a star": "LOGHORN_ACTION_OUTPUT_DIR=a*b",
+		"output-dir with ?":      "LOGHORN_ACTION_OUTPUT_DIR=a?b",
+
+		"output-dir is .git":       "LOGHORN_ACTION_OUTPUT_DIR=.git",
+		"output-dir in .git":       "LOGHORN_ACTION_OUTPUT_DIR=repo/.git/otel",
+		"output-dir is a checkout": "LOGHORN_ACTION_OUTPUT_DIR=repo",
+		"output-dir is a worktree": "LOGHORN_ACTION_OUTPUT_DIR=tree",
+		"output-dir holds one":     "LOGHORN_ACTION_OUTPUT_DIR=deps",
 	} {
 		t.Run(name, func(t *testing.T) {
 			j := newJob(t)
+			// Checkouts in the workspace; a worktree's .git is a file.
+			for _, d := range []string{"repo/.git", "tree", "deps/lib/.git"} {
+				if err := os.MkdirAll(filepath.Join(j.workspace, d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(j.workspace, "tree", ".git"), []byte("gitdir: x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			out, code := j.run("prepare.sh", append(bools[:len(bools):len(bools)], env)...)
 			if code != 1 || !hasLine(out, "::error::") {
 				t.Errorf("exit %d, want 1 and an ::error:: line:\n%s", code, out)
