@@ -367,7 +367,6 @@ button.apply.flash { animation: submit-flash 0.35s ease-out; }
 .triple.t-alt { margin-left: 18px; }
 .triple .t-or-label { grid-column: 1 / 4; color: var(--muted); font-size: 11.5px; font-style: italic; }
 .triple .t-field-fixed { grid-column: 1 / 4; padding: 2px 6px; font-family: var(--mono); font-size: 12.5px; color: var(--fg); background: color-mix(in srgb, var(--accent) 14%, var(--input-bg)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 3px; }
-.triple .t-op-fixed { box-sizing: border-box; padding: 2px 0; text-align: center; font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
 
 #graph { padding: 8px 0; }
 .graph-chart { position: relative; width: 100%; }

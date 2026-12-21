@@ -84,8 +84,7 @@ func TraceSet(ctx context.Context, b Backend, s schema.Schema, q Query, now time
 	if limit < 1 {
 		return TraceSetResult{}, fmt.Errorf("trace set limit %d: must be positive", limit)
 	}
-	q.View, q.Sort, q.GroupBy, q.Aggregates, q.Plot, q.Order = "", Sort{}, nil, nil, nil, nil
-	q.Top, q.Columns, q.Limit, q.Offset, q.Bucket, q.Chart = 0, nil, 0, 0, "", ""
+	q = q.MatchOnly()
 	x, res, err := newSQLRun(ctx, b, s, q, now, traceIDField)
 	if err != nil {
 		return TraceSetResult{}, err

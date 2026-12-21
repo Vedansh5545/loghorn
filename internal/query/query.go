@@ -146,6 +146,15 @@ func (q *Query) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// MatchOnly returns q without what only shapes a result (the view, sort,
+// groups, metrics, graph settings, columns, limit and offset), leaving how
+// it matches records: range, search, filters and focus.
+func (q Query) MatchOnly() Query {
+	q.View, q.Sort, q.GroupBy, q.Aggregates, q.Plot, q.Order = "", Sort{}, nil, nil, nil, nil
+	q.Top, q.Columns, q.Limit, q.Offset, q.Bucket, q.Chart = 0, nil, 0, 0, "", ""
+	return q
+}
+
 // FillOn reports whether fill adds columns: Fill when set, otherwise on
 // exactly when no column is pinned.
 func (q Query) FillOn() bool {

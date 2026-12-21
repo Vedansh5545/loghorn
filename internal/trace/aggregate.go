@@ -65,7 +65,6 @@ type OpNode struct {
 // Operation is the aggregate of a set of traces.
 type Operation struct {
 	Name             string    `json:"name"`
-	App              string    `json:"app"`
 	From             time.Time `json:"from,omitzero"`
 	To               time.Time `json:"to,omitzero"`
 	Traces           int       `json:"traces"`

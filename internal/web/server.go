@@ -759,7 +759,7 @@ func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
 			return errors.New("aggregate needs spans")
 		}
 		// The view's own parts are the page's table, not the trace set's.
-		q.View, q.Sort, q.GroupBy, q.Aggregates, q.Columns, q.Limit, q.Offset = "", query.Sort{}, nil, nil, nil, 0, 0
+		*q = q.MatchOnly()
 		return nil
 	})
 	if !ok {

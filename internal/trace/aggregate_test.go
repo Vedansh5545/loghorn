@@ -27,7 +27,7 @@ func aggFixture(t testing.TB) []record.Record {
 
 // fixtureIDs are the fixture's five GET /orders traces (a1 to a5; a5's root
 // is an orphan, a7 holds only a nested call).
-func fixtureIDs(_ []record.Record, _ string) []string {
+func fixtureIDs() []string {
 	var ids []string
 	for i := 1; i <= 5; i++ {
 		ids = append(ids, fmt.Sprintf("a%d000000000000000000000000000000", i))
@@ -37,7 +37,7 @@ func fixtureIDs(_ []record.Record, _ string) []string {
 
 func fixtureOp(t testing.TB) (Operation, bool) {
 	recs := aggFixture(t)
-	return Aggregate(recs, AggOptions{TraceIDs: fixtureIDs(recs, "GET /orders")})
+	return Aggregate(recs, AggOptions{TraceIDs: fixtureIDs()})
 }
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
@@ -90,7 +90,7 @@ func TestAggregateFixture(t *testing.T) {
 		}
 	}
 	if !near(op.Nodes[3].SerialMs, 90) {
-		t.Errorf("n3 serialMs %v", op.Nodes[2].SerialMs)
+		t.Errorf("n3 serialMs %v", op.Nodes[3].SerialMs)
 	}
 	for i, typ := range []string{"span", "http.server", "span", "db", "http.client", "http.server", "db", "span"} {
 		if op.Nodes[i].Type != typ {
@@ -109,7 +109,7 @@ func TestAggregateFixture(t *testing.T) {
 func TestAggregateCap(t *testing.T) {
 	recs := aggFixture(t)
 	from := ts(0)
-	op, ok := Aggregate(recs, AggOptions{TraceIDs: fixtureIDs(recs, "GET /orders")[:2], Capped: true, From: from})
+	op, ok := Aggregate(recs, AggOptions{TraceIDs: fixtureIDs()[:2], Capped: true, From: from})
 	if !ok || op.Traces != 2 || op.Matched != 2 || !op.Capped || op.Cap != AggCap || !op.From.Equal(from) {
 		t.Fatalf("ok=%v %+v", ok, op)
 	}
@@ -126,7 +126,7 @@ func TestAggregateJSONShape(t *testing.T) {
 	}
 	var m map[string]any
 	_ = json.Unmarshal(b, &m)
-	for _, k := range []string{"name", "app", "traces", "matched", "capped", "cap", "opTotalMs", "outsideSpans", "incompleteTraces", "truncatedTraces", "nodesTruncated", "nodes"} {
+	for _, k := range []string{"name", "traces", "matched", "capped", "cap", "opTotalMs", "outsideSpans", "incompleteTraces", "truncatedTraces", "nodesTruncated", "nodes"} {
 		if _, ok := m[k]; !ok {
 			t.Errorf("missing %q", k)
 		}
