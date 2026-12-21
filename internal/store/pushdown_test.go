@@ -94,7 +94,9 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 		pushCase{"counts focus", record.SourceLog, query.Query{}, false, focus, false},
 		// The Aggregate view's trace set: the traces of the matching spans,
 		// with and without a focus (the whole-trace read is
-		// TestAggregateRecordsPushTimeDown).
+		// TestAggregateRecordsPushTimeDown). Never filter on a made-up trace_id:
+		// the fixture IDs are %032x of large seqs, and an ID outside a file's
+		// statistics drops its scan; use trace_id IS NOT NULL.
 		pushCase{"aggregate trace set", record.SourceOtel, query.Query{Range: rng, Filters: []query.Filter{{Field: "name", Op: "=", Values: []string{"GET /x"}}}}, false, nil, true},
 		pushCase{"aggregate trace set focus", record.SourceOtel, query.Query{Range: rng, Focus: focus}, false, nil, true})
 	now := to.Add(time.Hour)

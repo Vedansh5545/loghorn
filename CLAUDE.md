@@ -128,6 +128,9 @@
 - The page (`internal/web/static/`) is embedded with `go:embed`. After editing
   any `app.js`, `app.css` or `index.html`, rebuild the binary (or re-run
   `go run ./internal/web/demo <logfile>`) before checking it in a browser.
+  For repeated checks, build the demo once
+  (`go build -o <scratch>/lhdemo ./internal/web/demo`) and run that binary
+  with a temp `HOME`, rather than `go run` per check.
 - Keep the `[hidden]{display:none!important}` rule in `app.css`: a
   `display:flex` rule otherwise overrides the `hidden` attribute and hidden
   panels show.
