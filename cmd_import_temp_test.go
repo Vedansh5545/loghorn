@@ -45,6 +45,8 @@ func captureFile(t *testing.T) string {
 
 // importQuery runs 'loghorn import -temp <args> -- loghorn query -sql
 // [-tests] <sql>' in dir.
+// The SQL is the value of -sql, so -tests goes after it. strftime on a
+// TIMESTAMPTZ uses the local zone: wrap it, timezone('UTC', time).
 func importQuery(t *testing.T, dir string, stdin io.Reader, tests bool, sql string, args ...string) result {
 	t.Helper()
 	q := []string{buildLoghorn(t), "query", "-sql", sql}

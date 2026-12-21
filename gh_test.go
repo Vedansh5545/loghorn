@@ -188,6 +188,8 @@ func runWithEnv(t *testing.T, env []string, args ...string) result {
 
 // ghTemp runs 'loghorn import -temp <args> -- loghorn query -sql -tests
 // <sql>' with the stub's env: the query reads the temporary store.
+// A GitHub import's records are test data (gh.job_id, gh.run_attempt), so a
+// check on a view must count both modes.
 func ghTemp(t *testing.T, env []string, sql string, args ...string) result {
 	t.Helper()
 	argv := append(append([]string{"import", "-temp"}, args...), "--", buildLoghorn(t), "query", "-sql", sql, "-tests")

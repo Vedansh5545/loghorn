@@ -74,6 +74,9 @@ func TestImportSplitDashDash(t *testing.T) {
 
 // runImport runs cmdImport in this process, for arguments that end before
 // it reads anything.
+// A -gh-since window test must not use it: the stub gh (runs.json,
+// workflows.json, jobs901.json) serves only child processes, and this would
+// reach the real gh.
 func runImport(args ...string) (code int, stderr string) {
 	var out, errb bytes.Buffer
 	code = cmdImport(args, cliEnv{stdout: &out, stderr: &errb})

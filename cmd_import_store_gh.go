@@ -264,6 +264,9 @@ func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o
 		fmt.Fprintf(env.stderr, "loghorn: job %d %q is still running; not imported (import again once it ends)\n", j.ID, ghjob.CleanText(j.Name))
 	}
 
+	// Jobs lists only the latest attempt, so a job named by ID may be missing
+	// from it, and a root built from a partial list takes the run's root ID:
+	// never store a root from less than the whole listing.
 	// The dedup check: the job spans' IDs, and the root's when it is final.
 	root, rootOK := ghtrace.RootSpan(jobs, topts)
 	ids := map[string]int64{} // span ID → job ID (0: the root)
