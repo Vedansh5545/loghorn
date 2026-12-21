@@ -48,6 +48,7 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 	var run ghjob.RunRef
 	var jobs []ghjob.Job
 	var only int64
+	withRoot := true
 	if o.src.kind == "gh-job" {
 		ref, err := ghjob.Parse(o.src.value)
 		if err != nil {
@@ -64,10 +65,15 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 		}
 		fmt.Fprintln(env.stderr, "loghorn:", job.Describe(ref.Job))
 		run = ghjob.RunRef{Host: ref.Host, Repo: ref.Repo, Run: strconv.FormatInt(job.RunID, 10)}
-		if job.RunID == 0 {
-			jobs = []ghjob.Job{job} // no run to list: no root either
-		} else {
+		if job.RunID != 0 {
 			jobs = listJobs(run, env.stderr)
+		}
+		if !listsJob(jobs, job.ID) {
+			// No run to list, or the listing (the run's latest attempt, at
+			// most 1000 jobs) lacks the job, a job of an earlier attempt
+			// say: the job alone, with no root, as the listing's root
+			// belongs to another attempt.
+			jobs, withRoot = []ghjob.Job{job}, false
 		}
 		only = job.ID
 	} else {
@@ -76,7 +82,7 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 			only = jobs[chooseRunJob(run, jobs, env.stderr)].ID
 		}
 	}
-	res, err := storeGHRun(run, jobs, only, o, path, sess, cfg, env)
+	res, err := storeGHRun(run, jobs, only, withRoot, o, path, sess, cfg, env)
 	if errors.Is(err, errRateLimit) {
 		fmt.Fprintf(env.stderr, "loghorn: GitHub's API rate limit is used up; stored %s, %d left. Import again after it resets (gh api rate_limit shows when); jobs already stored are skipped.\n",
 			plural(res.stored, "job"), res.left)
@@ -150,7 +156,7 @@ func importableJobs(jobs []ghjob.Job) (in []ghjob.Job, running []ghjob.Job) {
 // own, once every job of the run has completed and when serve lacks it.
 // The error is a failed dedup check, GitHub's rate limit (errRateLimit, with
 // left set) or a broken request.
-func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) (runStored, error) {
+func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) (runStored, error) {
 	var res runStored
 	repo := repoOf(run, jobs)
 	app := importApp(o.app, o.src, repo)
@@ -168,6 +174,9 @@ func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, o importOpts, pa
 	}
 	in, running := importableJobs(picked)
 	res.running = len(running)
+	if only != 0 && len(in)+len(running) < len(picked) {
+		fmt.Fprintf(env.stderr, "loghorn: job %d was skipped or never started: it has no log; not imported\n", only)
+	}
 	for _, j := range running {
 		fmt.Fprintf(env.stderr, "loghorn: job %d %q is still running; not imported (import again once it ends)\n", j.ID, ghjob.CleanText(j.Name))
 	}
@@ -181,7 +190,7 @@ func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, o importOpts, pa
 	}
 	bounds = append(bounds, in...)
 	rootID := ""
-	if rootOK && jobs[0].RunID != 0 {
+	if rootOK && withRoot {
 		rootID = ghtrace.RootSpanID(jobs, topts)
 		ids[rootID] = 0
 		bounds = jobs // the root starts with the run's first job
@@ -236,10 +245,13 @@ func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, o importOpts, pa
 		res.spans += r.Spans
 		res.bytes += len(data)
 	}
-	if rootOK && jobs[0].RunID != 0 && !stored[rootID] {
+	if rootOK && withRoot && !stored[rootID] {
 		r, err := storeJob(path, importHeader(app, otlp.NewRunID(time.Now()), cfg.Input, runAttrs(run.Host, repo, jobs)), nil, [][]byte{root}, cfg)
 		if err != nil {
-			return res, storeFailure("run "+run.Run+"'s root span", err)
+			if errors.Is(err, shipper.ErrRefused) {
+				return res, err
+			}
+			return res, fmt.Errorf("serve stopped answering while storing run %s's root span (%v); importing again stores it", run.Run, err)
 		}
 		res.spans += r.Spans
 	}
@@ -248,6 +260,16 @@ func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, o importOpts, pa
 
 // storeFailure is the error for a request that failed while storing what:
 // serve's refusal as it is, a broken connection with what it means.
+// listsJob reports whether jobs holds the job with ID id.
+func listsJob(jobs []ghjob.Job, id int64) bool {
+	for _, j := range jobs {
+		if j.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func storeFailure(what string, err error) error {
 	if errors.Is(err, shipper.ErrRefused) {
 		return err

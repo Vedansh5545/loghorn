@@ -216,3 +216,16 @@ func TestImportGHJob(t *testing.T) {
 		t.Errorf("app mode: %q, want none", got)
 	}
 }
+
+// A job of an earlier attempt, which the run's listing (its latest attempt)
+// lacks, is still imported, by its own record and with no root.
+func TestImportGHJobEarlierAttempt(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, map[string]string{"jobs.json": stubJobsAttempt2})
+	r := e.importGH(t, env, 0, "-gh-job", stubRunURL+"/job/12")
+	wantStderr(t, r, "loghorn: run 900: stored 1 job (", "2 records, 1 span)\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n2\t1\n" {
+		t.Errorf("test mode: %q, want job 12's 2 logs and its span, no root", got)
+	}
+}

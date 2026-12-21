@@ -322,9 +322,13 @@ func repoOf(run ghjob.RunRef, jobs []ghjob.Job) string {
 func fetchJobLog(run ghjob.RunRef, j ghjob.Job, budget *ghBudget, stderr io.Writer) ([]byte, bool) {
 	data, ok, err := fetchJobLogOrStop(run, j, budget, stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "loghorn: skipping job %d %q: %v\n", j.ID, ghjob.CleanText(j.Name), err)
+		warnSkip(stderr, j, err)
 	}
 	return data, ok
+}
+
+func warnSkip(stderr io.Writer, j ghjob.Job, err error) {
+	fmt.Fprintf(stderr, "loghorn: skipping job %d %q: %v\n", j.ID, ghjob.CleanText(j.Name), err)
 }
 
 // fetchJobLogOrStop is fetchJobLog for an import that stops at GitHub's rate
@@ -335,7 +339,7 @@ func fetchJobLogOrStop(run ghjob.RunRef, j ghjob.Job, budget *ghBudget, stderr i
 		return nil, false, err
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "loghorn: skipping job %d %q: %v\n", j.ID, ghjob.CleanText(j.Name), err)
+		warnSkip(stderr, j, err)
 		return nil, false, nil
 	}
 	budget.add(len(data))
