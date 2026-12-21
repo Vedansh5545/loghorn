@@ -1,0 +1,3 @@
+# bash can't run a script with CRLF line ends, which a checkout on Windows
+# would give these.
+*.sh text eol=lf
