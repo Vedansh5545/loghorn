@@ -3628,7 +3628,7 @@ function wireSubmit() {
 // syncAggDraft offers, in Aggregate, a starter "trace_id =" row while no
 // row names a field: a draft, out of the query until a value is given (no
 // filter still merges every trace in range). Outside Aggregate, a draft
-// left without a value goes.
+// still "trace_id =" with no value goes; one the user changed stays.
 function syncAggDraft() {
   const draft = triples.find((t) => t.draft);
   if (state.view === "aggregate") {
@@ -3638,7 +3638,8 @@ function syncAggDraft() {
     $("triples").prepend(tripleRow(t));
     return;
   }
-  if (draft && !draft.filter && !draft.value && !draft.tags.length && !draft.alts.length) removeTriple(draft);
+  const untouched = draft && draft.path === "trace_id" && draft.op === "=" && !draft.filter && !draft.value && !draft.alts.length;
+  if (untouched) removeTriple(draft);
 }
 
 // removeTriple drops row t. An alternative leaves its group; a main row
