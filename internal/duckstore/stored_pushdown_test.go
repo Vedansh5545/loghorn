@@ -96,6 +96,9 @@ func TestStoredReadPushdown(t *testing.T) {
 		}{
 			{"SELECT seq FROM spans WHERE duration_ms > 5.5", "duration_ms", 9},
 			// A lookup by ID that also reads the wide columns (issue #37).
+			// span_id, not trace_id: every part holds span IDs 1-8, while a
+			// trace ID lies in one part's range, so the statistics would
+			// drop the other scans and the check would fail.
 			{"SELECT * FROM spans WHERE span_id = '0000000000000003'", "span_id", 3},
 		} {
 			if got := countRows(t, e, c.q, nil); got != c.want {
