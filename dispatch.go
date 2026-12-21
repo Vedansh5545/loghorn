@@ -30,6 +30,7 @@ Store
 
 Capture
   run -- <cmd>     run a command, passing its output through, and record it
+  collect -- <cmd> run a command and save its OpenTelemetry data to files, for CI
   import <log>     store a finished log: a file, or GitHub Actions runs or jobs
 
 Read
@@ -57,6 +58,7 @@ func commands() map[string]func(args []string, env cliEnv) int {
 	return map[string]func([]string, cliEnv) int{
 		"serve":   cmdServe,
 		"run":     cmdRun,
+		"collect": cmdCollect,
 		"import":  cmdImport,
 		"query":   cmdQuery,
 		"status":  cmdStatus,
