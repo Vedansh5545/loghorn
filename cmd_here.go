@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/identity"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/store"
@@ -63,7 +64,7 @@ func runHere(asJSON, tests bool, env cliEnv, cwd string) int {
 	u := sess.WebURL()
 	var (
 		l     located
-		g     gitInfo
+		g     identity.Git
 		inGit bool
 	)
 	if cwd != "" {
@@ -93,7 +94,7 @@ func runHere(asJSON, tests bool, env cliEnv, cwd string) int {
 	return 0
 }
 
-func hereJSON(env cliEnv, g gitInfo, inGit, tests bool, l located, u string) int {
+func hereJSON(env cliEnv, g identity.Git, inGit, tests bool, l located, u string) int {
 	out := map[string]any{
 		"git": nil, "app": nil, "env": nil, "match": map[string]any{"step": nil, "app": nil},
 		"focus": nil, "others": []json.RawMessage{}, "url": u, "tests": tests,
@@ -126,7 +127,7 @@ func nilIfEmpty(s string) any {
 	return s
 }
 
-func hereText(env cliEnv, g gitInfo, inGit, tests bool, l located, cands []hereCandidate, u string, now time.Time) {
+func hereText(env cliEnv, g identity.Git, inGit, tests bool, l located, cands []hereCandidate, u string, now time.Time) {
 	w := env.stdout
 	line := func(label, format string, a ...any) {
 		fmt.Fprintf(w, "%-9s%s\n", label, fmt.Sprintf(format, a...))
@@ -180,7 +181,7 @@ func hereText(env cliEnv, g gitInfo, inGit, tests bool, l located, cands []hereC
 }
 
 // stepWords says how locate matched the checkout.
-func stepWords(l located, g gitInfo) string {
+func stepWords(l located, g identity.Git) string {
 	switch l.Step {
 	case store.StepRepoBranch:
 		return "repo + branch"
