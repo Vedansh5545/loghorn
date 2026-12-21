@@ -175,59 +175,68 @@ ignores `-serve`, as `serve` itself does. With a `serve` already running, `-serv
 start (a port in use, say), `run` says why and fails, or spools with `-spool`. While the one-shot
 `serve` holds the data folder, a `serve` started by a login service waits its turn.
 
-## Open a finished log
+## Import a finished log
 
-`open` shows a file, stdin or a GitHub Actions job in a
-temporary web view of its own (its URL goes to stderr; `Ctrl-C` ends it), or with
-`-filter` prints its failures. It records nothing:
+`import` stores a file, stdin or GitHub Actions jobs in `serve`, as one app's records
+(`-app`; the default is the file's base name, `default` for stdin, the repository's name
+for GitHub). Nothing is shown; look at it with `loghorn ui` or `loghorn query`. GitHub
+records are test data (`loghorn query -tests`), as are a file's with `-tests`, and a
+GitHub job already stored is skipped, so importing the same run twice stores nothing new:
 
 ```sh
-loghorn open capture.json
-loghorn open -filter capture.json
-kubectl logs pod | loghorn open -filter -
-loghorn open https://github.com/owner/repo/actions/runs/43954926722/job/133607019104
-loghorn open https://github.com/owner/repo/actions/runs/43954926722
-loghorn open -filter -gh-job 133607019104
-loghorn open -gh-all-jobs https://github.com/owner/repo/actions/runs/43954926722
-loghorn open -filter -gh-trace https://github.com/owner/repo/actions/runs/43954926722
+loghorn import capture.json
+kubectl logs pod | loghorn import -app pod -
+loghorn import https://github.com/owner/repo/actions/runs/43954926722/job/133607019104
+loghorn import https://github.com/owner/repo/actions/runs/43954926722
+loghorn import -gh-job 133607019104
+loghorn import -gh-all-jobs https://github.com/owner/repo/actions/runs/43954926722
+loghorn import -gh-since 3d
 ```
 
-A run URL or `-gh-run` shows the run's first failed job (its first job when none
-failed), listing every job on stderr so you can name another with `-gh-job`. Both go
-through the GitHub CLI, so `gh` must be installed and logged in; a bare ID uses the
-repository of the current directory.
+To look at a log without storing it, add `-temp`: the records go to a temporary store
+with its own socket, and nothing is kept. `-- <command>` runs the command with
+`LOGHORN_SOCKET` set to that socket, so `loghorn query`, `ui`, `here` and `status`
+inside it read the import, and `import` exits with the command's status. `-serve`
+instead prints the socket path on stdout (the web URL goes to stderr) and keeps the
+store up until `Ctrl-C`:
+
+```sh
+loghorn import -temp capture.json -- loghorn query -sql 'select count(*) from logs'
+loghorn import -temp -serve capture.json
+loghorn import -temp -gh-trace https://github.com/owner/repo/actions/runs/43954926722 -- loghorn ui
+```
+
+To print a log's failures as it is recorded, pipe it through `loghorn run -filter`
+(see above): `run -filter < file` also records the file, which `import` has no `-filter`
+for.
+
+A run URL or `-gh-run` imports the run's first failed job (its first job when none
+failed), listing every job on stderr so you can name another with `-gh-job`. All of
+this goes through the GitHub CLI, so `gh` must be installed and logged in; a bare ID
+uses the repository of the current directory.
 
 With a run, `-gh-all-jobs` reads every job's log, one at a time, and tags each record
 with `gh.job` and `gh.job_id`. It prints each job's log size as it goes.
-`-gh-trace` shows the run as a trace instead: a span for
-the run, each job and each step, timed by GitHub's jobs API, with the error and warning
-lines of the failed jobs' logs as events on the step they came from. Only failed jobs'
-logs are downloaded (every job's with `-gh-all-jobs` too), and the trace keeps only
-their error and warning lines. A passing job's warnings stay off the trace, even when
-`-gh-all-jobs` reads its log; they are in its log records. With `-filter`, `-gh-trace`
-prints each failed job or step and its error lines:
+`-gh-since TIME` (`3d`, `12h` or an RFC 3339 time) imports every job of every
+completed run since then, in the current repository or the one a repository URL names;
+`-gh-workflow` and `-gh-branch` narrow it. A stored GitHub job comes with its trace: a
+span per job and step, with the error and warning lines of its log as events on the
+step they came from. With `-temp`, `-gh-trace` shows a single run as a trace instead:
+only failed jobs' logs are downloaded, and the trace keeps only their error and warning
+lines.
 
-```
-FAILED test / go test (2m44s, failure)
-    panic: boom
-    Process completed with exit code 1.
-```
+`-gh-all-jobs`, `-gh-trace` and `-gh-since` stop downloading job logs once 1 GB is
+downloaded, with a warning that says how many were left out; `-gh-max-mb N` changes the
+limit (0 removes it). One limit covers the whole import, and it is checked before each
+download, so the last log can take it past.
 
-Either flag stops downloading job logs once 1 GB is downloaded, with a warning that
-says how many were left out; `-gh-max-mb N` changes the limit (0 removes it). The
-limit is checked before each download, so the last log can take it past.
-
-`-filter` on a GitHub log prints its `##[error]` lines and, in a failed job, Go's own
-failure lines (below), as well as the lines it finds in any log.
-
-In the view, a GitHub log's lines are records of the `github-actions` stream: GitHub's
+A GitHub log's lines are records of the `github-actions` stream: GitHub's
 `##[error]`, `##[warning]`, `##[notice]` and `##[debug]` markers become their severity,
 `gh.group` names the step's `##[group]`, and in a failed job Go's own failure lines
 (`--- FAIL:`, `FAIL<tab>package`, a bare `FAIL`, `panic:`, `fatal error:`) are errors.
-Logs, spans and every job of a run share one app, the repository. Escape sequences,
-control characters and bidi marks the workflow printed are removed before anything is
-shown. An old per-project day from earlier versions
-(`.loghorn/loghorn-2026-11-20.log`) opens the same way.
+Escape sequences, control characters and bidi marks the workflow printed are removed
+before anything is stored or shown. An old per-project day from earlier versions
+(`.loghorn/loghorn-2026-11-20.log`) imports the same way.
 
 ## Look at it
 

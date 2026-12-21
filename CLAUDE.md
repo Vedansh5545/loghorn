@@ -81,7 +81,9 @@
   and `service install` refuse and `run -serve` is ignored. `service
   start`, `stop` and `uninstall` run: the service manager owns the serve
   they start (on Windows `start` spawns it without the agent variables,
-  `withoutAgentVars`). On Windows `stop` and `uninstall` stop serve through
+  `withoutAgentVars`). `import -temp -serve` does not check: it has no data
+  folder, makes its own socket and takes a system-picked port, so it
+  cannot collide with the user's serve. On Windows `stop` and `uninstall` stop serve through
   its socket (`POST /api/stop`, taken on the socket only). Tests of `service` replace `serviceHost`
   with a fake (see `fakeService`): never let one reach launchctl,
   systemctl or the registry. Every client (`query`, `query -sql`,
@@ -368,7 +370,7 @@ float64 math.
   walk bounded `_id` ranges, or the 256 MB low-memory tests run out of
   memory.
 
-## GitHub imports (`internal/ghjob`, `internal/ghtrace`, `cmd_open_gh.go`)
+## GitHub imports (`internal/ghjob`, `internal/ghtrace`, `cmd_import_gh.go`)
 
 - `ghtrace` writes span lines in the OTLP receiver's format by hand (its
   `span` struct mirrors `internal/otlp` `spanLine`). A key added to or renamed
@@ -392,9 +394,6 @@ float64 math.
   the raw logs it reads ahead for `-gh-all-jobs` are kept up to
   `maxHeldLogBytes`. Keep a new path to the logs to that shape, or a large
   run sits in memory whole.
-- Every job-log download of a run goes through `fetchJobLog` with the run's
+- Every job-log download of a run goes through `fetchJobLog` with the import's
   `ghBudget`, so `-gh-max-mb` counts it; a new path that calls
   `ghjob.FetchLog` directly escapes the limit.
-- `-filter` sees a GitHub log after `CleanLog`, so it can't match Go's lines
-  itself: `ghLogData` hands `wrap` the lines `ghjob.FailureLines` found on
-  the raw log (`wrap.Options.Important`).

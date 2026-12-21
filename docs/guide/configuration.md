@@ -44,7 +44,7 @@ spool = false           # true: with serve down, record to the data folder
 `[serve]` and `[run]` are read only the user-level file
 (`~/.config/loghorn/config.toml`), never a repository's: `serve` has no project
 directory, and whether a run spools when `serve` is down is your call. `[input]` is applied by
-`run` and `open`, which read the file nearest the directory they start in.
+`run` and `import`, which read the file nearest the directory they start in.
 A `display` section, which configured the terminal UI of older versions, is ignored with a warning.
 
 ## Where the file is found
@@ -75,7 +75,7 @@ Both shapes gcloud emits are read as-is:
 
 ```sh
 gcloud beta logging tail --json | loghorn run
-gcloud logging read --format=yaml | loghorn open -
+gcloud logging read --format=yaml | loghorn import -
 ```
 
 `--json` produces a JSON array whose first line is a bare `[`, with each entry
