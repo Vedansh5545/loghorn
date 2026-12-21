@@ -107,13 +107,22 @@ func TestImportNotOnWebPort(t *testing.T) {
 	s := start(t, testOpts(t))
 	url := fmt.Sprintf("http://127.0.0.1:%d%s", s.Session().Port, sock.ImportPath)
 	hb, _ := json.Marshal(sock.ImportHeader{App: "a"})
-	resp, err := http.Post(url, "application/x-ndjson", bytes.NewReader(append(hb, '\n')))
+	body := string(hb) + "\n" + lineOf("through the web port") + "\n"
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The page's own Origin passes the web guard, so only a missing route
+	// can refuse the request.
+	req.Header.Set("Origin", fmt.Sprintf("http://127.0.0.1:%d", s.Session().Port))
+	req.Header.Set("Content-Type", "application/x-ndjson")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != 403 && resp.StatusCode != 404 && resp.StatusCode != 405 {
-		t.Errorf("web port answered %d, want a refusal", resp.StatusCode)
+	if resp.StatusCode != 404 && resp.StatusCode != 405 {
+		t.Errorf("web port answered %d, want no such route", resp.StatusCode)
 	}
 	if n := len(records(s)); n != 0 {
 		t.Errorf("%d records stored through the web port", n)

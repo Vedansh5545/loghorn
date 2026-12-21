@@ -151,11 +151,11 @@ Store a finished log in loghorn serve: a file, stdin (-), or GitHub Actions
 jobs fetched with the gh CLI. Lines that name no app take -app (default: the
 file's base name, 'default' for stdin, the repository's name for GitHub).
 GitHub records are test data ('loghorn query -tests'), as are a file's with
--tests, and a GitHub job already stored is skipped. A run imports its first failed job (or its first job),
--gh-all-jobs every job, and -gh-since every job of every completed run since
-TIME (3d, 12h, or RFC 3339) in the current repository or the one the URL
-names. A stored GitHub job comes with its trace: a span per job and step,
-with its error and warning lines as events.
+-tests, and a GitHub job already stored is skipped. A run imports its first
+failed job (or its first job), -gh-all-jobs every job, and -gh-since every
+job of every completed run since TIME (3d, 12h, or RFC 3339) in the current
+repository or the one the URL names. A stored GitHub job comes with its
+trace: a span per job and step, with its error and warning lines as events.
 
 With -temp nothing is stored and no serve is needed: the records go to a
 temporary store with its own socket. '-- <command>' runs the command with

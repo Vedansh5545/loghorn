@@ -230,6 +230,28 @@ func TestImportGHJobEarlierAttempt(t *testing.T) {
 	}
 }
 
+// A single job (by ID, URL or a run's first failed job) whose log can't be
+// fetched (a 404, or past GitHub's log retention) fails the import, and
+// nothing is stored, not even the run's root.
+func TestImportGHJobLogMissingFails(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, dir := withStubGH(t, nil)
+	if err := os.Remove(filepath.Join(dir, "log12.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"-gh-job", stubRunURL + "/job/12"}, {"-gh-run", stubRunURL}} {
+		r := e.importGH(t, env, 1, args...)
+		wantStderr(t, r, "loghorn: can't fetch job 12's log (")
+		if strings.Contains(r.stderr, "stored") {
+			t.Errorf("%q: stderr reports storing: %q", args, r.stderr)
+		}
+	}
+	if got := e.ghCounts(t, true); got != "logs\tspans\n0\t0\n" {
+		t.Errorf("test mode: %q, want nothing stored", got)
+	}
+}
+
 // stubCalled reports whether a request the stub gh in dir answered contains s.
 func stubCalled(t *testing.T, dir, s string) bool {
 	t.Helper()

@@ -307,13 +307,19 @@ func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o
 			res.unread++
 			continue
 		}
-		data, ok, err := fetchJobLogOrStop(run, j, budget, env.stderr)
-		if err != nil {
+		data, err := fetchJobLogOrStop(run, j, budget)
+		if errors.Is(err, ghjob.ErrRateLimited) {
 			res.left = len(todo) - i
 			return res, errRateLimit
 		}
-		if !ok {
-			continue // fetchJobLog warned
+		if err != nil && only != 0 {
+			// The one job asked for: nothing to go on with, and no root
+			// stored for a job that isn't.
+			return res, fmt.Errorf("can't fetch job %d's log (%v); nothing imported", j.ID, err)
+		}
+		if err != nil {
+			warnSkip(env.stderr, j, err)
+			continue
 		}
 		l := ghLog{name: ghjob.CleanText(j.Name), id: strconv.FormatInt(j.ID, 10), failed: j.Failed(), attrs: jobAttrs(run.Host, repo, j)}
 		fmt.Fprintf(env.stderr, "loghorn: job %s %q (%s)\n", l.id, l.name, byteSize(len(data)))

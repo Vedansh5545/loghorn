@@ -271,6 +271,7 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 		var skip runSkip
 		if errors.As(err, &skip) {
 			fmt.Fprintf(env.stderr, "loghorn: warning: %v; run %s left out\n", err, run.Run)
+			continue
 		} else if err != nil {
 			fmt.Fprintln(env.stderr, "loghorn:", err)
 			return load, 1
@@ -394,7 +395,7 @@ func fetchGHTrace(run ghjob.RunRef, jobs []ghjob.Job, allJobs bool, budget *ghBu
 		fmt.Fprintf(stderr, "loghorn: warning: the trace has no error lines for %s: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)\n",
 			plural(unread, "failed job"), byteSize(budget.used))
 	}
-	spans, st, _ := ghtrace.Spans(jobs, logs, ghtrace.Options{Repo: run.Repo, Service: app})
+	spans, st := ghtrace.Spans(jobs, logs, ghtrace.Options{Repo: run.Repo, Service: app})
 	if len(spans) == 0 {
 		return nil, nil, runSkip{fmt.Sprintf("no job of run %s ran: each was skipped or hasn't started", run.Run)}
 	}
@@ -498,12 +499,15 @@ func fetchJobLog(run ghjob.RunRef, j ghjob.Job, budget *ghBudget, stderr io.Writ
 	if budget.rateLimited() {
 		return nil, false // the limit is used up; the import has said so
 	}
-	data, ok, err := fetchJobLogOrStop(run, j, budget, stderr)
+	data, err := fetchJobLogOrStop(run, j, budget)
 	if err != nil {
-		budget.stop()
+		if errors.Is(err, ghjob.ErrRateLimited) {
+			budget.stop()
+		}
 		warnSkip(stderr, j, err)
+		return nil, false
 	}
-	return data, ok
+	return data, true
 }
 
 // warnSkip warns that job j is skipped, its log unfetched for err.
@@ -511,19 +515,16 @@ func warnSkip(stderr io.Writer, j ghjob.Job, err error) {
 	fmt.Fprintf(stderr, "loghorn: skipping job %d %q: %v\n", j.ID, ghjob.CleanText(j.Name), err)
 }
 
-// fetchJobLogOrStop is fetchJobLog for an import that stops at GitHub's rate
-// limit: that failure is returned (ghjob.ErrRateLimited), not warned about.
-func fetchJobLogOrStop(run ghjob.RunRef, j ghjob.Job, budget *ghBudget, stderr io.Writer) ([]byte, bool, error) {
+// fetchJobLogOrStop is fetchJobLog for a caller that decides what a failure
+// means, so it is returned, not warned about (GitHub's rate limit as
+// ghjob.ErrRateLimited). A log it downloads counts toward budget.
+func fetchJobLogOrStop(run ghjob.RunRef, j ghjob.Job, budget *ghBudget) ([]byte, error) {
 	data, err := ghjob.FetchLog(run.JobRef(j.ID))
-	if errors.Is(err, ghjob.ErrRateLimited) {
-		return nil, false, err
-	}
 	if err != nil {
-		warnSkip(stderr, j, err)
-		return nil, false, nil
+		return nil, err
 	}
 	budget.add(len(data))
-	return data, true, nil
+	return data, nil
 }
 
 // describeAllJobs lists the run's jobs for -gh-all-jobs, which reads every

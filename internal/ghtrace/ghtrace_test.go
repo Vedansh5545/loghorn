@@ -67,8 +67,23 @@ func byName(t *testing.T, spans []map[string]any, name, job string) map[string]a
 	return nil
 }
 
+// errorEvents is the messages of the error events of the span byName finds,
+// joined by "|".
+func errorEvents(t *testing.T, spans []map[string]any, name, job string) string {
+	t.Helper()
+	var msgs []string
+	evs, _ := byName(t, spans, name, job)["events"].([]any)
+	for _, e := range evs {
+		ev := e.(map[string]any)
+		if ev["name"] == "error" {
+			msgs = append(msgs, fmt.Sprint(ev["attributes"].(map[string]any)["message"]))
+		}
+	}
+	return strings.Join(msgs, "|")
+}
+
 func TestSpansBuildsARunJobStepTree(t *testing.T) {
-	lines, st, failures := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(testLog)}), Options{})
+	lines, st := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(testLog)}), Options{})
 	spans := decode(t, lines)
 	// root + 2 started jobs + 2 + 2 timed steps; the skipped job and step have no span
 	if len(spans) != 7 || st.Spans != 7 || st.Jobs != 2 || st.Steps != 4 {
@@ -98,16 +113,15 @@ func TestSpansBuildsARunJobStepTree(t *testing.T) {
 			t.Fatalf("span %v is in another trace", s["name"])
 		}
 	}
-	if len(failures) != 1 || failures[0].Step != "go test" || len(failures[0].Messages) != 2 ||
-		failures[0].Messages[0] != "--- FAIL: TestX (0.01s)" || failures[0].Messages[1] != "Process completed with exit code 1." {
-		t.Fatalf("failures = %+v", failures)
+	if got := errorEvents(t, spans, "go test", "test"); got != "--- FAIL: TestX (0.01s)|Process completed with exit code 1." {
+		t.Fatalf("go test errors = %q", got)
 	}
 }
 
 // Annotations land on the step whose second they fall in; one after every
 // step lands on the job; lines that aren't annotations are only counted.
 func TestAnnotationsBecomeEventsOnTheirStep(t *testing.T) {
-	lines, st, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(testLog)}), Options{})
+	lines, st := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(testLog)}), Options{})
 	spans := decode(t, lines)
 	goTest := byName(t, spans, "go test", "test")
 	evs := goTest["events"].([]any)
@@ -139,7 +153,7 @@ func TestAnnotationsBecomeEventsOnTheirStep(t *testing.T) {
 
 func TestEventsAreCappedAndCounted(t *testing.T) {
 	log := strings.Repeat("2026-11-16T20:01:00Z ##[error]boom\n", 5)
-	lines, _, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{MaxEvents: 2})
+	lines, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{MaxEvents: 2})
 	goTest := byName(t, decode(t, lines), "go test", "test")
 	if evs := goTest["events"].([]any); len(evs) != 2 {
 		t.Fatalf("events = %d, want 2", len(evs))
@@ -151,8 +165,8 @@ func TestEventsAreCappedAndCounted(t *testing.T) {
 
 // The same run gives the same IDs; another attempt is another trace.
 func TestIDsAreStableAndPerAttempt(t *testing.T) {
-	a, _, _ := Spans(testJobs(), nil, Options{})
-	b, _, _ := Spans(testJobs(), nil, Options{})
+	a, _ := Spans(testJobs(), nil, Options{})
+	b, _ := Spans(testJobs(), nil, Options{})
 	for i := range a {
 		if string(a[i]) != string(b[i]) {
 			t.Fatalf("span %d differs between reads", i)
@@ -162,7 +176,7 @@ func TestIDsAreStableAndPerAttempt(t *testing.T) {
 	for i := range jobs {
 		jobs[i].RunAttempt = 3
 	}
-	c, _, _ := Spans(jobs, nil, Options{})
+	c, _ := Spans(jobs, nil, Options{})
 	ta := decode(t, a)[0]["trace_id"].(string)
 	tc := decode(t, c)[0]["trace_id"].(string)
 	if ta == tc || len(ta) != 32 || len(decode(t, a)[0]["span_id"].(string)) != 16 {
@@ -173,8 +187,8 @@ func TestIDsAreStableAndPerAttempt(t *testing.T) {
 // The repository's spelling comes from GitHub's URLs, not from how the run
 // was named, so the trace is the same whatever case the user typed.
 func TestRepoComesFromTheJobURLs(t *testing.T) {
-	a, _, _ := Spans(testJobs(), nil, Options{Repo: "O/R"})
-	b, _, _ := Spans(testJobs(), nil, Options{})
+	a, _ := Spans(testJobs(), nil, Options{Repo: "O/R"})
+	b, _ := Spans(testJobs(), nil, Options{})
 	if string(a[0]) != string(b[0]) || decode(t, a)[0]["service.name"] != "o/r" {
 		t.Fatalf("root spans differ:\n%s\n%s", a[0], b[0])
 	}
@@ -182,7 +196,7 @@ func TestRepoComesFromTheJobURLs(t *testing.T) {
 	for i := range jobs {
 		jobs[i].HTMLURL = ""
 	}
-	c, _, _ := Spans(jobs, nil, Options{Repo: "O/R"})
+	c, _ := Spans(jobs, nil, Options{Repo: "O/R"})
 	if decode(t, c)[0]["service.name"] != "O/R" {
 		t.Fatalf("with no URLs the option should name the repo: %s", c[0])
 	}
@@ -190,10 +204,10 @@ func TestRepoComesFromTheJobURLs(t *testing.T) {
 
 func TestNoStartedJobsMeansNoSpans(t *testing.T) {
 	jobs := []ghjob.Job{{ID: 1, Name: "queued", RunID: 5, Status: "queued"}}
-	if lines, _, _ := Spans(jobs, nil, Options{}); lines != nil {
+	if lines, _ := Spans(jobs, nil, Options{}); lines != nil {
 		t.Fatalf("lines = %s", lines)
 	}
-	if lines, _, _ := Spans(nil, nil, Options{}); lines != nil {
+	if lines, _ := Spans(nil, nil, Options{}); lines != nil {
 		t.Fatalf("lines = %s", lines)
 	}
 }
@@ -212,12 +226,11 @@ func TestErrorOfAFastFailingStep(t *testing.T) {
 	}}
 	log := "2026-11-16T20:00:05.4Z ##[error]Process completed with exit code 127.\n" +
 		"2026-11-16T20:00:05.9Z ##[warning]cache not saved\n"
-	_, _, failures := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
-	if len(failures) != 1 || failures[0].Step != "lint" || len(failures[0].Messages) != 1 {
-		t.Fatalf("failures = %+v", failures)
-	}
-	lines, _, _ := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
+	lines, _ := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
 	spans := decode(t, lines)
+	if got := errorEvents(t, spans, "lint", ""); got != "Process completed with exit code 127." {
+		t.Fatalf("lint errors = %q", got)
+	}
 	if post := byName(t, spans, "Post", ""); post["events"] == nil {
 		t.Errorf("the warning in the shared second should go to the latest step: %v", post)
 	}
@@ -243,7 +256,7 @@ func TestRootStatus(t *testing.T) {
 		{"running", []ghjob.Job{job(1, "success", end), job(2, "", "")}, "", "", false},
 		{"queued", []ghjob.Job{job(1, "success", end), {ID: 2, Name: "q", RunID: 9, Status: "queued"}}, "", "", false},
 	} {
-		lines, _, _ := Spans(tc.jobs, nil, Options{Repo: "o/r"})
+		lines, _ := Spans(tc.jobs, nil, Options{Repo: "o/r"})
 		root := decode(t, lines)[0]
 		attrs := root["attributes"].(map[string]any)
 		status, _ := root["status"].(string)
@@ -262,7 +275,7 @@ func TestMixedAttempts(t *testing.T) {
 		{ID: 1, Name: "a-build", RunID: 9, RunAttempt: 1, Conclusion: "success", StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:10Z"},
 		{ID: 2, Name: "b-test", RunID: 9, RunAttempt: 2, Conclusion: "success", StartedAt: "2026-11-16T21:00:00Z", CompletedAt: "2026-11-16T21:00:10Z"},
 	}
-	lines, _, _ := Spans(jobs, nil, Options{Repo: "o/r"})
+	lines, _ := Spans(jobs, nil, Options{Repo: "o/r"})
 	spans := decode(t, lines)
 	if a := spans[0]["attributes"].(map[string]any)["gh.run_attempt"]; a != 2.0 {
 		t.Errorf("root attempt = %v, want 2", a)
@@ -274,7 +287,7 @@ func TestMixedAttempts(t *testing.T) {
 		t.Errorf("b-test attempt = %v, want 2", a)
 	}
 	jobs[0].Name, jobs[1].Name = "z-build", "a-test" // sort order must not change the trace
-	renamed, _, _ := Spans([]ghjob.Job{jobs[1], jobs[0]}, nil, Options{Repo: "o/r"})
+	renamed, _ := Spans([]ghjob.Job{jobs[1], jobs[0]}, nil, Options{Repo: "o/r"})
 	if decode(t, renamed)[0]["trace_id"] != spans[0]["trace_id"] {
 		t.Errorf("the trace ID depends on job order")
 	}
@@ -285,7 +298,7 @@ func TestSkippedHasNoSpan(t *testing.T) {
 	jobs := testJobs()
 	jobs[2].StartedAt, jobs[2].CompletedAt = "2026-11-16T20:03:01Z", "2026-11-16T20:03:00Z" // as GitHub stamps a skipped job
 	jobs[1].Steps[2].StartedAt, jobs[1].Steps[2].CompletedAt = "2026-11-16T20:02:59Z", "2026-11-16T20:02:59Z"
-	lines, st, _ := Spans(jobs, nil, Options{})
+	lines, st := Spans(jobs, nil, Options{})
 	for _, s := range decode(t, lines) {
 		if s["name"] == "deploy" || s["name"] == "Upload" {
 			t.Errorf("skipped %v has a span", s["name"])
@@ -300,9 +313,9 @@ func TestAnnotationTabsAndHugeLines(t *testing.T) {
 	log := "2026-11-16T20:01:00Z ##[error]a\tb\n" +
 		"2026-11-16T20:01:01Z " + strings.Repeat("x", 17<<20) + "\n" +
 		"2026-11-16T20:01:02Z ##[error]after\n"
-	_, st, failures := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{})
-	if st.LogLines != 3 || len(failures) != 1 || len(failures[0].Messages) != 2 || failures[0].Messages[0] != "a b" {
-		t.Fatalf("stats %+v failures %+v", st, failures)
+	lines, st := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{})
+	if got := errorEvents(t, decode(t, lines), "go test", "test"); st.LogLines != 3 || got != "a b|after" {
+		t.Fatalf("stats %+v, go test errors %q", st, got)
 	}
 }
 
@@ -311,26 +324,26 @@ func TestAnnotationTabsAndHugeLines(t *testing.T) {
 func TestWarningsDontCrowdOutErrors(t *testing.T) {
 	log := strings.Repeat("2026-11-16T20:01:00Z ##[warning]deprecated\n", 25) +
 		"2026-11-16T20:02:00Z ##[error]Process completed with exit code 1.\n"
-	lines, _, failures := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{})
-	goTest := byName(t, decode(t, lines), "go test", "test")
+	lines, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{})
+	spans := decode(t, lines)
+	goTest := byName(t, spans, "go test", "test")
 	if n := goTest["attributes"].(map[string]any)["gh.events_dropped"]; n != 5.0 {
 		t.Errorf("gh.events_dropped = %v, want the 5 warnings past 20", n)
 	}
-	if len(failures) != 1 || len(failures[0].Messages) != 1 || failures[0].Messages[0] != "Process completed with exit code 1." {
-		t.Fatalf("failures = %+v", failures)
+	if got := errorEvents(t, spans, "go test", "test"); got != "Process completed with exit code 1." {
+		t.Fatalf("go test errors = %q", got)
 	}
 }
 
 // A job that fails outside any failed step (a timeout cancels the running
-// step) still reports the error lines its steps hold.
+// step) still keeps the error lines its steps hold.
 func TestFailedJobWithoutAFailedStepKeepsItsErrors(t *testing.T) {
 	jobs := testJobs()
 	jobs[1].Steps[1].Conclusion = "cancelled"
 	log := "2026-11-16T20:02:30Z ##[error]The job has exceeded the maximum execution time of 2m0s\n"
-	_, _, failures := Spans(jobs, readLogs(map[int64][]byte{12: []byte(log)}), Options{})
-	if len(failures) != 1 || failures[0].Step != "" || len(failures[0].Messages) != 1 ||
-		!strings.Contains(failures[0].Messages[0], "maximum execution time") {
-		t.Fatalf("failures = %+v", failures)
+	lines, _ := Spans(jobs, readLogs(map[int64][]byte{12: []byte(log)}), Options{})
+	if got := errorEvents(t, decode(t, lines), "go test", "test"); got != "The job has exceeded the maximum execution time of 2m0s" {
+		t.Fatalf("go test errors = %q", got)
 	}
 }
 
@@ -351,7 +364,7 @@ func TestGoFailureLinesOnTheFailedStep(t *testing.T) {
 		"2026-11-16T20:02:59.9Z ##[error]Process completed with exit code 1.\n"
 	// The passing build job prints a FAIL line too (a test of the reporter, say).
 	buildLog := "2026-11-16T20:00:30Z FAIL\tgithub.com/o/r/fake\t0.01s\n"
-	lines, _, failures := Spans(testJobs(), readLogs(map[int64][]byte{11: []byte(buildLog), 12: []byte(log)}), Options{})
+	lines, _ := Spans(testJobs(), readLogs(map[int64][]byte{11: []byte(buildLog), 12: []byte(log)}), Options{})
 	spans := decode(t, lines)
 	var got []string
 	for _, e := range byName(t, spans, "go test", "test")["events"].([]any) {
@@ -367,9 +380,6 @@ func TestGoFailureLinesOnTheFailedStep(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if len(failures) != 1 || len(failures[0].Messages) != 4 {
-		t.Fatalf("failures = %+v", failures)
-	}
 	for _, s := range spans {
 		if s["events"] != nil && s["name"] != "go test" {
 			t.Errorf("span %v got events: %v", s["name"], s["events"])
@@ -382,7 +392,7 @@ func TestGoFailureLinesOnTheFailedStep(t *testing.T) {
 // failed (a timeout cancels the running step) it is kept wherever it falls.
 func TestGoFailureLinesOnlyWhereTheyExplainAFailure(t *testing.T) {
 	log := "2026-11-16T20:00:12Z --- FAIL: TestSetup (0.00s)\n"
-	lines, _, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{})
+	lines, _ := Spans(testJobs(), readLogs(map[int64][]byte{12: []byte(log)}), Options{})
 	if setup := byName(t, decode(t, lines), "Set up job", "test"); setup["events"] != nil {
 		t.Fatalf("passing step got events: %v", setup["events"])
 	}
@@ -390,17 +400,16 @@ func TestGoFailureLinesOnlyWhereTheyExplainAFailure(t *testing.T) {
 	jobs := testJobs()
 	jobs[1].Steps[1].Conclusion = "cancelled"
 	log = "2026-11-16T20:02:30Z panic: test timed out after 2m0s\n"
-	_, _, failures := Spans(jobs, readLogs(map[int64][]byte{12: []byte(log)}), Options{})
-	if len(failures) != 1 || failures[0].Step != "" || len(failures[0].Messages) != 1 ||
-		failures[0].Messages[0] != "panic: test timed out after 2m0s" {
-		t.Fatalf("failures = %+v", failures)
+	lines, _ = Spans(jobs, readLogs(map[int64][]byte{12: []byte(log)}), Options{})
+	if got := errorEvents(t, decode(t, lines), "go test", "test"); got != "panic: test timed out after 2m0s" {
+		t.Fatalf("go test errors = %q", got)
 	}
 }
 
 // A passing step's span leaves out what its parent or its status already
 // says; the job span keeps the log link, and a step carries only its job's ID.
 func TestPassingStepSpansStaySmall(t *testing.T) {
-	lines, _, _ := Spans(testJobs(), nil, Options{})
+	lines, _ := Spans(testJobs(), nil, Options{})
 	spans := decode(t, lines)
 	build := byName(t, spans, "go build", "build")
 	attrs := build["attributes"].(map[string]any)
@@ -440,7 +449,7 @@ func TestSharedSecondPrefersTheFailedStep(t *testing.T) {
 	}}
 	log := "2026-11-16T20:00:05.4Z ##[error]lint failed\n" +
 		"2026-11-16T20:00:05.5Z ##[warning]report is partial\n"
-	lines, _, failures := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
+	lines, _ := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
 	spans := decode(t, lines)
 	events := func(name string) string {
 		var names []string
@@ -456,9 +465,6 @@ func TestSharedSecondPrefersTheFailedStep(t *testing.T) {
 	if got := events("report"); got != "warning" {
 		t.Errorf("report events = %q, want the warning", got)
 	}
-	if len(failures) != 1 || failures[0].Step != "lint" || len(failures[0].Messages) != 1 {
-		t.Errorf("failures = %+v", failures)
-	}
 }
 
 // A job still running: its running step and the job have no end, and so has
@@ -472,7 +478,7 @@ func TestUnfinishedJobHasNoEnd(t *testing.T) {
 			{Number: 2, Name: "go test", Status: "in_progress", StartedAt: "2026-11-16T20:00:05Z"},
 		},
 	}}
-	lines, _, _ := Spans(jobs, nil, Options{Repo: "o/r"})
+	lines, _ := Spans(jobs, nil, Options{Repo: "o/r"})
 	spans := decode(t, lines)
 	for _, name := range []string{"run 9", "test", "go test"} {
 		s := byName(t, spans, name, "")
@@ -492,15 +498,16 @@ func TestJobWithoutStepsTakesTheEvents(t *testing.T) {
 		StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:09Z"}}
 	log := "2026-11-16T20:00:01Z ##[error]one\n2026-11-16T20:00:02Z ##[error]two\n" +
 		"2026-11-16T20:00:03Z ##[error]three\n2026-11-16T20:00:04Z ##[warning]careful\n"
-	lines, _, failures := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r", MaxEvents: 2})
-	job := byName(t, decode(t, lines), "test", "")
+	lines, _ := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r", MaxEvents: 2})
+	spans := decode(t, lines)
+	job := byName(t, spans, "test", "")
 	evs, _ := job["events"].([]any)
 	attrs := job["attributes"].(map[string]any)
 	if len(evs) != 3 || attrs["gh.events_dropped"] != float64(1) {
 		t.Errorf("job span: %d events, %v dropped; want 3 (2 errors, 1 warning) and 1", len(evs), attrs["gh.events_dropped"])
 	}
-	if len(failures) != 1 || failures[0].Step != "" || len(failures[0].Messages) != 2 {
-		t.Errorf("failures = %+v", failures)
+	if got := errorEvents(t, spans, "test", ""); got != "one|two" {
+		t.Errorf("job errors = %q", got)
 	}
 }
 
@@ -511,7 +518,7 @@ func TestOddAPITimes(t *testing.T) {
 		StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:00:09Z",
 		Steps: []ghjob.Step{{Number: 1, Name: "backwards", Conclusion: "success",
 			StartedAt: "2026-11-16T20:00:05Z", CompletedAt: "2026-11-16T20:00:04Z"}}}}
-	lines, _, _ := Spans(jobs, nil, Options{Repo: "o/r"})
+	lines, _ := Spans(jobs, nil, Options{Repo: "o/r"})
 	spans := decode(t, lines)
 	if s := byName(t, spans, "backwards", ""); s["end"] != nil || s["duration_ms"] != nil {
 		t.Errorf("backwards step: end %v, duration %v; want none", s["end"], s["duration_ms"])
@@ -523,10 +530,10 @@ func TestOddAPITimes(t *testing.T) {
 	}
 }
 
-// A job that failed outside any failed step reports the error lines of the
-// steps that didn't pass, not those of a continue-on-error step that did;
-// that step still keeps its own error as an event.
-func TestContinueOnErrorStepIsNotTheFailure(t *testing.T) {
+// In a job that failed outside any failed step, each error line stays on the
+// step that held it: the cancelled step keeps the timeout, and a
+// continue-on-error step that passed keeps its own error.
+func TestContinueOnErrorStepKeepsItsError(t *testing.T) {
 	jobs := []ghjob.Job{{
 		ID: 1, Name: "test", RunID: 9, Conclusion: "failure",
 		StartedAt: "2026-11-16T20:00:00Z", CompletedAt: "2026-11-16T20:01:00Z",
@@ -537,13 +544,13 @@ func TestContinueOnErrorStepIsNotTheFailure(t *testing.T) {
 	}}
 	log := "2026-11-16T20:00:05Z ##[error]lint found 3 issues\n" +
 		"2026-11-16T20:00:58Z ##[error]The job has exceeded the maximum execution time\n"
-	lines, _, failures := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
-	if len(failures) != 1 || failures[0].Step != "" ||
-		strings.Join(failures[0].Messages, "|") != "The job has exceeded the maximum execution time" {
-		t.Fatalf("failures = %+v", failures)
+	lines, _ := Spans(jobs, readLogs(map[int64][]byte{1: []byte(log)}), Options{Repo: "o/r"})
+	spans := decode(t, lines)
+	if got := errorEvents(t, spans, "go test", ""); got != "The job has exceeded the maximum execution time" {
+		t.Fatalf("go test errors = %q", got)
 	}
-	if s := byName(t, decode(t, lines), "optional lint", ""); s["events"] == nil {
-		t.Errorf("the passing step lost its error event: %v", s)
+	if got := errorEvents(t, spans, "optional lint", ""); got != "lint found 3 issues" {
+		t.Errorf("the passing step's errors = %q, want its own", got)
 	}
 }
 
@@ -562,8 +569,8 @@ func TestJobSpanIDSameAcrossAttempts(t *testing.T) {
 	for i := range one {
 		one[i].RunAttempt, two[i].RunAttempt = 1, 2
 	}
-	a, _, _ := Spans(one, nil, Options{})
-	b, _, _ := Spans(two, nil, Options{})
+	a, _ := Spans(one, nil, Options{})
+	b, _ := Spans(two, nil, Options{})
 	ia, ib := spanIDs(t, a), spanIDs(t, b)
 	for k, id := range ia {
 		if k == "<nil>/ci" {
@@ -584,7 +591,7 @@ func TestJobSpanIDSameAcrossAttempts(t *testing.T) {
 }
 
 func TestStepSpansCarryJobID(t *testing.T) {
-	lines, _, _ := Spans(testJobs(), nil, Options{})
+	lines, _ := Spans(testJobs(), nil, Options{})
 	for _, s := range decode(t, lines) {
 		attrs := s["attributes"].(map[string]any)
 		if _, isStep := attrs["gh.step.number"]; isStep && attrs["gh.job_id"] == nil {
@@ -594,8 +601,8 @@ func TestStepSpansCarryJobID(t *testing.T) {
 }
 
 func TestServiceOverridesRepo(t *testing.T) {
-	a, _, _ := Spans(testJobs(), nil, Options{Repo: "o/r", Service: "r"})
-	b, _, _ := Spans(testJobs(), nil, Options{Repo: "o/r"})
+	a, _ := Spans(testJobs(), nil, Options{Repo: "o/r", Service: "r"})
+	b, _ := Spans(testJobs(), nil, Options{Repo: "o/r"})
 	for _, s := range decode(t, a) {
 		if s["service.name"] != "r" {
 			t.Errorf("service.name = %v", s["service.name"])
@@ -612,7 +619,7 @@ func TestServiceOverridesRepo(t *testing.T) {
 func TestJobSpansMatchSpans(t *testing.T) {
 	jobs := testJobs()
 	logs := map[int64][]byte{12: []byte(testLog)}
-	all, _, _ := Spans(jobs, readLogs(logs), Options{})
+	all, _ := Spans(jobs, readLogs(logs), Options{})
 	var got []string
 	root, ok := RootSpan(jobs, Options{})
 	if !ok {

@@ -59,15 +59,6 @@ type Stats struct {
 	LogBytes    int // their size
 }
 
-// Failure is a failed job or step, for a text summary.
-type Failure struct {
-	Job      string
-	Step     string // "" when the job failed outside any step
-	Result   string
-	Duration time.Duration
-	Messages []string // its error annotations, as kept
-}
-
 // span is one stored span line; the keys and their order match the -otel
 // receiver's lines (internal/otlp spanLine).
 type span struct {
@@ -249,9 +240,8 @@ func rootSpan(jobs []ghjob.Job, o Options) (root span, unfinished, anyJob bool) 
 
 // jobBuilt is one job's spans: its steps, then the job's own.
 type jobBuilt struct {
-	steps    []span
-	job      span
-	failures []Failure
+	steps []span
+	job   span
 }
 
 // buildJob builds job j's spans under the run's root; ok is false for a job
@@ -367,29 +357,6 @@ func buildJob(jobs []ghjob.Job, j ghjob.Job, log *Log, o Options) (b jobBuilt, o
 		addEvent(target, a, maxEvents)
 	}
 
-	if j.Failed() {
-		stepFailed := false
-		for i, s := range stepSpans {
-			if s.Status == "error" {
-				stepFailed = true
-				b.failures = append(b.failures, failure(j.Name, s.Name, &stepSpans[i]))
-			}
-		}
-		if !stepFailed {
-			// The job failed outside any failed step (a timeout cancels
-			// the step that was running, say); its error lines sit on
-			// whichever steps held them, so gather them from the steps
-			// that didn't pass. A step that passed (continue-on-error, say)
-			// may have printed ##[error] without failing the job.
-			f := failure(j.Name, "", &js)
-			for i := range stepSpans {
-				if stepSpans[i].Status != "ok" {
-					f.Messages = append(f.Messages, failure("", "", &stepSpans[i]).Messages...)
-				}
-			}
-			b.failures = append(b.failures, f)
-		}
-	}
 	b.steps, b.job = stepSpans, js
 	return b, true
 }
@@ -418,13 +385,12 @@ func JobSpans(jobs []ghjob.Job, j ghjob.Job, log *Log, o Options) [][]byte {
 // log gets no events, so a caller can fetch only the failed jobs'. A job or
 // step that never started, or was skipped, has no span. The order is the root,
 // then each job's span followed by its steps.
-func Spans(jobs []ghjob.Job, logs map[int64]Log, o Options) ([][]byte, Stats, []Failure) {
+func Spans(jobs []ghjob.Job, logs map[int64]Log, o Options) ([][]byte, Stats) {
 	var st Stats
 	if len(jobs) == 0 {
-		return nil, st, nil
+		return nil, st
 	}
 	var out []span
-	var failures []Failure
 	for _, j := range jobs {
 		var lp *Log
 		if log, ok := logs[j.ID]; ok {
@@ -441,12 +407,11 @@ func Spans(jobs []ghjob.Job, logs map[int64]Log, o Options) ([][]byte, Stats, []
 		}
 		st.Jobs++
 		st.Steps += len(b.steps)
-		failures = append(failures, b.failures...)
 		out = append(out, b.job)
 		out = append(out, b.steps...)
 	}
 	if len(out) == 0 {
-		return nil, st, nil
+		return nil, st
 	}
 	root, _, _ := rootSpan(jobs, o)
 	out = append([]span{root}, out...)
@@ -462,7 +427,7 @@ func Spans(jobs []ghjob.Job, logs map[int64]Log, o Options) ([][]byte, Stats, []
 		st.Events += len(s.Events)
 	}
 	st.Spans = len(lines)
-	return lines, st, failures
+	return lines, st
 }
 
 func newSpan(traceID, spanID, parent, name string, start, end time.Time, hasEnd bool, conclusion string, attrs map[string]any, repo string) span {
@@ -512,21 +477,6 @@ func addEvent(s *span, a annotation, max int) {
 		Name:       a.level,
 		Attributes: attrs,
 	})
-}
-
-func failure(job, step string, s *span) Failure {
-	f := Failure{Job: job, Step: step, Result: s.StatusMessage}
-	if s.DurationMS != nil {
-		f.Duration = time.Duration(*s.DurationMS * float64(time.Millisecond))
-	}
-	for _, e := range s.Events {
-		if e.Name == "error" {
-			if m, ok := e.Attributes["message"].(string); ok {
-				f.Messages = append(f.Messages, m)
-			}
-		}
-	}
-	return f
 }
 
 // annotations returns the ##[error] and ##[warning] lines of a job log, which

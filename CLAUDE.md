@@ -394,6 +394,7 @@ float64 math.
   the raw logs it reads ahead for `-gh-all-jobs` are kept up to
   `maxHeldLogBytes`. Keep a new path to the logs to that shape, or a large
   run sits in memory whole.
-- Every job-log download of a run goes through `fetchJobLog` with the import's
+- Every job-log download of a run goes through `fetchJobLogOrStop` (directly,
+  or through `fetchJobLog`, which warns on a failure) with the import's
   `ghBudget`, so `-gh-max-mb` counts it; a new path that calls
   `ghjob.FetchLog` directly escapes the limit.

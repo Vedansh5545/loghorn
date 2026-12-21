@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- loghorn is public: never write the private app's name or anything identifying it (`git grep -n -i -e auction -e taa- -e anvil-pulse` must print nothing new).
+- loghorn is public: never write the private app's name or anything identifying it (grep for its names, kept in memory, before each commit).
 - Tests never reach a real serve or data folder: set `LOGHORN_SOCKET` (socket dirs from `os.MkdirTemp("/tmp", …)`), `LOGHORN_DATA_DIR`, and `HOME` to a temp dir. Binary tests that start serve append `noAgent` (`loghornCmd`, `newServeEnv`). gh is the `withStubGH` stub; never the real gh.
 - `internal/ghjob` and `internal/ghtrace` non-test code imports only the standard library (and each other).
 - Input that must not be lost goes through `Store.AddWait` / `recorder.Options{Wait: true}`; never `Store.Add` for a stored import.

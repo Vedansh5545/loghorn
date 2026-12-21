@@ -156,6 +156,33 @@ func TestImportTempSince(t *testing.T) {
 	}
 }
 
+// A window run with no log to read is left out and not counted as loaded;
+// so is one whose logs the rate limit kept out, and the rate-limit line counts
+// only the runs the store holds.
+func TestImportTempSinceLeavesOutRuns(t *testing.T) {
+	const counts = "SELECT (SELECT count(*) FROM logs) AS l, (SELECT count(*) FROM spans) AS s"
+	args := []string{"-gh-since", "3d", "https://github.com/o/r"}
+	env, dir := withStubGH(t, nil)
+	for _, f := range []string{"log21.txt", "log22.txt"} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := ghTemp(t, env, counts, args...)
+	if r.code != 0 || r.stdout != "l\ts\n3\t0\n" {
+		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	wantStderr(t, r, "; run 901 left out\n", "loghorn: loaded 3 records from 1 run since ")
+
+	env, dir = withStubGH(t, map[string]string{"ratelimit21": "x"})
+	r = ghTemp(t, env, counts, args...)
+	if r.code != 0 || r.stdout != "l\ts\n3\t0\n" {
+		t.Fatalf("rate limit: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	wantStderr(t, r, "loghorn: GitHub's API rate limit is used up; the store holds 1 run of the window, not all of it\n",
+		"loghorn: loaded 3 records from 1 run since ")
+}
+
 // -gh-since accepts -gh-all-jobs, -gh-trace, -tests and -gh-max-mb together.
 func TestImportSinceAccepts(t *testing.T) {
 	env, _ := withStubGH(t, nil)
