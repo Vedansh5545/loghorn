@@ -128,6 +128,43 @@ func TestImportTempGHRun(t *testing.T) {
 	}
 }
 
+// -temp -gh-since reads every run of the window into one store, with -gh-trace
+// each run's trace too; a -gh-max-mb below the first run's logs leaves the
+// other run unread and still runs the command.
+func TestImportTempSince(t *testing.T) {
+	env, dir := withStubGH(t, nil)
+	const counts = "SELECT (SELECT count(*) FROM logs) AS l, (SELECT count(*) FROM spans) AS s"
+	args := []string{"-gh-since", "3d", "https://github.com/o/r"}
+	r := ghTemp(t, env, counts, args...)
+	if r.code != 0 || r.stdout != "l\ts\n5\t0\n" {
+		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	wantStderr(t, r, "loghorn: loaded 5 records from 2 runs since ", ", as test data (add -tests to query them)")
+	r = ghTemp(t, env, counts, append([]string{"-gh-trace"}, args...)...)
+	if r.code != 0 || r.stdout != "l\ts\n5\t10\n" {
+		t.Errorf("with -gh-trace: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+
+	env, dir = withStubGH(t, map[string]string{"log11.txt": bigLog})
+	r = ghTemp(t, env, counts, append([]string{"-gh-max-mb", "1"}, args...)...)
+	if r.code != 0 || r.stdout != "l\ts\n20000\t0\n" {
+		t.Errorf("at the limit: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	wantStderr(t, r, "loghorn: warning: 1 job log, and 1 run not read: ", "the -gh-max-mb limit (raise it, or 0 for no limit)\n")
+	if strings.Contains(r.stderr, "import again to continue") || stubCalled(t, dir, "/runs/901/") {
+		t.Errorf("stderr %q, calls for run 901 %v", r.stderr, stubCalled(t, dir, "/runs/901/"))
+	}
+}
+
+// -gh-since accepts -gh-all-jobs, -gh-trace, -tests and -gh-max-mb together.
+func TestImportSinceAccepts(t *testing.T) {
+	env, _ := withStubGH(t, nil)
+	r := runWithEnv(t, env, "import", "-temp", "-gh-since", "3d", "-gh-all-jobs", "-gh-trace", "-tests", "-gh-max-mb", "5", "https://github.com/o/r", "--", "true")
+	if r.code != 0 {
+		t.Errorf("code %d: %q", r.code, r.stderr)
+	}
+}
+
 var tempSockRE = regexp.MustCompile(`^/tmp/loghorn-\d{10}\.sock$`)
 
 // The command sees the temporary socket in LOGHORN_SOCKET, status reports

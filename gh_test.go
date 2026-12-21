@@ -23,7 +23,7 @@ func TestJobLogsSkipsUnfetchable(t *testing.T) {
 		{ID: 2, Name: "b", Conclusion: "failure"},
 		{ID: 3, Name: "c", Conclusion: "skipped"},
 	}
-	logs := jobLogs(ghjob.RunRef{Repo: "o/r", Run: "9"}, jobs, map[int64][]byte{2: []byte("log")}, map[int64]bool{1: true}, nil, io.Discard)
+	logs, _ := jobLogs(ghjob.RunRef{Repo: "o/r", Run: "9"}, jobs, map[int64][]byte{2: []byte("log")}, map[int64]bool{1: true}, nil, io.Discard)
 	if len(logs) != 1 || logs[0].name != "b" || !logs[0].fetched || !logs[0].failed {
 		t.Fatalf("logs = %+v", logs)
 	}
@@ -73,8 +73,27 @@ const stubLog11 = "2026-11-16T20:00:30.0000000Z ok build\n"
 const stubJob12 = `{"id":12,"name":"test","workflow_name":"ci","run_id":900,"run_attempt":1,"head_branch":"main","status":"completed","conclusion":"failure",
  "html_url":"https://github.com/o/r/actions/runs/900/job/12","started_at":"2026-11-16T20:00:10Z","completed_at":"2026-11-16T20:03:00Z","steps":[]}`
 
+// stubRuns is the completed runs of o/r the stub lists for -gh-since, newest
+// first: run 900 (stubJobs) and run 901 (stubJobs901).
+const stubRuns = `{"total_count":2,"workflow_runs":[
+{"id":900,"name":"ci","head_branch":"main","head_sha":"aaaa","status":"completed","conclusion":"failure","created_at":"2026-11-16T19:59:00Z","run_attempt":1},
+{"id":901,"name":"ci","head_branch":"main","head_sha":"bbbb","status":"completed","conclusion":"success","created_at":"2026-11-15T19:59:00Z","run_attempt":1}]}`
+
+// stubWorkflows is the repository's workflows, for a -gh-workflow given by name.
+const stubWorkflows = `{"total_count":1,"workflows":[{"id":77,"name":"ci"}]}`
+
+// stubJobs901 is run 901 of o/r: two jobs that passed.
+const stubJobs901 = `{"total_count":2,"jobs":[
+{"id":21,"name":"lint","workflow_name":"ci","run_id":901,"run_attempt":1,"head_branch":"main","status":"completed","conclusion":"success",
+ "html_url":"https://github.com/o/r/actions/runs/901/job/21","started_at":"2026-11-15T20:00:00Z","completed_at":"2026-11-15T20:01:00Z","steps":[]},
+{"id":22,"name":"unit","workflow_name":"ci","run_id":901,"run_attempt":1,"head_branch":"main","status":"completed","conclusion":"success",
+ "html_url":"https://github.com/o/r/actions/runs/901/job/22","started_at":"2026-11-15T20:00:10Z","completed_at":"2026-11-15T20:02:00Z","steps":[]}]}`
+
 // withStubGH puts a gh on PATH that answers run 900's job list, job 12's
-// record and the job logs from files (log<id>.txt); any other call fails.
+// record and the job logs from files (log<id>.txt); it also lists the runs
+// (runs.json, for the runs and the workflow's runs requests), the workflows
+// (workflows.json) and run 901's jobs (jobs901.json, logs of jobs 21 and 22);
+// any other call fails.
 // files replaces the default files (jobs.json, job12.json, log11.txt,
 // log12.txt) or adds others (log13.txt, say); an empty body removes one, so a
 // request for it fails as a missing log does. A file ratelimit<id> makes the
@@ -87,7 +106,9 @@ func withStubGH(t *testing.T, files map[string]string) ([]string, string) {
 		t.Skip("the stub gh is a shell script")
 	}
 	dir := t.TempDir()
-	all := map[string]string{"jobs.json": stubJobs, "job12.json": stubJob12, "log11.txt": stubLog11, "log12.txt": stubLog12}
+	all := map[string]string{"jobs.json": stubJobs, "job12.json": stubJob12, "log11.txt": stubLog11, "log12.txt": stubLog12,
+		"runs.json": stubRuns, "workflows.json": stubWorkflows, "jobs901.json": stubJobs901,
+		"log21.txt": "2026-11-15T20:00:30.0000000Z ok lint\n", "log22.txt": "2026-11-15T20:00:40.0000000Z ok unit\n"}
 	for name, body := range files {
 		all[name] = body
 	}
@@ -105,6 +126,9 @@ d=$(dirname "$0")
 echo "$last" >> "$d/calls"
 case "$last" in
   *"/actions/runs/900/jobs?"*) cat "$d/jobs.json" ;;
+  *"/actions/runs/901/jobs?"*) cat "$d/jobs901.json" ;;
+  *"/actions/runs?"*|*"/actions/workflows/"*"/runs?"*) cat "$d/runs.json" ;;
+  *"/actions/workflows?"*) cat "$d/workflows.json" ;;
   *"/actions/jobs/"*"/logs")
     id=${last%/logs}; id=${id##*/}
     if [ -f "$d/ratelimit$id" ]; then echo "API rate limit exceeded for user ID 1. (HTTP 403)" >&2; exit 1; fi
@@ -363,7 +387,7 @@ func TestGHTraceRefetchesPastTheHeldLimit(t *testing.T) {
 	_, jobs := runJobs("https://github.com/o/r/actions/runs/900", io.Discard)
 	run := ghjob.RunRef{Repo: "o/r", Run: "900"}
 	budget := &ghBudget{}
-	logs, _ := fetchGHTrace(run, jobs, true, budget, "r", io.Discard)
+	logs, _, _ := fetchGHTrace(run, jobs, true, budget, "r", io.Discard)
 	for i := range logs {
 		if _, ok := logs[i].take(); !ok {
 			t.Fatalf("log %s not read", logs[i].id)
@@ -381,7 +405,7 @@ func TestGHTraceRefetchesPastTheHeldLimit(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "calls")); err != nil {
 		t.Fatal(err)
 	}
-	logs, _ = fetchGHTrace(run, jobs, true, nil, "r", io.Discard)
+	logs, _, _ = fetchGHTrace(run, jobs, true, nil, "r", io.Discard)
 	for i := range logs {
 		logs[i].take()
 	}

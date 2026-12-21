@@ -84,8 +84,7 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 	}
 	res, err := storeGHRun(run, jobs, only, withRoot, o, path, sess, cfg, env)
 	if errors.Is(err, errRateLimit) {
-		fmt.Fprintf(env.stderr, "loghorn: GitHub's API rate limit is used up; stored %s, %d left. Import again after it resets (gh api rate_limit shows when); jobs already stored are skipped.\n",
-			plural(res.stored, "job"), res.left)
+		rateLimitStop(env.stderr, res.stored, res.left, 0)
 		return 1
 	}
 	if err != nil {
@@ -100,6 +99,90 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 	if res.stored > 0 || res.spans > 0 {
 		fmt.Fprintf(env.stderr, "loghorn: stored as test data in app %s (add -tests to query them); web view at %s?mode=tests\n",
 			importApp(o.app, o.src, repoOf(run, jobs)), sess.WebURL())
+	}
+	return 0
+}
+
+// rateLimitStop says a stored import stopped at GitHub's rate limit: stored
+// jobs are in, left jobs of the run it was on and runs of its window were not
+// reached.
+func rateLimitStop(w io.Writer, stored, left, runs int) {
+	more := fmt.Sprintf("%d left", left)
+	if runs > 0 {
+		more += ", and " + plural(runs, "run") + " not reached"
+	}
+	fmt.Fprintf(w, "loghorn: GitHub's API rate limit is used up; stored %s, %s. Import again after it resets (gh api rate_limit shows when); jobs already stored are skipped.\n",
+		plural(stored, "job"), more)
+}
+
+// storeSince stores every job of the completed runs -gh-since lists, newest
+// first, one run after another through storeGHRun, which skips the jobs serve
+// has. -gh-max-mb bounds the whole window: a run not reached when it is full
+// is not read, not even its jobs listed, and importing again continues with
+// it. GitHub's rate limit ends the import, what was stored kept.
+func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) int {
+	repo := sinceRepo(o.src.value)
+	runs := sinceRuns(o, repo, "", env.stderr)
+	since := o.since.UTC().Format(time.RFC3339)
+	if len(runs) == 0 {
+		fmt.Fprintln(env.stderr, "loghorn: no completed run since", since)
+		return 0
+	}
+	budget := o.gh.budget
+	var tot runStored
+	stored, unreadRuns := 0, 0
+	for i, r := range runs {
+		if budget.full() {
+			unreadRuns = len(runs) - i
+			break
+		}
+		run := ghjob.RunRef{Repo: repo, Run: strconv.FormatInt(r.ID, 10)}
+		jobs, err := windowJobs(run, env.stderr)
+		if errors.Is(err, ghjob.ErrRateLimited) {
+			rateLimitStop(env.stderr, tot.stored, 0, len(runs)-i)
+			return 1
+		}
+		if len(jobs) == 0 {
+			continue
+		}
+		if repo == "" {
+			repo = repoOf(run, jobs) // the current repository's name, for the app
+		}
+		res, err := storeGHRun(run, jobs, 0, true, o, path, sess, cfg, env)
+		tot.stored += res.stored
+		tot.skipped += res.skipped
+		tot.running += res.running
+		tot.unread += res.unread
+		tot.records += res.records
+		tot.spans += res.spans
+		tot.bytes += res.bytes
+		if res.stored > 0 || res.spans > 0 {
+			stored++
+		}
+		if errors.Is(err, errRateLimit) {
+			rateLimitStop(env.stderr, tot.stored, res.left, len(runs)-i-1)
+			return 1
+		}
+		if err != nil {
+			fmt.Fprintln(env.stderr, "loghorn:", err)
+			return 1
+		}
+	}
+	fmt.Fprint(env.stderr, limitWarning(tot.unread, unreadRuns, budget.used, true))
+	s := fmt.Sprintf("loghorn: stored %s of %s since %s", plural(tot.stored, "job"), plural(stored, "run"), since)
+	if tot.bytes > 0 {
+		s += " (" + byteSize(tot.bytes) + ")"
+	}
+	if tot.skipped > 0 {
+		s += fmt.Sprintf("; %d already stored", tot.skipped)
+	}
+	if tot.running > 0 {
+		s += fmt.Sprintf("; %d still running, not imported", tot.running)
+	}
+	fmt.Fprintln(env.stderr, s)
+	if tot.stored > 0 || tot.spans > 0 {
+		fmt.Fprintf(env.stderr, "loghorn: stored as test data in app %s (add -tests to query them); web view at %s?mode=tests\n",
+			importApp(o.app, o.src, repo), sess.WebURL())
 	}
 	return 0
 }

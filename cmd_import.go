@@ -239,8 +239,11 @@ func cmdImport(args []string, env cliEnv) int {
 	}
 	switch {
 	case !o.temp && since:
-		fmt.Fprintln(env.stderr, "loghorn: import -gh-since without -temp is not built yet")
-		return 1
+		path, sess, code, ok := importTarget(env)
+		if !ok {
+			return code
+		}
+		return storeSince(o, path, sess, cfg, env)
 	case !o.temp && o.src.github():
 		path, sess, code, ok := importTarget(env)
 		if !ok {
@@ -253,9 +256,6 @@ func cmdImport(args []string, env cliEnv) int {
 			return code
 		}
 		return storeLog(o, path, sess, cfg, env)
-	case since:
-		fmt.Fprintln(env.stderr, "loghorn: this form of import -temp is not built yet")
-		return 1
 	}
 	return importTemp(o, cfg, cwd, env)
 }

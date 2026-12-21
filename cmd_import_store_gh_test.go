@@ -229,3 +229,81 @@ func TestImportGHJobEarlierAttempt(t *testing.T) {
 		t.Errorf("test mode: %q, want job 12's 2 logs and its span, no root", got)
 	}
 }
+
+// stubCalled reports whether a request the stub gh in dir answered contains s.
+func stubCalled(t *testing.T, dir, s string) bool {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return strings.Contains(string(b), s)
+}
+
+// -gh-since asks for the window's completed runs (a workflow by file name, a
+// branch) and stores every job of both stub runs; again, it stores nothing.
+func TestImportSinceRequest(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, dir := withStubGH(t, nil)
+	r := e.importGH(t, env, 0, "-gh-since", "3d", "-gh-workflow", "ci.yml", "-gh-branch", "main", "https://github.com/o/r")
+	if !stubCalled(t, dir, "repos/o/r/actions/workflows/ci.yml/runs?created=>=") || !stubCalled(t, dir, "&status=completed&per_page=100&page=1&branch=main") {
+		t.Errorf("no runs request as expected:\n%s", readFile(t, filepath.Join(dir, "calls")))
+	}
+	wantStderr(t, r, "loghorn: stored 4 jobs of 2 runs since ",
+		"loghorn: stored as test data in app r (add -tests to query them); web view at http://127.0.0.1:")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n5\t10\n" {
+		t.Errorf("test mode: %q, want 5 logs and 10 spans", got)
+	}
+	resetCalls(t, dir)
+	r = e.importGH(t, env, 0, "-gh-since", "3d", "https://github.com/o/r")
+	if n := stubCalls(t, dir, "/logs"); n != 0 {
+		t.Errorf("%d log requests on the second import, want none", n)
+	}
+	wantStderr(t, r, "loghorn: stored 0 jobs of 0 runs since ", "; 4 already stored\n")
+}
+
+// A window past the API's 1,000 runs is imported as far as it goes, with a
+// warning.
+func TestImportSinceCutWarns(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, map[string]string{"runs.json": strings.Replace(stubRuns, `"total_count":2`, `"total_count":1500`, 1)})
+	r := e.importGH(t, env, 0, "-gh-since", "3d", "https://github.com/o/r")
+	wantStderr(t, r, "loghorn: warning: the window holds more than 1000 runs; importing the newest 1000 (narrow it with a later -gh-since, -gh-workflow or -gh-branch)\n",
+		"loghorn: stored 4 jobs of 2 runs since ")
+}
+
+// One -gh-max-mb spans the window: once run 900's logs pass it, run 901 is
+// not read, its jobs not even listed, and importing again continues.
+func TestImportSinceBudgetSpansWindow(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, dir := withStubGH(t, map[string]string{"log11.txt": bigLog})
+	r := e.importGH(t, env, 0, "-gh-since", "3d", "-gh-max-mb", "1", "https://github.com/o/r")
+	wantStderr(t, r, "loghorn: warning: 1 job log, and 1 run not read: ", "of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit); import again to continue\n",
+		"loghorn: stored 1 job of 1 run since ")
+	for _, s := range []string{"/runs/901/", "/jobs/21/", "/jobs/22/", "/jobs/12/logs"} {
+		if stubCalled(t, dir, s) {
+			t.Errorf("a request for %s was made", s)
+		}
+	}
+	resetCalls(t, dir)
+	r = e.importGH(t, env, 0, "-gh-since", "3d", "https://github.com/o/r")
+	if n, m := stubCalls(t, dir, "/jobs/11/logs"), stubCalls(t, dir, "/jobs/21/logs"); n != 0 || m != 1 {
+		t.Errorf("log requests: job 11 %d, job 21 %d; want 0 and 1", n, m)
+	}
+	wantStderr(t, r, "loghorn: stored 3 jobs of 2 runs since ", "; 1 already stored\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n20004\t10\n" {
+		t.Errorf("after the second import: %q", got)
+	}
+}
+
+// GitHub's rate limit in the middle of a window stops it with the rest counted.
+func TestImportSinceRateLimit(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, map[string]string{"ratelimit12": "x"})
+	r := e.importGH(t, env, 1, "-gh-since", "3d", "https://github.com/o/r")
+	wantStderr(t, r, "loghorn: GitHub's API rate limit is used up; stored 1 job, 1 left, and 1 run not reached. Import again after it resets")
+}

@@ -266,7 +266,9 @@ func importTemp(o importOpts, cfg config.Config, cwd string, env cliEnv) int {
 	}
 	var load tempLoad
 	var code int
-	if o.src.kind == "gh-run" && (o.gh.allJobs || o.gh.trace) {
+	if o.src.kind == "gh-since" {
+		load, code = tempSince(o, sockPath, cfg, cwd, env)
+	} else if o.src.kind == "gh-run" && (o.gh.allJobs || o.gh.trace) {
 		load, code = tempGHRun(o, sockPath, cfg, cwd, env)
 	} else {
 		load, code = tempLog(o, sockPath, cfg, cwd, env)

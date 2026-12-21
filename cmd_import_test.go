@@ -113,26 +113,6 @@ func TestImportUsageErrors(t *testing.T) {
 
 // -gh-since takes -gh-all-jobs, -gh-trace and -tests, which change nothing
 // there; a relative or RFC 3339 time parses.
-func TestImportSinceAccepts(t *testing.T) {
-	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
-	for v, want := range map[string]time.Time{
-		"3d":                   now.Add(-72 * time.Hour),
-		"1d12h":                now.Add(-36 * time.Hour),
-		"2026-12-13T10:00:00Z": time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC),
-	} {
-		got, err := parseSince(v, now)
-		if err != nil || !got.Equal(want) {
-			t.Errorf("parseSince(%q) = %v, %v; want %v", v, got, err, want)
-		}
-	}
-	testenv.SetHome(t, t.TempDir())
-	t.Chdir(t.TempDir())
-	code, stderr := runImport("-gh-since", "3d", "-gh-all-jobs", "-gh-trace", "-tests", "-gh-max-mb", "5", "-temp", "--", "true")
-	if code == 2 {
-		t.Errorf("code 2: %q", stderr)
-	}
-}
-
 func TestImportFilterViewUnknown(t *testing.T) {
 	for _, f := range []string{"-filter", "-view"} {
 		code, stderr := runImport(f, "f")
@@ -233,5 +213,23 @@ func TestJobAttrs(t *testing.T) {
 	got := jobAttrs("", "", ghjob.Job{ID: 5})
 	if want := map[string]string{"gh.job": "", "gh.job_id": "5"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("bare job: %v", got)
+	}
+}
+
+func TestParseSince(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	for v, want := range map[string]time.Time{
+		"3d":                   now.Add(-72 * time.Hour),
+		"1d12h":                now.Add(-36 * time.Hour),
+		"2026-12-13T10:00:00Z": time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC),
+	} {
+		got, err := parseSince(v, now)
+		if err != nil || !got.Equal(want) {
+			t.Errorf("parseSince(%q) = %v, %v; want %v", v, got, err, want)
+		}
+	}
+	_, err := parseSince("soon", now)
+	if want := `-gh-since "soon": want a relative time such as 3d or 12h, or RFC 3339`; err == nil || err.Error() != want {
+		t.Errorf("parseSince(soon) error %v, want %q", err, want)
 	}
 }
