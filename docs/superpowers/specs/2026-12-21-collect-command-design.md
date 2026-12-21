@@ -69,7 +69,10 @@ What the files hold:
   keeps metrics.
 - **B. loghorn's own record lines.** Simpler to import, but drops metrics
   and only loghorn reads them.
-- **C. Parquet.** Ties artifacts to loghorn's archive schema, which changes.
+- **C. Parquet.** Rejected by the user because it is versioned: the files
+  would carry loghorn's archive schema, which has migrations, so the
+  `loghorn-ci` a workflow pins and the loghorn on the dev machine would have
+  to match. OTLP/JSON is far more stable, so the two can be upgraded apart.
 
 ## The command
 
@@ -238,6 +241,9 @@ For whoever builds the artifact import:
   already stored. It is on the records of an app that honours the variable,
   and always in the summary.
 - A missing `ended` marks a run cut short.
+- The summary is the one file in loghorn's own format. It is a help, not a
+  requirement: the data files must import without it, or with a `version`
+  the reader doesn't know.
 - Order within a file is arrival order, not record time.
 - A last line with no newline is a request cut off by a kill and never
   acknowledged: ignore it.
