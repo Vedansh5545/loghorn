@@ -58,7 +58,10 @@ jobs:
         with:
           node-version: 24
       - name: test
-        run: go test ./...
+        # GitHub's Intel Macs run these tests about ten times slower than a
+        # developer's machine: duckstore alone passes go test's limit of 10
+        # minutes.
+        run: go test -timeout 30m ./...
       - name: build
         # DuckDB's cgo flags name -lstdc++ explicitly, which -static-libstdc++
         # doesn't rewrite. A search folder holding only libstdc++.a, ahead of

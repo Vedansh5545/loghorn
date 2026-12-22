@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -204,6 +205,10 @@ func TestAppsEmpty(t *testing.T) {
 func TestAppsBudget(t *testing.T) {
 	if raceEnabled {
 		t.Skip("wall-clock budget is not checked under the race detector")
+	}
+	// GitHub's Intel Macs are too slow for the time to say anything.
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
+		t.Skip("speed is not checked on Intel Macs")
 	}
 	s := New(ModeHistorical)
 	const n = 200000
