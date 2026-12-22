@@ -11,13 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
-	"github.com/jimbeveridge/loghorn/internal/testtmp"
-
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // serveEnv is an isolated environment for a serve and its clients: HOME,
@@ -28,11 +27,7 @@ type serveEnv struct {
 
 func newServeEnv(t *testing.T) serveEnv {
 	t.Helper()
-	sdir, err := os.MkdirTemp(testtmp.Root(), "lh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(sdir) })
+	sdir := socktest.Dir(t, "lh")
 	return serveEnv{home: t.TempDir(), data: t.TempDir(), socket: filepath.Join(sdir, "s.sock")}
 }
 
@@ -40,13 +35,15 @@ func newServeEnv(t *testing.T) serveEnv {
 // may run under one), with this env's HOME, LOGHORN_DATA_DIR and
 // LOGHORN_SOCKET appended, so they win.
 func (e serveEnv) environ() []string {
-	return append(append(os.Environ(), noAgent...), "HOME="+e.home, "LOGHORN_DATA_DIR="+e.data, "LOGHORN_SOCKET="+e.socket)
+	env := append(append(os.Environ(), noAgent...), testenv.HomeEnv(e.home)...)
+	return append(env, "LOGHORN_DATA_DIR="+e.data, "LOGHORN_SOCKET="+e.socket)
 }
 
 // cmd returns the binary's command in this environment.
 func (e serveEnv) cmd(t *testing.T, ctx context.Context, args ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, buildLoghorn(t), args...)
+	inGroup(cmd)
 	cmd.Env = e.environ()
 	cmd.Dir = t.TempDir()
 	return cmd
@@ -64,8 +61,11 @@ func (e serveEnv) startServe(t *testing.T, extra ...string) (*exec.Cmd, *lockedB
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		cmd.Process.Signal(syscall.SIGTERM)
+		terminate(cmd)
+		// Never hang a run on a serve that didn't stop.
+		stopped := time.AfterFunc(15*time.Second, func() { cmd.Process.Kill() })
 		cmd.Wait()
+		stopped.Stop()
 	})
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -103,7 +103,9 @@ func TestServeCommand(t *testing.T) {
 	if !strings.Contains(stderr.String(), "loghorn serve: web http://127.0.0.1:") {
 		t.Errorf("stderr = %q", stderr.String())
 	}
-	cmd.Process.Signal(syscall.SIGTERM)
+	if err := terminate(cmd); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
@@ -116,6 +118,48 @@ func TestServeCommand(t *testing.T) {
 	}
 	if _, err := os.Lstat(e.socket); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("socket left behind: %v", err)
+	}
+}
+
+// TestServeStopRequestExitsCleanly stops a real serve the way 'service stop'
+// and 'service uninstall' do on Windows (and an installer before it replaces
+// the files): with the socket's stop request. serve must exit 0 in the time
+// stop waits, remove its socket, release the data folder, and keep what it
+// stored.
+func TestServeStopRequestExitsCleanly(t *testing.T) {
+	e := newServeEnv(t)
+	cmd, stderr := e.startServe(t)
+	r := e.run(t, nil, nil, "run", "--", "sh", "-c",
+		`echo '{"labels":{"schema":"app"},"message":"before-stop"}'`)
+	if r.code != 0 {
+		t.Fatalf("run: code %d stderr %q", r.code, r.stderr)
+	}
+	e.waitLog(t, `"message":"before-stop"`)
+
+	if err := sock.RequestStop(e.socket); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve exited with %v; stderr:\n%s", err, stderr.String())
+		}
+	case <-time.After(serviceStopWait):
+		t.Fatalf("serve still running %s after the stop request; stderr:\n%s", serviceStopWait, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "loghorn serve: stopped") {
+		t.Errorf("stderr lacks the stop line:\n%s", stderr.String())
+	}
+	if _, err := os.Lstat(e.socket); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("socket left behind: %v", err)
+	}
+
+	// The data folder's lock is free and the store reopens with the record.
+	e.startServe(t)
+	if !strings.Contains(e.stored(t), `"message":"before-stop"`) {
+		t.Fatal("the record stored before the stop is gone")
 	}
 }
 
@@ -149,27 +193,28 @@ func TestServeBadConfigExit2(t *testing.T) {
 	e := newServeEnv(t)
 	p := filepath.Join(e.home, ".config", "loghorn", "config.toml")
 	os.MkdirAll(filepath.Dir(p), 0o755)
-	os.WriteFile(p, []byte("[run]\nserve-down = \"x\"\n"), 0o644)
+	os.WriteFile(p, []byte("[serve]\nweb-port = 70000\n"), 0o644)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := e.cmd(t, ctx, "serve")
 	cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME=")
 	out, _ := cmd.CombinedOutput()
-	if cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "serve-down") {
+	if cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), "web-port") {
 		t.Fatalf("exit %d; output:\n%s", cmd.ProcessState.ExitCode(), out)
 	}
 }
 
 func TestRunPassesChildFlags(t *testing.T) {
-	r := runLoghorn(t, t.TempDir(), nil, "run", "sh", "-c", "echo $0", "-filter")
+	r := runLoghorn(t, t.TempDir(), nil, "run", "-spool", "sh", "-c", "echo $0", "-filter")
 	if r.code != 0 || r.stdout != "-filter\n" {
 		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
 }
 
 func TestShortcuts(t *testing.T) {
+	// The -- shortcut is run: with no serve and no -spool it refuses.
 	r := runLoghorn(t, t.TempDir(), nil, "--", "echo", "hi")
-	if r.code != 0 || r.stdout != "hi\n" {
+	if r.code != 1 || !strings.Contains(r.stderr, "Rerun with -spool") {
 		t.Fatalf("-- shortcut: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
 	r = runLoghorn(t, t.TempDir(), nil, "http://127.0.0.1:1/?q=%7B%7D")

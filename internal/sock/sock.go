@@ -10,12 +10,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -129,6 +131,10 @@ type Session struct {
 	OneShot bool `json:"oneShot,omitempty"`
 	// Host is serve's own host.name; "" from a serve older than the focus.
 	Host string `json:"host,omitempty"`
+	// Temp is the store of 'loghorn import -temp': it takes no records.
+	Temp bool `json:"temp,omitempty"`
+	// Source is what a non-live view opened (a file, "stdin", a GitHub job).
+	Source string `json:"source,omitempty"`
 }
 
 // WebURL is the web page's address.
@@ -142,6 +148,64 @@ func (s Session) OTLPEndpoint() string { return "http://127.0.0.1:" + strconv.It
 // takes it with OTEL_EXPORTER_OTLP_PROTOCOL=grpc.
 func (s Session) OTLPGRPCEndpoint() string {
 	return "http://127.0.0.1:" + strconv.Itoa(s.OTLPGRPCPort)
+}
+
+// StopPath is serve's stop request, taken on the socket only (POST).
+const StopPath = "/api/stop"
+
+// ImportPath is serve's stored import, taken on the socket only (POST). The
+// body is application/x-ndjson: line 1 an ImportHeader, then one
+// {"line":"…"} or {"span":{…}} per input line. The answer is 200 with an
+// ImportResult, sent once everything is written.
+const ImportPath = "/api/import"
+
+// ImportHeader is the first line of an import body.
+type ImportHeader struct {
+	App   string            `json:"app"`
+	RunID string            `json:"run_id"`
+	Input json.RawMessage   `json:"input,omitempty"` // config.Input as JSON
+	Attrs map[string]string `json:"attrs,omitempty"`
+}
+
+// ImportResult is serve's answer to an import: lines stored (plain or JSON),
+// spans stored, and body lines it could not use.
+type ImportResult struct {
+	Records int `json:"records"`
+	Spans   int `json:"spans"`
+	Skipped int `json:"skipped"`
+}
+
+// ErrStopUnsupported is RequestStop's answer from a serve older than the
+// stop request: the caller can only end its process.
+var ErrStopUnsupported = errors.New("this serve predates the stop request")
+
+// RequestStop asks the serve answering on path to stop, and returns once it
+// has taken the request: serve then closes as on Ctrl-C. A serve inside
+// 'loghorn run -serve' refuses, with an error naming why.
+func RequestStop(path string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://loghorn"+StopPath, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := Client(path).Do(req)
+	if err != nil {
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return fmt.Errorf("%w (no answer on %s)", ErrNotRunning, path)
+		}
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
+		return fmt.Errorf("%s: %w", path, ErrStopUnsupported)
+	}
+	if resp.StatusCode != http.StatusAccepted {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("%s: serve refused to stop: %s", path, strings.TrimSpace(string(msg)))
+	}
+	return nil
 }
 
 // Probe asks the serve on path for its session. Nothing answering is

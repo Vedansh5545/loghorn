@@ -22,6 +22,8 @@ type fake struct {
 	spawn  [][]string
 	// sdEnv is what systemctl --user show-environment prints.
 	sdEnv string
+	// env is the environment of the last spawn.
+	env []string
 }
 
 func (f *fake) run(name string, args ...string) (string, error) {
@@ -60,8 +62,9 @@ func newHost(t *testing.T, goos string) (Host, *fake) {
 		Getenv:   func(k string) string { return env[k] },
 		Run:      f.run,
 		Registry: f,
-		Spawn: func(exe string, args []string) error {
+		Spawn: func(exe string, args, env []string) error {
 			f.spawn = append(f.spawn, append([]string{exe}, args...))
+			f.env = env
 			return nil
 		},
 	}, f
@@ -306,8 +309,12 @@ func TestWindowsInstallStartUninstall(t *testing.T) {
 	if len(f.spawn) != 0 {
 		t.Fatal("install spawned serve itself")
 	}
+	h.SpawnEnv = []string{"A=1"}
 	if err := Start(h); err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(f.env, h.SpawnEnv) {
+		t.Fatalf("spawn env %q", f.env)
 	}
 	want := []string{s.Exe, "serve", "-log", log, "-data", `\\srv\share\lh data\`}
 	if len(f.spawn) != 1 || !slices.Equal(f.spawn[0], want) {

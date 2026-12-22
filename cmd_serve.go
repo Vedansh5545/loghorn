@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"syscall"
 
@@ -23,8 +24,8 @@ import (
 const serveUsage = `Usage: loghorn serve [flags]
 
 Run the store until SIGTERM or Ctrl-C: receive OTLP logs and traces from apps
-and the records 'loghorn run' sends, keep them in the data folder, and serve
-the web explorer. It stays in the foreground; start it from a terminal or
+and the records received from 'loghorn run', keep them in the data folder, and
+serve the web explorer. It stays in the foreground; start it from a terminal or
 install it as a login service. Its own log goes to stderr (or -log). It
 refuses to start from an AI coding agent's shell (CLAUDECODE, AI_AGENT or
 CODEX_SANDBOX set) unless LOGHORN_ALLOW_AGENT=1.
@@ -33,7 +34,7 @@ CODEX_SANDBOX set) unless LOGHORN_ALLOW_AGENT=1.
 func cmdServe(args []string, env cliEnv) int {
 	fs := newFlagSet("serve", serveUsage, env)
 	data := fs.String("data", "", "data folder (default $"+datadir.EnvVar+", else the per-user folder)")
-	socket := fs.String("socket", "", "unix socket clients find serve by (default $"+sock.EnvVar+", else /tmp/loghorn.sock)")
+	socket := fs.String("socket", "", "unix socket clients find serve by (default $"+sock.EnvVar+", else "+defaultSocketName()+")")
 	webPort := fs.Int("web-port", -1, fmt.Sprintf("web explorer port (default [serve] web-port, else %d; 0 picks a free one)", config.DefaultWebPort))
 	otlpPort := fs.Int("otlp-http-port", -1, fmt.Sprintf("OTLP/HTTP port (default [serve] otlp-http-port, else %d; 0 picks a free one)", config.DefaultOTLPHTTPPort))
 	grpcPort := fs.Int("otlp-grpc-port", -1, fmt.Sprintf("OTLP/gRPC port (default [serve] otlp-grpc-port, else %d; 0 picks a free one)", config.DefaultOTLPGRPCPort))
@@ -109,7 +110,10 @@ func cmdServe(args []string, env cliEnv) int {
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-srv.StopRequested(): // 'loghorn service stop'
+	}
 	stop()
 	if err := srv.Close(); err != nil {
 		fmt.Fprintln(log, "loghorn serve: closing:", err)
@@ -207,4 +211,12 @@ func loadRepoConfig(env cliEnv) (cfg config.Config, path, cwd string, code int, 
 		return config.Config{}, "", "", 2, false
 	}
 	return cfg, path, cwd, 0, true
+}
+
+// defaultSocketName is sock.DefaultPath's fallback as help shows it.
+func defaultSocketName() string {
+	if runtime.GOOS == "windows" {
+		return `%LOCALAPPDATA%\loghorn\loghorn.sock`
+	}
+	return "/tmp/loghorn.sock"
 }

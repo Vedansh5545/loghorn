@@ -146,6 +146,15 @@ func (q *Query) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// MatchOnly returns q without what only shapes a result (the view, sort,
+// groups, metrics, graph settings, columns, limit and offset), leaving how
+// it matches records: range, search, filters and focus.
+func (q Query) MatchOnly() Query {
+	q.View, q.Sort, q.GroupBy, q.Aggregates, q.Plot, q.Order = "", Sort{}, nil, nil, nil, nil
+	q.Top, q.Columns, q.Limit, q.Offset, q.Bucket, q.Chart = 0, nil, 0, 0, "", ""
+	return q
+}
+
 // FillOn reports whether fill adds columns: Fill when set, otherwise on
 // exactly when no column is pinned.
 func (q Query) FillOn() bool {
@@ -230,7 +239,7 @@ func parseOperand(t schema.Type, v string) (target, error) {
 		}
 		out.f = n
 	case schema.TTimestamp:
-		tm, err := parseTime(v)
+		tm, err := ParseTime(v)
 		if err != nil {
 			return out, fmt.Errorf("%q is not a timestamp", v)
 		}
@@ -247,8 +256,8 @@ func parseOperand(t schema.Type, v string) (target, error) {
 	return out, nil
 }
 
-// parseTime accepts RFC 3339 or "2006-01-02 15:04:05[.000]" in local time.
-func parseTime(v string) (time.Time, error) {
+// ParseTime accepts RFC 3339 or "2006-01-02 15:04:05[.000]" in local time.
+func ParseTime(v string) (time.Time, error) {
 	v = strings.TrimSpace(v)
 	if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
 		return t, nil

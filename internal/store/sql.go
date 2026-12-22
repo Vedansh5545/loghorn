@@ -116,8 +116,10 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite, 
 	core, views := duckstore.ModelDDL(model)
 	defer s.read()()
 	var res SQLResult
+	columns := 0 // of a result that ran out of memory
 	err = s.e.WithModel(ctx, core, views, func() error {
-		return s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
+		done := false
+		err := s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
 			if err := duckstore.CheckReadOnly(ctx, conn, q); err != nil {
 				return err
 			}
@@ -125,43 +127,126 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite, 
 			// so the row cap goes into the query. Text the wrapper cannot
 			// hold (such as a comment after a ;) is refused, never run
 			// without the cap.
-			run := "SELECT * FROM (\n" + q + "\n) LIMIT " + strconv.Itoa(max+1)
-			if duckstore.CheckReadOnly(ctx, conn, run) != nil {
+			if duckstore.CheckReadOnly(ctx, conn, capped(q, max)) != nil {
 				return errTrailingText
 			}
-			rows, err := conn.QueryContext(ctx, run)
-			if err != nil {
-				return unwrapLines(err)
-			}
-			defer rows.Close()
-			if res.Columns, err = rows.Columns(); err != nil {
-				return err
-			}
-			for rows.Next() {
-				if len(res.Rows) == max {
-					res.Truncated = true
-					break
-				}
-				vals := make([]any, len(res.Columns))
-				ptrs := make([]any, len(vals))
-				for i := range vals {
-					ptrs[i] = &vals[i]
-				}
-				if err := rows.Scan(ptrs...); err != nil {
-					return err
-				}
-				for i, v := range vals {
-					vals[i] = duckstore.SQLValue(v)
-					if f, ok := vals[i].(float64); ok {
-						vals[i] = query.Round15(f) // as exports round computed numbers
-					}
-				}
-				res.Rows = append(res.Rows, vals)
-			}
-			return unwrapLines(rows.Err())
+			var err error
+			res, done, err = runTopN(ctx, conn, q, max)
+			return err
 		})
+		if done || err != nil {
+			return err
+		}
+		// A transaction of its own: a failed step has ended the first.
+		err = s.e.ReadOnly(ctx, func(conn *sql.Conn) (err error) {
+			res, err = runCapped(ctx, conn, q, max)
+			return err
+		})
+		if outOfMemory(err) {
+			columns = s.countColumns(ctx, q)
+		}
+		return err
 	})
-	return res, dottedHint(err, q, tables)
+	return res, memoryHint(dottedHint(err, q, tables), q, columns)
+}
+
+// countColumns is how many columns q's result has, without running q, or 0
+// when that can't be told (ctx has ended, say).
+func (s *Store) countColumns(ctx context.Context, q string) (n int) {
+	err := s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
+		return conn.QueryRowContext(ctx, "SELECT count(*) FROM (DESCRIBE\n"+q+"\n)").Scan(&n)
+	})
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// capped is q as SQL runs it: at most max+1 rows, one more than it returns,
+// to tell whether there are more.
+func capped(q string, max int) string {
+	return "SELECT * FROM (\n" + q + "\n) LIMIT " + strconv.Itoa(max+1)
+}
+
+// runCapped runs q under the row cap max.
+func runCapped(ctx context.Context, conn *sql.Conn, q string, max int) (SQLResult, error) {
+	rows, err := conn.QueryContext(ctx, capped(q, max))
+	if err != nil {
+		return SQLResult{}, unwrapLines(err)
+	}
+	defer rows.Close()
+	var res SQLResult
+	if res.Columns, err = rows.Columns(); err != nil {
+		return SQLResult{}, err
+	}
+	for rows.Next() {
+		if len(res.Rows) == max {
+			res.Truncated = true
+			break
+		}
+		vals := make([]any, len(res.Columns))
+		ptrs := make([]any, len(vals))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return SQLResult{}, err
+		}
+		for i, v := range vals {
+			vals[i] = duckstore.SQLValue(v)
+			if f, ok := vals[i].(float64); ok {
+				vals[i] = query.Round15(f) // as exports round computed numbers
+			}
+		}
+		res.Rows = append(res.Rows, vals)
+	}
+	return res, unwrapLines(rows.Err())
+}
+
+// topNFailed is told why a query FindTopN split ran as written after all; a
+// test replaces it.
+var topNFailed = func(q string, err error) {}
+
+// runTopN runs q in the two steps of duckstore.TopN when it has that shape.
+// ok is false when it hasn't, or when a step fails: the query then runs as
+// written, so its caller sees the error of its own text. Only an ended ctx
+// is an error here. Both steps run on conn, whose transaction gives them the
+// same records and the same now(); a failed step aborts that transaction.
+func runTopN(ctx context.Context, conn *sql.Conn, q string, max int) (res SQLResult, ok bool, err error) {
+	top, ok := duckstore.FindTopN(ctx, conn, q, max+1)
+	if !ok {
+		return SQLResult{}, false, ctx.Err()
+	}
+	ids, err := queryIDs(ctx, conn, top.IDs)
+	if err == nil {
+		res, err = runCapped(ctx, conn, top.Rows(ids), max)
+	}
+	if err == nil {
+		return res, true, nil
+	}
+	if ctx.Err() != nil {
+		return SQLResult{}, false, err
+	}
+	topNFailed(q, err)
+	return SQLResult{}, false, nil
+}
+
+// queryIDs is the one BIGINT column q returns.
+func queryIDs(ctx context.Context, conn *sql.Conn, q string) ([]int64, error) {
+	rows, err := conn.QueryContext(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // modelTables is the logs and spans tables, each with its source's schema
@@ -320,4 +405,19 @@ func keepReadOnly(ctx context.Context, db *sql.DB, bodies map[string]string, war
 		out[id] = body
 	}
 	return out
+}
+
+// StoredSpansSQL is the SQL a stored GitHub import asks /api/sql (in test
+// mode) to learn which of ids, span IDs of spans that started in [from, to),
+// are stored. It reads span_id and the time column only, and the time bound
+// prunes archives (TestDedupQueryPrunesArchives).
+func StoredSpansSQL(ids []string, from, to time.Time) string {
+	quoted := make([]string, len(ids))
+	for i, id := range ids {
+		quoted[i] = "'" + strings.ReplaceAll(id, "'", "''") + "'"
+	}
+	const ts = "2006-01-02 15:04:05.999999-07:00"
+	return "SELECT span_id FROM spans\nWHERE span_id IN (" + strings.Join(quoted, ", ") + ")\n" +
+		"  AND time >= TIMESTAMPTZ '" + from.UTC().Format(ts) + "'\n" +
+		"  AND time <  TIMESTAMPTZ '" + to.UTC().Format(ts) + "'"
 }

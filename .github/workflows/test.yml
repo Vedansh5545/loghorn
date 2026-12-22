@@ -1,54 +1,54 @@
 name: test
 
-# Builds and tests every release target on its own runner: loghorn needs cgo
-# (DuckDB), so nothing cross-compiles. release.yml and nightly.yml call this
-# with package: true to get the archives they publish, so a release is
-# exactly what CI built and tested.
-
+# Changes no test reads don't run the tests: packaging (packaging.yml checks
+# it), Markdown and docs other than README.md (TestReadmeUsageMatchesHelp
+# reads it), the logo files and the release workflow. One `paths` list, not
+# paths-ignore: only `paths` can take README.md back in after excluding *.md.
 on:
   push:
-    # Tags go through release.yml, which runs this itself.
-    branches: ['**']
+    paths:
+      - "**"
+      - "!packaging/**"
+      - "!docs/**"
+      - "!images/**"
+      - "!**/*.md"
+      - "!LICENSE"
+      - "!install.sh"
+      - "!.github/workflows/release.yml"
+      - "!.github/workflows/packaging.yml"
+      # A later pattern wins: README.md runs the tests again.
+      - "README.md"
   pull_request:
-  workflow_call:
-    inputs:
-      package:
-        description: Upload an archive per target as an artifact.
-        type: boolean
-        default: false
-      version:
-        description: The version in archive names (v1.2.3 or nightly).
-        type: string
-        default: ''
+    paths:
+      - "**"
+      - "!packaging/**"
+      - "!docs/**"
+      - "!images/**"
+      - "!**/*.md"
+      - "!LICENSE"
+      - "!install.sh"
+      - "!.github/workflows/release.yml"
+      - "!.github/workflows/packaging.yml"
+      # A later pattern wins: README.md runs the tests again.
+      - "README.md"
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: ${{ matrix.goos }}/${{ matrix.goarch }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # The five targets DuckDB ships prebuilt libraries for.
-          - { goos: darwin, goarch: arm64, runner: macos-latest }
-          - { goos: darwin, goarch: amd64, runner: macos-26-intel }
-          - { goos: linux, goarch: amd64, runner: ubuntu-latest }
-          - { goos: linux, goarch: arm64, runner: ubuntu-24.04-arm }
-          - { goos: windows, goarch: amd64, runner: windows-latest }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+        # macOS runners queue for minutes: run them on pull requests only.
+        # Windows runs on every push: main takes commits without a PR.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest","macos-latest","windows-latest"]') || fromJSON('["ubuntu-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
-    env:
-      CGO_ENABLED: '1'
     steps:
       - uses: actions/checkout@v7
-        with:
-          # Tags let go build stamp the module version (loghorn's version()).
-          fetch-depth: ${{ inputs.package && '0' || '1' }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -57,29 +57,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      # DuckDB's Go bindings document MSYS2's UCRT64 gcc for Windows; the
-      # image's own gcc is a different MinGW build.
-      - uses: msys2/setup-msys2@v2
-        if: matrix.goos == 'windows'
-        id: msys2
-        with:
-          msystem: UCRT64
-          install: mingw-w64-ucrt-x86_64-gcc
-          path-type: inherit
-      - name: put UCRT64 gcc first on PATH
-        if: matrix.goos == 'windows'
-        env:
-          MSYS2: ${{ steps.msys2.outputs.msys2-location }}
-        # The Windows form: go.exe reads PATH and can't resolve a /d/... path.
-        run: echo "$MSYS2\\ucrt64\\bin" >> "$GITHUB_PATH"
-      - name: toolchain
-        run: |
-          go version
-          go env CC
-          gcc --version | head -1
-          if [ "$RUNNER_OS" = Windows ]; then cmd //c where gcc; fi
+      # A local action, so it runs after checkout.
+      - name: DuckDB (Windows)
+        if: runner.os == 'Windows'
+        uses: ./.github/actions/duckdb-windows
       - name: gofmt
-        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        # A Windows checkout has CRLF line ends, which gofmt reports.
+        if: runner.os != 'Windows'
         run: |
           unformatted=$(gofmt -l .)
           if [ -n "$unformatted" ]; then
@@ -87,40 +71,9 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
-      # Before the tests, and outside the checkout: go build stamps the
-      # version from the tag only when the tree has no untracked files.
-      - name: build
-        run: go build -trimpath -ldflags="-s -w" -o "$RUNNER_TEMP/dist/" .
       - name: vet
         run: go vet ./...
       - name: test
-        # The race detector runs on Linux amd64 only; the others check the
+        # The race detector runs on Linux only; macOS and Windows check the
         # platform.
-        run: go test ${{ matrix.goos == 'linux' && matrix.goarch == 'amd64' && '-race' || '' }} ./...
-      - name: package
-        if: inputs.package
-        env:
-          VERSION: ${{ inputs.version }}
-          TARGET: ${{ matrix.goos }}_${{ matrix.goarch }}
-        run: |
-          name="loghorn_${VERSION#v}_${TARGET}"
-          mkdir -p "pkg/$name"
-          dist="$RUNNER_TEMP/dist"
-          if command -v cygpath > /dev/null; then dist=$(cygpath -u "$dist"); fi
-          cp "$dist"/loghorn* LICENSE README.md "pkg/$name/"
-          go version -m "pkg/$name"/loghorn* | head -3
-          cd pkg
-          if [ "${{ matrix.goos }}" = windows ]; then
-            7z a -tzip "$name.zip" "$name" > /dev/null
-          else
-            tar -czf "$name.tar.gz" "$name"
-          fi
-          rm -r "$name"
-          ls -l
-      - uses: actions/upload-artifact@v7
-        if: inputs.package
-        with:
-          name: loghorn-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: pkg/*
-          if-no-files-found: error
-          retention-days: 7
+        run: go test ${{ runner.os == 'Linux' && '-race' || '' }} ./...

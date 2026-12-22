@@ -253,14 +253,6 @@ func TestRunFilterStillLocal(t *testing.T) {
 	e.waitLog(t, `"severity":"INFO","message":"i"}`, `"severity":"ERROR","message":"e"}`)
 }
 
-func TestRunServeDownStillRunsChild(t *testing.T) {
-	e := newServeEnv(t)
-	r := e.run(t, nil, nil, "run", "-serve-down", "skip", "--", "echo", "hi")
-	if r.code != 0 || r.stdout != "hi\n" || !strings.Contains(r.stderr, "loghorn serve isn't running") {
-		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
-	}
-}
-
 // incomingDirs lists the run folders under the data folder's incoming/.
 func (e serveEnv) incomingDirs(t *testing.T) []string {
 	t.Helper()
@@ -278,10 +270,10 @@ func (e serveEnv) incomingDirs(t *testing.T) []string {
 	return out
 }
 
-func TestServeDownRecord(t *testing.T) {
+func TestServeDownSpool(t *testing.T) {
 	e := newServeEnv(t)
-	r := e.run(t, nil, nil, "run", "--", "echo", "hi")
-	if r.code != 0 || r.stdout != "hi\n" || !strings.Contains(r.stderr, "serve isn't running; recording this run to "+filepath.Join(e.data, "incoming")) {
+	r := e.run(t, nil, nil, "run", "-spool", "--", "echo", "hi")
+	if r.code != 0 || r.stdout != "hi\n" || !strings.Contains(r.stderr, "loghorn: warning: serve isn't running; spooling this run to "+filepath.Join(e.data, "incoming")) {
 		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
 	dirs := e.incomingDirs(t)
@@ -295,9 +287,24 @@ func TestServeDownRecord(t *testing.T) {
 	}
 }
 
+// With serve answering, -spool does nothing: the run goes to serve and
+// nothing is spooled.
+func TestSpoolIgnoredWhenServeRuns(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	r := e.run(t, nil, nil, "run", "-spool", "--", "echo", "spool-ignored")
+	if r.code != 0 || r.stdout != "spool-ignored\n" || strings.Contains(r.stderr, "spool") {
+		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	e.waitLog(t, "spool-ignored\n")
+	if dirs := e.incomingDirs(t); len(dirs) != 0 {
+		t.Fatalf("spooled with serve running: %v", dirs)
+	}
+}
+
 func TestServeDownChildOTLPRecorded(t *testing.T) {
 	e := newServeEnv(t)
-	r := e.run(t, nil, []string{"LOGHORN_TEST_HELPER=otel-child", "OTEL_SERVICE_NAME=e2e"}, "run", "--", os.Args[0])
+	r := e.run(t, nil, []string{"LOGHORN_TEST_HELPER=otel-child", "OTEL_SERVICE_NAME=e2e"}, "run", "-spool", "--", os.Args[0])
 	if r.code != 3 {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
 	}
@@ -311,7 +318,7 @@ func TestServeDownChildOTLPRecorded(t *testing.T) {
 
 func TestServeDownGRPCChildOTLPRecorded(t *testing.T) {
 	e := newServeEnv(t)
-	r := e.run(t, nil, []string{"LOGHORN_TEST_HELPER=otel-grpc-child", "OTEL_SERVICE_NAME=e2e"}, "run", "-grpc", "--", os.Args[0])
+	r := e.run(t, nil, []string{"LOGHORN_TEST_HELPER=otel-grpc-child", "OTEL_SERVICE_NAME=e2e"}, "run", "-spool", "-grpc", "--", os.Args[0])
 	if r.code != 3 {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
 	}
@@ -325,7 +332,7 @@ func TestServeDownGRPCChildOTLPRecorded(t *testing.T) {
 
 func TestRunWithoutGRPCHintsOnGRPCChild(t *testing.T) {
 	e := newServeEnv(t)
-	r := e.run(t, nil, []string{"LOGHORN_TEST_HELPER=otel-grpc-child", "OTEL_SERVICE_NAME=e2e"}, "run", "--", os.Args[0])
+	r := e.run(t, nil, []string{"LOGHORN_TEST_HELPER=otel-grpc-child", "OTEL_SERVICE_NAME=e2e"}, "run", "-spool", "--", os.Args[0])
 	if r.code != 3 {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
 	}
@@ -334,19 +341,54 @@ func TestRunWithoutGRPCHintsOnGRPCChild(t *testing.T) {
 	}
 }
 
-func TestServeDownSkip(t *testing.T) {
+// Without -spool, a run with serve down fails before the command starts,
+// and says how to spool instead.
+func TestServeDownFails(t *testing.T) {
 	e := newServeEnv(t)
-	r := e.run(t, nil, nil, "run", "-serve-down", "skip", "--", "echo", "hi")
-	if r.code != 0 || r.stdout != "hi\n" || len(e.incomingDirs(t)) != 0 {
-		t.Fatalf("code %d stdout %q stderr %q incoming %v", r.code, r.stdout, r.stderr, e.incomingDirs(t))
+	marker := filepath.Join(t.TempDir(), "ran")
+	r := e.run(t, nil, nil, "run", "--", "touch", marker)
+	if r.code != 1 || !strings.Contains(r.stderr, "loghorn serve isn't running") || !strings.Contains(r.stderr, "Rerun with -spool") {
+		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the command ran")
+	}
+	if dirs := e.incomingDirs(t); len(dirs) != 0 {
+		t.Fatalf("spooled without -spool: %v", dirs)
 	}
 }
 
-func TestServeDownFail(t *testing.T) {
+func TestSpoolFromUserConfig(t *testing.T) {
 	e := newServeEnv(t)
+	p := filepath.Join(e.home, ".config", "loghorn", "config.toml")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte("[run]\nspool = true\n"), 0o644)
+	r := e.run(t, nil, []string{"XDG_CONFIG_HOME="}, "run", "--", "echo", "hi")
+	if r.code != 0 || len(e.incomingDirs(t)) != 1 || !strings.Contains(r.stderr, "spooling this run") {
+		t.Fatalf("code %d stderr %q incoming %v", r.code, r.stderr, e.incomingDirs(t))
+	}
+	// -spool=false overrides the config.
 	marker := filepath.Join(t.TempDir(), "ran")
-	r := e.run(t, nil, nil, "run", "-serve-down", "fail", "--", "touch", marker)
-	if r.code != 1 || !strings.Contains(r.stderr, "loghorn serve isn't running") {
+	r = e.run(t, nil, []string{"XDG_CONFIG_HOME="}, "run", "-spool=false", "--", "touch", marker)
+	if r.code != 1 || !strings.Contains(r.stderr, "Rerun with -spool") {
+		t.Fatalf("-spool=false: code %d stderr %q", r.code, r.stderr)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("-spool=false: the command ran")
+	}
+}
+
+// -spool that can't set up its folder fails the run rather than running the
+// command unrecorded.
+func TestSpoolSetupFailureFails(t *testing.T) {
+	e := newServeEnv(t)
+	notDir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "ran")
+	r := e.run(t, nil, []string{"LOGHORN_DATA_DIR=" + notDir}, "run", "-spool", "--", "touch", marker)
+	if r.code != 1 || !strings.Contains(r.stderr, "this run can't be spooled") || !strings.Contains(r.stderr, "not running the command") {
 		t.Fatalf("code %d stderr %q", r.code, r.stderr)
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
@@ -354,22 +396,17 @@ func TestServeDownFail(t *testing.T) {
 	}
 }
 
-func TestServeDownBadFlag(t *testing.T) {
+// Piped input with serve down is neither read nor recorded without -spool;
+// with it, it is copied through and spooled.
+func TestServeDownPipe(t *testing.T) {
 	e := newServeEnv(t)
-	r := e.run(t, nil, nil, "run", "-serve-down", "maybe", "--", "true")
-	if r.code != 2 || !strings.Contains(r.stderr, "record, skip, fail") {
-		t.Fatalf("code %d stderr %q", r.code, r.stderr)
+	r := e.run(t, strings.NewReader("one\n"), nil, "run")
+	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "Not reading the piped input. Rerun with -spool") {
+		t.Fatalf("no -spool: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
-}
-
-func TestServeDownFromUserConfig(t *testing.T) {
-	e := newServeEnv(t)
-	p := filepath.Join(e.home, ".config", "loghorn", "config.toml")
-	os.MkdirAll(filepath.Dir(p), 0o755)
-	os.WriteFile(p, []byte("[run]\nserve-down = \"skip\"\n"), 0o644)
-	r := e.run(t, nil, []string{"XDG_CONFIG_HOME="}, "run", "--", "echo", "hi")
-	if r.code != 0 || len(e.incomingDirs(t)) != 0 || !strings.Contains(r.stderr, "running without recording") {
-		t.Fatalf("code %d stderr %q incoming %v", r.code, r.stderr, e.incomingDirs(t))
+	r = e.run(t, strings.NewReader("one\n"), nil, "run", "-spool")
+	if r.code != 0 || r.stdout != "one\n" || len(e.incomingDirs(t)) != 1 {
+		t.Fatalf("-spool: code %d stdout %q stderr %q incoming %v", r.code, r.stdout, r.stderr, e.incomingDirs(t))
 	}
 }
 
@@ -377,8 +414,8 @@ func TestServeDownTwoRuns(t *testing.T) {
 	e := newServeEnv(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	a := e.cmd(t, ctx, "run", "--", "sh", "-c", "echo a; sleep 1")
-	b := e.cmd(t, ctx, "run", "--", "sh", "-c", "echo b; sleep 1")
+	a := e.cmd(t, ctx, "run", "-spool", "--", "sh", "-c", "echo a; sleep 1")
+	b := e.cmd(t, ctx, "run", "-spool", "--", "sh", "-c", "echo b; sleep 1")
 	if err := a.Start(); err != nil {
 		t.Fatal(err)
 	}

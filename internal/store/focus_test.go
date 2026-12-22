@@ -255,10 +255,7 @@ func TestAggregateFocus(t *testing.T) {
 	}
 	s.Flush()
 	f := &query.Focus{Constraints: map[query.Facet]*string{query.FacetBranch: sp("main")}}
-	got, err := s.AggregateRecords("GET /a", "shop", time.Time{}, time.Time{}, f)
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := aggregate(t, s, query.Query{App: "shop", Range: rng(time.Time{}, time.Time{}), Filters: named("GET /a"), Focus: f}).Records
 	if ids := spanIDs(got); !reflect.DeepEqual(ids, []string{"11", "12", "31"}) {
 		t.Errorf("main = %v; want [11 12 31]", ids)
 	}
@@ -266,8 +263,8 @@ func TestAggregateFocus(t *testing.T) {
 		t.Errorf("the caller's focus was changed: App %q", f.App)
 	}
 	// All apps: the focus does not apply.
-	got, err = s.AggregateRecords("GET /a", "*", time.Time{}, time.Time{}, f)
-	if ids := spanIDs(got); err != nil || !reflect.DeepEqual(ids, []string{"11", "12", "21", "31"}) {
-		t.Errorf("All apps = %v, %v", ids, err)
+	got = aggregate(t, s, query.Query{App: "*", Range: rng(time.Time{}, time.Time{}), Filters: named("GET /a"), Focus: f}).Records
+	if ids := spanIDs(got); !reflect.DeepEqual(ids, []string{"11", "12", "21", "31"}) {
+		t.Errorf("All apps = %v", ids)
 	}
 }

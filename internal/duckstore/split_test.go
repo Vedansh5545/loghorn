@@ -145,6 +145,8 @@ func readSplit(t *testing.T, dir string) splitState {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
+	rows.Close()
+	detach(t, e, "f")
 	return st
 }
 
@@ -183,6 +185,7 @@ func pendingKey(t *testing.T, dir string) bool {
 	if err := e.wc.QueryRowContext(bg, "SELECT count(*) FROM f.main."+MetaTable+" WHERE key = ?", testSplitKey).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
+	detach(t, e, "f")
 	return n > 0
 }
 
@@ -333,6 +336,7 @@ func TestSplitProcessRuleOldRows(t *testing.T) {
 		lit(filepath.Join(dir, ArchiveDir, mixName(d, d, 1)))+")) WHERE "+markSQL+" AND "+idsIn(d, 1, 2, 4)).Scan(&marked); err != nil {
 		t.Fatal(err)
 	}
+	detach(t, own, "f")
 	if marked != 0 {
 		t.Fatalf("fixture: %d of I1's and I3's children marked on their own", marked)
 	}

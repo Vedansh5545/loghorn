@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -179,6 +180,9 @@ func TestXDGConfigHomeOverridesHomeForUserLevelStop(t *testing.T) {
 // The nearest file decides. One that exists but can't be read must fail the
 // run, never be skipped in favour of a more distant file that might disagree.
 func TestUnreadableFileIsAnError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod can't make a file unreadable on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root can read a 0o000 file, so this case can't be provoked")
 	}

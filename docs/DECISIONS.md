@@ -631,6 +631,261 @@ or has not yet answered.
   and source), so a field may stay listed with no rows left. The newest
   files are never evicted, so a cap below them is exceeded, with a warning.
 
+## D-038 `loghorn open` reads a whole GitHub Actions run: `-gh-all-jobs`, `-gh-trace`
+
+- **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
+  (Vedansh), for the author's review in this pull request
+- **Decision:** With a run (`-gh-run` or a run URL), `-gh-all-jobs` reads
+  every job's log, each record tagged with `gh.job` and `gh.job_id`, and
+  `-gh-trace` shows the run as a trace (D-039). Both may be given; neither
+  applies to `-gh-job`. Like the rest of `open`, nothing is recorded.
+  Everything goes through the `gh` CLI, as `-gh-job` and `-gh-run` already do.
+- **Why:** A failed run is several jobs, and the first failed job's log is
+  often not where the cause is. A whole run in one view, under one app
+  (D-042), answers "what failed, where, and why" without opening each job.
+- **Alternatives:** Only the existing one-job view, naming each other job
+  with `-gh-job` (one view per job, nothing tying them together).
+- **Consequences:** A large run means many downloads: logs are fetched one
+  job at a time, the first before the view opens, so a login or permission
+  error shows early and memory holds about one log. A job whose log can't
+  be fetched (a job still running gives HTTP 404) is skipped with a
+  warning. The jobs list is paged up to 1,000 jobs, with a warning past
+  that. Only a run's latest attempt is read. A matrix of hundreds of jobs
+  can still download gigabytes, so a run's import stops downloading job
+  logs once 1 GB is downloaded (`-gh-max-mb` changes that, 0 for no
+  limit), and stderr gives each job's log size and the total. The limit
+  counts every download, `-gh-trace`'s and a log fetched again included
+  (#29); it is checked before each one, so the last can take it past. A
+  log the trace kept for reading is still read past the limit, since it
+  costs no download.
+
+## D-039 A run as a trace: run, job and step spans in the `-otel` span format
+
+- **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
+- **Decision:** `-gh-trace` makes a span for the run, each job that ran and
+  each step that ran, timed by GitHub's jobs API, written as the span lines
+  the OTLP receiver writes (`internal/otlp` `spanLine`). Trace and span IDs
+  are hashes of repository, run, attempt, job and step, so the same run
+  gives the same trace, and a re-run (a new attempt) a new one. Attributes
+  use OpenTelemetry's `cicd.pipeline.*` and `vcs.*` names where they exist,
+  and `gh.*` names where they don't. A failed job or step has status error.
+  Only the failed jobs' logs are downloaded; their error and warning lines
+  (D-040) become events on the step whose time window holds them, at most
+  20 errors and 20 warnings a span, the rest counted in
+  `gh.events_dropped`. Each log's error and warning lines are extracted as
+  soon as it is fetched, and the log itself let go (or, with
+  `-gh-all-jobs`, kept for reading while the kept logs stay under 64 MB),
+  so a run of many failed jobs never holds their logs at once. The trace
+  is the same with or without `-gh-all-jobs`: a passing job's warnings stay
+  off it, and are in its log records. With `-filter`, each failed job or
+  step is printed with its error lines; for a job that failed outside any
+  failed step, the error lines of the steps that didn't pass (a
+  continue-on-error step that printed `##[error]` passed).
+- **Why:** The waterfall, Spans and heatmap views already show spans, so a
+  CI run needs no new view. Timing needs no log, and only failed jobs'
+  logs explain a failure: on prometheus/prometheus run 49301398523 that was
+  one 8.2 MB log of 24, and 232 spans (96 KB).
+- **Consequences:** `internal/ghtrace` mirrors `spanLine` by hand, to stay
+  standard-library only, so a key added to `spanLine` must be added there
+  (`CLAUDE.md`). GitHub times steps to the second, so a line on a second
+  two steps share goes to the later one, unless it is an error and only
+  the earlier step failed.
+
+## D-040 GitHub's markers and Go's own failure lines are the errors
+
+- **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
+- **Decision:** A log line is an error or warning when GitHub marked it
+  (`##[error]`, `##[warning]`), or, in a failed job, when it is one of the
+  Go toolchain's failure lines at the start of the line: `--- FAIL: `,
+  `FAIL` and a tab (a package), a bare `FAIL`, `panic: `, `fatal error: `.
+  In a trace, Go's lines count only on a failed step (or anywhere in a
+  failed job none of whose steps failed, as after a timeout). In the view,
+  GitHub log lines become `github-actions` records with those severities,
+  plus NOTICE and DEBUG from `##[notice]` and `##[debug]`, and `gh.group`
+  naming the step's `##[group]`. `-filter` on a GitHub log prints its
+  `##[error]` lines and, in a failed job, Go's lines, along with what its
+  general rule finds (`ghjob.FailureLines`, #25).
+- **Why:** On a failed `go test` step GitHub marks only its own `Process
+  completed with exit code 1.`, which says that the step failed, not why.
+- **Alternatives:** loghorn's general rule (`panic` or `fatal` anywhere):
+  on a real prometheus Windows test log it matched about 30 `FAILED:` lines
+  from passing tests, a `parser panic:` line and a subtest named
+  `panic_on_invalid_regex`; the anchored rule matched the 3 lines that
+  explained the failure. Indented `--- FAIL:` subtest lines (their parent
+  fails on its own line). Other languages' runners, and Go compiler errors
+  (`file.go:line:col:`), set aside until checked against real logs: on
+  prometheus run 49259611240 a build failure filled the 20-error cap with
+  `FAIL <pkg> [build failed]` lines.
+- **Consequences:** `FAIL` must be followed by a tab, read before cleaning
+  turns it into a space, so Jest's `FAIL src/app.test.js` doesn't match.
+
+## D-041 Workflow text is untrusted
+
+- **Date:** 2026-12-14 · **Status:** Proposed · **Decided by:** user
+- **Decision:** Job names, step names and log lines are cleaned of escape
+  sequences (CSI, OSC, DCS, APC and the other control strings and ESC
+  sequences, in their ESC and one-byte C1 forms), control characters and
+  bidi marks (`ghjob.CleanText`, `ghjob.CleanLog`) before they reach the
+  terminal or the view, for every GitHub source, `-gh-job` included. A log
+  line that is already a JSON object has its keys and string values
+  cleaned after decoding, so `\u001b` written as an escape is caught too.
+- **Why:** On a public repository whoever opens a pull request writes the
+  workflow and its output.
+- **Consequences:** `gh` 2.106 and later refuse to print a log that holds
+  escape sequences; loghorn retries once with `--allow-escape-sequences`
+  (which older `gh` doesn't know) and then passes it for the rest of the
+  run, and removes the sequences itself.
+
+## D-042 A GitHub run's records and spans belong to the repository's app (superseded by D-046)
+
+- **Date:** 2026-12-14 · **Status:** Superseded by D-046 (the repository's name, not `owner/name`) · **Decided by:** user
+- **Decision:** A GitHub import's records name no app, so `open` sets the
+  view's fallback app to the repository (`owner/name`, as GitHub spells
+  it), and the run's spans carry it as their service.
+- **Why:** Logs and trace of one run sit together, and the app says which
+  repository a view shows.
+
+## D-043 `import` replaces `open`, and stores by default
+
+- **Date:** 2026-12-16 · **Status:** Accepted (provisional, until the design doc is approved) · **Decided by:** user
+- **Decision:** `loghorn import` takes `open`'s sources (a file, stdin, a
+  GitHub Actions URL, `-gh-job`, `-gh-run`) and stores the records in the
+  running serve. `open` is removed with no migration message.
+- **Why:** A command's verb must name the whole operation, so a person or
+  an LLM knows before running it what happens to the data. `open` says
+  nothing about where the data goes or what can read it; it stored nothing,
+  so `query -sql`, `ui` and favorites could not reach it (issue #26).
+- **Alternatives:** keep `open`; `preview` or `view` as a second verb over
+  the same sources and flags; a `removedCommands` message for `open`
+  (no users yet). Spec: `2026-12-16-import-command-design.md`, "Rejected
+  alternatives".
+
+## D-044 `-temp` is a private store every client can reach
+
+- **Date:** 2026-12-16 · **Status:** Accepted (provisional) · **Decided by:** user
+- **Decision:** `import -temp` loads into an in-memory store that listens on
+  its own socket, `/tmp/loghorn-<random>.sock`. `import -temp <src> --
+  <cmd>` runs the command with `LOGHORN_SOCKET` set to it, then exits and
+  discards the store. `import -temp -serve <src>` serves until Ctrl-C,
+  with the socket path as the one line on stdout (all else on stderr).
+  `-temp` with neither is refused. An AI agent may run all of them.
+- **Why:** Clients find serve only through its socket, so a socket makes
+  `query`, `query -sql`, `ui`, `here` and `status` work with no change.
+  Staying up after loading is surprising unless asked for, and `-serve`
+  already means "keep a server up until Ctrl-C". The agent rule protects
+  the user's serve and data folder, which a temporary store doesn't have.
+- **Alternatives:** a URL-only view (today's `open`); an interactive mode
+  that keeps running by default; `-preview` as the name; a private 0700
+  directory for the socket (single-user machines only).
+
+## D-045 `-filter` is dropped from `import`
+
+- **Date:** 2026-12-16 · **Status:** Accepted (provisional) · **Decided by:** user
+- **Decision:** `import` has no `-filter` and no `-view`. Issue #25 is
+  superseded, and #30's `-filter`-only code for it (`ghjob.FailureLines`,
+  `wrap.Options.Important`) goes with the flag: `LogEntries` already marks
+  those lines ERROR (D-040), so `log_errors` finds them once stored.
+  #30's `-gh-max-mb` budget stays, made once per import.
+- **Why:** Its criterion is ambiguous (`engine.IsImportant`: severity,
+  HTTP status and a fixed regex, with a different meaning under
+  `-gh-trace`); printing records to stdout is unexpected from a command that
+  loads data; loghorn is no longer a TUI command. Failures are found by a
+  query over the loaded data, with a criterion the user writes.
+- **Alternatives:** keep it as a mode of `import` that implies `-temp`.
+
+## D-046 GitHub imports: test mode, the repository's name, dedup by job
+
+- **Date:** 2026-12-16 · **Status:** Accepted (provisional) · **Decided by:** user
+- **Decision:** Every record from GitHub is test data. Unstructured lines
+  take `-app`, which defaults to the repository's name (`loghorn` for
+  `jimbeveridge/loghorn`), the file's base name for a file, and `default`
+  for stdin; structured records keep the app they name. A stored GitHub
+  import skips jobs already stored, by job ID; a file imported twice is
+  stored twice. A file or stdin takes `-tests` to store its records as
+  test data. Supersedes D-042's `owner/name` app.
+- **Why:** CI output is test output. The repository's name is almost always
+  the app a user means. Repeated windows (`-gh-since 3d` each day) must cost
+  only the new jobs.
+- **Alternatives:** require `-app` for unstructured input; a fixed `gh` app;
+  dedup files by content hash.
+
+## D-047 `-gh-since` imports a time window into the store
+
+- **Date:** 2026-12-16 · **Status:** Accepted (provisional) · **Decided by:** user
+- **Decision:** `-gh-since <3d | RFC 3339>`, narrowed by `-gh-workflow` and
+  `-gh-branch`, imports every run's jobs in the window, stored or with `-temp`,
+  bounded by one `-gh-max-mb` budget for the whole window.
+- **Why:** Hundreds of runs held in memory cost gigabytes and a large share
+  of GitHub's rate limit on every look; a stored, deduplicated window costs
+  only what is new.
+- **Alternatives:** replace `-gh-all-jobs` (it covers one run, not many)
+  with `-gh-jobs-since` in an in-memory view.
+
+## D-048 Output is the same for people and AI agents
+
+- **Date:** 2026-12-16 · **Status:** Proposed · **Decided by:** user
+- **Decision:** loghorn does not change its output format when it detects
+  an AI agent. Machine-readable output is an opt-in `-json` per command
+  (issue #31). Agent detection only guards serve and the data folder.
+- **Why:** The same command must print the same thing for the user and the
+  agent, so transcripts, bug reports and examples match; the tests run
+  under an agent.
+- **Alternatives:** JSON by default under an agent; a top-level `loghorn
+  -json`.
+
+## D-050 CI capture is one GitHub action step that wraps the command
+
+- **Date:** 2026-12-21 · **Status:** Accepted · **Decided by:** user
+- **Decision:** A composite action at the repository root: a workflow author
+  swaps a test step for it, gives `run`, and gets the telemetry as an artifact.
+  It installs `loghorn-ci`, runs the command under `collect`, uploads whether or
+  not the command passed, and passes or fails as the command did.
+- **Why:** The receiver lives exactly as long as the tests, with no readiness
+  check, stop step or fixed port. Bash scripts need no JavaScript build.
+- **Version (user):** the action installs the release whose tag it is used at.
+  Pinned to a commit it requires `version`, because installing the latest
+  release would change what a pinned job runs.
+- **Alternatives:** a background receiver across steps with a `post:` upload
+  (needs start, readiness, stop and flush; can be added later over the same
+  binary and files); the OTel Collector's file exporter (a config file and the
+  same lifecycle); an action that only installs the binary (leaves the prefix
+  and the `if: always()` upload to the author).
+
+## D-051 `collect` is its own command that wraps another
+
+- **Date:** 2026-12-21 · **Status:** Accepted · **Decided by:** Claude
+- **Decision:** `collect -output-dir DIR -- <command>` receives the command's
+  OTLP and writes files. It has no `-app`, `-tests` or `-serve`, needs no
+  serve, and telemetry never changes its exit status.
+- **Why:** `run` records to serve, and a flag must not turn it into another
+  command. Storing and reading flags don't apply to writing files.
+- **Alternatives:** `run -collect`; `collect` without a command, to capture
+  across several steps.
+
+## D-052 The artifact format is OTLP/JSON Lines
+
+- **Date:** 2026-12-21 · **Status:** Accepted · **Decided by:** user
+- **Decision:** One export request per line, one file per signal, plus a small
+  `.collect.json` summary that readers must not require.
+- **Why:** A standard, versioned by OTel, that keeps metrics and that other
+  tools read, so the `loghorn-ci` a workflow pins and the loghorn that imports
+  can be upgraded apart.
+- **Alternatives:** Parquet (it would carry loghorn's versioned archive schema,
+  so both sides would have to match); loghorn's own record lines (drop
+  metrics, and only loghorn reads them).
+
+## D-053 CI gets a slim build, `loghorn-ci`
+
+- **Date:** 2026-12-21 · **Status:** Accepted · **Decided by:** Claude (the
+  build); user (its name)
+- **Decision:** A second main package, `cmd/loghorn-ci`, holds only `collect`,
+  built without cgo or DuckDB for Linux and macOS (x64, ARM64) and Windows x64.
+- **Why:** About 14 MB against about 100 MB for the full binary, which also
+  needs glibc 2.35 on Linux and has no ARM or macOS release.
+- **Alternatives:** ship the full binary; names `loghorn-collector` (reads as a
+  log collector or OTel's service) or `-lite` / `-slim` (suggest it stores and
+  shows logs).
+
 ---
 
 ## Open questions
@@ -655,3 +910,7 @@ or has not yet answered.
   testing; retention and archive boundaries (here: days, 3 kept); query
   latency expectations (target about 500 ms). D-025 to D-029 record what
   this branch does meanwhile.
+- **O-4 Keeping a GitHub import** — Asked 2026-12-14, for the author.
+  `open` records nothing, so a run read with D-038 is gone when the view
+  closes. Should a run be importable into `serve`'s store, and if so as a
+  run of its own (`loghorn.run.id`)? Not decided.

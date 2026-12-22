@@ -142,22 +142,6 @@ func TestStdoutStderrSeparate(t *testing.T) {
 	}
 }
 
-func TestPTYPassThrough(t *testing.T) {
-	rec, s := newRec(t)
-	var out, errb lockedBuf
-	Run(start(t, `printf 'x\ny\n'; echo e >&2`, true), Options{Recorder: rec, StripANSI: true, Stdout: &out, Stderr: &errb})
-	got := strings.ReplaceAll(out.String(), "\r\n", "\n")
-	if !strings.Contains(got, "x\ny\n") || !strings.Contains(got, "e\n") {
-		t.Fatalf("stdout %q", out.String())
-	}
-	if errb.String() != "" {
-		t.Fatalf("stderr %q, want empty under a pty", errb.String())
-	}
-	if recs := s.all(); !slices.Equal(recs, []string{"x", "y", "e"}) {
-		t.Fatalf("sink %q", recs)
-	}
-}
-
 func TestRecordingMatchesPlainFraming(t *testing.T) {
 	path, err := filepath.Abs(filepath.Join("..", "..", "testdata", "gcloud-tail.json"))
 	if err != nil {
@@ -223,34 +207,9 @@ func TestSIGINTDropped(t *testing.T) {
 	}
 }
 
-// The Review Focus case: loghorn handles SIGINT through signal.Notify, so the
-// child starts with the default disposition, not an inherited SIG_IGN.
-func TestChildGetsDefaultSIGINT(t *testing.T) {
-	sigs, stop := NotifySignals()
-	defer stop()
-	rec, _ := newRec(t)
-	var out, errb lockedBuf
-	ch := runAsync(start(t, `kill -INT $$; sleep 2; exit 0`, false), Options{Recorder: rec, Stdout: &out, Stderr: &errb, Signals: sigs})
-	if got := waitStatus(t, ch, time.Second); got != 130 {
-		t.Fatalf("status %d, want 130", got)
-	}
-}
-
-func TestSIGTERMForwarded(t *testing.T) {
-	rec, _ := newRec(t)
-	var out, errb lockedBuf
-	sigs := make(chan os.Signal, 1)
-	ch := runAsync(start(t, `trap 'echo got; exit 7' TERM; echo ready; while :; do sleep 0.05; done`, false),
-		Options{Recorder: rec, Stdout: &out, Stderr: &errb, Signals: sigs, Grace: 5 * time.Second})
-	waitFor(t, &out, "ready")
-	sigs <- syscall.SIGTERM
-	if got := waitStatus(t, ch, 5*time.Second); got != 7 {
-		t.Fatalf("status %d, want 7", got)
-	}
-	if !strings.Contains(out.String(), "got") {
-		t.Fatalf("stdout %q lacks the trap's output", out.String())
-	}
-}
+// killedStatus is the exit status of a child that loghorn killed: 128 +
+// SIGKILL on Unix, and on Windows the code runner ends the child's job with.
+const killedStatus = 137
 
 func TestSIGTERMEscalates(t *testing.T) {
 	rec, _ := newRec(t)
@@ -263,35 +222,11 @@ func TestSIGTERMEscalates(t *testing.T) {
 	sigs <- syscall.SIGTERM
 	got := waitStatus(t, ch, 3*time.Second)
 	took := time.Since(sent)
-	if got != 137 {
-		t.Fatalf("status %d, want 137", got)
+	if got != killedStatus {
+		t.Fatalf("status %d, want %d", got, killedStatus)
 	}
 	if took < 200*time.Millisecond || took > 1500*time.Millisecond {
 		t.Fatalf("returned after %v, want 200ms-1.5s", took)
-	}
-}
-
-func TestSIGHUPForwarded(t *testing.T) {
-	rec, _ := newRec(t)
-	var out, errb lockedBuf
-	sigs := make(chan os.Signal, 1)
-	ch := runAsync(start(t, `trap 'exit 9' HUP; echo ready; while :; do sleep 0.05; done`, false),
-		Options{Recorder: rec, Stdout: &out, Stderr: &errb, Signals: sigs})
-	waitFor(t, &out, "ready")
-	sigs <- syscall.SIGHUP
-	if got := waitStatus(t, ch, 5*time.Second); got != 9 {
-		t.Fatalf("status %d, want 9", got)
-	}
-}
-
-func TestSIGWINCHWithoutTerminal(t *testing.T) {
-	rec, _ := newRec(t)
-	var out, errb lockedBuf
-	sigs := make(chan os.Signal, 1)
-	ch := runAsync(start(t, `sleep 0.2; exit 3`, true), Options{Recorder: rec, Stdout: &out, Stderr: &errb, Signals: sigs})
-	sigs <- syscall.SIGWINCH
-	if got := waitStatus(t, ch, 5*time.Second); got != 3 {
-		t.Fatalf("status %d, want 3", got)
 	}
 }
 
@@ -379,8 +314,8 @@ func TestSIGINTCountdownThenKill(t *testing.T) {
 		Options{Recorder: rec, Stdout: &out, Stderr: &errb, Signals: sigs, Grace: 2500 * time.Millisecond, Countdown: &cd, Name: "npm"})
 	waitFor(t, &out, "ready")
 	sigs <- syscall.SIGINT
-	if got := waitStatus(t, ch, 5*time.Second); got != 137 {
-		t.Fatalf("status %d, want 137", got)
+	if got := waitStatus(t, ch, 5*time.Second); got != killedStatus {
+		t.Fatalf("status %d, want %d", got, killedStatus)
 	}
 	for _, want := range []string{"loghorn: waiting for npm to exit; killing it in 2s", "killing it in 1s", "loghorn: killed npm"} {
 		if !strings.Contains(cd.String(), want) {
@@ -413,7 +348,7 @@ func TestSecondSIGINTKillsNow(t *testing.T) {
 	waitFor(t, &out, "ready")
 	sigs <- syscall.SIGINT
 	sigs <- syscall.SIGINT
-	if got := waitStatus(t, ch, 2*time.Second); got != 137 {
-		t.Fatalf("status %d, want 137", got)
+	if got := waitStatus(t, ch, 2*time.Second); got != killedStatus {
+		t.Fatalf("status %d, want %d", got, killedStatus)
 	}
 }

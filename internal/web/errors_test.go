@@ -11,13 +11,14 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // TestStoreErrorsAreServerErrors: when DuckDB fails (here, a closed
 // database), each endpoint answers 500 with the error, not 404 "no record
 // with that seq", an empty list, or 400 (review §3).
 func TestStoreErrorsAreServerErrors(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	st := store.New(store.ModeHistorical)
 	if err := store.Preload(st, []string{pino}, config.Input{}); err != nil {
@@ -32,7 +33,7 @@ func TestStoreErrorsAreServerErrors(t *testing.T) {
 		{"GET", "/api/record?seq=1", ""},
 		{"GET", "/api/trace?trace=0af7651916cd43dd8448eb211c80319c", ""},
 		{"GET", "/api/trace?span=a000000000000001", ""},
-		{"GET", "/api/aggregate?name=chat", ""},
+		{"POST", "/api/aggregate", `{"source":"otel","app":"*","range":{"from":"all"}}`},
 		{"POST", "/api/query", `{"stream":"*","source":"log"}`},
 	} {
 		req, _ := http.NewRequest(c.method, srv.URL+c.path, strings.NewReader(c.body))
@@ -52,7 +53,7 @@ func TestStoreErrorsAreServerErrors(t *testing.T) {
 // (sock.Probe), so it answers 200 with serve's identity even when counting
 // the records fails, and reports the failure in error.
 func TestSessionAnswersWhenCountFails(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	st := store.New(store.ModeLive)
 	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir(), PID: os.Getpid(), Port: 4380,

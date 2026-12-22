@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // devNull opens /dev/null for a test's stdin.
@@ -33,7 +35,7 @@ func dispatchIn(t *testing.T, stdin *os.File, args ...string) (string, string, i
 func isolate(t *testing.T) (home, data string) {
 	t.Helper()
 	home, data = t.TempDir(), t.TempDir()
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 	t.Setenv("LOGHORN_DATA_DIR", data)
 	return home, data
 }
@@ -48,7 +50,7 @@ func empty(t *testing.T, dir string) bool {
 }
 
 func TestNoArgsPrintsHelpExit2(t *testing.T) {
-	const hint = "to record piped input use 'loghorn run'; to view a file use 'loghorn open'"
+	const hint = "to record piped input use 'loghorn run'; to store a file use 'loghorn import'"
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +97,7 @@ func TestHelpExit0(t *testing.T) {
 	}
 	for _, name := range []string{"nope", "runs"} {
 		_, stderr, code := dispatchIn(t, devNull(t), "help", name)
-		if code != 2 || !strings.Contains(stderr, `unknown command or topic "`+name+`"`) || !strings.Contains(stderr, "sql, focus, tests, favorites") {
+		if code != 2 || !strings.Contains(stderr, `no help for "`+name+`"`) || !strings.Contains(stderr, "query sql, query favorites, query incident, focus, tests") || strings.Contains(stderr, "help,") {
 			t.Fatalf("help %s: code %d stderr %q", name, code, stderr)
 		}
 	}
@@ -107,14 +109,25 @@ func TestHelpExit0(t *testing.T) {
 func TestHelpOnStdout(t *testing.T) {
 	for _, args := range [][]string{{"query", "--help"}, {"query", "-h"}, {"help", "query"}} {
 		out, stderr, code := dispatchIn(t, devNull(t), args...)
-		if code != 0 || stderr != "" || !strings.HasPrefix(out, "Usage: loghorn query") || !strings.Contains(out, "-max-cell") || !strings.Contains(out, "loghorn help <topic>") {
+		if code != 0 || stderr != "" || !strings.HasPrefix(out, "Usage: loghorn query") || !strings.Contains(out, "-max-cell") || !strings.Contains(out, "loghorn help query <topic>") {
 			t.Fatalf("%q: code %d stdout %q stderr %q", args, code, out, stderr)
 		}
 	}
-	for _, name := range []string{"sql", "focus", "favorites", "incident"} {
-		out, stderr, code := dispatchIn(t, devNull(t), "help", name)
-		if code != 0 || stderr != "" || !strings.HasPrefix(out, "loghorn help "+name+":") {
-			t.Fatalf("help %s: code %d stdout %q stderr %q", name, code, out, stderr)
+	for _, tp := range helpTopics {
+		args := append([]string{"help"}, strings.Fields(tp.path())...)
+		out, stderr, code := dispatchIn(t, devNull(t), args...)
+		if code != 0 || stderr != "" || !strings.HasPrefix(out, "loghorn help "+tp.path()+":") {
+			t.Fatalf("%v: code %d stdout %q stderr %q", args, code, out, stderr)
+		}
+		if tp.cmd == "" {
+			continue
+		}
+		// A command's topic has no bare form: the error names the full one.
+		for _, args := range [][]string{{"help", tp.name}, {"docs", tp.name}, {"help", tp.name, "all"}} {
+			_, stderr, code := dispatchIn(t, devNull(t), args...)
+			if code != 2 || !strings.Contains(stderr, "run 'loghorn help "+tp.path()+"'") {
+				t.Errorf("%v: code %d stderr %q", args, code, stderr)
+			}
 		}
 	}
 	out, stderr, code := dispatchIn(t, devNull(t), "query", "-nope")
@@ -123,12 +136,85 @@ func TestHelpOnStdout(t *testing.T) {
 		t.Fatalf("bad flag: code %d stdout %q stderr %q", code, out, stderr)
 	}
 	out, stderr, code = dispatchIn(t, devNull(t), "help", "all")
-	if code != 0 || stderr != "" || !strings.HasPrefix(out, "Usage: loghorn query") || !strings.Contains(out, "Flags:") {
+	rule := "\n" + strings.Repeat("─", 72) + "\n\n"
+	if code != 0 || stderr != "" || !strings.HasPrefix(out, topHelp+rule) || strings.Contains(out, "```") {
 		t.Fatalf("help all: code %d stderr %q", code, stderr)
 	}
+	for _, name := range helpOrder {
+		if !strings.Contains(out, rule+"Usage: loghorn "+name) {
+			t.Errorf("help all lacks command %q", name)
+		}
+	}
+	seen := map[string]bool{"help": true}
+	for _, name := range helpOrder {
+		if _, ok := commands()[name]; !ok || seen[name] {
+			t.Errorf("helpOrder: %q is unknown or repeated", name)
+		}
+		seen[name] = true
+	}
+	if len(seen) != len(commands()) {
+		t.Errorf("helpOrder misses a command: has %d of %d", len(seen), len(commands()))
+	}
+	if _, stderr, code := dispatchIn(t, devNull(t), "all", "foo"); code != 2 || !strings.Contains(stderr, "all takes no arguments") {
+		t.Errorf("all foo: code %d stderr %q", code, stderr)
+	}
 	for _, tp := range helpTopics {
-		if !strings.Contains(out, tp.text) {
+		if !strings.Contains(out, rule+tp.text) {
 			t.Errorf("help all lacks topic %q", tp.name)
+		}
+	}
+	if top, _, _ := dispatchIn(t, devNull(t), "all"); top != out {
+		t.Error("'loghorn all' differs from 'loghorn help all'")
+	}
+	docs, stderr, code := dispatchIn(t, devNull(t), "docs")
+	if code != 0 || stderr != "" || !strings.HasPrefix(docs, "# loghorn\n\n"+helpMarkdown(topHelp)) {
+		t.Fatalf("docs: code %d stderr %q", code, stderr)
+	}
+	for _, name := range helpOrder {
+		if !strings.Contains(docs, "\n## loghorn "+name+"\n\n```text\nUsage: loghorn "+name) {
+			t.Errorf("docs lacks command %q", name)
+		}
+	}
+	for _, tp := range helpTopics {
+		level := "###" // under its command
+		if tp.cmd == "" {
+			level = "##"
+		}
+		title := "loghorn help " + tp.path()
+		if !strings.Contains(docs, "\n"+level+" "+title+"\n\n"+helpMarkdown(strings.TrimPrefix(tp.text, title+": "))) {
+			t.Errorf("docs lacks topic %q at %s", tp.path(), level)
+		}
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"help", "service", "all"}, "Usage: loghorn service"},
+		{[]string{"service", "all"}, "Usage: loghorn service"},
+		{[]string{"help", "query", "all"}, "Usage: loghorn query"},
+		{[]string{"help", "query", "sql", "all"}, "loghorn help query sql:"},
+		{[]string{"help", "focus", "all"}, "loghorn help focus:"},
+		{[]string{"docs", "service"}, "# loghorn service\n\n```text\nUsage: loghorn service"},
+		{[]string{"docs", "query"}, "# loghorn query\n\n```text\nUsage: loghorn query"},
+		{[]string{"docs", "focus"}, "# loghorn help focus\n\nthe focus:"},
+		{[]string{"docs", "query", "sql"}, "# loghorn help query sql\n\nquery the store with `loghorn query -sql`\n"},
+	} {
+		got, stderr, code := dispatchIn(t, devNull(t), c.args...)
+		if code != 0 || stderr != "" || !strings.HasPrefix(got, c.want) {
+			t.Errorf("%v: code %d stderr %q stdout %.80q", c.args, code, stderr, got)
+		}
+	}
+	if sub, _, _ := dispatchIn(t, devNull(t), "docs", "query"); strings.Count(sub, "\n## loghorn help query ") != len(topicsOf("query")) || strings.Contains(sub, "help focus\n") {
+		t.Errorf("docs query: want its %d topics at ##, and no shared ones, got %q", len(topicsOf("query")), sub)
+	}
+	for _, tp := range topicsOf("query") {
+		if sub, _, _ := dispatchIn(t, devNull(t), "help", "query", "all"); !strings.Contains(sub, tp.text) {
+			t.Errorf("help query all lacks %q", tp.name)
+		}
+	}
+	for _, args := range [][]string{{"help", "nope", "all"}, {"docs", "nope"}} {
+		if _, stderr, code := dispatchIn(t, devNull(t), args...); code != 2 || !strings.Contains(stderr, `no help for "nope"`) {
+			t.Errorf("%v: code %d stderr %q", args, code, stderr)
 		}
 	}
 	_, stderr, code = dispatchIn(t, devNull(t), "query", "-timeout", "5s", "/?q={}")
@@ -140,6 +226,9 @@ func TestHelpOnStdout(t *testing.T) {
 		if !strings.Contains(topHelp, tp.name) {
 			t.Errorf("topHelp doesn't name topic %q", tp.name)
 		}
+	}
+	if !strings.Contains(topHelp, "'loghorn help query sql'") {
+		t.Error("topHelp doesn't show a query topic's full form")
 	}
 	// After a bad flag, -h on a new flag set prints the whole help again.
 	out, _, code = dispatchIn(t, devNull(t), "status", "-h")
@@ -156,21 +245,29 @@ func TestUnknownCommand(t *testing.T) {
 	}
 }
 
+// open was replaced by import: it is an unknown command like any other word.
+func TestUnknownCommandOpen(t *testing.T) {
+	_, stderr, code := dispatchIn(t, devNull(t), "open", "x")
+	if code != 2 || !strings.Contains(stderr, `loghorn: unknown command "open"`) {
+		t.Fatalf("code %d stderr %q", code, stderr)
+	}
+}
+
 func TestMigrationMessages(t *testing.T) {
 	want := map[string]string{
-		"web":            "-web was removed: run 'loghorn serve' for the web view; 'loghorn run' sends to it, and 'loghorn open <log>' shows a finished log",
-		"web-port":       "-web-port is now a flag of 'loghorn serve' and 'loghorn open'",
+		"web":            "-web was removed: run 'loghorn serve' for the web view; 'loghorn run' sends to it, and 'loghorn import -temp -serve <log>' shows a finished log without storing it",
+		"web-port":       "-web-port is now a flag of 'loghorn serve' and 'loghorn import -temp'",
 		"otel":           "-otel was removed: 'loghorn run' always points the command's OpenTelemetry SDK at 'loghorn serve'",
-		"filter":         "-filter is now a flag of 'loghorn run' and 'loghorn open'",
+		"filter":         "-filter is now a flag of 'loghorn run'",
 		"notify":         "-notify is now a flag of 'loghorn run'",
 		"notify-max-age": "-notify-max-age is now a flag of 'loghorn run'",
 		"notify-reset":   "-notify-reset is now a flag of 'loghorn run'",
 		"notify-sound":   "-notify-sound is now a flag of 'loghorn run'",
 		"shutdown-grace": "-shutdown-grace is now a flag of 'loghorn run'",
 		"exclusive":      "-exclusive was removed: 'loghorn run' no longer writes a log file in the current directory",
-		"historical":     "-historical was removed: 'loghorn serve' shows the stored days; 'loghorn open <file>' reads one",
-		"gh-job":         "-gh-job is now a flag of 'loghorn open'",
-		"gh-run":         "-gh-run is now a flag of 'loghorn open'",
+		"historical":     "-historical was removed: 'loghorn serve' shows the stored days; 'loghorn import <file>' stores one",
+		"gh-job":         "-gh-job is now a flag of 'loghorn import'",
+		"gh-run":         "-gh-run is now a flag of 'loghorn import'",
 		"config":         "-config is now a command: 'loghorn config'",
 		"url":            "-url was removed: 'loghorn query <url>' takes the URL",
 		"o":              "-o is now a flag of 'loghorn query'",
@@ -215,6 +312,7 @@ func TestReadmeUsageMatchesHelp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")) // a Windows checkout has CRLF
 	m := regexp.MustCompile("(?s)<!-- loghorn help -->\n```\n(.*?)```\n<!-- /loghorn help -->").FindSubmatch(b)
 	if m == nil {
 		t.Fatal("README has no <!-- loghorn help --> block")

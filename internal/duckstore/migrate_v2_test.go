@@ -118,6 +118,7 @@ func v2Rows(t *testing.T, dir string) (map[int64]v2Row, int) {
 		}
 		rows.Close()
 	}
+	detach(t, e, "f")
 	return out, n
 }
 

@@ -10,13 +10,14 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // TestStatusPrintsStorage runs status against a fake serve on the socket
 // that answers /api/session and /api/storage.
 func TestStatusPrintsStorage(t *testing.T) {
 	e := newServeEnv(t)
-	t.Setenv("HOME", e.home)
+	testenv.SetHome(t, e.home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("LOGHORN_DATA_DIR", e.data)
 	t.Setenv("LOGHORN_SOCKET", e.socket)

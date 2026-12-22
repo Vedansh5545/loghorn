@@ -22,7 +22,7 @@ func writeUserConfig(t *testing.T, home, body string) string {
 
 func TestServeAndRunSections(t *testing.T) {
 	home := t.TempDir()
-	writeUserConfig(t, home, "[serve]\nweb-port = 5000\notlp-grpc-port = 5317\n\n[run]\nserve-down = \"fail\"\n")
+	writeUserConfig(t, home, "[serve]\nweb-port = 5000\notlp-grpc-port = 5317\n\n[run]\nspool = true\n")
 	cfg, _, err := Loader{Home: home}.LoadUser()
 	if err != nil {
 		t.Fatal(err)
@@ -30,8 +30,8 @@ func TestServeAndRunSections(t *testing.T) {
 	if got, want := cfg.Serve.Resolved(), (Ports{Web: 5000, OTLPHTTP: 4318, OTLPGRPC: 5317}); got != want {
 		t.Fatalf("Resolved = %+v; want %+v", got, want)
 	}
-	if cfg.Run.Mode() != ServeDownFail {
-		t.Fatalf("Run.Mode = %q; want fail", cfg.Run.Mode())
+	if !cfg.Run.Spool {
+		t.Fatal("Run.Spool = false; want true")
 	}
 }
 
@@ -41,17 +41,8 @@ func TestServeDefaults(t *testing.T) {
 		DefaultWebPort != 4380 || DefaultOTLPHTTPPort != 4318 || DefaultOTLPGRPCPort != 4317 {
 		t.Fatalf("Resolved defaults = %+v", got)
 	}
-	if Default().Run.Mode() != ServeDownRecord {
-		t.Fatalf("default serve-down = %q; want record", Default().Run.Mode())
-	}
-}
-
-func TestServeDownRejectsUnknown(t *testing.T) {
-	home := t.TempDir()
-	writeUserConfig(t, home, "[run]\nserve-down = \"maybe\"\n")
-	_, _, err := Loader{Home: home}.LoadUser()
-	if err == nil || !strings.Contains(err.Error(), "record, skip, fail") {
-		t.Fatalf("err = %v; want the allowed values named", err)
+	if Default().Run.Spool {
+		t.Fatal("run spools by default; want it off")
 	}
 }
 

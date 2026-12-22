@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -56,10 +57,16 @@ func wideDay(t *testing.T, n, first int, start time.Time, width int) []record.Re
 
 // lowMemory lowers the memory limit and keeps a thread per core, as
 // before threads came from the limit: memory that grows with the threads
-// still runs out here.
+// still runs out here. On Windows a thread keeps DuckDB's guide minimum
+// (125 MB): DuckDB has no jemalloc there, and 4 threads in 256 MB (64 MB
+// each, a quarter of what threadsFor ever gives) ran the v3 column step out
+// of memory on CI, where Linux and macOS fit.
 func lowMemory(t *testing.T, limit int64) {
 	old, oldThread := memoryLimit, threadMemory
 	memoryLimit, threadMemory = limit, 1
+	if runtime.GOOS == "windows" {
+		threadMemory = 125 << 20
+	}
 	t.Cleanup(func() { memoryLimit, threadMemory = old, oldThread })
 }
 

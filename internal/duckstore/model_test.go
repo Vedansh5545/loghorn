@@ -76,7 +76,7 @@ func TestModelViews(t *testing.T) {
 		if n := g.one(`SELECT count(*) FROM spans`); n != int64(0) {
 			t.Fatalf("spans has %v rows, want 0", n)
 		}
-		if v := g.one(`SELECT string_agg(name, ',' ORDER BY name) FROM loghorn.tables`); v != "loghorn.favorites,loghorn.fields,loghorn.flaky_tests,loghorn.instances,loghorn.test_cases,loghorn.test_regressions,logs,spans" {
+		if v := g.one(`SELECT string_agg(name, ',' ORDER BY name) FROM loghorn.tables`); v != "loghorn.\"columns\",loghorn.favorites,loghorn.fields,loghorn.flaky_tests,loghorn.instances,loghorn.test_cases,loghorn.test_regressions,logs,spans" {
 			t.Fatalf("loghorn.tables = %v", v)
 		}
 		if n := g.one(`SELECT count(*) FROM information_schema.schemata WHERE catalog_name = 'memory' AND schema_name IN ('logs', 'spans')`); n != int64(0) {

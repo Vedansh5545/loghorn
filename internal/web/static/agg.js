@@ -1,94 +1,42 @@
-// loghorn aggregate operation view: every trace of one operation in the
-// page's range, merged into one tree of per-span statistics. Every name
-// reaches the DOM through textContent or attributes, never innerHTML. app.js
-// passes its helpers to initAggregate, so this module does not import app.js.
+// loghorn Aggregate view (state.view "aggregate"): the traces that hold a
+// span the query's filters match (in the header's app, mode and focus, over
+// From and To), merged into one tree of per-span statistics. Every name reaches the
+// DOM through textContent or attributes, never innerHTML. app.js passes its
+// helpers to initAggregate, so this module does not import app.js.
 
-import { GROUPS, cancelTrace, leafSteps, openTrace, plural, traceLoading, treeGuides, typeGroup } from "./trace.js";
+import { GROUPS, leafSteps, plural, treeGuides, typeGroup } from "./trace.js";
 import { copyTableBar } from "./copy.js";
-import { back, navState, syncNav } from "./nav.js";
-import { focusParams } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
 let d = null; // deps from initAggregate
 
 // av is the view's state. data is the last /api/aggregate answer, kept while
-// the view is hidden so Back from a trace shows it again without a fetch; key
-// is the (name, app, from, to) it answers.
+// another view shows so Back from a trace shows it again without a fetch;
+// key is the request it answers. body and refused are the last
+// showAggregate's, for Reload.
 const av = {
   data: null,
   key: "",
-  name: "",
-  app: "", // as sent: "*" for every app
-  range: { from: "", to: "" },
+  body: null, // the POST /api/aggregate body
+  refused: null, // the last showAggregate's refused, or null
   collapsed: new Set(), // node ids
-  seq: 0, // the newest openAggregate; older answers are dropped
+  seq: 0, // the newest showAggregate; older answers are dropped
 };
 
 let kidsOf = new Map(); // node id -> child nodes, in order
-let restoreParams = null; // the page URL's {agg, aggapp}, until restored
 
-const enc = encodeURIComponent;
-const isOpen = () => !$("agg").hidden && av.data !== null;
 const fmtMs = (ms) => d.formatDuration(ms / 1000, "ms");
 const pct = (x) => (Number(x) || 0).toFixed(1) + "%";
 
-// normApp maps "" and "*" (every app) to "*", so the URL always names the
-// app and a reload does not fall back to the table's.
-const normApp = (s) => (s === "" || s === "*" || s == null ? "*" : String(s));
-
-function urlParams() {
-  const p = new URLSearchParams(location.search);
-  // aggsvc is the old name of aggapp, read for one release.
-  return { agg: p.get("agg") || "", aggapp: p.get("aggapp") ?? p.get("aggsvc"), trace: p.get("trace") || "", span: p.get("span") || "" };
-}
-
-// aggURLParams is the URL suffix of the open view: "&agg=<name>&aggapp=
-// <app>"; "" when the view is closed. Before restoreAggregateFromURL ran
-// it keeps the page URL's parameters.
-export function aggURLParams() {
-  let name = "";
-  let app = null;
-  if (isOpen()) {
-    name = av.name;
-    app = av.app;
-  } else if (restoreParams) {
-    name = restoreParams.agg;
-    app = restoreParams.aggapp;
-  }
-  if (!name) return "";
-  let s = "&agg=" + enc(name);
-  if (app) s += "&aggapp=" + enc(app);
-  return s;
-}
-
-// urlWith is the page URL with the table's q, the page's focus and params
-// (an aggURLParams string), and nothing else. A new page-level URL parameter
-// must be added here, in the other view's urlWith and in nav.js urlFor.
-function urlWith(params) {
-  const raw = new URLSearchParams(location.search).get("q");
-  let s = (raw === null ? "" : "?q=" + enc(raw)) + focusParams() + params;
-  if (s.startsWith("&")) s = "?" + s.slice(1);
-  return s || location.pathname;
-}
-
-// writeURL pushes (push) or replaces the history entry with the view's URL.
-// The entry's state carries the view stack (see nav.js).
-function writeURL(push) {
-  const url = urlWith(aggURLParams());
-  const crumb = { kind: "agg", name: av.name, app: av.app };
-  if (push) history.pushState(navState(crumb, true), "", url);
-  else history.replaceState(navState(crumb, false), "", url);
-  syncNav();
-}
+// NO_MATCH is the view's text when no trace holds a matching span (a 404):
+// no filters is a valid query, so there is no other empty state.
+const NO_MATCH = "No traces match the filters in this range.";
 
 export function initAggregate(deps) {
   d = deps;
-  const p = urlParams();
-  if (p.agg && !p.trace && !p.span) restoreParams = p;
-  $("agg-close").addEventListener("click", closeAgg);
   $("agg-reload").addEventListener("click", () => {
-    if (av.data) openAggregate({ name: av.name, app: av.app }, { push: false, reload: true });
+    if (av.body) showAggregate(av.body, { reload: true, refused: av.refused });
   });
   $("agg-hide-leaves").addEventListener("click", () => {
     if (!av.data) return;
@@ -105,127 +53,72 @@ export function initAggregate(deps) {
     av.collapsed = new Set();
     renderAgg();
   });
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || !isOpen() || e.defaultPrevented) return;
-    if (document.querySelector("dialog[open]")) return;
-    const t = e.target;
-    if (t instanceof HTMLElement && t.matches("input, select, textarea")) return;
-    closeAgg();
-  });
-  window.addEventListener("popstate", () => {
-    const q = urlParams();
-    if (q.agg && !q.trace && !q.span) {
-      openAggregate({ name: q.agg, app: q.aggapp ?? d.getApp() }, { push: false });
-    } else {
-      ++av.seq;
-      hideAgg();
-    }
-  });
 }
 
-// restoreAggregateFromURL opens the view the page URL names, once, after the
-// table's startup. Without aggapp the app is the table's.
-export function restoreAggregateFromURL() {
-  const p = restoreParams;
-  if (!p) return;
-  openAggregate({ name: p.agg, app: p.aggapp ?? d.getApp() }, { push: false }).finally(() => {
-    restoreParams = null;
-  });
-}
-
-// aggRangeChanged aggregates the open view again over the page's new range;
-// the view follows the sidebar's From and To. A trace being opened from the
-// view wins: re-aggregating would cancel it.
-export function aggRangeChanged() {
-  if (isOpen() && !traceLoading()) openAggregate({ name: av.name, app: av.app }, { push: false });
-}
-
-// cancelAggregate supersedes a pending openAggregate, so its answer is
-// dropped (opening a trace does this).
-export function cancelAggregate() {
-  ++av.seq;
-}
-
-// openAggregate shows the aggregate of the operation name (root spans of that
-// name) for app ("" or "*": every app) over the page's range, in
-// place of the table or the waterfall. push adds a history entry; else the
-// current one is replaced. The last answer is reused when its key matches,
-// unless reload. A newer call supersedes this one.
-export async function openAggregate({ name, app: wanted }, { push = true, reload = false } = {}) {
+// showAggregate shows the aggregate of the traces body selects (body is the
+// page's query request without what only shapes the records views, as
+// /api/query takes it). The last answer is reused when its request matches,
+// unless reload. A 404 (no traces match) shows NO_MATCH. refused(err), if
+// given, may take a refused filter (it marks the row and runs the query
+// again) and returns whether it did. A newer call, or hideAggregate,
+// supersedes this one.
+export async function showAggregate(body, { reload = false, refused = null } = {}) {
   const mine = ++av.seq;
-  cancelTrace(); // a pending trace must not cover this view
-  const r = d.getRange() || {};
-  const range = { from: String(r.from || ""), to: String(r.to || "") };
-  const app = normApp(wanted);
-  const focus = d.getFocus ? d.getFocus() : null;
-  const key = JSON.stringify([name, app, range.from, range.to, focus]);
+  const key = JSON.stringify(body);
+  av.body = body;
+  av.refused = refused;
   let data = !reload && av.data && av.key === key ? av.data : null;
   if (!data) {
-    let path = "/api/aggregate?name=" + enc(name) + "&app=" + enc(app) + "&from=" + enc(range.from) + "&to=" + enc(range.to);
-    if (focus) path += "&focus=" + enc(JSON.stringify(focus));
+    setTools(false);
     try {
-      data = await d.api("GET", path);
+      data = await d.api("POST", "/api/aggregate", body);
     } catch (err) {
       if (mine !== av.seq) return;
-      d.showError(err.detail || err.message);
-      // A failed restore (deep link, Back/Forward) drops its parameters; a
-      // failed open or reload leaves the current view as it is.
-      if (!push && !reload && urlParams().agg) {
-        history.replaceState(history.state, "", urlWith(""));
-        hideAgg();
+      if (err.status === 404) {
+        d.clearError();
+        showEmpty(NO_MATCH);
+        return;
       }
+      if (refused && refused(err)) return;
+      d.showError(err.detail || err.message);
+      showEmpty("");
       return;
     }
     if (mine !== av.seq) return;
   }
-  restoreParams = null;
   d.clearError();
-  if (key !== av.key && !reload) av.collapsed = new Set();
+  if (key !== av.key) av.collapsed = new Set();
   av.data = data;
   av.key = key;
-  av.name = name;
-  av.app = app;
-  av.range = range;
   kidsOf = new Map();
   for (const n of data.nodes || []) {
     if (!n.parent) continue;
     if (!kidsOf.has(n.parent)) kidsOf.set(n.parent, []);
     kidsOf.get(n.parent).push(n);
   }
-  showAgg();
+  setTools(true);
   renderAgg();
-  writeURL(push);
 }
 
-// closeAgg returns to the view the aggregate was opened from, or the
-// results (see nav.js back).
-function closeAgg() {
+// hideAggregate drops a pending answer and empties the rows (the page left
+// the Aggregate view); the last answer is kept for a later Back.
+export function hideAggregate() {
   ++av.seq;
-  if (!isOpen()) return;
-  back(); // popstate hides the view
-}
-
-function showAgg() {
-  $("bar").hidden = true;
-  $("results").hidden = true;
-  $("results-head").hidden = true;
-  $("trace").hidden = true;
-  $("agg").hidden = false;
-}
-
-// hideAgg hides the view, keeping its answer for a later Back. The table
-// shows again only when the URL names no other view (the waterfall shows
-// itself).
-function hideAgg() {
-  $("agg").hidden = true;
   $("agg-rows").replaceChildren();
-  const p = urlParams();
-  if (!(p.trace || p.span || p.agg)) {
-    $("bar").hidden = false;
-    $("results").hidden = false;
-    $("results-head").hidden = false;
-  }
-  syncNav();
+}
+
+// showEmpty clears the view to text alone (none: blank), its tools off. The
+// last answer stays cached.
+function showEmpty(text) {
+  for (const id of ["agg-head", "agg-legend", "agg-rows"]) $(id).replaceChildren();
+  setTools(false);
+  if (text) $("agg-rows").append(d.el("p", "trace-empty", text));
+}
+
+// setTools turns the toolbar's buttons on or off; renderAgg then sets the
+// ones that depend on the tree.
+function setTools(on) {
+  for (const c of $("agg-tools").querySelectorAll("button")) c.disabled = !on;
 }
 
 const kids = (n) => kidsOf.get(n.id) || [];
@@ -280,22 +173,29 @@ function renderAgg() {
   // header
   const head = $("agg-head");
   head.replaceChildren();
-  const name = d.el("span", "trace-id", data.name ?? av.name);
-  name.title = "operation (root span name)";
+  const body = av.body || {};
+  const name = d.el("span", "trace-id", data.name || "selected traces");
+  name.title = data.name ? "operation (root span name)" : "the merged traces' roots differ in name";
   head.append(name);
   // The scope: what the numbers are over, so they are not read as the
   // results' app or a range the sidebar no longer shows.
   const scope = (label, value, title) => {
     const s = d.el("span", "agg-scope");
-    s.append(d.el("span", "muted", label + " "), d.el("span", "", value));
+    if (label) s.append(d.el("span", "muted", label + " "));
+    s.append(d.el("span", "", value));
     s.title = title;
     return s;
   };
-  head.append(scope("app", av.app === "*" ? "all" : av.app, "the app whose root spans are merged"));
-  head.append(scope("range", (av.range.from || "…") + " → " + (av.range.to || "…"),
+  const app = body.app === "*" ? "all" : body.app || "default";
+  head.append(scope("app", app, "the header's app: the matching spans are its; each trace is merged whole, every app"));
+  const range = body.range || {};
+  head.append(scope("range", (range.from || "…") + " → " + (range.to || "…"),
     (data.from || "start") + " → " + (data.to || "end") + "\nfollows the sidebar's From and To"));
+  const filters = Array.isArray(body.filters) ? body.filters : [];
+  head.append(scope("", filters.length ? plural(filters.length, "filter") : "no filters",
+    filters.length ? filters.map(filterText).join("\n") : "every trace with a span in range"));
   const count = data.capped
-    ? N.toLocaleString() + " of " + plural(data.matched || 0, "trace") + " (capped, most recent)"
+    ? (data.cap || N).toLocaleString() + "+ traces (capped, most recent)"
     : plural(N, "trace");
   head.append(d.el("span", "", count));
   if (nodes.length) head.append(d.el("span", "muted", "p50 " + fmtMs(nodes[0].p50Ms || 0) + " · p95 " + fmtMs(nodes[0].p95Ms || 0)));
@@ -327,6 +227,13 @@ function renderAgg() {
   $("agg-hide-leaves").disabled = !steps.hide.length;
   $("agg-expand-leaves").disabled = !steps.expand.length;
   $("agg-expand").disabled = ![...av.collapsed].some((id) => kidsOf.has(id));
+}
+
+// filterText is one filter row for a title: its field, operator and values,
+// then each alternative after "or".
+function filterText(f) {
+  const one = (x) => [x.field, x.op, ...(Array.isArray(x.values) ? [x.values.join(", ")] : [])].filter((s) => s !== "").join(" ");
+  return [f, ...(Array.isArray(f.or) ? f.or : [])].map(one).join(" or ");
 }
 
 // aggRow is one grid row of merged node n; guides are its connector cells
@@ -368,7 +275,7 @@ function aggRow(n, guides, N) {
     a.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openTrace({ trace: n.slowest.traceId, span: n.slowest.spanId });
+      d.openView("trace", { ids: [n.slowest.traceId], op: "=" }, { span: n.slowest.spanId || "" });
     });
     name.append(a);
   }

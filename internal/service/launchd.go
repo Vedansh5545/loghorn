@@ -184,3 +184,16 @@ func launchdStart(h Host) error {
 	}
 	return nil
 }
+
+// launchdStop unloads the agent, which stops serve (KeepAlive would restart
+// a serve killed while it stays loaded). The plist stays, so the next login
+// or Start loads it again.
+func launchdStop(h Host) error {
+	if !launchdLoaded(h) {
+		if !exists(launchdPlistPath(h)) {
+			return ErrNotInstalled
+		}
+		return nil
+	}
+	return launchdBootout(h)
+}

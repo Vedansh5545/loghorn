@@ -1,21 +1,14 @@
-//go:build !windows
-
-// These tests drive children through sh, process groups and a PTY, none of
-// which Windows has.
 package runner
 
 import (
-	"bufio"
 	"errors"
 	"io"
 	"os"
 	"os/exec"
-	"strings"
-	"syscall"
+	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
-
-	"github.com/creack/pty"
 )
 
 func sh(t *testing.T, script string, o Options) *Child {
@@ -66,17 +59,6 @@ func TestPipesAreNotATerminal(t *testing.T) {
 	}
 }
 
-func TestPTYIsATerminal(t *testing.T) {
-	c := sh(t, "test -t 1 && echo tty1; test -t 2 && echo tty2 >&2", Options{PTY: true})
-	if c.Stderr() != nil {
-		t.Error("Stderr() should be nil in PTY mode")
-	}
-	got := readAll(t, c.Stdout()) // io.ReadAll fails the test on any non-EOF error
-	if !strings.Contains(got, "tty1") || !strings.Contains(got, "tty2") {
-		t.Errorf("output = %q", got)
-	}
-}
-
 func TestStdinPassedDirectly(t *testing.T) {
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -91,18 +73,6 @@ func TestStdinPassedDirectly(t *testing.T) {
 	}
 }
 
-func TestSameProcessGroup(t *testing.T) {
-	c := sh(t, "sleep 5", Options{})
-	defer c.Signal(syscall.SIGKILL)
-	pg, err := syscall.Getpgid(c.Pid())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if pg != syscall.Getpgrp() {
-		t.Errorf("child pgid %d, loghorn pgid %d", pg, syscall.Getpgrp())
-	}
-}
-
 func TestEnvPassed(t *testing.T) {
 	c := sh(t, "echo $LH_X", Options{Env: append(os.Environ(), "LH_X=1")})
 	if got := readAll(t, c.Stdout()); got != "1\n" {
@@ -110,53 +80,43 @@ func TestEnvPassed(t *testing.T) {
 	}
 }
 
+func TestInheritPassesStreams(t *testing.T) {
+	swap := func(std **os.File, name string) string {
+		f, err := os.Create(filepath.Join(t.TempDir(), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := *std
+		*std = f
+		t.Cleanup(func() { *std = old; f.Close() })
+		return f.Name()
+	}
+	out, errOut := swap(&os.Stdout, "out"), swap(&os.Stderr, "err")
+	c := sh(t, "echo out; echo err >&2; exit 3", Options{Inherit: true})
+	if c.Stdout() != nil || c.Stderr() != nil {
+		t.Error("Stdout and Stderr should be nil")
+	}
+	wait(t, c)
+	if c.ExitStatus() != 3 {
+		t.Errorf("status = %d, want 3", c.ExitStatus())
+	}
+	for path, want := range map[string]string{out: "out\n", errOut: "err\n"} {
+		if b, err := os.ReadFile(path); err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v; want %q", filepath.Base(path), b, err, want)
+		}
+	}
+}
+
 func TestExitStatus(t *testing.T) {
 	for script, want := range map[string]int{"exit 3": 3, "kill -KILL $$": 137, "kill -TERM $$": 143, "exit 0": 0} {
+		if runtime.GOOS == "windows" && want > 128 {
+			continue // 128+signal is a Unix exit status
+		}
 		c := sh(t, script, Options{})
 		wait(t, c)
 		if got := c.ExitStatus(); got != want {
 			t.Errorf("%q: status %d, want %d", script, got, want)
 		}
-	}
-}
-
-func TestSignalReachesChild(t *testing.T) {
-	c := sh(t, "trap 'echo got; exit 7' TERM; echo ready; while :; do sleep 0.05; done", Options{})
-	br := bufio.NewReader(c.Stdout())
-	if line, _ := br.ReadString('\n'); line != "ready\n" {
-		t.Fatalf("first line %q", line)
-	}
-	if err := c.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	if got := readAll(t, br); !strings.Contains(got, "got") {
-		t.Errorf("output = %q", got)
-	}
-	wait(t, c)
-	if c.ExitStatus() != 7 {
-		t.Errorf("status %d", c.ExitStatus())
-	}
-	if err := c.Signal(syscall.SIGTERM); err != nil {
-		t.Errorf("Signal after exit = %v", err)
-	}
-}
-
-func TestInheritSize(t *testing.T) {
-	m, s, err := pty.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	defer s.Close()
-	if err := pty.Setsize(m, &pty.Winsize{Rows: 40, Cols: 100}); err != nil {
-		t.Fatal(err)
-	}
-	c := sh(t, "sleep 0.2; stty size <&1", Options{PTY: true})
-	if err := c.InheritSize(s); err != nil {
-		t.Fatal(err)
-	}
-	if got := readAll(t, c.Stdout()); !strings.Contains(got, "40 100") {
-		t.Errorf("output = %q", got)
 	}
 }
 

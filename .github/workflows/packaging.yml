@@ -1,0 +1,57 @@
+name: packaging
+
+# Checks the Windows packaging when it changes: the installer script
+# compiles, and the Scoop and winget manifests parse. The release workflow
+# builds the real installer; this one packs stand-in files, so it needs no
+# Go or DuckDB and takes a minute.
+on:
+  push:
+    paths: &packaging
+      - "packaging/**"
+      - "LICENSE"
+      - ".github/workflows/packaging.yml"
+  pull_request:
+    paths: *packaging
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    # The image release.yml builds on, so the Inno Setup is the same.
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - name: compile
+        # The PNG wizard images need Inno Setup 6.5 or newer: use the
+        # runner's when it is, else install a pinned one (as release.yml).
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Set-Content dist\loghorn.exe 'stand-in'
+          Set-Content dist\duckdb.dll 'stand-in'
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $have = [version]'0.0'
+          if (Test-Path $iscc) {
+            $fi = (Get-Item $iscc).VersionInfo
+            $have = [version]"$($fi.FileMajorPart).$($fi.FileMinorPart).$($fi.FileBuildPart)"
+          }
+          Write-Output "Inno Setup: $have ($iscc)"
+          if ($have -lt [version]'6.5') {
+            choco install innosetup --version 6.7.1 -y --no-progress --allow-downgrade
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc /DAppVersion=0.0.0-check packaging\windows\loghorn.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Item dist\loghorn-setup-0.0.0-check.exe
+
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: parse
+        run: |
+          python3 -c 'import json, sys; [json.load(open(f)) for f in sys.argv[1:]]' packaging/scoop/*.json
+          ruby -ryaml -e 'ARGV.each { |f| YAML.safe_load_file(f) }' packaging/winget/*.yaml

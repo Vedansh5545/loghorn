@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +111,9 @@ func TestWriteFailureFallsBackToMemory(t *testing.T) {
 }
 
 func TestFilesAreOwnerOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no Unix permission bits")
+	}
 	dir := t.TempDir()
 	e := openFiles(t, dir, nil)
 	addSync(t, e, withSeq(logRec(t, "s", "api", ``), 1))
@@ -155,14 +159,18 @@ func TestOutOfRangeTimeKeepsTheBatch(t *testing.T) {
 // is stored, the files stay in use (review §1.1), and the row isn't counted
 // as skipped, so the files aren't imported again. That holds when the bad
 // row comes first too, where the batch fails with the row's own error.
+// The batch is written directly: through Add, the writer could take the
+// bad row alone, and a lone row failing with its batch's error reads as
+// DuckDB failing.
 func TestBadRowSkipsOnlyItself(t *testing.T) {
 	for _, bad := range []int{1, 2} {
 		var warns []string
 		e := openFiles(t, t.TempDir(), func(m string) { warns = append(warns, m) })
 		e.wmu.Lock()
 		e.rejectRow = func(r record.Record) bool { return r.Seq == bad }
+		e.write([]record.Record{withSeq(logRec(t, "api", "s", ``), 1), withSeq(logRec(t, "api", "s", ``), 2), withSeq(logRec(t, "api", "s", ``), 3)})
+		e.rejectRow = nil
 		e.wmu.Unlock()
-		addSync(t, e, withSeq(logRec(t, "api", "s", ``), 1), withSeq(logRec(t, "api", "s", ``), 2), withSeq(logRec(t, "api", "s", ``), 3))
 		if e.failed {
 			t.Fatalf("bad=%d: a bad row sent the session to memory", bad)
 		}

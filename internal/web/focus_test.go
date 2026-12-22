@@ -12,6 +12,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // newRunsFixture serves shop-api spans on host laptop with no repo: branch
@@ -60,7 +61,7 @@ func TestDefaultFocus(t *testing.T) {
 		t.Errorf("nope: %d", n)
 	}
 	var agg struct{ Traces int }
-	f.getJSON(t, "/api/aggregate?name=GET%20%2Fa&app=shop-api&from=all", &agg)
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"shop-api"`, aSpans), &agg)
 	if agg.Traces != 3 {
 		t.Errorf("aggregate: %d traces; want 3", agg.Traces)
 	}
@@ -74,12 +75,10 @@ func TestDefaultFocusNotUnderAll(t *testing.T) {
 	if n := matched(t, f, "*", `,"focus":{"branch":"main"}`); n != 5 {
 		t.Errorf("all apps with a focus: %d; want 5", n)
 	}
-	for _, app := range []string{"", "*"} {
-		var agg struct{ Traces int }
-		f.getJSON(t, "/api/aggregate?name=GET%20%2Fa&from=all&app="+app+"&focus="+url.QueryEscape(`{"branch":"main"}`), &agg)
-		if agg.Traces != 4 {
-			t.Errorf("aggregate app %q: %d traces; want 4", app, agg.Traces)
-		}
+	var agg struct{ Traces int }
+	f.postJSON(t, "/api/aggregate", aggBody(`"app":"*"`, aSpans, `"focus":{"branch":"main"}`), &agg)
+	if agg.Traces != 4 {
+		t.Errorf("aggregate under All: %d traces; want 4", agg.Traces)
 	}
 	var got struct{ Favorites []listedResp }
 	f.getJSON(t, "/api/favorites?app=*&source=otel&from=all", &got)
@@ -221,7 +220,7 @@ func TestLocateNothing(t *testing.T) {
 }
 
 func TestSessionHost(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st := store.New(store.ModeHistorical)
 	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir(), Host: "laptop"}))
 	defer srv.Close()
@@ -265,4 +264,40 @@ func TestFocusURL(t *testing.T) {
 	}
 	code, b := fx.do(t, http.MethodGet, "/api/focus/locate?branch=x&tests=maybe", "", "")
 	wantError(t, code, 400, b)
+}
+
+// TestFocusLocateTempDropsWorktree: a temporary store's locate that finds
+// nothing answers app and env only; a match is the same as serve's.
+func TestFocusLocateTempDropsWorktree(t *testing.T) {
+	line := strings.Replace(focusSpanLine("1", "11", "", "GET /a", "server", "01", "main", "I1"),
+		`"otel.resource.vcs.ref.head.name"`, `"otel.resource.vcs.repository.url.full":"https://github.com/me/shop","otel.resource.vcs.ref.head.name"`, 1)
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(p, []byte(line+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	type located struct {
+		Step  string
+		App   string
+		Focus map[string]*string
+	}
+	none := "/api/focus/locate?repo=" + url.QueryEscape("git@github.com:me/other.git") + "&branch=new&host=laptop&app=shop"
+	match := "/api/focus/locate?repo=" + url.QueryEscape("https://github.com/me/shop") + "&branch=main&host=laptop"
+	for _, temp := range []bool{false, true} {
+		f := newFixtureWith(t, func(o *Options) { o.Temp = temp }, p)
+		var got located
+		f.getJSON(t, none, &got)
+		_, hasRepo := got.Focus["repo"]
+		_, hasBranch := got.Focus["branch"]
+		if got.Step != "none" || got.App != "shop-api" || got.Focus["env"] == nil {
+			t.Errorf("temp=%v none: %+v", temp, got)
+		}
+		if hasRepo == temp || hasBranch == temp {
+			t.Errorf("temp=%v none: focus %v (repo %v, branch %v)", temp, got.Focus, hasRepo, hasBranch)
+		}
+		got = located{}
+		f.getJSON(t, match, &got)
+		if got.Step != "repo+branch" || got.Focus["repo"] == nil || *got.Focus["branch"] != "main" {
+			t.Errorf("temp=%v match: %+v", temp, got)
+		}
+	}
 }

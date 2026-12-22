@@ -13,15 +13,17 @@ import (
 
 // Options configures StartChild.
 type Options struct {
-	PTY   bool     // child's stdout and stderr share one pty; else two separate pipes
-	Stdin *os.File // child's stdin, passed directly; nil means os.Stdin
-	Env   []string // child's environment; nil means os.Environ()
+	PTY     bool     // child's stdout and stderr share one pty; else two separate pipes
+	Inherit bool     // child's stdout and stderr are loghorn's own, in place of a pty or pipes
+	Stdin   *os.File // child's stdin, passed directly; nil means os.Stdin
+	Env     []string // child's environment; nil means os.Environ()
 }
 
 // Child is a wrapped command. It is deliberately not given its own process
 // group or session: it keeps loghorn's controlling terminal and foreground
 // process group, so the terminal delivers Ctrl-C and job-control signals to it
-// directly.
+// directly. (Windows has no process groups: there the child runs in a job
+// object, so a kill reaches everything it started; see child_windows.go.)
 type Child struct {
 	cmd    *exec.Cmd
 	out    io.Reader
@@ -30,6 +32,7 @@ type Child struct {
 	closer []*os.File
 	exited chan struct{}
 	status int
+	sys    sysChild
 }
 
 // StartChild starts argv. A start failure wraps the exec error.
@@ -57,7 +60,10 @@ func StartChild(argv []string, o Options) (*Child, error) {
 		return nil, err
 	}
 
-	if o.PTY {
+	switch {
+	case o.Inherit:
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	case o.PTY:
 		ptmx, pts, err := pty.Open()
 		if err != nil {
 			return nil, fmt.Errorf("allocating a pty for %s: %w", argv[0], err)
@@ -67,7 +73,7 @@ func StartChild(argv []string, o Options) (*Child, error) {
 		c.ptmx = ptmx
 		c.closer = append(c.closer, ptmx)
 		c.out = eofOnEIO{ptmx}
-	} else {
+	default:
 		// Plain os.Pipe ends rather than cmd.StdoutPipe: Wait closes the
 		// latter, which would cut off output still unread when the child exits.
 		or, ow, err := os.Pipe()
@@ -86,8 +92,13 @@ func StartChild(argv []string, o Options) (*Child, error) {
 		c.out, c.err = or, er
 	}
 
+	prepare(cmd)
 	if err := cmd.Start(); err != nil {
 		return fail(fmt.Errorf("starting %s: %w", argv[0], err))
+	}
+	if err := c.sys.attach(cmd); err != nil {
+		cmd.Wait()
+		return fail(err)
 	}
 	for _, f := range childEnds {
 		f.Close()
@@ -128,10 +139,11 @@ func (r eofOnEIO) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// Stdout is the pty master in PTY mode (both streams), else the stdout pipe.
+// Stdout is the pty master in PTY mode (both streams), nil with Inherit, else
+// the stdout pipe.
 func (c *Child) Stdout() io.Reader { return c.out }
 
-// Stderr is nil in PTY mode.
+// Stderr is nil in PTY mode and with Inherit.
 func (c *Child) Stderr() io.Reader { return c.err }
 
 // Pid is the child's process id.
@@ -144,13 +156,17 @@ func (c *Child) Exited() <-chan struct{} { return c.exited }
 // Exited is closed.
 func (c *Child) ExitStatus() int { return c.status }
 
-// Signal sends sig to the child process only. It returns nil once the child
+// Signal sends sig to the child process only (on Windows, SIGKILL ends its
+// job: the child and everything it started). It returns nil once the child
 // has exited.
 func (c *Child) Signal(sig syscall.Signal) error {
 	select {
 	case <-c.exited:
 		return nil
 	default:
+	}
+	if sig == syscall.SIGKILL && c.sys.kill() {
+		return nil
 	}
 	err := c.cmd.Process.Signal(sig)
 	if errors.Is(err, os.ErrProcessDone) {
@@ -172,4 +188,5 @@ func (c *Child) Close() {
 	for _, f := range c.closer {
 		f.Close()
 	}
+	c.sys.close()
 }

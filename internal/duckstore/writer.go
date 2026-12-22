@@ -214,14 +214,20 @@ func row(r record.Record, test bool) []driver.Value {
 	sev, _ := r.Fields["severity"].(string)
 	var parent, msg, dur any
 	if src == record.SourceOtel {
+		tid, sid = record.SpanIDs(r.Fields)
 		p, _ := r.Fields["parent_span_id"].(string)
 		parent = nullStr(record.NormalizeSpanID(p))
 		n, _ := r.Fields["name"].(string)
 		msg = nullStr(n)
-		if d, ok := r.Fields["duration_ms"].(json.Number); ok {
-			if f, err := d.Float64(); err == nil {
-				dur = f
-			}
+		// The field as a float, as schema.Convert reads it, so relation can
+		// read the column in its place (durationField). A hex float, which
+		// Go reads and DuckDB's cast doesn't, stays out of the column.
+		d := r.Fields["duration_ms"]
+		if s, ok := d.(string); ok && strings.ContainsAny(s, "xX") {
+			d = nil
+		}
+		if v := schema.Convert(d, durationField); !v.Bad && !v.Empty {
+			dur = v.Num
 		}
 	} else {
 		m, _ := r.Fields["message"].(string)

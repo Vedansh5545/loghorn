@@ -12,6 +12,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/duckstore/plantest"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/trace"
 )
 
 // recordingBackend notes every statement and its arguments before running it.
@@ -57,6 +58,7 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 		q      query.Query
 		edges  bool         // the SQL export's Edges, not Query
 		counts *query.Focus // non-nil: the favorites list's Counts, with this focus
+		agg    bool         // the Aggregate view's trace set (AggregateRecords)
 	}
 	cases := []struct {
 		name   string
@@ -81,15 +83,22 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 	}
 	var all []pushCase
 	for _, c := range cases {
-		all = append(all, pushCase{c.name, c.source, c.q, false, nil})
+		all = append(all, pushCase{c.name, c.source, c.q, false, nil, false})
 	}
 	all = append(all,
-		pushCase{"edges graph", record.SourceLog, query.Query{Range: rng, View: "graph", Bucket: "1h", Focus: focus}, true, nil},
-		pushCase{"edges heatmap", record.SourceOtel, query.Query{Range: rng, View: "heatmap", Focus: focus}, true, nil},
+		pushCase{"edges graph", record.SourceLog, query.Query{Range: rng, View: "graph", Bucket: "1h", Focus: focus}, true, nil, false},
+		pushCase{"edges heatmap", record.SourceOtel, query.Query{Range: rng, View: "heatmap", Focus: focus}, true, nil, false},
 		// The favorites list counts every favorite in one statement over
 		// the page's range, with or without the page's focus.
-		pushCase{"counts", record.SourceLog, query.Query{}, false, &query.Focus{}},
-		pushCase{"counts focus", record.SourceLog, query.Query{}, false, focus})
+		pushCase{"counts", record.SourceLog, query.Query{}, false, &query.Focus{}, false},
+		pushCase{"counts focus", record.SourceLog, query.Query{}, false, focus, false},
+		// The Aggregate view's trace set: the traces of the matching spans,
+		// with and without a focus (the whole-trace read is
+		// TestAggregateRecordsPushTimeDown). Never filter on a made-up trace_id:
+		// the fixture IDs are %032x of large seqs, and an ID outside a file's
+		// statistics drops its scan; use trace_id IS NOT NULL.
+		pushCase{"aggregate trace set", record.SourceOtel, query.Query{Range: rng, Filters: []query.Filter{{Field: "name", Op: "=", Values: []string{"GET /x"}}}}, false, nil, true},
+		pushCase{"aggregate trace set focus", record.SourceOtel, query.Query{Range: rng, Focus: focus}, false, nil, true})
 	now := to.Add(time.Hour)
 	for _, c := range all {
 		t.Run(c.name, func(t *testing.T) {
@@ -108,6 +117,10 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 				}
 				specs := []query.CountSpec{{App: "shop"}, {App: "shop", Search: "m"}}
 				if _, err := s.Counts(context.Background(), sch, c.source, specs, from, to, f); err != nil {
+					t.Fatal(err)
+				}
+			} else if c.agg {
+				if _, err := s.AggregateRecords(context.Background(), sch, c.q, now, trace.AggCap); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -138,4 +151,26 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestDedupQueryPrunesArchives: the SQL a stored GitHub import checks which
+// jobs are stored with (StoredSpansSQL, test mode) reads every records scan
+// with a filter on _ts, so its time bound skips archives outside the run's
+// window, and it finds the test spans whose IDs it names.
+func TestDedupQueryPrunesArchives(t *testing.T) {
+	e := duckstoretest.OpenPushdown(t, t.TempDir())
+	defer e.Close()
+	s := wrap(e, ModeHistorical)
+	// Strictly inside every part's times (the plantest statistics trap).
+	q := StoredSpansSQL([]string{"0000000000000007", "00000000000000ff"}, duckstoretest.PushdownFrom, duckstoretest.PushdownTo)
+	res, err := s.SQL(context.Background(), q, 100000, nil, SQLOptions{Tests: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fixture's test span (span_id 7) at each of its four days' middles.
+	if len(res.Rows) != 4 {
+		t.Errorf("got %d rows %v, want the 4 test spans in the window", len(res.Rows), res.Rows)
+	}
+	// s.SQL left the test-mode model's views in place.
+	plantest.TimeFilters(t, e.DB(), q, nil, "_ts", duckstoretest.PushdownScans)
 }

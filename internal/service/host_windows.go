@@ -4,8 +4,10 @@ package service
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -51,8 +53,9 @@ func (userRun) Delete(name string) error {
 }
 
 // spawnDetached starts exe with no console window and doesn't wait for it.
-func spawnDetached(exe string, args []string) error {
+func spawnDetached(exe string, args, env []string) error {
 	cmd := exec.Command(exe, args...)
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
 		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
@@ -63,7 +66,30 @@ func spawnDetached(exe string, args []string) error {
 	return cmd.Process.Release()
 }
 
+// waitExit waits for process pid to exit. A process that can't be opened
+// has exited (or was never there).
+func waitExit(pid int, d time.Duration) bool {
+	p, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return true
+	}
+	defer windows.CloseHandle(p)
+	ev, err := windows.WaitForSingleObject(p, uint32(d.Milliseconds()))
+	return err == nil && ev == windows.WAIT_OBJECT_0
+}
+
+// killPID ends process pid.
+func killPID(pid int) error {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return p.Kill()
+}
+
 func addWindows(h *Host) {
 	h.Registry = userRun{}
 	h.Spawn = spawnDetached
+	h.WaitExit = waitExit
+	h.Kill = killPID
 }

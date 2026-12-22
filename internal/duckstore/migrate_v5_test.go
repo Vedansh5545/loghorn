@@ -67,6 +67,7 @@ func downgradeV4(t *testing.T, dir string) {
 			t.Fatalf("downgraded %s: columns %s", src, got)
 		}
 	}
+	detach(t, re, "f")
 }
 
 // markCase is a record's attributes and the _env and _test version 5 stores
@@ -81,7 +82,8 @@ type markCase struct {
 // markCases are the shapes envOf/envSQL and isTestMark/markSQL must agree
 // on: a test key, the environment named test, a resource provider and
 // environment, a record-level provider, empty values, a name holding '/',
-// the sender's own "local", and an app's own test key.
+// the sender's own "local", an app's own test key, and the GitHub import's keys
+// (presence marks a test, not a value; the run ID alone does not).
 func markCases() []markCase {
 	return []markCase{
 		{"r1", map[string]any{"test.case.name": "T"}, "local/dev", true},
@@ -92,6 +94,10 @@ func markCases() []markCase {
 		{"r6", map[string]any{"otel.resource.deployment.environment.name": "a/b"}, "local/a/b", false},
 		{"r7", map[string]any{"otel.resource.deployment.environment.name": "local"}, "local/local", false},
 		{"r8", map[string]any{"shop.test.file": "x"}, "local/dev", false},
+		{"r9", map[string]any{"gh.job_id": "11"}, "local/dev", true},
+		{"r10", map[string]any{"otel.resource.gh.run_attempt": "2"}, "local/dev", true},
+		{"r11", map[string]any{"loghorn.test": "false"}, "local/dev", true},
+		{"r12", map[string]any{"cicd.pipeline.run.id": "900"}, "local/dev", false},
 	}
 }
 

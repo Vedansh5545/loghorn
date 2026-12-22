@@ -127,6 +127,11 @@ body { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; padding:
 .top-left { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .sb-toggle { flex: none; padding: 0 6px; font-size: 11px; line-height: 20px; color: var(--muted); }
 .top h1 { font-size: 15px; font-weight: 600; margin: 12px 0 8px; }
+/* The wordmark (a copy of images/Loghorn Logo text.svg: go:embed can't reach
+   images/), then the opened log's name, if any. */
+.top h1 { display: flex; align-items: center; }
+.top h1 .logo { height: 22px; width: auto; display: block; }
+#title-source { white-space: pre; }
 .link.reload { flex: none; color: var(--sev-error); font-weight: 700; letter-spacing: 0.04em; text-decoration: underline; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .bar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
@@ -159,6 +164,12 @@ button:hover { border-color: var(--accent); }
 .banner { margin: 8px 0; padding: 8px 10px; border-radius: 4px; color: var(--err-fg); background: var(--err-bg); white-space: pre-wrap; overflow-wrap: anywhere; }
 .focus-banner { margin: 8px 0; padding: 6px 10px; border-radius: 4px; color: var(--bad-fg); background: var(--bad-bg); font-size: 12.5px; }
 .focus-banner code { font-size: 12px; word-break: break-all; }
+/* Text, the recipe folded away, and the dismiss link at the right. */
+.focus-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.fb-how { flex: 1 1 auto; }
+.fb-how summary { cursor: pointer; }
+.fb-how[open] { flex-basis: 100%; order: 3; }
+.fb-hide { margin-left: auto; font-size: 12px; }
 .empty { color: var(--fg); font-weight: bold; padding: 24px 0; }
 main { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12.5px; }
@@ -234,8 +245,6 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .fav-head { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13.5px; font-weight: 600; }
 .fav-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fav-head .link, .fav-reset { font-weight: normal; font-size: 12.5px; }
-/* A trace or aggregate view covers the results: their favorite controls wait. */
-body.in-view .fav-head, body.in-view .fav-reset { display: none; }
 .results-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .fav-heart { display: inline-flex; align-items: center; padding: 3px 6px; color: var(--muted); }
 .fav-heart svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; }
@@ -265,6 +274,10 @@ body.in-view .fav-head, body.in-view .fav-reset { display: none; }
 .badge { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 11px; line-height: 16px; color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
 .badge-saved { color: var(--sev-notice); border-color: var(--sev-notice); }
 .tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+/* a fixed value (Aggregate's GROUP BY trace_id): shaped as the selects
+   above it, so its text lines up with theirs, and greyed as read-only */
+.sb-fixed { color: var(--muted); background: color-mix(in srgb, var(--line) 40%, var(--input-bg)); cursor: default; }
+.sb-fixed:focus { outline: none; }
 .suggestions { display: flex; flex-wrap: wrap; gap: 4px; flex-basis: 100%; max-height: 120px; overflow-y: auto; }
 .suggestion { font-family: var(--mono); font-size: 12px; padding: 1px 6px; }
 .field-menu { position: fixed; z-index: 30; overflow-y: auto; max-width: 420px; padding: 2px 0; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18); }
@@ -355,6 +368,7 @@ button.apply.flash { animation: submit-flash 0.35s ease-out; }
 .triple .t-or { grid-column: 1 / 4; justify-self: start; padding: 0 2px; font-size: 12px; }
 .triple.t-alt { margin-left: 18px; }
 .triple .t-or-label { grid-column: 1 / 4; color: var(--muted); font-size: 11.5px; font-style: italic; }
+.triple .t-field-fixed { grid-column: 1 / 4; padding: 2px 6px; font-family: var(--mono); font-size: 12.5px; color: var(--fg); background: color-mix(in srgb, var(--accent) 14%, var(--input-bg)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 3px; }
 
 #graph { padding: 8px 0; }
 .graph-chart { position: relative; width: 100%; }
@@ -550,6 +564,18 @@ td .muted { color: var(--muted); }
 .trace-grid { display: grid; font-family: var(--mono); font-size: 12.5px; }
 .trace-axis, .trace-rows, .trace-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .trace-axis { position: sticky; top: 0; z-index: 1; height: 22px; background: var(--bg); border-bottom: 1px solid var(--line); }
+/* Several traces or roots: each section a head row, then its own axis (sticky
+   like the one above it, so the section scrolled to keeps its axis on top). */
+.trace-section-head, .trace-section-error { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 10px 4px 4px; border-top: 1px solid var(--line); font-family: system-ui, sans-serif; font-size: 13px; }
+.trace-section-head:first-child, .trace-section-error:first-child { border-top: none; }
+.trace-section-head .twisty { align-self: center; }
+.trace-section-head .trace-id, .trace-section-error .trace-id { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
+.trace-section-head .sec-root { font-weight: 600; overflow-wrap: anywhere; }
+.trace-section-head .sec-offset { color: var(--muted); }
+.trace-section-head.collapsed { color: var(--muted); }
+.trace-section-head.collapsed .sec-root { font-weight: 400; }
+.trace-section-error { color: var(--bad-fg); }
+.self-of { margin-right: auto; }
 .ax-track { position: relative; }
 .ax-label { position: absolute; top: 4px; font-size: 11px; color: var(--muted); white-space: nowrap; transform: translateX(-50%); }
 .ax-label.first { transform: none; }
@@ -675,26 +701,7 @@ tr:hover > td.has-copy > .cell-copy, .cell-copy:focus-visible, .cell-copy.copied
 .agg-slowest { align-self: center; flex: none; margin-left: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .agg-slowest:hover { color: var(--fg); }
 
-/* Open views (nav.js): a breadcrumb over the view on screen, drawn as the
-   top sheet of a stack, one edge per view under it (data-depth). */
-.crumbs { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 4px 6px 4px 10px; background: var(--panel); border: 1px solid var(--line); border-bottom: 2px solid var(--accent); border-radius: 6px 6px 0 0; }
-.crumbs[data-depth="2"] { box-shadow: 0 -4px 0 -1px var(--panel), 0 -4px 0 0 var(--line); }
-.crumbs[data-depth="3"] { box-shadow: 0 -4px 0 -1px var(--panel), 0 -4px 0 0 var(--line), 0 -8px 0 -3px var(--panel), 0 -8px 0 -2px var(--line); }
-.crumbs-list { display: flex; flex-wrap: wrap; align-items: center; flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; font-size: 13px; }
-.crumbs-list li { display: inline-flex; align-items: center; min-width: 0; }
-.crumbs-list li + li::before { content: "›"; padding: 0 6px; color: var(--muted); }
-.crumb { padding: 2px 4px; border: none; background: transparent; color: var(--accent); font: inherit; white-space: nowrap; }
-.crumb:hover { text-decoration: underline; }
-.crumb.current { color: var(--fg); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
-.crumbs-close { flex: none; border: none; background: transparent; color: var(--muted); padding: 0 6px; font-size: 14px; line-height: 22px; border-radius: 4px; }
-.crumbs-close:hover { color: var(--fg); background: var(--row-hover); }
-.crumbs ~ .trace { padding-top: 4px; }
-.back-btn { color: var(--accent); border-color: var(--accent); font-weight: 600; }
 .agg-scope .muted { font-size: 12px; }
-/* Sidebar rows a view doesn't use are inert while it is open. */
-.sidebar .locked, .top .locked { opacity: 0.4; }
-.sb-note { margin: 0; padding: 6px 8px; font-size: 12.5px; line-height: 1.4; color: var(--fg); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); border-left: 3px solid var(--accent); border-radius: 3px; }
-.sb-note .link { padding: 0; font: inherit; text-decoration: underline; }
 .inline-link { padding: 0; font: inherit; text-decoration: underline; }
 
 /* an adaptive column was added by the interval, not pinned: it reads as automatic */
@@ -704,3 +711,4 @@ th.adaptive .th-menu { font-style: italic; font-weight: 400; }
 .copy-link-menu { position: absolute; z-index: 20; top: 100%; left: 0; display: flex; flex-direction: column; align-items: stretch; margin-top: 4px; padding: 4px; min-width: max-content; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); }
 .copy-link-menu .link { text-align: left; padding: 4px 8px; white-space: nowrap; }
 .copy-link-menu .link:disabled { color: var(--muted); }
+.trace-empty { margin: 16px 8px; color: var(--muted); }

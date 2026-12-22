@@ -3,7 +3,6 @@ package duckstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -51,30 +50,36 @@ var modelTables = map[string]bool{"logs": true, "spans": true}
 // views and whose table functions read no files. Everything else, including
 // writes, ATTACH, INSTALL, SET, COPY and several statements, is refused.
 func CheckReadOnly(ctx context.Context, db querier, q string) error {
+	stmt, err := parseOne(ctx, db, q)
+	if err != nil {
+		return err
+	}
+	return checkRefs(stmt, nil)
+}
+
+// parseOne is the one query of q as DuckDB's parser reads it
+// (json_serialize_sql), or an error when q is anything else.
+func parseOne(ctx context.Context, db querier, q string) (map[string]any, error) {
 	var text string
 	if err := db.QueryRowContext(ctx, "SELECT CAST(json_serialize_sql(?) AS VARCHAR)", q).Scan(&text); err != nil {
-		return err
+		return nil, err
 	}
 	var tree struct {
-		Error      bool              `json:"error"`
-		ErrorType  string            `json:"error_type"`
-		Message    string            `json:"error_message"`
-		Statements []json.RawMessage `json:"statements"`
+		Error      bool             `json:"error"`
+		ErrorType  string           `json:"error_type"`
+		Message    string           `json:"error_message"`
+		Statements []map[string]any `json:"statements"`
 	}
-	if err := json.Unmarshal([]byte(text), &tree); err != nil {
-		return err
+	if err := decodeTree([]byte(text), &tree); err != nil {
+		return nil, err
 	}
 	if tree.Error && tree.ErrorType == "parser" {
-		return errors.New(tree.Message)
+		return nil, errors.New(tree.Message)
 	}
 	if tree.Error || len(tree.Statements) != 1 {
-		return errors.New("only one query (SELECT, WITH, FROM, DESCRIBE, SHOW or SUMMARIZE) is allowed; it reads the logs and spans tables")
+		return nil, errors.New("only one query (SELECT, WITH, FROM, DESCRIBE, SHOW or SUMMARIZE) is allowed; it reads the logs and spans tables")
 	}
-	var node any
-	if err := json.Unmarshal(tree.Statements[0], &node); err != nil {
-		return err
-	}
-	return checkRefs(node, nil)
+	return tree.Statements[0], nil
 }
 
 // checkRefs refuses a table function or table q may not read. ctes are the

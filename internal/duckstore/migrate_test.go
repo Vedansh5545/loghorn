@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -195,6 +196,7 @@ func storedRows(t *testing.T, dir string, archives []string) map[string]map[int6
 	}
 	attachRO(t, e, dir, "f")
 	out[FileName] = rowsOf(t, e, "SELECT * FROM f.main.records")
+	detach(t, e, "f")
 	return out
 }
 
@@ -525,6 +527,9 @@ func TestMigrateSkipsFileWithoutTables(t *testing.T) {
 // A crash leaves the DuckDB file with a write-ahead log: the read-only
 // version check and the migration replay it.
 func TestMigrateReadsFileWithLog(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test copies an open database file, which Windows refuses")
+	}
 	src, dir := t.TempDir(), t.TempDir()
 	e := openFiles(t, src, nil)
 	defer e.Close()

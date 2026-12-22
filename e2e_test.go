@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -16,6 +17,9 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+
+	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // These tests run the built binary. Each one works in its own t.TempDir(),
@@ -51,6 +55,9 @@ func buildLoghorn(t *testing.T) string {
 			return
 		}
 		buildPath = filepath.Join(buildDir, "loghorn")
+		if runtime.GOOS == "windows" {
+			buildPath += ".exe" // or Windows won't run it
+		}
 		out, err := exec.Command("go", "build", "-o", buildPath, ".").CombinedOutput()
 		if err != nil {
 			buildErr = errors.New(err.Error() + "\n" + string(out))
@@ -67,8 +74,9 @@ func buildLoghorn(t *testing.T) string {
 func loghornCmd(t *testing.T, ctx context.Context, dir string, args ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, buildLoghorn(t), args...)
+	inGroup(cmd)
 	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), noAgent...), "HOME="+t.TempDir(), "XDG_CONFIG_HOME="+t.TempDir(),
+	cmd.Env = append(append(append(os.Environ(), noAgent...), testenv.HomeEnv(t.TempDir())...), "XDG_CONFIG_HOME="+t.TempDir(),
 		"LOGHORN_DATA_DIR="+t.TempDir(), "LOGHORN_SOCKET="+noSocket())
 	return cmd
 }
@@ -99,6 +107,14 @@ func runLoghorn(t *testing.T, dir string, stdin io.Reader, args ...string) resul
 	return result{stdout: stdout.String(), stderr: stderr.String(), code: cmd.ProcessState.ExitCode()}
 }
 
+// unixOnly skips a test of Unix signal behavior on Windows.
+func unixOnly(t *testing.T, why string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip(why)
+	}
+}
+
 // noAgent clears the variables that mark an AI coding agent (see agentEnv):
 // the tests may run under one, and serve refuses to start from one.
 var noAgent = []string{"CLAUDECODE=", "AI_AGENT=", "CODEX_SANDBOX=", "CODEX_SANDBOX_NETWORK_DISABLED=", "LOGHORN_ALLOW_AGENT="}
@@ -106,7 +122,7 @@ var noAgent = []string{"CLAUDECODE=", "AI_AGENT=", "CODEX_SANDBOX=", "CODEX_SAND
 // noSocket is a socket path nothing listens on, so a test never reaches a
 // real serve on /tmp/loghorn.sock.
 func noSocket() string {
-	return fmt.Sprintf("/tmp/lh-none-%d-%d.sock", os.Getpid(), time.Now().UnixNano())
+	return filepath.Join(socktest.Base(), fmt.Sprintf("lh-none-%d-%d.sock", os.Getpid(), time.Now().UnixNano()))
 }
 
 // watchWriter collects writes and closes seen once they contain want.
@@ -198,7 +214,7 @@ func TestWrapperPTY(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := loghornCmd(t, ctx, dir, "--", "sh", "-c", "test -t 1 && echo out-tty; test -t 2 && echo err-tty >&2")
+	cmd := loghornCmd(t, ctx, dir, "run", "-spool", "--", "sh", "-c", "test -t 1 && echo out-tty; test -t 2 && echo err-tty >&2")
 	cmd.Stdout, cmd.Stderr = pts, pts
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -240,10 +256,11 @@ func TestWrapperPTY(t *testing.T) {
 }
 
 func TestWrapperSIGTERMEscalates(t *testing.T) {
+	unixOnly(t, "Windows has no SIGTERM to send")
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := loghornCmd(t, ctx, dir, "run", "-shutdown-grace", "200ms", "--", "sh", "-c", "trap '' TERM; echo ready; while :; do sleep 0.05; done")
+	cmd := loghornCmd(t, ctx, dir, "run", "-spool", "-shutdown-grace", "200ms", "--", "sh", "-c", "trap '' TERM; echo ready; while :; do sleep 0.05; done")
 	_, done := startUntil(t, cmd, "ready")
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
@@ -259,11 +276,12 @@ func TestWrapperSIGTERMEscalates(t *testing.T) {
 }
 
 func TestWrapperIgnoresSIGINTToItself(t *testing.T) {
+	unixOnly(t, "a Windows console event reaches the whole group, never loghorn alone")
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	gate := filepath.Join(t.TempDir(), "go") // the child finishes once it exists
-	cmd := loghornCmd(t, ctx, dir, "--", "sh", "-c", `echo ready; while [ ! -e "$GATE" ]; do sleep 0.01; done; echo done`)
+	cmd := loghornCmd(t, ctx, dir, "run", "-spool", "--", "sh", "-c", `echo ready; while [ ! -e "$GATE" ]; do sleep 0.01; done; echo done`)
 	cmd.Env = append(cmd.Env, "GATE="+gate)
 	out, done := startUntil(t, cmd, "ready")
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
@@ -321,24 +339,8 @@ func TestRemovedFlagsExit2(t *testing.T) {
 	}
 }
 
-func TestFileWithFilter(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(t.TempDir(), "in.log")
-	errLine := `{"severity":"ERROR","message":"e"}`
-	if err := os.WriteFile(p, []byte(errLine+"\n"+`{"severity":"INFO","message":"i"}`+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	r := runLoghorn(t, dir, nil, "open", p, "-filter")
-	if r.code != 0 || r.stdout != errLine+"\n" {
-		t.Errorf("code %d stdout %q, want 0 and the ERROR line; stderr %q", r.code, r.stdout, r.stderr)
-	}
-	if _, err := os.Stat(filepath.Join(dir, ".loghorn")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("reading a file created .loghorn (stat err %v)", err)
-	}
-}
-
 func TestMissingCommand(t *testing.T) {
-	r := runLoghorn(t, t.TempDir(), nil, "--", "no-such-binary-xyz")
+	r := runLoghorn(t, t.TempDir(), nil, "run", "-spool", "--", "no-such-binary-xyz")
 	if r.code != 127 || !strings.HasPrefix(r.stderr, "loghorn:") {
 		t.Errorf("code %d stderr %q, want 127 and a loghorn: message", r.code, r.stderr)
 	}
@@ -353,18 +355,9 @@ func TestDisplayWarns(t *testing.T) {
 	if err := os.WriteFile(p, []byte("[display]\nformat-sql = true\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	r := runLoghorn(t, dir, nil, "--", "true")
+	r := runLoghorn(t, dir, nil, "run", "-spool", "--", "true")
 	if r.code != 0 || !strings.Contains(r.stderr, "[display] is ignored") {
 		t.Errorf("code %d stderr %q", r.code, r.stderr)
-	}
-}
-
-func TestOpenNeedsOneSource(t *testing.T) {
-	for _, args := range [][]string{{"open"}, {"open", "a.log", "-gh-job", "5"}, {"open", "a.log", "b.log"}} {
-		r := runLoghorn(t, t.TempDir(), nil, args...)
-		if r.code != 2 || !strings.Contains(r.stderr, "loghorn: open") {
-			t.Errorf("%q: code %d stderr %q", args, r.code, r.stderr)
-		}
 	}
 }
 
@@ -382,12 +375,12 @@ func TestWrapperFilterJoinsTraceback(t *testing.T) {
 	}
 }
 
-// -filter prints the same joined traceback live from run and from open of
-// the log file that run wrote.
+// -filter prints the same joined traceback live from run and from the log
+// file that run wrote, piped into run again.
 func TestFilterSameLiveAndReplayed(t *testing.T) {
 	e := newServeEnv(t) // no serve: run records to its own log under incoming/
 	trace := "ERROR:root:failed\nTraceback (most recent call last):\n  File \"a.py\", line 1, in <module>\n    main()\nValueError: boom"
-	live := e.run(t, nil, nil, "run", "-filter", "--", "sh", "-c",
+	live := e.run(t, nil, nil, "run", "-spool", "-filter", "--", "sh", "-c",
 		`printf 'starting\nERROR:root:failed\nTraceback (most recent call last):\n  File "a.py", line 1, in <module>\n    main()\nValueError: boom\nok\n' >&2`)
 	if live.code != 0 || live.stdout != trace+"\n" {
 		t.Fatalf("run: code %d stdout %q stderr %q", live.code, live.stdout, live.stderr)
@@ -397,11 +390,16 @@ func TestFilterSameLiveAndReplayed(t *testing.T) {
 		t.Fatalf("incoming = %v", dirs)
 	}
 	stored := filepath.Join(dirs[0], "loghorn.log")
-	replay := e.run(t, nil, nil, "open", "-filter", stored)
+	f, err := os.Open(stored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	replay := e.run(t, f, nil, "run", "-spool", "-filter")
 	if replay.code != 0 {
-		t.Fatalf("open: code %d stderr %q", replay.code, replay.stderr)
+		t.Fatalf("replay: code %d stderr %q", replay.code, replay.stderr)
 	}
 	if replay.stdout != live.stdout {
-		t.Errorf("open -filter = %q, want what run -filter printed: %q\nstored file:\n%s", replay.stdout, live.stdout, readFile(t, stored))
+		t.Errorf("run -filter < stored = %q, want what run -filter printed: %q\nstored file:\n%s", replay.stdout, live.stdout, readFile(t, stored))
 	}
 }

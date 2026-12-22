@@ -186,7 +186,7 @@ func TestPlainTextRecordCarriesRunID(t *testing.T) {
 
 // TestRecorderAttrsPlainText: a plain-text line gets the recorder's identity
 // attrs as fields of its stored record; a JSON line is left to the sink's
-// tagging (serve's tagRecord), so the recorder adds nothing to it.
+// tagging (ingest.TagRecord), so the recorder adds nothing to it.
 func TestRecorderAttrsPlainText(t *testing.T) {
 	g := newRig(Options{Live: true, Attrs: map[string]string{"host.name": "laptop"}})
 	g.r.Line([]byte("boom"))

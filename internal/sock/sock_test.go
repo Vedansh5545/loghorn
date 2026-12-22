@@ -6,22 +6,18 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/jimbeveridge/loghorn/internal/testtmp"
+	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 )
 
 // tmpSock returns a socket path short enough for sun_path: macOS t.TempDir()
 // paths are too long.
 func tmpSock(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(testtmp.Root(), "lh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return filepath.Join(dir, "s.sock")
+	return filepath.Join(socktest.Dir(t, "lh"), "s.sock")
 }
 
 func TestDefaultPath(t *testing.T) {
@@ -30,8 +26,12 @@ func TestDefaultPath(t *testing.T) {
 		t.Fatalf("DefaultPath = %q", got)
 	}
 	t.Setenv("LOGHORN_SOCKET", "")
-	if got := DefaultPath(); got != "/tmp/loghorn.sock" {
-		t.Fatalf("DefaultPath = %q; want /tmp/loghorn.sock", got)
+	want := "/tmp/loghorn.sock"
+	if runtime.GOOS == "windows" {
+		want = filepath.Join(os.Getenv("LOCALAPPDATA"), "loghorn", "loghorn.sock")
+	}
+	if got := DefaultPath(); got != want {
+		t.Fatalf("DefaultPath = %q; want %s", got, want)
 	}
 }
 
@@ -77,6 +77,9 @@ func TestListenLiveSocket(t *testing.T) {
 }
 
 func TestListenSocketMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no file modes: the socket's folder, %LOCALAPPDATA%, is the user's own")
+	}
 	path := tmpSock(t)
 	ln, err := Listen(path)
 	if err != nil {

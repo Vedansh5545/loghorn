@@ -1,148 +1,60 @@
 package main
 
 import (
-	"bytes"
-	"context"
-	"errors"
-	"io"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
 
-// cliRun runs the built binary to completion in dir with the given env and
-// stdin (nil = /dev/null).
-func cliRun(t *testing.T, dir string, env []string, stdin io.Reader, args ...string) result {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, buildLoghorn(t), args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), env...)
-	cmd.Stdin = stdin
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	err := cmd.Run()
-	var exitErr *exec.ExitError
-	if err != nil && !errors.As(err, &exitErr) {
-		t.Fatalf("running loghorn %q: %v", args, err)
-	}
-	if ctx.Err() != nil {
-		t.Fatalf("loghorn %q timed out; stderr:\n%s", args, stderr.String())
-	}
-	return result{stdout: stdout.String(), stderr: stderr.String(), code: cmd.ProcessState.ExitCode()}
-}
-
+// The query forms against a temporary store's web URL, which the command
+// import -temp runs reads from 'loghorn status': a positional URL, piped
+// junk on stdin (ignored, nothing recorded), @file, @-, -o by extension and
+// -to-sql.
 func TestCLIQueryE2E(t *testing.T) {
-	// A short TMPDIR keeps <TMPDIR>/loghorn/<pid>.sock inside sun_path.
-	tmp, err := os.MkdirTemp("", "lhq")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
-	env := []string{"HOME=" + t.TempDir(), "TMPDIR=" + tmp}
-	// Remove inherited variables that would move the config or socket dirs.
-	env = append(env, "XDG_CONFIG_HOME="+t.TempDir(), "XDG_RUNTIME_DIR="+t.TempDir())
-	serverDir, clientDir := t.TempDir(), t.TempDir()
-
-	// The server shows a file in open's view.
+	unixOnly(t, "the command is a shell script")
 	fixture, err := filepath.Abs("testdata/web/app.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	srv := exec.CommandContext(ctx, buildLoghorn(t), "open", fixture)
-	srv.Dir = serverDir
-	srv.Env = append(os.Environ(), env...)
-	srvErr := newWatchWriter("web view at http://127.0.0.1:")
-	srv.Stderr = srvErr
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
+	clientDir := t.TempDir()
+	q := `/?q=` + url.QueryEscape(`{"source":"log","app":"*","range":{"from":"all"}}`)
+	script := `set -e
+L="$1"; Q="$2"
+B=$("$L" status | sed -n 's|^web: \(http://[^/]*\)/.*|\1|p')
+"$L" "$B$Q" > pos.out
+printf 'junk line\nmore junk\n' | "$L" "$B$Q" > piped.out
+echo "$B$Q" > url.txt
+"$L" query @url.txt > at.out
+echo "$B$Q" | "$L" query @- > atdash.out
+"$L" query "$B$Q" -o out.yaml
+"$L" query -to-sql "$B$Q" > sql.out
+`
+	r := runLoghorn(t, clientDir, nil, "import", "-temp", fixture, "--", "sh", "-c", script, "sh", buildLoghorn(t), q)
+	if r.code != 0 || r.stdout != "" {
+		t.Fatalf("exit %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
-	done := make(chan struct{})
-	go func() { _ = srv.Wait(); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
-	select {
-	case <-srvErr.seen:
-	case <-done:
-		t.Fatalf("server exited early; stderr %q", srvErr.String())
-	case <-time.After(10 * time.Second):
-		t.Fatalf("no web URL within 10 s; stderr %q", srvErr.String())
-	}
-	m := regexp.MustCompile(`web view at (http://127\.0\.0\.1:\d+)/`).FindStringSubmatch(srvErr.String())
-	if m == nil {
-		t.Fatalf("no URL in %q", srvErr.String())
-	}
-	base := m[1]
-	q := `/?q=` + `%7B%22source%22%3A%22log%22%2C%22range%22%3A%7B%22from%22%3A%22all%22%7D%7D`
-
-	// Positional URL, stdin /dev/null: TSV with a header and 3 rows.
-	r := cliRun(t, clientDir, env, nil, base+q) // the shortcut for query
-	if r.code != 0 {
-		t.Fatalf("positional: exit %d: %s", r.code, r.stderr)
-	}
-	lines := strings.Split(strings.TrimRight(r.stdout, "\n"), "\n")
+	read := func(name string) string { return readFile(t, filepath.Join(clientDir, name)) }
+	want := read("pos.out")
+	lines := strings.Split(strings.TrimRight(want, "\n"), "\n")
 	if len(lines) != 4 || !strings.Contains(lines[0], "\t") {
-		t.Fatalf("positional stdout = %q; want a TSV header and 3 rows", r.stdout)
+		t.Fatalf("positional stdout = %q; want a TSV header and 3 rows", want)
 	}
-	want := r.stdout
-
-	// Stdin a pipe with junk: ignored, same output, nothing recorded.
-	r = cliRun(t, clientDir, env, strings.NewReader("junk line\nmore junk\n"), base+q)
-	if r.code != 0 || r.stdout != want {
-		t.Fatalf("piped stdin: exit %d, stdout %q, stderr %q; want %q", r.code, r.stdout, r.stderr, want)
+	for _, f := range []string{"piped.out", "at.out", "atdash.out"} {
+		if got := read(f); got != want {
+			t.Errorf("%s = %q, want %q", f, got, want)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(clientDir, ".loghorn")); !os.IsNotExist(err) {
 		t.Errorf("query mode created .loghorn in its directory (stat err %v)", err)
 	}
-
-	// @file.
-	urlFile := filepath.Join(clientDir, "url.txt")
-	if err := os.WriteFile(urlFile, []byte(base+q+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if got := read("out.yaml"); !strings.HasPrefix(got, "view:") {
+		t.Errorf("out.yaml = %q; want it to start with view:", got)
 	}
-	r = cliRun(t, clientDir, env, nil, "query", "@"+urlFile)
-	if r.code != 0 || r.stdout != want {
-		t.Fatalf("@file: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
-	}
-
-	// @- reads the URL from stdin.
-	r = cliRun(t, clientDir, env, strings.NewReader(base+q+"\n"), "query", "@-")
-	if r.code != 0 || r.stdout != want {
-		t.Fatalf("-url @-: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
-	}
-
-	// -o out.yaml picks YAML by extension.
-	out := filepath.Join(clientDir, "out.yaml")
-	r = cliRun(t, clientDir, env, nil, "query", base+q, "-o", out)
-	if r.code != 0 {
-		t.Fatalf("-o: exit %d: %s", r.code, r.stderr)
-	}
-	b, err := os.ReadFile(out)
-	if err != nil || !strings.HasPrefix(string(b), "view:") {
-		t.Fatalf("out.yaml = %q (err %v); want it to start with view:", b, err)
-	}
-
-	// -to-sql prints a SELECT.
-	r = cliRun(t, clientDir, env, nil, "query", "-to-sql", base+q)
-	if r.code != 0 || !strings.Contains(r.stdout, "SELECT") {
-		t.Fatalf("-to-sql: exit %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
-	}
-
-	if err := srv.Process.Signal(syscall.SIGINT); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("server did not exit on SIGINT")
+	if got := read("sql.out"); !strings.Contains(got, "SELECT") {
+		t.Errorf("-to-sql = %q", got)
 	}
 }
 

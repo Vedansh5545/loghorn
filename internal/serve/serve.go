@@ -86,16 +86,20 @@ type Server struct {
 	release func() error // releases the data folder's lock (logfile.LockDir)
 	st      *store.Store
 	memory  bool // st keeps records in memory only (DuckDB failed to open)
-	rcv     *otlp.Receiver
-	router  *router
-	handler http.Handler
-	webSrv  *http.Server
-	session sock.Session
+	// memoryWhy is why: the open's error, for a client refused on that account.
+	memoryWhy string
+	rcv       *otlp.Receiver
+	router    *router
+	handler   http.Handler
+	webSrv    *http.Server
+	session   sock.Session
 
 	sockMu   sync.Mutex
 	sockSrvs []*http.Server
 
 	stop      chan struct{}
+	stopReq   chan struct{} // closed by a stop request on the socket
+	stopOnce  sync.Once
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 	closeErr  error
@@ -121,7 +125,7 @@ func Start(o Options) (*Server, error) {
 	if o.SocketCheckEvery == 0 {
 		o.SocketCheckEvery = 5 * time.Minute
 	}
-	s := &Server{o: o, stop: make(chan struct{})}
+	s := &Server{o: o, stop: make(chan struct{}), stopReq: make(chan struct{})}
 
 	// Lock and open storage first: the lock is what makes this the only serve
 	// on the folder. Everything after it is undone on failure.
@@ -267,8 +271,34 @@ func closeOwned(st io.Closer, release func() error) error {
 	return errors.Join(err, release())
 }
 
+// StopRequested is closed when a client asks this serve to stop over its
+// socket ('loghorn service stop'); serve's command then closes it as it
+// would on Ctrl-C.
+func (s *Server) StopRequested() <-chan struct{} { return s.stopReq }
+
+// socketHandler is the web handler plus sock.StopPath. Only the socket takes
+// a stop: a page or any local process can reach the web port, while the
+// socket is the user's own.
+func (s *Server) socketHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+sock.StopPath, func(w http.ResponseWriter, r *http.Request) {
+		if s.o.OneShot {
+			http.Error(w, "this serve belongs to a 'loghorn run -serve' and stops with it", http.StatusConflict)
+			return
+		}
+		s.stopOnce.Do(func() {
+			s.logf("stop requested over the socket")
+			close(s.stopReq)
+		})
+		w.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("POST "+sock.ImportPath, s.handleImport)
+	mux.Handle("/", s.handler)
+	return mux
+}
+
 func (s *Server) serveSocket(ln net.Listener) {
-	srv := &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: s.socketHandler(), ReadHeaderTimeout: 10 * time.Second}
 	s.sockMu.Lock()
 	s.sockSrvs = append(s.sockSrvs, srv)
 	s.sockMu.Unlock()
@@ -339,6 +369,7 @@ func (s *Server) openStore() error {
 	}
 	s.logf("DuckDB: %v; records are kept in memory for this session only, and runs recorded while serve was down stay in the incoming folder", err)
 	s.memory = true
+	s.memoryWhy = firstLine(err)
 	s.st = store.NewWithInput(store.ModeLive, s.o.Config.Input)
 	s.st.SetRunAttrs(runAttrs)
 	return nil

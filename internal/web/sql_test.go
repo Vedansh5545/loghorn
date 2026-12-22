@@ -15,6 +15,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // sqlServer serves a store of n app records on a unix socket.
@@ -26,7 +27,7 @@ func sqlServer(t *testing.T, n int) (*http.Client, *store.Store) {
 // sqlServerBase is sqlServer with the favorites under base.
 func sqlServerBase(t *testing.T, n int, base string) (*http.Client, *store.Store) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st := store.New(store.ModeLive)
 	for i := 0; i < n; i++ {
 		line := `{"time":"2026-11-17T17:00:0` + string(rune('0'+i%10)) + `Z","severity":"ERROR","message":"boom","labels":{"schema":"app"}}`
@@ -106,7 +107,7 @@ func TestSQLErrors(t *testing.T) {
 }
 
 func TestSQLRefusedOverTCP(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st := store.New(store.ModeLive)
 	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir()}))
 	defer srv.Close()

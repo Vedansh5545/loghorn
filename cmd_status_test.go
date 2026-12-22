@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,6 +17,9 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/incoming"
 	"github.com/jimbeveridge/loghorn/internal/serve"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
+	"github.com/jimbeveridge/loghorn/internal/web"
 )
 
 const wantEnv4318 = `# OpenTelemetry clients: send logs and traces to loghorn
@@ -48,7 +52,7 @@ func TestOtelEnvText(t *testing.T) {
 func inProcessServe(t *testing.T) *serve.Server {
 	t.Helper()
 	e := newServeEnv(t)
-	t.Setenv("HOME", e.home)
+	testenv.SetHome(t, e.home)
 	t.Setenv("LOGHORN_DATA_DIR", e.data)
 	t.Setenv("LOGHORN_SOCKET", e.socket)
 	s, err := serve.Start(serve.Options{
@@ -92,7 +96,7 @@ func TestStatusUp(t *testing.T) {
 
 func TestStatusDown(t *testing.T) {
 	e := newServeEnv(t)
-	t.Setenv("HOME", e.home)
+	testenv.SetHome(t, e.home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("LOGHORN_DATA_DIR", e.data)
 	t.Setenv("LOGHORN_SOCKET", e.socket)
@@ -171,7 +175,7 @@ func TestUIServeDown(t *testing.T) {
 // is ignored.
 func TestStatusReportsMigration(t *testing.T) {
 	e := newServeEnv(t)
-	t.Setenv("HOME", e.home)
+	testenv.SetHome(t, e.home)
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("LOGHORN_DATA_DIR", e.data)
 	t.Setenv("LOGHORN_SOCKET", e.socket)
@@ -190,5 +194,58 @@ func TestStatusReportsMigration(t *testing.T) {
 	_, errOut, code = dispatchIn(t, devNull(t), "status")
 	if code != 1 || !strings.Contains(errOut, "loghorn serve isn't running") {
 		t.Fatalf("stale file: code %d stderr %q", code, errOut)
+	}
+}
+
+// tempSession serves a temporary store (what 'import -temp' will serve) on
+// a scratch socket, set as LOGHORN_SOCKET, and returns the socket path and
+// the session it reports.
+func tempSession(t *testing.T) (string, sock.Session) {
+	t.Helper()
+	testenv.SetHome(t, t.TempDir())
+	t.Setenv("LOGHORN_DATA_DIR", t.TempDir())
+	path := sockPath(t)
+	t.Setenv("LOGHORN_SOCKET", path)
+	ln, err := sock.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 17, 18, 0, 0, 0, time.UTC)
+	srv := &http.Server{Handler: web.New(web.Options{
+		Temp: true, Socket: path, Source: "capture.json", Store: store.NewWithInput(store.ModeHistorical, config.Input{}),
+		ConfigBase: t.TempDir(), PID: 4242, Port: 5151, Started: now, Version: "test",
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+	sess, err := sock.Probe(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, sess
+}
+
+func TestStatusTempSession(t *testing.T) {
+	path, sess := tempSession(t)
+	if !sess.Temp || sess.Source != "capture.json" {
+		t.Fatalf("session = %+v", sess)
+	}
+	out, errOut, code := dispatchIn(t, devNull(t), "status")
+	want := "serve: a temporary store of 'loghorn import -temp' (pid 4242, since " + sess.Started.Local().Format("2006-01-02 15:04:05") + "); nothing is stored\n" +
+		"source: capture.json\nsocket: " + path + "\nweb: http://127.0.0.1:5151/\n"
+	if code != 0 || out != want || errOut != "" {
+		t.Fatalf("code %d\nstdout %q\nwant   %q\nstderr %q", code, out, want, errOut)
+	}
+}
+
+func TestRunRefusesTempSession(t *testing.T) {
+	path, _ := tempSession(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	_, errOut, code := dispatchIn(t, devNull(t), "run", "--", "touch", marker)
+	want := "loghorn: the socket " + path + " is a temporary 'loghorn import -temp' store, which takes no records; unset LOGHORN_SOCKET to record to serve\n"
+	if code != 1 || errOut != want {
+		t.Fatalf("code %d stderr %q; want %q", code, errOut, want)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the command ran")
 	}
 }

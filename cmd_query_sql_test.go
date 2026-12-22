@@ -16,13 +16,14 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 	"github.com/jimbeveridge/loghorn/internal/web"
 )
 
 // sqlSocket serves the pino fixture on a fresh socket and returns its path.
 func sqlSocket(t *testing.T) string {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	path := sockPath(t)
 	ln, err := sock.Listen(path)
 	if err != nil {
@@ -105,21 +106,23 @@ func TestQuerySQLErrors(t *testing.T) {
 // and query's own help stays short and names every topic.
 func TestQueryUsageTeachesSQL(t *testing.T) {
 	topic := func(name string) string {
-		tp, ok := findTopic(name)
-		if !ok {
-			t.Fatalf("no topic %q", name)
+		for _, tp := range helpTopics {
+			if tp.name == name {
+				return tp.text
+			}
 		}
-		return tp.text
+		t.Fatalf("no topic %q", name)
+		return ""
 	}
 	for page, wants := range map[string][]string{
 		"query": {
 			`SELECT * FROM loghorn.tables`, // discovery, not a stream that may not exist
 			"a note on stderr says when rows or values were cut", "-max-cell", "-max-bytes", "-timeout",
-			"loghorn help <topic>", "sql ", "focus ", "tests ", "favorites ", "incident ", "-tests",
+			"loghorn help query <topic>", "sql ", "favorites ", "incident ", "loghorn help focus", "loghorn help tests", "-tests",
 		},
 		"sql": {
 			`-sql @- <<'SQL'`, // quoting: SQL literals need single quotes
-			"-timeout allows up to 60 s", "printed in UTC", `"span.kind"`, `"service.name"`, "DESCRIBE spans",
+			"-timeout allows up to 60 s", "printed in UTC", `"span.kind"`, `"service.name"`, "DESCRIBE spans", "loghorn.columns WHERE fast",
 			"SELECT app_key, count(*) AS n FROM logs", "loghorn.attr(attributes,",
 			"instead of SELECT *", "unnest(json_keys(attributes))", "-max-cell", "-max-bytes",
 		},
@@ -211,7 +214,7 @@ func helpExamples(t *testing.T) []helpExample {
 }
 
 func TestQueryUsageExamplesRun(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	base := t.TempDir()
 	book := &favorites.Book{Base: base}
 	if _, err := book.Create("*", favorites.ScopeGlobal, favorites.Favorite{Name: "Slow cart",

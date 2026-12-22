@@ -69,6 +69,10 @@ type Options struct {
 	// "stdin", a GitHub job): /api/session reports it and the page shows it
 	// beside the title. Empty for serve.
 	Source string
+	// Temp marks the store of 'loghorn import -temp': /api/session reports
+	// it, so 'run' refuses it and 'status' says so, and /api/focus/locate
+	// drops the checkout's repo and branch when nothing matches.
+	Temp bool
 	// Host is serve's own host.name (what it gives OTLP that names none):
 	// /api/session reports it, and /api/focus/locate prefers it by default.
 	Host string
@@ -130,7 +134,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/record", s.record)
 	mux.HandleFunc("GET /api/context", s.context)
 	mux.HandleFunc("GET /api/trace", s.trace)
-	mux.HandleFunc("GET /api/aggregate", s.aggregate)
+	mux.HandleFunc("POST /api/aggregate", s.aggregate)
 	mux.HandleFunc("GET /api/focus/facets", s.focusFacets)
 	mux.HandleFunc("GET /api/focus/locate", s.focusLocate)
 	mux.HandleFunc("GET /api/favorites", s.listFavorites)
@@ -290,6 +294,7 @@ type sessionJSON struct {
 	OneShot    bool       `json:"oneShot,omitempty"`
 	Host       string     `json:"host"`
 	Source     string     `json:"source,omitempty"`
+	Temp       bool       `json:"temp,omitempty"`
 	// Error is why the counts are missing (zero): the store couldn't be
 	// read.
 	Error string `json:"error,omitempty"`
@@ -309,7 +314,7 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 		Latest: timePtr(in.Latest), Count: in.Count, ConfigBase: s.o.ConfigBase,
 		PID: s.o.PID, Cwd: s.o.Cwd, Port: s.o.Port, Started: s.o.Started,
 		Version: s.o.Version, DataDir: s.o.DataDir, Socket: s.o.Socket, OTLPPort: s.o.OTLPPort,
-		OTLPGRPC: s.o.OTLPGRPCPort, OneShot: s.o.OneShot, Host: s.o.Host, Source: s.o.Source,
+		OTLPGRPC: s.o.OTLPGRPCPort, OneShot: s.o.OneShot, Host: s.o.Host, Source: s.o.Source, Temp: s.o.Temp,
 	})
 }
 
@@ -555,7 +560,11 @@ func (h *errorHolder) Write(b []byte) (int, error) {
 	return h.ResponseWriter.Write(b)
 }
 
-func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
+// parseQuery decodes and validates the page's query JSON for runQuery and
+// aggregate: decode, focus, pre (which may refuse or adjust the query before
+// it is validated), the effective schema, Validate (a refused filter names
+// its place) and the focus. It answers the error itself and reports false.
+func (s *server) parseQuery(w http.ResponseWriter, r *http.Request, body []byte, pre func(*query.Query) error) (query.Query, schema.Schema, bool) {
 	var q query.Query
 	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&q); err != nil {
 		msg := "bad query: " + err.Error()
@@ -563,13 +572,53 @@ func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
 			msg = focusError(err)
 		}
 		writeError(w, http.StatusBadRequest, msg)
-		return
+		return q, schema.Schema{}, false
 	}
 	if q.Focus != nil {
 		if err := q.Focus.Validate(); err != nil {
 			writeError(w, http.StatusBadRequest, focusError(err))
-			return
+			return q, schema.Schema{}, false
 		}
+	}
+	if pre != nil {
+		if err := pre(&q); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return q, schema.Schema{}, false
+		}
+	}
+	src, ok := record.ParseSource(q.Source)
+	if !ok {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown source %q", q.Source))
+		return q, schema.Schema{}, false
+	}
+	q.App = orDefault(q.App)
+	sch, err := s.effective(q.App, src)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return q, schema.Schema{}, false
+	}
+	if err := q.Validate(sch); err != nil {
+		// A refused filter says which one, so the page can mark its row
+		// (it no longer validates a filter with a query of its own).
+		var fe *query.FilterError
+		if errors.As(err, &fe) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "filter": fe.Index, "alt": fe.Alt})
+			return q, schema.Schema{}, false
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return q, schema.Schema{}, false
+	}
+	if q.Focus, err = s.focusFor(r.Context(), q.App, q.Focus); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return q, schema.Schema{}, false
+	}
+	return q, sch, true
+}
+
+func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
+	q, sch, ok := s.parseQuery(w, r, body, nil)
+	if !ok {
+		return
 	}
 	var format export.Format
 	if q.Format != "" {
@@ -579,32 +628,6 @@ func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
 			return
 		}
 		format = f
-	}
-	src, ok := record.ParseSource(q.Source)
-	if !ok {
-		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown source %q", q.Source))
-		return
-	}
-	q.App = orDefault(q.App)
-	sch, err := s.effective(q.App, src)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := q.Validate(sch); err != nil {
-		// A refused filter says which one, so the page can mark its row
-		// (it no longer validates a filter with a query of its own).
-		var fe *query.FilterError
-		if errors.As(err, &fe) {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "filter": fe.Index, "alt": fe.Alt})
-			return
-		}
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if q.Focus, err = s.focusFor(r.Context(), q.App, q.Focus); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
 	}
 	run := s.o.Store.Query
 	if format == export.SQL {
@@ -719,49 +742,37 @@ func (s *server) trace(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, t)
 }
 
-// aggregate answers GET /api/aggregate?name=&app=&from=&to=: the merge of
-// the traces whose operation root span is named name. app ("" or "*": all;
-// the old ?service= is read too) restricts the roots only; from/to are query
-// range values. ?focus=<focus JSON> narrows the roots too, for a single app
-// (with none, the app's default focus: see focusFor).
+// aggregate answers POST /api/aggregate: the merge of the traces holding a
+// span the page's query selects (the body is /api/query's: source otel,
+// range, focus and filters; what shapes a table, such as the view, columns,
+// sort and grouping, is ignored). The set is the most recent trace.AggCap
+// traces, whole, of every app in the focus's mode (see
+// Store.AggregateRecords); none is a 404.
 func (s *server) aggregate(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	name := q.Get("name")
-	if name == "" {
-		writeError(w, http.StatusBadRequest, "name is required")
-		return
-	}
-	if len(name) > 1024 {
-		writeError(w, http.StatusBadRequest, "name too long")
-		return
-	}
-	rng := query.Range{From: q.Get("from"), To: q.Get("to")}
-	from, to, err := rng.Resolve(s.o.Now())
+	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, "bad query: "+err.Error())
 		return
 	}
-	app := rawAppParam(r)
-	focus, ok := focusParam(w, r, app)
+	q, sch, ok := s.parseQuery(w, r, body, func(q *query.Query) error {
+		if src, ok := record.ParseSource(q.Source); !ok || src != record.SourceOtel {
+			return errors.New("aggregate needs spans")
+		}
+		// The view's own parts are the page's table, not the trace set's.
+		*q = q.MatchOnly()
+		return nil
+	})
 	if !ok {
 		return
 	}
-	focusApp := app // "" is every app here, not the default app
-	if focusApp == "" {
-		focusApp = allApps
-	}
-	if focus, err = s.focusFor(r.Context(), focusApp, focus); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	recs, err := s.o.Store.AggregateRecords(name, app, from, to, focus)
+	set, err := s.o.Store.AggregateRecords(r.Context(), sch, q, s.o.Now(), trace.AggCap)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	op, ok := trace.Aggregate(recs, trace.AggOptions{Name: name, App: app, From: from, To: to})
+	op, ok := trace.Aggregate(set.Records, trace.AggOptions{TraceIDs: set.TraceIDs, Capped: set.Capped, From: set.From, To: set.To})
 	if !ok {
-		writeError(w, http.StatusNotFound, "no root spans with that name in range")
+		writeError(w, http.StatusNotFound, "no traces match")
 		return
 	}
 	writeJSON(w, http.StatusOK, op)

@@ -30,7 +30,8 @@ Store
 
 Capture
   run -- <cmd>     run a command, passing its output through, and record it
-  open <log>       open a finished log: a file, or a GitHub Actions run or job
+  collect -- <cmd> run a command and save its OpenTelemetry data to files, for CI
+  import <log>     store a finished log: a file, or GitHub Actions runs or jobs
 
 Read
   ui               open the web explorer in your browser
@@ -38,15 +39,18 @@ Read
   query <url>      print a web view's data as TSV, CSV, Markdown, JSON, ...
   status           show serve's state, its data folder and the OTEL env
   config           show the config file in effect
+  docs             print all of the help as Markdown
 
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
-Run 'loghorn help <command>' for its flags, or 'loghorn help <topic>' for a
-topic: sql, focus, tests, favorites, incident, or all of them.
+Run 'loghorn help <command>' for its flags. query's help also lists its
+topics (sql, favorites, incident: 'loghorn help query sql'). Topics several
+commands share: 'loghorn help focus', 'loghorn help tests'. 'loghorn help all'
+prints everything; 'loghorn help <command> all', one command and its topics.
 `
 
 // pipeHint follows the help when bare loghorn has input waiting on stdin,
 // which earlier versions recorded.
-const pipeHint = "to record piped input use 'loghorn run'; to view a file use 'loghorn open'\n"
+const pipeHint = "to record piped input use 'loghorn run'; to store a file use 'loghorn import'\n"
 
 // commands maps each command to its entry point. Each parses its own flags
 // and returns the process's exit status.
@@ -54,13 +58,15 @@ func commands() map[string]func(args []string, env cliEnv) int {
 	return map[string]func([]string, cliEnv) int{
 		"serve":   cmdServe,
 		"run":     cmdRun,
-		"open":    cmdOpen,
+		"collect": cmdCollect,
+		"import":  cmdImport,
 		"query":   cmdQuery,
 		"status":  cmdStatus,
 		"ui":      cmdUI,
 		"here":    cmdHere,
 		"config":  cmdConfig,
 		"service": cmdService,
+		"docs":    cmdDocs,
 		"help":    cmdHelp,
 	}
 }
@@ -80,6 +86,11 @@ func dispatch(args []string, env cliEnv) int {
 		return cmdRun(args, env)
 	case isQueryURL(first):
 		return cmdQuery(args, env)
+	case first == "all":
+		if len(args) > 1 {
+			return usageError(env, "all takes no arguments; for a command's part run 'loghorn help <command> all'")
+		}
+		return printHelp(nil, false, env)
 	case first == "-h" || first == "-help" || first == "--help":
 		fmt.Fprint(env.stdout, topHelp)
 		return 0
@@ -111,34 +122,31 @@ func stdinHasInput(f *os.File) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice == 0 && (fi.Mode().IsRegular() || fi.Mode()&(os.ModeNamedPipe|os.ModeSocket) != 0)
 }
 
-// cmdHelp prints the top help, a command's help or a topic (helpTopics), all
-// on stdout.
+// cmdHelp prints the top help, a command's help or a topic (helpTopics:
+// 'help query sql', 'help focus'), all on stdout; a last argument "all"
+// prints the part of the tree it names as text (printHelp).
 func cmdHelp(args []string, env cliEnv) int {
 	if len(args) == 0 {
 		fmt.Fprint(env.stdout, topHelp)
 		return 0
 	}
-	if t, ok := findTopic(args[0]); ok {
-		fmt.Fprint(env.stdout, t.text)
-		return 0
+	if args[len(args)-1] == "all" {
+		return printHelp(args[:len(args)-1], false, env)
 	}
-	if args[0] == "all" {
-		helpAll(env)
-		return 0
+	n, ok := findHelp(args)
+	if !ok {
+		return noHelp(args, env)
 	}
-	run, ok := commands()[args[0]]
-	if !ok || args[0] == "help" {
-		fmt.Fprintf(env.stderr, "loghorn: unknown command or topic %q; the commands are %s, the topics %s, all\n", args[0], commandNames(), topicNames())
-		return 2
-	}
-	run([]string{"-h"}, env)
+	fmt.Fprint(env.stdout, n.text())
 	return 0
 }
 
 func commandNames() string {
 	var names []string
 	for n := range commands() {
-		names = append(names, n)
+		if n != "help" {
+			names = append(names, n)
+		}
 	}
 	sort.Strings(names)
 	return strings.Join(names, ", ")
@@ -146,19 +154,19 @@ func commandNames() string {
 
 // migrations names where each removed top-level flag went.
 var migrations = map[string]string{
-	"web":            "-web was removed: run 'loghorn serve' for the web view; 'loghorn run' sends to it, and 'loghorn open <log>' shows a finished log",
-	"web-port":       "-web-port is now a flag of 'loghorn serve' and 'loghorn open'",
+	"web":            "-web was removed: run 'loghorn serve' for the web view; 'loghorn run' sends to it, and 'loghorn import -temp -serve <log>' shows a finished log without storing it",
+	"web-port":       "-web-port is now a flag of 'loghorn serve' and 'loghorn import -temp'",
 	"otel":           "-otel was removed: 'loghorn run' always points the command's OpenTelemetry SDK at 'loghorn serve'",
-	"filter":         "-filter is now a flag of 'loghorn run' and 'loghorn open'",
+	"filter":         "-filter is now a flag of 'loghorn run'",
 	"notify":         "-notify is now a flag of 'loghorn run'",
 	"notify-max-age": "-notify-max-age is now a flag of 'loghorn run'",
 	"notify-reset":   "-notify-reset is now a flag of 'loghorn run'",
 	"notify-sound":   "-notify-sound is now a flag of 'loghorn run'",
 	"shutdown-grace": "-shutdown-grace is now a flag of 'loghorn run'",
 	"exclusive":      "-exclusive was removed: 'loghorn run' no longer writes a log file in the current directory",
-	"historical":     "-historical was removed: 'loghorn serve' shows the stored days; 'loghorn open <file>' reads one",
-	"gh-job":         "-gh-job is now a flag of 'loghorn open'",
-	"gh-run":         "-gh-run is now a flag of 'loghorn open'",
+	"historical":     "-historical was removed: 'loghorn serve' shows the stored days; 'loghorn import <file>' stores one",
+	"gh-job":         "-gh-job is now a flag of 'loghorn import'",
+	"gh-run":         "-gh-run is now a flag of 'loghorn import'",
 	"config":         "-config is now a command: 'loghorn config'",
 	"url":            "-url was removed: 'loghorn query <url>' takes the URL",
 	"o":              "-o is now a flag of 'loghorn query'",
@@ -198,8 +206,12 @@ func newFlagSet(name, usage string, env cliEnv) *flag.FlagSet {
 		if !strings.HasSuffix(usage, "\n") {
 			fmt.Fprintln(env.stdout)
 		}
-		fmt.Fprintln(env.stdout, "\nFlags:")
-		fs.PrintDefaults()
+		hasFlags := false
+		fs.VisitAll(func(*flag.Flag) { hasFlags = true })
+		if hasFlags { // a command with none (config, docs) ends at its text
+			fmt.Fprintln(env.stdout, "\nFlags:")
+			fs.PrintDefaults()
+		}
 	}
 	return fs
 }

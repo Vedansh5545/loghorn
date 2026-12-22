@@ -69,7 +69,7 @@ func WithFixed(s schema.Schema) schema.Schema {
 // schema favorites, empty; views memory.main.logs and memory.main.spans over
 // the records and their archives (one per table of m.Tables); and the schema
 // loghorn with the macro loghorn.attr and the views loghorn.tables,
-// loghorn.fields, loghorn.instances, loghorn.favorites (m.Favorites) and, with
+// loghorn.fields, loghorn.columns, loghorn.instances, loghorn.favorites (m.Favorites) and, with
 // spans, the test views (testViews). Everything is dropped and made again, so
 // a table that is gone loses its view. logs, spans, loghorn.instances and the
 // test views hold only m.Tests's mode; loghorn.fields covers both. views makes favorites."<id>" for each
@@ -107,7 +107,7 @@ func ModelDDL(m Model) (core, views []string) {
 			views = append(views, "CREATE VIEW memory.favorites."+ident(f.ID)+" AS "+f.View)
 		}
 	}
-	return append(core, fieldsView(m), favoritesView(m.Favorites), tablesView), views
+	return append(core, fieldsView(m), columnsView(m), favoritesView(m.Favorites), tablesView), views
 }
 
 // ModelTableName is the model's table name for source: spans for spans, logs
@@ -243,6 +243,11 @@ func boolLit(b bool) string {
 // attrMacro is loghorn.attr(j, key): the string at the flat key of the JSON
 // object j, read as a JSON pointer so any key (one starting with $ or /, or
 // holding a dot) is the key itself.
+//
+// attributes is stored flat: a nested object becomes dotted keys (a clash
+// goes under _nested.<key>), so attributes->>'$.a.b' finds nothing. Read a
+// dotted key with this macro or ->>'a.b'. A macro body can't name a column,
+// so the JSON is the first argument.
 const attrMacro = `CREATE MACRO memory.loghorn.attr(j, key) AS json_extract_string(j, '/' || replace(replace(key, '~', '~0'), '/', '~1'))`
 
 // modelSQLType is the SQL type of the view column for a field of type t, as
@@ -291,6 +296,60 @@ SELECT CASE f.source WHEN ` + lit(record.SourceOtel) + ` THEN 'spans' ELSE 'logs
   CASE WHEN f.day > 0 THEN DATE '1970-01-01' + CAST(f.day AS INTEGER) END AS day, f.path,
   ` + sqlName("c.path") + ` AS sql_name, c.sql_type, f.n
 FROM ` + sessionSchema + `all_fields f LEFT JOIN ` + cols + ` ON c.src = f.source AND c.path = f.path`
+}
+
+// columnsView is loghorn.columns: one row per column of logs and spans, with
+// its name as SQL reads it, its type, whether it is fast, and in how many
+// records of both modes its path is tallied (n). Fast columns come first,
+// then the most used. n is NULL for a column that isn't read from the one
+// key it is named after, whose tally would be some other count: the model's
+// own (seq, raw), and those read resource first (identity and promoted).
+//
+// A fast column is read from a stored column of its own (storedRead); any
+// other parses each record's attributes, and naming one such column costs as
+// much as naming them all (relation extracts them together). raw is stored,
+// but holds the whole record, so it isn't fast.
+func columnsView(m Model) string {
+	var rows []string
+	seen := map[string]bool{}
+	for _, t := range m.Tables {
+		name := ModelTableName(t.Source)
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		add := func(col, typ string, fast, counted bool) {
+			rows = append(rows, "("+lit(name)+", "+lit(t.Source)+", "+lit(col)+", "+lit(typ)+", "+boolLit(fast)+", "+boolLit(counted)+")")
+		}
+		add("seq", "BIGINT", true, false)
+		add("time", "TIMESTAMPTZ", true, false)
+		add("app_key", "VARCHAR", true, false)
+		add("env_key", "VARCHAR", true, false)
+		add("test", "BOOLEAN", true, false)
+		add("raw", "VARCHAR", false, false)
+		for _, a := range record.IdentityColumns {
+			typ := "VARCHAR"
+			if a == "process.pid" {
+				typ = "BIGINT"
+			}
+			add(a, typ, slices.Contains(record.PromotedColumns, a), false)
+		}
+		for _, f := range modelColumnsOf(t) {
+			_, form := storedRead(t.Source, f)
+			add(f.Path, modelSQLType(f.Type), form != readJSON && form != readColumnElseJSON, !promoted(t.Source, f.Path))
+		}
+		add("attributes", "JSON", false, false)
+	}
+	cols := "(SELECT NULL::VARCHAR AS source, NULL::VARCHAR AS src, NULL::VARCHAR AS path, NULL::VARCHAR AS sql_type, NULL::BOOLEAN AS fast, NULL::BOOLEAN AS counted WHERE false) AS c"
+	if len(rows) > 0 {
+		cols = "(VALUES " + strings.Join(rows, ", ") + ") AS c(source, src, path, sql_type, fast, counted)"
+	}
+	return `CREATE VIEW memory.loghorn.columns AS
+SELECT c.source, ` + sqlName("c.path") + ` AS sql_name, c.sql_type, c.fast,
+  CASE WHEN c.counted THEN CAST(coalesce(f.n, 0) AS BIGINT) END AS n
+FROM ` + cols + ` LEFT JOIN (SELECT source, path, sum(n) AS n FROM ` + sessionSchema + `all_fields GROUP BY ALL) f
+  ON f.source = c.src AND f.path = c.path
+ORDER BY c.source, c.fast DESC, n DESC NULLS FIRST, c.path`
 }
 
 // identityColumn is the model's column for identity attribute attr: the
@@ -365,7 +424,10 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 	for _, c := range modelColumns {
 		delete(best, c)
 	}
-	// A fixed path wins a case clash with a tallied field, whatever the counts.
+	// A fixed path wins a case clash with a tallied field, whatever the counts:
+	// it overrides the most-counted variant's entry, never deletes it, or the
+	// column is lost. DuckDB names are case-insensitive, and query.fieldIdent
+	// doesn't refuse a case variant, so a filter on Severity reads severity.
 	for _, fx := range FixedFields {
 		for _, f := range t.Fields {
 			if f.Path == fx.Path {

@@ -18,7 +18,7 @@ prints its URL. Exits 1 when serve isn't running; it never starts serve.
 
 Inside a git repo it opens the page on that checkout: its app, its environment,
 this worktree. Before the checkout has sent anything it opens the
-app its records will most likely reach; one that sends under a new name (a
+app that its records will most likely reach; one that sends under a new name (a
 new worktree's first run) needs ui again once its records arrive.
 
 -tests opens the page in test mode: the test processes' records (see
@@ -67,7 +67,11 @@ func runUI(printOnly, tests bool, env cliEnv, cwd string) int {
 			u += strings.TrimPrefix(l.URL, "/")
 			located = true
 			if l.Step == store.StepNone {
-				fmt.Fprintf(env.stderr, "loghorn: nothing from this checkout yet; opening %s (run ui again if its records arrive under another app)\n", l.App)
+				if sess.Temp {
+					fmt.Fprintf(env.stderr, "loghorn: this checkout isn't in the import; opening %s\n", l.App)
+				} else {
+					fmt.Fprintf(env.stderr, "loghorn: nothing from this checkout yet; opening %s (run ui again if its records arrive under another app)\n", l.App)
+				}
 			}
 		}
 	}

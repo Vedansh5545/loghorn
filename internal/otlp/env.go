@@ -36,8 +36,6 @@ func NewRunID(now time.Time) string {
 // when loghorn also sets the generic endpoint, so a user's own (possibly TLS)
 // generic collector is not forced to plaintext.
 func ChildEnv(environ []string, endpoint, runID string, attrs []ResourceAttr, grpc bool) []string {
-	out := make([]string, 0, len(environ)+12)
-	seen := map[string]bool{}
 	value := map[string]string{}
 	for _, kv := range environ {
 		k, v, _ := strings.Cut(kv, "=")
@@ -66,7 +64,89 @@ func ChildEnv(environ []string, endpoint, runID string, attrs []ResourceAttr, gr
 			set["OTEL_EXPORTER_OTLP_INSECURE"] = "true"
 		}
 	}
-	user := value["OTEL_RESOURCE_ATTRIBUTES"]
+	set["OTEL_RESOURCE_ATTRIBUTES"] = resourceAttributes(value["OTEL_RESOURCE_ATTRIBUTES"], runID, attrs)
+	return mergeEnv(environ, set, []string{
+		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "OTEL_LOGS_EXPORTER",
+		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "OTEL_TRACES_EXPORTER",
+		"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_RESOURCE_ATTRIBUTES",
+		"OTEL_EXPORTER_OTLP_LOGS_INSECURE", "OTEL_EXPORTER_OTLP_TRACES_INSECURE", "OTEL_EXPORTER_OTLP_INSECURE",
+	}, nil)
+}
+
+// CollectEnv returns a copy of environ for a child whose OTLP logs, traces and
+// metrics all go to the one receiver at endpoint (http://127.0.0.1:<port>),
+// over HTTP or, with grpc, gRPC. Unlike ChildEnv it overrides a generic
+// endpoint, protocol and insecure setting the user has, and removes the
+// per-signal ones, which would win over them. It also removes the TLS
+// certificate and key variables, generic and per signal: an SDK may refuse to
+// start an exporter that has them with an http endpoint.
+// OTEL_RESOURCE_ATTRIBUTES is as ChildEnv sets it.
+func CollectEnv(environ []string, endpoint, runID string, attrs []ResourceAttr, grpc bool) []string {
+	protocol := "http/protobuf"
+	if grpc {
+		protocol = "grpc"
+	}
+	var user string
+	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, "OTEL_RESOURCE_ATTRIBUTES="); ok {
+			user = v // the last one wins
+		}
+	}
+	set := map[string]string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT": endpoint,
+		"OTEL_EXPORTER_OTLP_PROTOCOL": protocol,
+		"OTEL_EXPORTER_OTLP_INSECURE": "true",
+		"OTEL_LOGS_EXPORTER":          "otlp",
+		"OTEL_TRACES_EXPORTER":        "otlp",
+		"OTEL_METRICS_EXPORTER":       "otlp",
+		"OTEL_RESOURCE_ATTRIBUTES":    resourceAttributes(user, runID, attrs),
+	}
+	drop := map[string]bool{}
+	for _, name := range []string{"CERTIFICATE", "CLIENT_CERTIFICATE", "CLIENT_KEY"} {
+		drop["OTEL_EXPORTER_OTLP_"+name] = true
+		for _, signal := range []string{"LOGS", "TRACES", "METRICS"} {
+			drop["OTEL_EXPORTER_OTLP_"+signal+"_"+name] = true
+		}
+	}
+	for _, signal := range []string{"LOGS", "TRACES", "METRICS"} {
+		for _, name := range []string{"ENDPOINT", "PROTOCOL", "INSECURE"} {
+			drop["OTEL_EXPORTER_OTLP_"+signal+"_"+name] = true
+		}
+	}
+	return mergeEnv(environ, set, []string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_INSECURE",
+		"OTEL_LOGS_EXPORTER", "OTEL_TRACES_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_RESOURCE_ATTRIBUTES",
+	}, drop)
+}
+
+// mergeEnv returns environ without the keys in drop and with those in set
+// replaced in place, or appended in order, so no key appears twice.
+func mergeEnv(environ []string, set map[string]string, order []string, drop map[string]bool) []string {
+	out := make([]string, 0, len(environ)+len(order))
+	seen := map[string]bool{}
+	for _, kv := range environ {
+		k, _, _ := strings.Cut(kv, "=")
+		if seen[k] || drop[k] {
+			continue
+		}
+		seen[k] = true
+		if v, ok := set[k]; ok {
+			out = append(out, k+"="+v)
+		} else {
+			out = append(out, kv)
+		}
+	}
+	for _, k := range order {
+		if v, ok := set[k]; ok && !seen[k] {
+			out = append(out, k+"="+v)
+		}
+	}
+	return out
+}
+
+// resourceAttributes is the child's OTEL_RESOURCE_ATTRIBUTES: the user's
+// value, loghorn.run.id, then each of attrs whose key user doesn't set.
+func resourceAttributes(user, runID string, attrs []ResourceAttr) string {
 	res := "loghorn.run.id=" + runID
 	if user != "" {
 		res = user + "," + res
@@ -82,30 +162,7 @@ func ChildEnv(environ []string, endpoint, runID string, attrs []ResourceAttr, gr
 		has[a.Key] = true
 		res += "," + a.Key + "=" + encodeResourceValue(a.Value)
 	}
-	set["OTEL_RESOURCE_ATTRIBUTES"] = res
-	for _, kv := range environ {
-		k, _, _ := strings.Cut(kv, "=")
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		if v, ok := set[k]; ok {
-			out = append(out, k+"="+v)
-		} else {
-			out = append(out, kv)
-		}
-	}
-	for _, k := range []string{
-		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "OTEL_LOGS_EXPORTER",
-		"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "OTEL_TRACES_EXPORTER",
-		"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_RESOURCE_ATTRIBUTES",
-		"OTEL_EXPORTER_OTLP_LOGS_INSECURE", "OTEL_EXPORTER_OTLP_TRACES_INSECURE", "OTEL_EXPORTER_OTLP_INSECURE",
-	} {
-		if v, ok := set[k]; ok && !seen[k] {
-			out = append(out, k+"="+v)
-		}
-	}
-	return out
+	return res
 }
 
 // ParseResourceAttrs returns the attributes an OTEL_RESOURCE_ATTRIBUTES value

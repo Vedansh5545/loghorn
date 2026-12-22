@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 )
@@ -20,7 +22,7 @@ const allowAgentVar = "LOGHORN_ALLOW_AGENT"
 // run -serve hold the data folder, socket and ports for as long as they run;
 // an agent's shell would leave them held (or wait forever), so they are kept
 // for people. An agent's run still records, through a running serve or
-// serve-down.
+// -spool.
 func agentEnv(getenv func(string) string) string {
 	if getenv(allowAgentVar) != "" {
 		return ""
@@ -34,6 +36,19 @@ func agentEnv(getenv func(string) string) string {
 }
 
 func runningUnderAgent() string { return agentEnv(os.Getenv) }
+
+// withoutAgentVars is env (KEY=value entries) without agentVars: for a
+// process that runs for the user, not the agent, such as the service's serve.
+func withoutAgentVars(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(agentVars, k) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
 
 // agentServeMessage explains why serve isn't started from an agent's shell:
 // what was seen, why that matters, what happens instead, and the override.

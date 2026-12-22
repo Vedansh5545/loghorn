@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -51,7 +52,7 @@ const countdownAfter = 500 * time.Millisecond
 // is reset to its default there. Call it before starting the child.
 func NotifySignals() (sigs <-chan os.Signal, stop func()) {
 	ch := make(chan os.Signal, 8)
-	signal.Notify(ch, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGWINCH)
+	signal.Notify(ch, append([]os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}, resizeSignals...)...)
 	return ch, func() { signal.Stop(ch) }
 }
 
@@ -110,8 +111,8 @@ wait:
 				sd.start()
 			case syscall.SIGHUP:
 				c.Signal(syscall.SIGHUP)
-			case syscall.SIGWINCH:
-				if o.Terminal != nil {
+			default:
+				if o.Terminal != nil && slices.Contains(resizeSignals, sig) {
 					c.InheritSize(o.Terminal)
 				}
 			}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // shortTemp is a temp dir with a short path: a unix socket path must fit
@@ -39,7 +40,7 @@ func unixClient(path string) *http.Client {
 }
 
 func TestGuardUnixSkipsHost(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st := store.New(store.ModeHistorical)
 	h := New(Options{Store: st, ConfigBase: t.TempDir()})
 	path := filepath.Join(shortTemp(t), "s.sock")
@@ -78,7 +79,7 @@ func TestGuardUnixSkipsHost(t *testing.T) {
 }
 
 func TestGuardTCPUnchanged(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st := store.New(store.ModeHistorical)
 	srv := httptest.NewServer(New(Options{Store: st, ConfigBase: t.TempDir()}))
 	defer srv.Close()
@@ -107,7 +108,7 @@ func TestGuardTCPUnchanged(t *testing.T) {
 }
 
 func TestSessionInstanceFields(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st := store.New(store.ModeLive)
 	started := time.Date(2026, 11, 23, 9, 30, 0, 0, time.UTC)
 	srv := httptest.NewServer(New(Options{

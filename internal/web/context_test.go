@@ -11,6 +11,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 type ctxItem struct {
@@ -33,7 +34,7 @@ type ctxAnswer struct {
 // message), one span (251) and one record with no run id (252).
 func contextFixture(t *testing.T) *fixture {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	st := store.New(store.ModeHistorical)
 	t.Cleanup(func() { st.Close() })
 	p := adapter.New(config.Input{})

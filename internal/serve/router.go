@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/ingest"
 	"github.com/jimbeveridge/loghorn/internal/otlp"
 	"github.com/jimbeveridge/loghorn/internal/recorder"
 	"github.com/jimbeveridge/loghorn/internal/store"
@@ -71,7 +72,7 @@ func newRouter(st *store.Store, in config.Input, now func() time.Time) *router {
 func (r *router) runLine(l otlp.RunLine) {
 	rr := r.recorderFor(l)
 	id := rr.id.Load()
-	rr.rec.Line(tagRecord(l.Line, id.service, l.RunID, id.attrs))
+	rr.rec.Line(ingest.TagRecord(l.Line, id.service, l.RunID, id.attrs))
 }
 
 func (r *router) recorderFor(l otlp.RunLine) *runRec {

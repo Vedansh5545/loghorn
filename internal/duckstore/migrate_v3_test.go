@@ -69,6 +69,7 @@ func downgradeV2(t *testing.T, dir string) {
 			t.Fatalf("downgraded %s: columns %s", src, got)
 		}
 	}
+	detach(t, re, "f")
 }
 
 // rawEngineAttached is a raw engine with dir's DuckDB file attached
@@ -131,6 +132,7 @@ func v3State(t *testing.T, dir string) map[string]string {
 		t.Fatal(err)
 	}
 	out["_fields"] = fields
+	detach(t, e, "f")
 	return out
 }
 

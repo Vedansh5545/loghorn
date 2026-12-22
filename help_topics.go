@@ -2,62 +2,203 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"strings"
 )
 
-// helpTopic is a 'loghorn help <topic>' page: guidance that is not one
-// command's flags. topicList in queryUsage and topHelp names each one.
+// helpTopic is a help page that is not one command's flags. A command's
+// topic (cmd "query") is 'loghorn help query <topic>' and sits under that
+// command in the help tree; a shared one (cmd "", a concept several
+// commands use) is 'loghorn help <topic>'. topicList in queryUsage and
+// topHelp name each one.
 type helpTopic struct {
-	name, summary, text string
+	cmd, name, summary, text string
 }
 
-// helpTopics are the topics in the order topicList lists them.
+// helpTopics are the topics in the order the help lists them.
 var helpTopics = []helpTopic{
-	{"sql", "the tables and columns, quoting, wide columns and the output caps", sqlHelp},
-	{"focus", "the focus: app, environment, worktree; one process or one run as a filter", focusHelp},
-	{"tests", "test data: a mode apart from app data, -tests on query, ui and here", testsHelp},
-	{"favorites", "favorites and field statistics as SQL", favoritesHelp},
-	{"incident", "investigating an incident in SQL, step by step", incidentHelp},
+	{"query", "sql", "the tables and columns, quoting, wide columns and the output caps", sqlHelp},
+	{"query", "favorites", "favorites and field statistics as SQL", favoritesHelp},
+	{"query", "incident", "investigating an incident in SQL, step by step", incidentHelp},
+	{"", "focus", "the focus: app, environment, worktree; one process or one run as a filter", focusHelp},
+	{"", "tests", "test data: a mode apart from app data, -tests on query, ui and here", testsHelp},
 }
 
-func findTopic(name string) (helpTopic, bool) {
+// path is the words after 'loghorn help' that show t: "query sql", "focus".
+func (t helpTopic) path() string {
+	if t.cmd == "" {
+		return t.name
+	}
+	return t.cmd + " " + t.name
+}
+
+// topicsOf is cmd's topics ("": the shared ones).
+func topicsOf(cmd string) []helpTopic {
+	var ts []helpTopic
 	for _, t := range helpTopics {
-		if t.name == name {
-			return t, true
+		if t.cmd == cmd {
+			ts = append(ts, t)
 		}
 	}
-	return helpTopic{}, false
+	return ts
 }
 
 // topicList is the list of topics as queryUsage ends it.
 func topicList() string {
 	var b strings.Builder
-	b.WriteString("More (loghorn help <topic>):\n")
-	for _, t := range helpTopics {
+	b.WriteString("More ('loghorn help query <topic>'):\n")
+	for _, t := range topicsOf("query") {
 		fmt.Fprintf(&b, "  %-10s %s\n", t.name, t.summary)
 	}
-	fmt.Fprintf(&b, "  %-10s %s\n", "all", "query's help and every topic, one after another (about 200 lines)")
+	fmt.Fprintf(&b, "  %-10s %s\n", "all", "query's help and these topics, one after another")
+	b.WriteString("Shared with ui and here: 'loghorn help focus', 'loghorn help tests'.\n")
 	return b.String()
 }
 
-// helpAll is 'loghorn help all': query's help, flags included, then every
-// topic, each under a rule.
-func helpAll(env cliEnv) {
-	cmdQuery([]string{"-h"}, env)
-	for _, t := range helpTopics {
-		fmt.Fprintf(env.stdout, "\n%s\n\n%s", strings.Repeat("─", 72), t.text)
+// helpNode is one page of the help tree that 'all' prints: loghorn's top
+// help, each command's help (its -h) and, under query, every topic.
+type helpNode struct {
+	name     string // the word that leads to it from its parent: "query", "sql"
+	title    string // the command line that shows the page, e.g. "loghorn help query sql"
+	text     func() string
+	children []helpNode
+}
+
+// helpOrder is the commands in topHelp's order.
+var helpOrder = []string{"serve", "service", "run", "collect", "import", "ui", "here", "query", "status", "config", "docs"}
+
+// helpTree is the whole help: loghorn, then its commands, each with its own
+// topics under it, then the shared topics.
+func helpTree() helpNode {
+	topic := func(t helpTopic) helpNode {
+		return helpNode{name: t.name, title: "loghorn help " + t.path(), text: func() string { return t.text }}
 	}
+	root := helpNode{title: "loghorn", text: func() string { return topHelp }}
+	for _, name := range helpOrder {
+		n := helpNode{name: name, title: "loghorn " + name, text: commandHelp(name)}
+		for _, t := range topicsOf(name) {
+			n.children = append(n.children, topic(t))
+		}
+		root.children = append(root.children, n)
+	}
+	for _, t := range topicsOf("") {
+		root.children = append(root.children, topic(t))
+	}
+	return root
+}
+
+// commandHelp is what 'loghorn help <name>' prints, captured. 'help all' and
+// docs run every command's -h, so each command must parse its flags
+// (parseCmd) before it touches the socket, the data folder, config or stdin.
+func commandHelp(name string) func() string {
+	return func() string {
+		var b strings.Builder
+		commands()[name]([]string{"-h"}, cliEnv{stdout: &b, stderr: io.Discard})
+		return b.String()
+	}
+}
+
+// findHelp is the node a path of names leads to from the root ("service",
+// "query sql", "focus").
+func findHelp(path []string) (helpNode, bool) {
+	n := helpTree()
+next:
+	for _, name := range path {
+		for _, c := range n.children {
+			if c.name == name {
+				n = c
+				continue next
+			}
+		}
+		return helpNode{}, false
+	}
+	return n, true
+}
+
+// writeHelp prints n and everything under it. As Markdown each page is a
+// heading, # for n and one more # per level down, then its text
+// (helpMarkdown); as text the pages follow one another, each after a rule.
+func writeHelp(w io.Writer, n helpNode, markdown bool) {
+	first := true
+	var walk func(n helpNode, depth int)
+	walk = func(n helpNode, depth int) {
+		text := strings.TrimRight(n.text(), "\n")
+		switch {
+		case markdown:
+			if !first {
+				fmt.Fprintln(w)
+			}
+			// A topic's first line repeats its title, which the heading holds.
+			text = strings.TrimPrefix(text, n.title+": ")
+			fmt.Fprintf(w, "%s %s\n\n%s", strings.Repeat("#", depth), n.title, helpMarkdown(text))
+		case first:
+			fmt.Fprintf(w, "%s\n", text)
+		default:
+			fmt.Fprintf(w, "\n%s\n\n%s\n", strings.Repeat("─", 72), text)
+		}
+		first = false
+		for _, c := range n.children {
+			walk(c, depth+1)
+		}
+	}
+	walk(n, 1)
+}
+
+// printHelp prints the help under path (nil: all of it), as text for 'all'
+// in a command's place ('loghorn all', 'loghorn help [path...] all',
+// 'loghorn service all') or as Markdown for 'loghorn docs [path...]'.
+func printHelp(path []string, markdown bool, env cliEnv) int {
+	n, ok := findHelp(path)
+	if !ok {
+		return noHelp(path, env)
+	}
+	writeHelp(env.stdout, n, markdown)
+	return 0
+}
+
+// noHelp reports a help path that leads nowhere, naming a command topic's
+// full path when the path is its bare name ('help sql').
+func noHelp(path []string, env cliEnv) int {
+	if len(path) == 1 {
+		for _, t := range helpTopics {
+			if t.cmd != "" && t.name == path[0] {
+				fmt.Fprintf(env.stderr, "loghorn: %s is a topic of %s: run 'loghorn help %s'\n", t.name, t.cmd, t.path())
+				return 2
+			}
+		}
+	}
+	fmt.Fprintf(env.stderr, "loghorn: no help for %q; the commands are %s, the topics %s\n", strings.Join(path, " "), commandNames(), topicNames())
+	return 2
+}
+
+const docsUsage = `Usage: loghorn docs [command [topic] | topic]
+
+Print loghorn's help as Markdown: the top help, every command's help and
+every topic. Each page is a heading over its text, which keeps commands,
+flags and SQL in code blocks: # for loghorn, ## for a command or a shared
+topic, ### for a command's topic. A command or topic prints only its part,
+from #: 'loghorn docs query', 'loghorn docs query sql', 'loghorn docs focus'.
+'loghorn help all' prints the same pages as plain text.
+`
+
+func cmdDocs(args []string, env cliEnv) int {
+	fs := newFlagSet("docs", docsUsage, env)
+	pos, code, ok := parseCmd(fs, args, true)
+	if !ok {
+		return code
+	}
+	return printHelp(pos, true, env)
 }
 
 func topicNames() string {
 	var names []string
 	for _, t := range helpTopics {
-		names = append(names, t.name)
+		names = append(names, t.path())
 	}
 	return strings.Join(names, ", ")
 }
 
-const sqlHelp = `loghorn help sql: query the store with 'loghorn query -sql'
+const sqlHelp = `loghorn help query sql: query the store with 'loghorn query -sql'
 
 One read-only DuckDB query over the running serve's records; its rows print
 as TSV (-format csv, md, json or jsonl). SQL string literals take single
@@ -76,10 +217,17 @@ internal, producer or consumer (lower case) for spans. Both tables also have
 identity columns, read from the resource first: "service.instance.id",
 "process.pid", "service.name", "deployment.environment.name", "host.name",
 "vcs.repository.url.full", "vcs.ref.head.name" and "vcs.ref.head.revision".
-List every table with its columns, ready to paste, or one table's columns
-(SHOW TABLES lists internal tables that -sql cannot read):
-  loghorn query -sql 'SELECT * FROM loghorn.tables'
+List the tables (SHOW TABLES lists internal ones that -sql cannot read):
+  loghorn query -sql 'SELECT name FROM loghorn.tables'
+logs and spans can have hundreds of columns, most of them NULL in most rows.
+loghorn.columns lists them, names quoted ready to paste: the fast ones first
+('Fast columns' below), then the most used. n is how many records of both
+modes hold it; NULL means it isn't counted, not that it is empty.
+DESCRIBE lists the columns of a table or of any query's result, and does not
+run the query:
+  loghorn query -sql "SELECT * FROM loghorn.columns WHERE source = 'spans' LIMIT 60"
   loghorn query -sql 'DESCRIBE spans'
+  loghorn query -sql 'DESCRIBE SELECT s.*, l.message FROM spans s JOIN logs l USING (trace_id)'
 Count each app's log records:
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
 
@@ -104,9 +252,38 @@ Quote dotted names and reserved words: "http.route", "end"; service.name unquote
 is table service. loghorn.attr(attributes, 'key') reads a flat dotted key of
 attributes; attributes->>'$.a.b' reads the nested form, which is not stored.
 
+Fast columns: a few columns are stored on their own, and a query that filters,
+sorts or groups on them alone reads millions of records in under a second:
+time, seq, app_key, env_key, severity, "service.name" and other well-known
+OpenTelemetry attributes, and on spans trace_id, "span.kind" and duration_ms.
+List them all:
+  loghorn query -sql 'SELECT source, sql_name, sql_type FROM loghorn.columns WHERE fast'
+Every other column is parsed from each record's JSON, 5 to 40 times slower:
+the app's own attributes, but also name, status, start, "host.name" and
+"http.route". So filter on fast columns first: the rest are then parsed only
+for the rows that match. Use time for start, and severity = 'ERROR' for
+status = 'error' on spans.
+
+When picking the rows takes a sort, a window function or a join, pick their
+seq in a subquery that names only fast columns, and read the other columns
+in the outer SELECT. The five slowest client spans of each service:
+  loghorn query -sql @- <<'SQL'
+  SELECT "service.name", time, name, duration_ms, attributes FROM spans
+  WHERE seq IN (
+    SELECT seq FROM spans WHERE "span.kind" = 'client' AND time >= now() - INTERVAL 7 DAY
+    QUALIFY row_number() OVER (PARTITION BY "service.name" ORDER BY duration_ms DESC) <= 5)
+  ORDER BY "service.name", duration_ms DESC
+  SQL
+A filter on another column goes in the subquery too when it decides which
+rows are picked; keep a fast filter beside it.
+
 Wide columns: raw and attributes each hold a whole record, often over a
 kilobyte, as can events, exception.stacktrace and db.query.text: name the
-columns you need instead of SELECT *. To see which attribute paths a query's
+columns that you need instead of SELECT *. A sort holds every column it
+carries, so a wide one over many rows can run out of memory; the subquery
+above avoids that. A plain SELECT … FROM spans or logs WHERE … ORDER BY …
+LIMIT n needs no subquery: only the rows shown are read whole.
+To see which attribute paths a query's
 rows carry, in what share of rows, and how long their values run (biggest
 first):
   loghorn query -sql @- <<'SQL'
@@ -142,7 +319,7 @@ git checkout they run in: the app whose records came from that checkout,
 its most recently active environment, and the checkout's repo and branch;
 query notes it on stderr. 'loghorn here' shows the focus of the current
 directory. A focus is always in one mode, app data or test data (-tests;
-loghorn help tests).
+'loghorn help tests').
 
 query's -focus sets the focus of a URL's query, winning over the URL's own:
   -focus env=local/dev,repo=https://github.com/acme/shop,branch=main
@@ -174,7 +351,7 @@ with its UTC start time, so this lists the latest runs first:
   SQL
 `
 
-const favoritesHelp = `loghorn help favorites: favorites and field statistics in SQL
+const favoritesHelp = `loghorn help query favorites: favorites and field statistics in SQL
 
 loghorn.favorites lists every favorite (id, name, description, scope, app_key,
 source, where_sql, range_from, range_to, columns, url): source is the table to
@@ -193,10 +370,10 @@ type. The most common span fields:
   SQL
 `
 
-const incidentHelp = `loghorn help incident: investigate an incident in SQL
+const incidentHelp = `loghorn help query incident: investigate an incident in SQL
 
 Find the favorite, count by minute, break down, compare with a baseline,
-then read samples. (loghorn help sql explains the tables.)
+then read samples. ('loghorn help query sql' explains the tables.)
 1. Which favorites are there, and what do they select?
   loghorn query -sql 'SELECT id, name, source, where_sql FROM loghorn.favorites'
 2. The rate of what kind_server selects (its where_sql, pasted), per minute:
@@ -223,7 +400,7 @@ then read samples. (loghorn help sql explains the tables.)
   WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 20
   SQL
 6. A favorite view (here favorites.slow_cart), narrowed to one worktree's
-app records by joining spans on seq (loghorn help focus):
+app records by joining spans on seq ('loghorn help focus'):
   loghorn query -sql @- <<'SQL'
   SELECT f.time, f."http.route", f.duration_ms FROM favorites.slow_cart f
   JOIN spans s ON s.seq = f.seq
@@ -248,12 +425,14 @@ on stderr when the other mode has records.
 
 What makes a test: a record marks one when it has a key starting test.
 (test.case.name, test.suite.name, or the resource's otel.resource.test.*),
-or its deployment.environment.name is test. The process is the unit: once
-one record of a process (its service.instance.id, else its pid, else its
-loghorn run) marks a test, all of that process's records are test
-records, those it sent before the mark included.
+or one of gh.job_id, gh.run_attempt or loghorn.test (whatever its value; a
+GitHub import's records carry the first two, and 'loghorn import -tests'
+adds the last), or its deployment.environment.name is test. The process is
+the unit: once one record of a process (its service.instance.id, else its pid,
+else its loghorn run) marks a test, all of that process's records are test
+records, those that it sent before the mark included.
 
-The environment stays a facet in either mode (loghorn help focus):
+The environment stays a facet in either mode ('loghorn help focus'):
   loghorn query -tests -focus env=gcp/staging '…'
 
 With -sql, logs, spans and loghorn.instances hold the mode's records and
@@ -276,7 +455,7 @@ exception.message, else exception.type.
 loghorn.flaky_tests lists the tests that both passed and failed on one
 commit; loghorn.test_regressions the tests whose latest result on a branch
 failed while their latest on the base branch (origin's HEAD of the checkout
-query runs in, else main) passed.
+that query runs in, else main) passed.
   loghorn query -tests -sql 'SELECT test, "commit", passed, failed FROM loghorn.flaky_tests ORDER BY failed DESC'
   loghorn query -tests -sql 'SELECT test, branch, failed_at, error, base_passed_at FROM loghorn.test_regressions ORDER BY failed_at DESC'
 

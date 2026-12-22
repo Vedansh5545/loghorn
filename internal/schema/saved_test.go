@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 func mkdirs(t *testing.T, paths ...string) {
@@ -65,7 +67,7 @@ func TestFindConfigDirIgnoresHome(t *testing.T) {
 	root := evalDir(t)
 	home, xdg := filepath.Join(root, "home"), filepath.Join(root, "xdg")
 	mkdirs(t, filepath.Join(home, "loghorn"), filepath.Join(xdg, "loghorn"), filepath.Join(home, ".config", "loghorn"), filepath.Join(root, "repo", ".git"))
-	t.Setenv("HOME", home)
+	testenv.SetHome(t, home)
 	t.Setenv("XDG_CONFIG_HOME", xdg)
 	dir, found, err := FindConfigDir(filepath.Join(root, "repo"))
 	if err != nil || found || dir != filepath.Join(root, "repo", ".config", "loghorn") {
@@ -77,7 +79,7 @@ func TestFindConfigDirOutsideGitIgnoresAncestors(t *testing.T) {
 	root := evalDir(t)
 	start := filepath.Join(root, "scratch", "deep")
 	mkdirs(t, start, filepath.Join(root, ".config", "loghorn"))
-	t.Setenv("HOME", root)
+	testenv.SetHome(t, root)
 	dir, found, err := FindConfigDir(start)
 	if err != nil || found || dir != filepath.Join(start, ".config", "loghorn") {
 		t.Fatalf("got %q %v %v", dir, found, err)
@@ -108,7 +110,7 @@ func readFile(t *testing.T, p string) string {
 }
 
 func TestMergeFieldsKeepsOthers(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	testenv.SetHome(t, t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dir := evalDir(t)
 	if _, err := MergeFields(dir, "otel", []Field{{Path: "status", Type: TInt, Visualizer: VPlain}}); err != nil {

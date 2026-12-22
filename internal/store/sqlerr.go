@@ -50,6 +50,46 @@ func unwrapLines(err error) error {
 	return rewrite(err, msg)
 }
 
+// outOfMemory reports whether err is DuckDB running out of memory.
+func outOfMemory(err error) bool {
+	return err != nil && strings.HasPrefix(err.Error(), "Out of Memory Error")
+}
+
+// wideResult is the column count from which memoryHint blames the columns:
+// more than anyone names by hand, so the query has a SELECT *.
+const wideResult = 40
+
+// memoryHint is err, when DuckDB ran out of memory, with the way out in
+// place of DuckDB's own advice, which is to change settings -sql can't.
+// columns is how many columns q returns (0: unknown); a wide result is told
+// to name its columns, and how to list them.
+func memoryHint(err error, q string, columns int) error {
+	if !outOfMemory(err) {
+		return err
+	}
+	first, _, _ := strings.Cut(err.Error(), "\n")
+	if columns < wideResult {
+		return rewrite(err, first+`
+A sort, join or GROUP BY holds every column it carries. Name fewer columns (raw and attributes
+are the widest), bound time, or pick the rows by seq first and read their columns after:
+  SELECT * FROM spans WHERE seq IN (SELECT seq FROM spans WHERE … ORDER BY time DESC LIMIT 20)`)
+	}
+	table := "spans"
+	if readsLogs.MatchString(q) && !readsSpans.MatchString(q) {
+		table = "logs"
+	}
+	return rewrite(err, fmt.Sprintf(`%s
+This query returns %d columns, and a sort, join or window function holds all of them for every
+row. Name the columns you need instead of SELECT *. To list the columns:
+  a table's, the fast ones first, then the most used, names quoted ready to paste:
+    SELECT * FROM loghorn.columns WHERE source = '%s' LIMIT 60
+  every column this query returns, without running it (quote a name with a dot):
+    DESCRIBE <this query>
+If it still runs out, pick the rows by seq in a subquery that names only fast columns, and read
+the others outside:
+    SELECT <columns> FROM %s WHERE seq IN (SELECT seq FROM %s WHERE …)`, first, columns, table, table, table))
+}
+
 var (
 	// DuckDB's answer to a.b where no table or alias a exists.
 	missingTableRE = regexp.MustCompile(`Referenced table "([^"]+)" not found`)

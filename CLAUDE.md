@@ -35,6 +35,9 @@
   restarts it when the code on main changes. After landing a change, don't
   ask the user to rebuild or restart `serve`; at most, an open page needs
   its RELOAD link (bright red in the header when serve has restarted).
+- Designing a command, flag, help text or command output: use the
+  `cli-design` skill (`.claude/skills/cli-design/`). The rules below are the
+  code's mechanics; the skill holds the design rules and their reasons.
 - Each command is a `cmdX(args, cliEnv) int` in `cmd_x.go` with its own
   `flag.FlagSet` (`newFlagSet`, `parseCmd` in `dispatch.go`). `run` parses
   flags only before the command; the others accept them anywhere. A removed
@@ -43,14 +46,29 @@
   `<!-- loghorn help -->` markers; `TestReadmeUsageMatchesHelp` keeps them
   equal, so edit both.
 - `query`'s help stays short (a test caps it at 30 lines); detail goes in
-  a topic (`helpTopics` in `help_topics.go`, `loghorn help <topic>`).
+  a topic (`helpTopics` in `help_topics.go`): a query topic is
+  `loghorn help query <topic>`; only a concept several commands use
+  (focus, tests) is a top-level `loghorn help <topic>`.
   `TestQueryUsageExamplesRun` runs every `loghorn query -sql` example in
   both. Help that was asked for prints on stdout; a bad flag prints the
   flag package's error and a one-line pointer on stderr (`newFlagSet`).
+- `loghorn docs` renders every help text as Markdown (`helpMarkdown` in
+  `help_markdown.go`), so write help in its shape: indent what is typed
+  or printed (commands, SQL, tables), quote a command in prose
+  (`'loghorn help focus'`), and give a flag-table line two spaces after
+  the flag (`-tests  test data`). `loghorn docs` shows the result.
 - `Store.SQL` takes the favorites (`/api/sql` reads `Book.List("*", mode)`,
   the mode's favorites); favorite views are applied after the model's core
   DDL, one by one, so a bad one is skipped; `where_sql` and the views are
   compiled against the model's own schema (`WithFixed`, every app).
+- `Store.SQL` runs `SELECT … FROM logs|spans … ORDER BY … [LIMIT n]` in two
+  statements (`duckstore.FindTopN`: pick the `seq`s, then read the caller's
+  columns of those rows), because a top-N over the records views sorts `raw`
+  and `attributes` along and runs out of memory. Whatever it splits must
+  depend on each row alone: a subquery, evaluated in both steps, broke ties
+  differently and lost rows. Any other shape, or a step
+  that fails, runs as written. That fallback is silent, so a test of a new
+  shape must also check `topNFailed` was not called.
 - Clients find serve only through its socket (`sock.DefaultPath()`:
   `$LOGHORN_SOCKET`, else `/tmp/loghorn.sock`) and ask `/api/session` for its
   ports. Never assume 4380/4318 in a client.
@@ -59,18 +77,22 @@
   another way in a client.
 - Tests must never reach a real serve or the real data folder: set
   `LOGHORN_SOCKET` and `LOGHORN_DATA_DIR` (the e2e helpers `loghornCmd` and
-  `newServeEnv` do), and make socket paths under
-  `os.MkdirTemp(testtmp.Root(), …)` (`/tmp`; Windows has none): macOS
-  `t.TempDir()` paths overflow sun_path (103 bytes).
+  `newServeEnv` do), and make socket paths under `os.MkdirTemp("/tmp", …)`:
+  macOS `t.TempDir()` paths overflow sun_path (103 bytes).
 - A page query that selects records by time must add a case to
   `TestPageQueriesPushTimeDown` (`internal/store/pushdown_test.go`).
   Plan tests use `plantest.TimeFilters` over `duckstoretest.OpenPushdown`;
   their bounds must fall inside every part's time range, or DuckDB's
   statistics drop the filter (always true) or the scan (always false).
-- Only `serve`, `run -serve` and `service install|start` check for an AI
-  agent (`CLAUDECODE`, `AI_AGENT`, `CODEX_SANDBOX` set; see `agent.go`):
-  `serve` and `service install|start` refuse and `run -serve` is ignored
-  (`service uninstall` runs). Tests of `service` replace `serviceHost`
+- Only `serve`, `run -serve` and `service install` check for an AI agent
+  (`CLAUDECODE`, `AI_AGENT`, `CODEX_SANDBOX` set; see `agent.go`): `serve`
+  and `service install` refuse and `run -serve` is ignored. `service
+  start`, `stop` and `uninstall` run: the service manager owns the serve
+  they start (on Windows `start` spawns it without the agent variables,
+  `withoutAgentVars`). `import -temp -serve` does not check: it has no data
+  folder, makes its own socket and takes a system-picked port, so it
+  cannot collide with the user's serve. On Windows `stop` and `uninstall` stop serve through
+  its socket (`POST /api/stop`, taken on the socket only). Tests of `service` replace `serviceHost`
   with a fake (see `fakeService`): never let one reach launchctl,
   systemctl or the registry. Every client (`query`, `query -sql`,
   `ui`, `here`, `status`, plain `run`) works under an agent as it is, so
@@ -99,19 +121,29 @@
 - Every record request, facet list and app list carries the mode (app or
   test data): the page sends `focusJSON()` (`"tests":true`) or `tests=1`,
   and `Focus.Bound`/`ModelCond` always end with `_test`. Only a trace and
-  `/api/context` (a log's neighbours) show both modes, and `Store.Schema`
+  `/api/context` (a log's neighbours) show both modes (an aggregate is an
+  ordinary record request: its filters select spans in the focus's mode
+  and app, and their traces are read from that mode), and `Store.Schema`
   (the field picker, like `loghorn.fields`) covers both: change none of
   them alone.
 - Input that is deleted once recorded (the incoming spool) must go through
   `Store.AddWait` (`recorder.Options.Wait`), never `Store.Add`: `Add` skips
   records past the queue bound, and with no text logs a skipped record is
   lost. A memory-fallback serve adopts nothing.
+- `internal/collect` stays free of DuckDB, `wrap` and `recorder`
+  (`cmd/loghorn-ci` builds without cgo). A failed write answers a status SDKs
+  don't retry (500, `Internal`). `ServeBoth` never `GracefulStop`s its gRPC
+  server (it panics on `ServeHTTP` connections). `CollectEnv` differs from
+  `ChildEnv` on purpose: it overrides the user's OTLP endpoint and protocol.
 
 ## Web view (`internal/web`)
 
 - The page (`internal/web/static/`) is embedded with `go:embed`. After editing
   any `app.js`, `app.css` or `index.html`, rebuild the binary (or re-run
   `go run ./internal/web/demo <logfile>`) before checking it in a browser.
+  For repeated checks, build the demo once
+  (`go build -o <scratch>/lhdemo ./internal/web/demo`) and run that binary
+  with a temp `HOME`, rather than `go run` per check.
 - Keep the `[hidden]{display:none!important}` rule in `app.css`: a
   `display:flex` rule otherwise overrides the `hidden` attribute and hidden
   panels show.
@@ -147,8 +179,12 @@
   column, then a `.sb-body`. A new control must use that row shape (with
   `data-views` on the row) or its box won't line up with the others.
 - `go:embed` can't reach the repo's `images/`, so
-  `internal/web/static/favicon.svg` is a copy of `images/favicon.svg`. Edit
-  both, or copy after editing.
+  `internal/web/static/favicon.svg` is a copy of `images/favicon.svg` and
+  `internal/web/static/logo-text.svg` (the header's wordmark) a copy of
+  `images/Loghorn Logo text.svg`. Edit both, or copy after editing. The
+  Windows installer's `packaging/windows/loghorn.ico` and `wizard-*.png`
+  are drawn from the favicon too: rerun
+  `python packaging/windows/make-icon.py` after a change.
 - Before checking a page in the browser, make sure the server you start is
   the one listening: a demo left on the port makes the new one exit with
   "address already in use" while the browser keeps showing the old build.
@@ -198,12 +234,13 @@
 - Tests and demos must not touch the real `~/.config/loghorn`. Point `HOME`
   at a temp dir (`svcconf` puts config under `$HOME/.config/loghorn` when
   `XDG_CONFIG_HOME` is unset).
-- A loader's success path calls `clearError` (`runQuery`, `openTrace`,
-  `openAggregate`), which wipes a banner another loader just showed. Run a
-  deep-link load after the table query, as `restoreTraceFromURL` does.
+- A loader's success path calls `clearError` (`runQuery`, `showTraces`,
+  `showAggregate`), which wipes a banner another loader just showed. A
+  load that must keep its banner runs after the table query (as the Trace
+  and Aggregate views do: `runQuery` dispatches to them).
 - A browser check of a view with no button yet can call it directly:
   `await import('/static/agg.js')` (or `trace.js`) in Playwright's evaluate
-  shares the page's module instance.
+  shares the page's module instance (`showAggregate`, `showTraces`).
 - Playwright's evaluate can't drive the field picker (setting a value
   doesn't fire its commit); use `browser_run_code_unsafe` with
   `locator.fill(...)` and then a Tab.
@@ -217,28 +254,25 @@
   resolved `from`, use the next bucket's start as `to`, and omit `lo` for
   the lowest band (it holds zero and negative durations). Never send `cell`
   on the heatmap request itself: it narrows every view.
-- The trace and aggregate views stack, and the URL names only the top one;
-  the stack is `history.state.crumbs` (`nav.js`). A view that writes history
-  must use `navState(crumb, push)` for the state and call `syncNav()` after
-  any show, hide or URL write, or the breadcrumb, back labels and sidebar
-  lock go stale. Close through `nav.back()`, never `history.back()` directly.
+- Trace and Aggregate are views (`state.view` `trace`, `aggregate`). A
+  link enters one through `openView(view, values, {push, span, focus})`,
+  which pushes a history entry, so Back returns to the view and query
+  before (a ∑ link replaces the filters with `name = <root name>`). Trace
+  shows a fixed row in Filters (`drawViewFilters`) in place of the query's
+  filters: `state.trace` (`{ids, op}`), which `stateQ` writes into `q`
+  only while Trace is on show and which survives other views in memory.
+  Aggregate's rows are the query's own `state.filters` (`#triples`, Apply,
+  `filterRefused`), its GROUP BY a fixed `trace_id` (with a draft
+  `trace_id =` row, `syncAggDraft`, while no row names a field); an older page's
+  `q.agg` or `agg=` URL is read once into filters (`aggToFilters`). The Trace view's
+  span and focus stay URL parameters (`traceURLParams`); a focus on a span
+  is its own entry, marked `history.state.traceFocus`. There is no view
+  stack, breadcrumb or sidebar lock: Back is the browser's.
 - The demo loads spans with `-spans FILE` (one span JSON per line, as
   `loghorn run`'s incoming spool writes them).
 - Table and graph groups that tie order by count descending, then by the
   group key's text: a timestamp group sorts by its RFC 3339 string, not by
   time.
-
-## CI and releases
-
-- `.github/workflows/test.yml` builds and tests all five targets (darwin,
-  linux: amd64 and arm64; windows/amd64) on native runners, since cgo
-  rules out cross-compiling. Windows tests run there and nowhere else: a
-  test that needs `sh`, process groups, a PTY or Unix signals takes
-  `//go:build !windows` (see `internal/runner/child_test.go`).
-- `release.yml` (tag `vX.Y.Z`) and `nightly.yml` call `test.yml` with
-  `package: true`; steps are in `docs/RELEASING.md`. Keep `test.yml`'s build
-  step before the tests and its output outside the checkout: an untracked
-  file makes `go build` stamp `+dirty` on the version.
 
 ## Go modules
 
@@ -253,6 +287,12 @@ To find dead code, run
 nothing. When deleting code, grep the comments for its names too: comments in
 `tosql.go` and `sqlrun.go` once defined SQL behaviour by naming the Go
 functions they mirrored.
+
+## Tests that read repository files
+
+CI runs `go test ./...` on a Windows checkout, where git may write CRLF line
+ends. A Go test that reads a text file of the repository must turn CRLF into
+LF before it compares or parses it.
 
 ## Config lookups that walk up the tree
 
@@ -353,6 +393,45 @@ float64 math.
   archives (`timeBound` in `internal/query/sqlrun.go`). A test of it must
   not wrap the query in `count(*)`: that drops the wide columns, and it
   looks fast.
+- `loghorn.columns` (`columnsView`) marks a column `fast` when `storedRead`
+  reads it from a stored column; the help and the out-of-memory hint send
+  callers there, so never hand-write that list elsewhere.
+- `relation` reads a field from its own column where the writer (`row`)
+  fills it with exactly what the JSON read gives (`storedRead`); a
+  `TestStoredReadParity` case must cover any new one, and a writer change
+  to such a column must keep it equal. A JSON fallback for NULL rows goes in
+  its own `CASE WHEN c IS NULL THEN json_extract(…) END`, never in the shared
+  `json_extract(attributes, [...])` list: that one sits below every filter
+  and parses each row's attributes (a trace lookup stayed at 7 s).
 - A full-table scan over `attributes` (validation, a migration check) must
   walk bounded `_id` ranges, or the 256 MB low-memory tests run out of
   memory.
+
+## GitHub imports (`internal/ghjob`, `internal/ghtrace`, `cmd_import_gh.go`)
+
+- `ghtrace` writes span lines in the OTLP receiver's format by hand (its
+  `span` struct mirrors `internal/otlp` `spanLine`). A key added to or renamed
+  in `spanLine` must be mirrored there, or GitHub traces and OTLP traces
+  disagree in the Spans views. `accept_test.go` feeds every line through
+  `record.NormalizeSpan`.
+- Both packages' non-test code uses only the standard library. Keep it that
+  way. (`ghtrace/accept_test.go` imports `internal/record`.)
+- Job and step names and log lines are written by whoever edits the workflow,
+  on a public repository anyone opening a pull request: strip control
+  characters, escape sequences and bidi marks before they reach the terminal
+  or the view (`ghjob.CleanText`, `ghjob.CleanLog` for whole logs; D-041).
+- Read logs with `ghjob.EachLine`, not a `bufio.Scanner`: a scanner stops at
+  its buffer size and drops the rest of the log without an error.
+- Match Go's failure lines (`ghjob.GoFailure`) on the raw line, before
+  `CleanText`: the tab after `FAIL` is what sets Go's package line apart from
+  Jest's `FAIL src/app.test.js` (D-040).
+- A run's logs are fetched one job at a time (`ghLog.take`); a job whose log
+  already failed is not fetched again. A trace keeps only each log's
+  error and warning lines (`ghtrace.ReadLog`, called as each is fetched);
+  the raw logs it reads ahead for `-gh-all-jobs` are kept up to
+  `maxHeldLogBytes`. Keep a new path to the logs to that shape, or a large
+  run sits in memory whole.
+- Every job-log download of a run goes through `fetchJobLogOrStop` (directly,
+  or through `fetchJobLog`, which warns on a failure) with the import's
+  `ghBudget`, so `-gh-max-mb` counts it; a new path that calls
+  `ghjob.FetchLog` directly escapes the limit.

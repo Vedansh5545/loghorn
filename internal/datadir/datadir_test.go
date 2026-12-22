@@ -20,7 +20,7 @@ func TestForOS(t *testing.T) {
 		{"windows", "windows", map[string]string{"LOCALAPPDATA": `C:\L`}, `C:\Users\u`, filepath.Join(`C:\L`, "loghorn")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := forOS(c.goos, env(c.env), c.home); got != c.want {
+			if got := forOS(c.goos, env(c.env), c.home); got != filepath.FromSlash(c.want) {
 				t.Fatalf("forOS = %q; want %q", got, c.want)
 			}
 		})

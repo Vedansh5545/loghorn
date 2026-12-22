@@ -28,7 +28,7 @@ import (
 var queryUsage = `Usage: loghorn query [flags] <url | @file | @->
        loghorn query -sql <'SELECT …' | @file | @-> [flags]
 
-Print the data of the web view a page URL names, as TSV (default), CSV,
+Print the data of the web view that a page URL names, as TSV (default), CSV,
 Markdown, JSON, JSON lines, YAML or TOON, or its DuckDB SQL with -to-sql. The
 URL is a loghorn page URL (http://127.0.0.1:PORT/?q=…), a host-less /?q=…
 for the running serve, or @file / @- to read it from a file or stdin. Inside
@@ -40,9 +40,10 @@ With -sql, run one read-only DuckDB query over the running serve's records
 value cut to 500 bytes (-max-cell), about 64 KiB in all (-max-bytes), and
 10 s (-timeout); a note on stderr says when rows or values were cut.
   loghorn query -sql 'SELECT * FROM loghorn.tables'
+  loghorn query -sql 'SELECT * FROM loghorn.columns'
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
 
--tests  test data instead of app data (loghorn help tests)
+-tests  test data instead of app data ('loghorn help tests')
 
 ` + topicList()
 
