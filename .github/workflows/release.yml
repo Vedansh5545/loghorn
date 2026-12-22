@@ -50,13 +50,24 @@ jobs:
         # Commits land on main without pull requests, which GitHub's own notes
         # list, so these list the commits since the previous stable tag.
         run: |
+          prerelease=()
+          case $TAG in *-*) prerelease=(--prerelease --latest=false) ;; esac
           prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$TAG^" 2>/dev/null || true)
           {
-            cat .github/release-notes.md
+            if [ ${#prerelease[@]} -gt 0 ]; then
+              # The latest release's script would install the latest release.
+              sed "s|/releases/latest/download/install.sh . sh|/releases/download/$TAG/install.sh \| LOGHORN_VERSION=$TAG sh|" .github/release-notes.md
+            else
+              cat .github/release-notes.md
+            fi
             echo
             echo "## Changes"
             echo
-            git log --no-merges --format='- %s (%h)' ${prev:+"$prev.."}"$TAG"
+            if [ -n "$prev" ]; then
+              git log --no-merges --format='- %s (%h)' "$prev..$TAG"
+            else
+              echo "The first release."
+            fi
           } > notes.md
           # GitHub refuses notes over 125,000 characters.
           if [ "$(wc -m < notes.md)" -gt 100000 ]; then
@@ -64,8 +75,6 @@ jobs:
             printf '\n…and earlier commits.\n' >> cut.md
             mv cut.md notes.md
           fi
-          prerelease=()
-          case $TAG in *-*) prerelease=(--prerelease --latest=false) ;; esac
           # A failed run can leave a draft, which this one replaces. What is
           # published stays as it is: people have its checksums.
           case $(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true) in

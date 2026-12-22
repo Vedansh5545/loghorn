@@ -28,7 +28,8 @@ jobs:
     steps:
       - id: check
         run: |
-          built=$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq .object.sha 2>/dev/null || true)
+          # Without the tag, gh prints GitHub's error where the SHA would be.
+          built=$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq .object.sha 2>/dev/null) || built=
           echo "nightly: ${built:-none}, main: $GITHUB_SHA"
           if [ "$built" = "$GITHUB_SHA" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -76,6 +77,12 @@ jobs:
             echo
             echo "Each archive's SHA-256 is in \`checksums.txt\`."
           } > notes.md
-          gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release delete nightly --cleanup-tag --yes
+          fi
+          # A tag that is left would keep the new release on the old commit.
+          if gh api "repos/$GH_REPO/git/ref/tags/nightly" > /dev/null 2>&1; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/nightly"
+          fi
           gh release create nightly assets/* --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Nightly $(date -u +%Y-%m-%d) ($short)" --notes-file notes.md

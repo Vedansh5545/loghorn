@@ -36,12 +36,14 @@ jobs:
         include:
           # The oldest supported runners: a Linux binary needs the glibc it
           # was built against (2.35 here) or newer, so an older image runs on
-          # more systems.
+          # more systems. GitHub removes both images on 2027-04-17, and fails
+          # jobs on them on some days from 2027-03-23 (docs/RELEASING.md).
           - { target: linux_amd64, runner: ubuntu-22.04 }
           - { target: linux_arm64, runner: ubuntu-22.04-arm }
           - { target: darwin_arm64, runner: macos-latest }
           - { target: darwin_amd64, runner: macos-26-intel }
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     env:
       # The oldest macOS the binary runs on, whatever the runner has.
       MACOSX_DEPLOYMENT_TARGET: "13.0"
@@ -78,14 +80,16 @@ jobs:
       - name: check the binary
         run: |
           set -x
-          # Stripped: a build without -s -w is over 99 MB.
-          size=$(wc -c < dist/loghorn)
-          if [ "$size" -gt $((90 * 1024 * 1024)) ]; then echo "dist/loghorn is $size bytes"; exit 1; fi
+          wc -c dist/loghorn
           if [ "$RUNNER_OS" = Linux ]; then
+            # Stripped.
+            if readelf -SW dist/loghorn | grep -E '\.(symtab|debug_)'; then exit 1; fi
             # Only the C library: no libstdc++ or libgcc_s.
             ldd dist/loghorn
             if ldd dist/loghorn | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
           else
+            # Stripped: no DWARF sections.
+            if otool -l dist/loghorn | grep __DWARF; then exit 1; fi
             # Only libraries macOS has, and no newer a macOS than promised.
             otool -L dist/loghorn
             if otool -L dist/loghorn | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then exit 1; fi
@@ -120,6 +124,7 @@ jobs:
   # archives' names.
   loghorn-ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -155,6 +160,7 @@ jobs:
     # A pinned image, not windows-latest: the installer needs the Inno Setup
     # it ships (6.7.1 in windows-2025), and the build step checks it.
     runs-on: windows-2025
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash

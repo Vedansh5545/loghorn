@@ -38,25 +38,40 @@ nightly's notes say so.
 
 1. Check that `main` is green, and that the last nightly was built: it runs the same
    `build.yml`.
-2. Tag and push:
+2. For the first release, and after a change to the workflows, `install.sh` or
+   `packaging/`, tag `v0.3.0-rc.1` first and try what it publishes. A nightly doesn't
+   build the Windows installer, check the version against a tag, or run `release.yml`;
+   a prerelease does all but update the tap.
+3. Tag what is on GitHub, and push the tag:
 
    ```sh
-   git tag v0.3.0
+   git fetch
+   git tag v0.3.0 origin/main
    git push origin v0.3.0
    ```
 
-3. `release.yml` tests, builds and publishes the release, with notes that list the
+4. `release.yml` tests, builds and publishes the release, with notes that list the
    commits since the previous stable tag, then updates the Homebrew tap in a job of its
    own. Re-run the failed jobs of a failed run. A published release is never replaced:
    tag a new version.
-4. Update the Scoop and winget manifests (`packaging/`).
+5. Update the Scoop and winget manifests (`packaging/`).
 
 The repository's rules don't let a `v*` tag be moved or deleted, so a tag that failed for
 a reason in the code is used up: fix it and tag the next version.
 
 The binary's version comes from the tag: `go build` stamps it into the build info
 (`go version -m loghorn` shows it), so there are no `-ldflags -X` flags.
-`scripts/check-version.sh` checks it.
+`scripts/check-version.sh` checks it. Go stamps a commit's highest tag, so a prerelease
+and then the stable release can share a commit, but not the other way round.
+
+## Before April 2027: the Linux runners
+
+GitHub removes `ubuntu-22.04` and `ubuntu-22.04-arm` on 2027-04-17, and fails jobs on
+them on 2027-03-23, 03-30, 04-06 and 04-13
+([announcement](https://github.com/actions/runner-images/issues/14254)). On a newer
+runner the Linux binary would need a newer glibc than the 2.35 that the README and
+`install.sh` promise. Either build it in an `ubuntu:22.04` container on a newer runner,
+or raise the promise.
 
 ## Homebrew tap
 
