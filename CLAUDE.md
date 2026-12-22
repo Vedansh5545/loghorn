@@ -61,6 +61,14 @@
   the mode's favorites); favorite views are applied after the model's core
   DDL, one by one, so a bad one is skipped; `where_sql` and the views are
   compiled against the model's own schema (`WithFixed`, every app).
+- `Store.SQL` runs `SELECT … FROM logs|spans … ORDER BY … [LIMIT n]` in two
+  statements (`duckstore.FindTopN`: pick the `seq`s, then read the caller's
+  columns of those rows), because a top-N over the records views sorts `raw`
+  and `attributes` along and runs out of memory. Whatever it splits must
+  depend on each row alone: a subquery, evaluated in both steps, broke ties
+  differently and lost rows. Any other shape, or a step
+  that fails, runs as written. That fallback is silent, so a test of a new
+  shape must also check `topNFailed` was not called.
 - Clients find serve only through its socket (`sock.DefaultPath()`:
   `$LOGHORN_SOCKET`, else `/tmp/loghorn.sock`) and ask `/api/session` for its
   ports. Never assume 4380/4318 in a client.
@@ -385,6 +393,9 @@ float64 math.
   archives (`timeBound` in `internal/query/sqlrun.go`). A test of it must
   not wrap the query in `count(*)`: that drops the wide columns, and it
   looks fast.
+- `loghorn.columns` (`columnsView`) marks a column `fast` when `storedRead`
+  reads it from a stored column; the help and the out-of-memory hint send
+  callers there, so never hand-write that list elsewhere.
 - `relation` reads a field from its own column where the writer (`row`)
   fills it with exactly what the JSON read gives (`storedRead`); a
   `TestStoredReadParity` case must cover any new one, and a writer change

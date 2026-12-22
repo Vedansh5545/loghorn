@@ -122,7 +122,7 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 		},
 		"sql": {
 			`-sql @- <<'SQL'`, // quoting: SQL literals need single quotes
-			"-timeout allows up to 60 s", "printed in UTC", `"span.kind"`, `"service.name"`, "DESCRIBE spans",
+			"-timeout allows up to 60 s", "printed in UTC", `"span.kind"`, `"service.name"`, "DESCRIBE spans", "loghorn.columns WHERE fast",
 			"SELECT app_key, count(*) AS n FROM logs", "loghorn.attr(attributes,",
 			"instead of SELECT *", "unnest(json_keys(attributes))", "-max-cell", "-max-bytes",
 		},

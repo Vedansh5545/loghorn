@@ -217,10 +217,17 @@ internal, producer or consumer (lower case) for spans. Both tables also have
 identity columns, read from the resource first: "service.instance.id",
 "process.pid", "service.name", "deployment.environment.name", "host.name",
 "vcs.repository.url.full", "vcs.ref.head.name" and "vcs.ref.head.revision".
-List every table with its columns, ready to paste, or one table's columns
-(SHOW TABLES lists internal tables that -sql cannot read):
-  loghorn query -sql 'SELECT * FROM loghorn.tables'
+List the tables (SHOW TABLES lists internal ones that -sql cannot read):
+  loghorn query -sql 'SELECT name FROM loghorn.tables'
+logs and spans can have hundreds of columns, most of them NULL in most rows.
+loghorn.columns lists them, names quoted ready to paste: the fast ones first
+('Fast columns' below), then the most used. n is how many records of both
+modes hold it; NULL means it isn't counted, not that it is empty.
+DESCRIBE lists the columns of a table or of any query's result, and does not
+run the query:
+  loghorn query -sql "SELECT * FROM loghorn.columns WHERE source = 'spans' LIMIT 60"
   loghorn query -sql 'DESCRIBE spans'
+  loghorn query -sql 'DESCRIBE SELECT s.*, l.message FROM spans s JOIN logs l USING (trace_id)'
 Count each app's log records:
   loghorn query -sql 'SELECT app_key, count(*) AS n FROM logs GROUP BY ALL'
 
@@ -245,9 +252,38 @@ Quote dotted names and reserved words: "http.route", "end"; service.name unquote
 is table service. loghorn.attr(attributes, 'key') reads a flat dotted key of
 attributes; attributes->>'$.a.b' reads the nested form, which is not stored.
 
+Fast columns: a few columns are stored on their own, and a query that filters,
+sorts or groups on them alone reads millions of records in under a second:
+time, seq, app_key, env_key, severity, "service.name" and other well-known
+OpenTelemetry attributes, and on spans trace_id, "span.kind" and duration_ms.
+List them all:
+  loghorn query -sql 'SELECT source, sql_name, sql_type FROM loghorn.columns WHERE fast'
+Every other column is parsed from each record's JSON, 5 to 40 times slower:
+the app's own attributes, but also name, status, start, "host.name" and
+"http.route". So filter on fast columns first: the rest are then parsed only
+for the rows that match. Use time for start, and severity = 'ERROR' for
+status = 'error' on spans.
+
+When picking the rows takes a sort, a window function or a join, pick their
+seq in a subquery that names only fast columns, and read the other columns
+in the outer SELECT. The five slowest client spans of each service:
+  loghorn query -sql @- <<'SQL'
+  SELECT "service.name", time, name, duration_ms, attributes FROM spans
+  WHERE seq IN (
+    SELECT seq FROM spans WHERE "span.kind" = 'client' AND time >= now() - INTERVAL 7 DAY
+    QUALIFY row_number() OVER (PARTITION BY "service.name" ORDER BY duration_ms DESC) <= 5)
+  ORDER BY "service.name", duration_ms DESC
+  SQL
+A filter on another column goes in the subquery too when it decides which
+rows are picked; keep a fast filter beside it.
+
 Wide columns: raw and attributes each hold a whole record, often over a
 kilobyte, as can events, exception.stacktrace and db.query.text: name the
-columns that you need instead of SELECT *. To see which attribute paths a query's
+columns that you need instead of SELECT *. A sort holds every column it
+carries, so a wide one over many rows can run out of memory; the subquery
+above avoids that. A plain SELECT … FROM spans or logs WHERE … ORDER BY …
+LIMIT n needs no subquery: only the rows shown are read whole.
+To see which attribute paths a query's
 rows carry, in what share of rows, and how long their values run (biggest
 first):
   loghorn query -sql @- <<'SQL'
