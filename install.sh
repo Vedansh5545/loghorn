@@ -13,7 +13,7 @@ set -eu
 
 repo=jimbeveridge/loghorn
 dir=${LOGHORN_INSTALL_DIR:-$HOME/.local/bin}
-min_glibc=2.35
+min_glibc=2.39
 min_macos=13
 
 say() { printf '%s\n' "$@"; }
@@ -41,7 +41,7 @@ if [ "$os" = Linux ]; then
 		fail "loghorn needs glibc $min_glibc or newer, and this system has none (musl?)"
 	fi
 	if [ "$(printf '%s\n%s\n' "$min_glibc" "$glibc" | sort -V | head -n1)" != "$min_glibc" ]; then
-		fail "loghorn needs glibc $min_glibc or newer; this system has $glibc"
+		fail "loghorn needs glibc $min_glibc or newer; this system has $glibc; build from source instead (see the README)"
 	fi
 else
 	macos=$(sw_vers -productVersion)

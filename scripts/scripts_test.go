@@ -166,7 +166,7 @@ esac
 		{"Mac, Rosetta shell", []string{"FAKE_OS=Darwin", "FAKE_ARCH=x86_64", "FAKE_ARM64=1"}, "darwin_arm64", ""},
 		{"Mac, Intel", []string{"FAKE_OS=Darwin", "FAKE_ARCH=x86_64"}, "darwin_amd64", ""},
 		{"old macOS", []string{"FAKE_OS=Darwin", "FAKE_ARCH=arm64", "FAKE_MACOS=12.7"}, "", "macOS 13"},
-		{"old glibc", []string{"FAKE_OS=Linux", "FAKE_ARCH=x86_64", "FAKE_GLIBC=2.31"}, "", "glibc 2.35"},
+		{"old glibc", []string{"FAKE_OS=Linux", "FAKE_ARCH=x86_64", "FAKE_GLIBC=2.35"}, "", "glibc 2.39"},
 		{"32-bit ARM", []string{"FAKE_OS=Linux", "FAKE_ARCH=armv7l"}, "", "not armv7l"},
 		{"wrong checksum", []string{"FAKE_OS=Linux", "FAKE_ARCH=x86_64"}, "", "checksum mismatch"},
 	} {
