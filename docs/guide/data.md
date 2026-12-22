@@ -26,6 +26,14 @@ copies) are imported if the database lacks them, then deleted, at the first star
 Runs spooled while `serve` was down (`run -spool`) wait in `incoming/<run id>/` until `serve`
 adopts them.
 
+## Upgrades can't be undone
+
+The first `serve` of a new version may upgrade the data folder in place, and an older
+loghorn then refuses to start on it. To go back to an older version, stop `serve` and
+move the data folder aside: the older version can't read the records in it. This holds
+for the [nightly](https://github.com/jimbeveridge/loghorn/releases/tag/nightly) build
+too: after it, a stable release may not start until it catches up.
+
 ## A second instance
 
 A second instance needs its own socket, data folder and ports, and its clients

@@ -1,30 +1,34 @@
 # Releasing loghorn
 
-loghorn needs cgo (DuckDB), so every target is built and tested on its own GitHub
-runner; nothing cross-compiles. `.github/workflows/test.yml` does that on every push
-and pull request for the five targets DuckDB ships prebuilt libraries for:
+`.github/workflows/build.yml` tests a commit on every platform below and builds its
+files there, since loghorn needs cgo (DuckDB) and nothing cross-compiles. The release
+and nightly workflows call it, so what they publish is what was just tested.
 
-| Target | Runner |
+| Files | Runner |
 |---|---|
-| darwin/arm64 | `macos-latest` |
-| darwin/amd64 | `macos-26-intel` |
-| linux/amd64 | `ubuntu-latest` (also gofmt and `-race`) |
-| linux/arm64 | `ubuntu-24.04-arm` |
-| windows/amd64 | `windows-latest`, with MSYS2's UCRT64 gcc |
+| `loghorn_linux_amd64.tar.gz` | `ubuntu-22.04`: needs glibc 2.35 or newer |
+| `loghorn_linux_arm64.tar.gz` | `ubuntu-22.04-arm`: the same |
+| `loghorn_darwin_arm64.tar.gz` | `macos-latest`, built for macOS 13 or newer |
+| `loghorn_darwin_amd64.tar.gz` | `macos-26-intel`, the same |
+| `loghorn_X.Y.Z_windows_amd64.zip`, `loghorn-setup-X.Y.Z.exe` | `windows-2025` |
+| `loghorn-ci_<os>_<arch>.tar.gz`, the same five platforms | `ubuntu-latest`: no cgo, so it cross-compiles |
 
-The release and nightly workflows call `test.yml` with `package: true`, so what they
-publish is exactly what was just built and tested. Each archive is
-`loghorn_<version>_<os>_<arch>.tar.gz` (`.zip` on Windows) holding the binary,
-`LICENSE` and `README.md`; `checksums.txt` has their SHA-256.
+`install.sh` and `checksums.txt` complete a release. `scripts/release-checksums.sh`
+stops one with a missing or unknown file.
+
+`loghorn-ci` is the small build that the GitHub action (`action.yml`) installs. The
+action at tag `vX.Y.Z` installs that release's `loghorn-ci`, so a release is also a
+version of the action.
 
 ## Channels
 
-- **Stable**: a tag `vX.Y.Z`, cut by hand about once a week. It becomes GitHub's
-  "latest" release, which the README's download link and the Homebrew tap follow.
-  Until the first stable tag, that link has nothing to show.
+- **Stable**: a tag `vX.Y.Z`, cut by hand. It becomes GitHub's "latest" release, which
+  `install.sh` and the Homebrew tap follow.
+- **Prerelease**: a tag with a suffix (`v0.3.0-rc.1`). It is never "latest" and leaves
+  the tap alone.
 - **Nightly**: `nightly.yml` publishes `main` as the `nightly` prerelease every day
-  that `main` moved (or on demand from the Actions tab). The release and its tag are
-  replaced each time and never marked latest.
+  that `main` moved, or on demand from the Actions tab. The release and its tag are
+  replaced each time. It has no Windows installer, whose version must be a number.
 
 Upgrades can't be undone: a new `serve` may upgrade the data folder, and an older one
 then refuses to start on it. The release notes (`.github/release-notes.md`) and the
@@ -32,7 +36,8 @@ nightly's notes say so.
 
 ## Cutting a stable release
 
-1. Check that `main` is green on all five targets.
+1. Check that `main` is green, and that the last nightly was built: it runs the same
+   `build.yml`.
 2. Tag and push:
 
    ```sh
@@ -40,17 +45,18 @@ nightly's notes say so.
    git push origin v0.3.0
    ```
 
-3. `release.yml` builds, tests and publishes the release with notes listing the
-   commits since the previous stable tag, then updates the Homebrew tap in a job of
-   its own. A failed run can be re-run: an existing release gets its files
-   replaced, and a tap that already has the formula is left alone.
+3. `release.yml` tests, builds and publishes the release, with notes that list the
+   commits since the previous stable tag, then updates the Homebrew tap in a job of its
+   own. Re-run the failed jobs of a failed run. A published release is never replaced:
+   tag a new version.
+4. Update the Scoop and winget manifests (`packaging/`).
+
+The repository's rules don't let a `v*` tag be moved or deleted, so a tag that failed for
+a reason in the code is used up: fix it and tag the next version.
 
 The binary's version comes from the tag: `go build` stamps it into the build info
-(`version()` in `cmd_serve.go`; `go version -m loghorn` shows it), so there are no
-`-ldflags -X` flags. It stamps the tag only when the checkout has no untracked
-files, which is why `test.yml` builds before the tests run and outside the checkout.
-
-A tag with a suffix (`v0.3.0-rc.1`) publishes a prerelease and leaves the tap alone.
+(`go version -m loghorn` shows it), so there are no `-ldflags -X` flags.
+`scripts/check-version.sh` checks it.
 
 ## Homebrew tap
 

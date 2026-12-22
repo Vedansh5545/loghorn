@@ -1,193 +1,114 @@
 name: release
 
-# Pushing a tag such as v0.3.0 tests that commit on Linux and Windows, builds
-# and checks each platform's files, and publishes a GitHub release with them,
-# install.sh and their checksums:
-#   loghorn_linux_amd64.tar.gz           loghorn, LICENSE, README.md, docs/guide/*.md
-#   loghorn_X.Y.Z_windows_amd64.zip      loghorn.exe, duckdb.dll, LICENSE, README.md, docs\guide\*.md
-#   loghorn-setup-X.Y.Z.exe              the Windows installer (packaging/windows)
-# The README links into docs/guide/, which describes this version: ship it
-# alongside. The rest of docs/ is for working on loghorn and stays out.
+# Pushing a tag vX.Y.Z publishes a stable release: build.yml tests that commit
+# and builds every file, and this publishes them with install.sh and their
+# checksums, then updates the Homebrew tap when the HOMEBREW_TAP_TOKEN secret
+# is set. A tag with a suffix (v0.3.0-rc.1) is a prerelease: neither GitHub's
+# "latest" nor the tap follows it. docs/RELEASING.md has the steps.
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
 
 permissions:
   contents: read
 
-jobs:
-  linux:
-    # The oldest supported runner: the binary needs the glibc it was built
-    # against (2.35 here) or newer, so an older image runs on more systems.
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # Go stamps the version from the tag only when it can see it.
-          fetch-depth: 0
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - name: test
-        run: go test ./...
-      - name: build
-        # DuckDB's cgo flags name -lstdc++ explicitly, which -static-libstdc++
-        # doesn't rewrite. A search folder holding only libstdc++.a, ahead of
-        # the system's, makes the linker take the static library, so the
-        # binary needs no particular libstdc++ on the user's system.
-        run: |
-          mkdir -p "$RUNNER_TEMP/static" dist
-          ln -s "$(g++ -print-file-name=libstdc++.a)" "$RUNNER_TEMP/static/libstdc++.a"
-          CGO_ENABLED=1 CGO_LDFLAGS="-L$RUNNER_TEMP/static" \
-            go build -trimpath -ldflags="-s -w -extldflags '-static-libgcc'" -o dist/loghorn .
-      - name: check the binary
-        run: |
-          set -x
-          # Stripped: a build without -s -w is over 99 MB.
-          size=$(stat -c %s dist/loghorn)
-          if [ "$size" -gt $((90 * 1024 * 1024)) ]; then echo "dist/loghorn is $size bytes"; exit 1; fi
-          # Only the C library: no libstdc++ or libgcc_s.
-          ldd dist/loghorn
-          if ldd dist/loghorn | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
-          # The version serve reports is the tag.
-          go version -m dist/loghorn | grep -E "^\s+mod\s+\S+\s+${GITHUB_REF_NAME}\s"
-          # serve starts (DuckDB loads) and answers a query.
-          tmp=$(mktemp -d /tmp/lh.XXXXXX)
-          export HOME=$tmp LOGHORN_DATA_DIR=$tmp/data LOGHORN_SOCKET=$tmp/sock
-          dist/loghorn serve > "$tmp/serve.log" 2>&1 &
-          for i in $(seq 100); do [ -S "$tmp/sock" ] && break; sleep 0.2; done
-          dist/loghorn status
-          dist/loghorn query -sql 'select 42 as answer' | grep -x 42
-          kill %1
-          wait %1 || true
-          cat "$tmp/serve.log"
-      - name: package
-        run: |
-          cp LICENSE README.md dist/
-          mkdir -p dist/docs/guide
-          cp docs/guide/*.md dist/docs/guide/
-          tar -czf loghorn_linux_amd64.tar.gz -C dist loghorn LICENSE README.md docs
-      - uses: actions/upload-artifact@v7
-        with:
-          name: linux
-          path: loghorn_linux_amd64.tar.gz
-          if-no-files-found: error
+concurrency:
+  # One group per tag: a shared group keeps only one waiting run, so a third
+  # tag pushed quickly would cancel the second's.
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
-  windows:
-    # A pinned image, not windows-latest: the installer needs the Inno Setup
-    # it ships (6.7.1 in windows-2025), and the build step checks it.
-    runs-on: windows-2025
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - name: DuckDB
-        id: duckdb
-        uses: ./.github/actions/duckdb-windows
-      - name: test
-        run: go test ./...
-      - name: build
-        # loghorn.exe links duckdb.dll, which ships next to it.
-        run: |
-          mkdir -p dist
-          go build -trimpath -ldflags="-s -w" -o dist/loghorn.exe .
-          cp "$(cygpath -u '${{ steps.duckdb.outputs.dir }}')/duckdb.dll" dist/
-          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-      - name: check the binary
-        run: |
-          set -x
-          # Stripped: a build without -s -w is about 43 MB.
-          size=$(stat -c %s dist/loghorn.exe)
-          if [ "$size" -gt $((32 * 1024 * 1024)) ]; then echo "dist/loghorn.exe is $size bytes"; exit 1; fi
-          # No Visual C++ runtime: loghorn.exe uses only Windows, the UCRT
-          # (part of Windows 10 and later) and duckdb.dll, and duckdb.dll
-          # only Windows. A DuckDB release that needs the runtime fails here.
-          imports() { objdump -p "$1" | tr -d '\r' | sed -n 's/^[[:space:]]*DLL Name: //p' | tr 'A-Z' 'a-z'; }
-          imports dist/loghorn.exe
-          if imports dist/loghorn.exe | grep -vxE 'kernel32\.dll|api-ms-win-crt-[a-z]+-l1-1-0\.dll|duckdb\.dll'; then exit 1; fi
-          imports dist/duckdb.dll
-          if imports dist/duckdb.dll | grep -vxE 'kernel32\.dll|ws2_32\.dll|rstrtmgr\.dll'; then exit 1; fi
-          # The version serve reports is the tag.
-          go version -m dist/loghorn.exe | grep -E "^\s+mod\s+\S+\s+${GITHUB_REF_NAME}\s"
-          # serve starts (DuckDB loads from dist), answers a query, and stops
-          # cleanly through 'service stop', as the installer stops it.
-          mkdir -p "$RUNNER_TEMP/smoke"
-          tmp=$(cygpath -w "$RUNNER_TEMP/smoke")
-          export HOME=$tmp USERPROFILE=$tmp LOGHORN_DATA_DIR="$tmp\\data" LOGHORN_SOCKET="$tmp\\s.sock"
-          dist/loghorn.exe serve > "$RUNNER_TEMP/smoke/serve.log" 2>&1 &
-          pid=$!
-          for i in $(seq 100); do dist/loghorn.exe status > /dev/null 2>&1 && break; sleep 0.2; done
-          dist/loghorn.exe status
-          dist/loghorn.exe query -sql 'select 42 as answer' | tr -d '\r' | grep -x 42
-          dist/loghorn.exe service stop
-          wait $pid
-          cat "$RUNNER_TEMP/smoke/serve.log"
-      - name: package
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force dist\docs\guide | Out-Null
-          Copy-Item docs\guide\*.md dist\docs\guide\
-          Compress-Archive -Path dist\loghorn.exe, dist\duckdb.dll, LICENSE, README.md, dist\docs `
-            -DestinationPath "loghorn_${env:VERSION}_windows_amd64.zip"
-      - name: installer
-        # The PNG wizard images need Inno Setup 6.5 or newer: use the
-        # runner's when it is, else install a pinned one.
-        shell: pwsh
-        run: |
-          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
-          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
-          $have = [version]'0.0'
-          if (Test-Path $iscc) {
-            $fi = (Get-Item $iscc).VersionInfo
-            $have = [version]"$($fi.FileMajorPart).$($fi.FileMinorPart).$($fi.FileBuildPart)"
-          }
-          Write-Output "Inno Setup: $have ($iscc)"
-          if ($have -lt [version]'6.5') {
-            choco install innosetup --version 6.7.1 -y --no-progress --allow-downgrade
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          }
-          & $iscc "/DAppVersion=${env:VERSION}" packaging\windows\loghorn.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - uses: actions/upload-artifact@v7
-        with:
-          name: windows
-          path: |
-            loghorn_${{ env.VERSION }}_windows_amd64.zip
-            dist/loghorn-setup-${{ env.VERSION }}.exe
-          if-no-files-found: error
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ github.ref_name }}
 
   publish:
-    needs: [linux, windows]
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # For the notes: the commits since the last release.
+          fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
           path: assets
+          pattern: release-*
           merge-multiple: true
       - name: checksums
-        run: |
-          cp install.sh assets/
-          cd assets
-          sha256sum * > checksums.txt
-          cat checksums.txt
+        run: bash scripts/release-checksums.sh assets "$TAG"
       - name: publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes assets/*
+        # Commits land on main without pull requests, which GitHub's own notes
+        # list, so these list the commits since the previous stable tag.
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$TAG^" 2>/dev/null || true)
+          {
+            cat .github/release-notes.md
+            echo
+            echo "## Changes"
+            echo
+            git log --no-merges --format='- %s (%h)' ${prev:+"$prev.."}"$TAG"
+          } > notes.md
+          # GitHub refuses notes over 125,000 characters.
+          if [ "$(wc -m < notes.md)" -gt 100000 ]; then
+            head -c 100000 notes.md | sed '$d' > cut.md
+            printf '\n…and earlier commits.\n' >> cut.md
+            mv cut.md notes.md
+          fi
+          prerelease=()
+          case $TAG in *-*) prerelease=(--prerelease --latest=false) ;; esac
+          # A failed run can leave a draft, which this one replaces. What is
+          # published stays as it is: people have its checksums.
+          case $(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || true) in
+          true) gh release delete "$TAG" --yes ;;
+          false)
+            echo "::error::$TAG is already published. Tag a new version instead."
+            exit 1
+            ;;
+          esac
+          gh release create "$TAG" assets/* --verify-tag --title "$TAG" \
+            --notes-file notes.md "${prerelease[@]}"
+
+  # Its own job, so a failed tap update re-runs without touching the release.
+  homebrew:
+    needs: publish
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: update the tap
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not set: the tap was not updated."
+            exit 0
+          fi
+          gh release download "$TAG" --pattern checksums.txt --dir pkg
+          bash scripts/homebrew-formula.sh "$TAG" pkg/checksums.txt > loghorn.rb
+          cat loghorn.rb
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-loghorn.git" tap
+          mkdir -p tap/Formula
+          cp loghorn.rb tap/Formula/loghorn.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/loghorn.rb
+          if git diff --cached --quiet; then
+            echo "The tap already has loghorn $TAG."
+            exit 0
+          fi
+          git commit -m "loghorn $TAG"
+          git push

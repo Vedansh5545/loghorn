@@ -37,10 +37,10 @@ off on its own.
 
 Install loghorn for your platform, then [start it](#start-it).
 
-### Linux
+### Linux and macOS
 
-On x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later),
-install the latest release into `~/.local/bin`:
+On Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later) or
+macOS 13 or newer, x86_64 or ARM64, install the latest release into `~/.local/bin`:
 
 ```sh
 curl -fsSL https://github.com/jimbeveridge/loghorn/releases/latest/download/install.sh | sh
@@ -49,26 +49,13 @@ curl -fsSL https://github.com/jimbeveridge/loghorn/releases/latest/download/inst
 The script checks the download against the release's `checksums.txt`. Set
 `LOGHORN_INSTALL_DIR` to install elsewhere, or `LOGHORN_VERSION=v0.3.0` for a particular
 release. Run it again to upgrade, then run `loghorn service install` again (or restart
-`serve`) so serve runs the new binary. You can also download
-`loghorn_linux_amd64.tar.gz` from the
+`serve`) so serve runs the new binary. You can also download your platform's
+`loghorn_<os>_<arch>.tar.gz` (`darwin` is macOS) from the
 [releases page](https://github.com/jimbeveridge/loghorn/releases) and put `loghorn`
-on your `PATH` yourself.
+on your `PATH` yourself. The macOS build isn't notarized, so macOS blocks one that a
+browser downloaded; the script's download isn't affected.
 
-On other Linux machines (ARM, older glibc), [build from source](#build-from-source).
-
-### macOS
-
-There is no macOS release build yet, so build it with Go 1.26.1 or newer (`brew install
-go`). loghorn uses cgo for DuckDB, so you also need the Xcode Command Line Tools
-(`xcode-select --install`) if you don't have them:
-
-```sh
-go install -trimpath -ldflags="-s -w" github.com/jimbeveridge/loghorn@latest
-```
-
-This puts `loghorn` in `$(go env GOPATH)/bin` (`~/go/bin` by default); add that to your
-`PATH` if it isn't there. Run the same command to upgrade, then run `loghorn service
-install` again (or restart `serve`) so serve runs the new binary.
+On older systems, [build from source](#build-from-source).
 
 ### Windows
 
@@ -113,12 +100,14 @@ every login, use `loghorn service install` (see [Running loghorn](docs/guide/run
 ### Build from source
 
 On any other platform, or to get the latest code, build it with Go 1.26.1 or newer and
-a C toolchain (loghorn uses cgo for DuckDB):
+a C toolchain (loghorn uses cgo for DuckDB; on macOS, `xcode-select --install`):
 
 ```sh
 go install -trimpath -ldflags="-s -w" github.com/jimbeveridge/loghorn@latest
 ```
 
+This puts `loghorn` in `$(go env GOPATH)/bin` (`~/go/bin` by default); add that to your
+`PATH` if it isn't there.
 
 From a checkout, and for the `air` loop that rebuilds `serve` as you edit, see
 [Working on loghorn](docs/guide/development.md).

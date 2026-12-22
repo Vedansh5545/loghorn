@@ -1,7 +1,16 @@
 ## Install
 
-Download the archive for your platform below and put `loghorn` (`loghorn.exe` on
-Windows) on your `PATH`; `checksums.txt` has each archive's SHA-256.
+On Linux and macOS:
+
+```sh
+curl -fsSL https://github.com/jimbeveridge/loghorn/releases/latest/download/install.sh | sh
+```
+
+On Windows, run `loghorn-setup-*.exe` below. The
+[README](https://github.com/jimbeveridge/loghorn#quick-start) has the other ways.
+`checksums.txt` has each file's SHA-256. The `loghorn-ci_*` archives are what the
+[GitHub action](https://github.com/jimbeveridge/loghorn/blob/main/docs/guide/ci.md)
+installs.
 
 ## Upgrading
 

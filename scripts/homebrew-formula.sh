@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prints the Homebrew formula for a release from its checksums.txt:
-#   scripts/homebrew-formula.sh v1.2.3 pkg/checksums.txt > loghorn.rb
+#   scripts/homebrew-formula.sh v1.2.3 checksums.txt > loghorn.rb
 # The formula installs the prebuilt archives the release workflow attaches
-# (loghorn_<version>_<os>_<arch>.tar.gz).
+# (loghorn_<os>_<arch>.tar.gz).
 set -euo pipefail
 
 tag=$1
@@ -11,7 +11,7 @@ version=${tag#v}
 base="https://github.com/jimbeveridge/loghorn/releases/download/${tag}"
 
 sha() {
-  local file="loghorn_${version}_$1.tar.gz"
+  local file="loghorn_$1.tar.gz"
   local s
   s=$(awk -v f="$file" '$2 == f || $2 == "*" f { print $1 }' "$sums")
   if [ -z "$s" ]; then
@@ -24,7 +24,7 @@ sha() {
 target() {
   local s
   s=$(sha "$1") || exit 1
-  printf '      url "%s/loghorn_%s_%s.tar.gz"\n      sha256 "%s"\n' "$base" "$version" "$1" "$s"
+  printf '      url "%s/loghorn_%s.tar.gz"\n      sha256 "%s"\n' "$base" "$1" "$s"
 }
 
 # Each before the heredoc, and each with its own exit: set -e reaches

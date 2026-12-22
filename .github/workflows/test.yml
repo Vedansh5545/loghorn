@@ -2,7 +2,7 @@ name: test
 
 # Changes no test reads don't run the tests: packaging (packaging.yml checks
 # it), Markdown and docs other than README.md (TestReadmeUsageMatchesHelp
-# reads it), the logo files and the release workflow. One `paths` list, not
+# reads it), the logo files and the release workflows. One `paths` list, not
 # paths-ignore: only `paths` can take README.md back in after excluding *.md.
 on:
   push:
@@ -13,7 +13,8 @@ on:
       - "!images/**"
       - "!**/*.md"
       - "!LICENSE"
-      - "!install.sh"
+      - "!.github/workflows/build.yml"
+      - "!.github/workflows/nightly.yml"
       - "!.github/workflows/release.yml"
       - "!.github/workflows/packaging.yml"
       # A later pattern wins: README.md runs the tests again.
@@ -26,7 +27,8 @@ on:
       - "!images/**"
       - "!**/*.md"
       - "!LICENSE"
-      - "!install.sh"
+      - "!.github/workflows/build.yml"
+      - "!.github/workflows/nightly.yml"
       - "!.github/workflows/release.yml"
       - "!.github/workflows/packaging.yml"
       # A later pattern wins: README.md runs the tests again.
