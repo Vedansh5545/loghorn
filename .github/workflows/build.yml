@@ -34,12 +34,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The oldest supported runners: a Linux binary needs the glibc it
-          # was built against (2.35 here) or newer, so an older image runs on
-          # more systems. GitHub removes both images on 2027-04-17, and fails
-          # jobs on them on some days from 2027-03-23 (docs/RELEASING.md).
-          - { target: linux_amd64, runner: ubuntu-22.04 }
-          - { target: linux_arm64, runner: ubuntu-22.04-arm }
+          # Never ubuntu-latest: a Linux binary needs the glibc it was built
+          # against (2.39 here) or newer, so a newer image would drop systems
+          # that the README and install.sh (min_glibc) promise.
+          - { target: linux_amd64, runner: ubuntu-24.04 }
+          - { target: linux_arm64, runner: ubuntu-24.04-arm }
           - { target: darwin_arm64, runner: macos-latest }
           - { target: darwin_amd64, runner: macos-26-intel }
     runs-on: ${{ matrix.runner }}

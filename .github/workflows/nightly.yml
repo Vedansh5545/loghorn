@@ -20,6 +20,7 @@ jobs:
   check:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       changed: ${{ steps.check.outputs.changed }}
     env:
@@ -47,6 +48,7 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
@@ -78,8 +80,9 @@ jobs:
             echo "Each archive's SHA-256 is in \`checksums.txt\`."
           } > notes.md
           if gh release view nightly > /dev/null 2>&1; then
-            gh release delete nightly --cleanup-tag --yes
+            gh release delete nightly --yes
           fi
+          # Apart from the release, since a draft that a killed run left has no tag.
           # A tag that is left would keep the new release on the old commit.
           if gh api "repos/$GH_REPO/git/ref/tags/nightly" > /dev/null 2>&1; then
             gh api -X DELETE "repos/$GH_REPO/git/refs/tags/nightly"

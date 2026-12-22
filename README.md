@@ -39,7 +39,7 @@ Install loghorn for your platform, then [start it](#start-it).
 
 ### Linux and macOS
 
-On Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later) or
+On Linux with glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 and later) or
 macOS 13 or newer, x86_64 or ARM64, install the latest release into `~/.local/bin`:
 
 ```sh

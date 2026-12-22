@@ -6,8 +6,8 @@ and nightly workflows call it, so what they publish is what was just tested.
 
 | Files | Runner |
 |---|---|
-| `loghorn_linux_amd64.tar.gz` | `ubuntu-22.04`: needs glibc 2.35 or newer |
-| `loghorn_linux_arm64.tar.gz` | `ubuntu-22.04-arm`: the same |
+| `loghorn_linux_amd64.tar.gz` | `ubuntu-24.04`: needs glibc 2.39 or newer |
+| `loghorn_linux_arm64.tar.gz` | `ubuntu-24.04-arm`: the same |
 | `loghorn_darwin_arm64.tar.gz` | `macos-latest`, built for macOS 13 or newer |
 | `loghorn_darwin_amd64.tar.gz` | `macos-26-intel`, the same |
 | `loghorn_X.Y.Z_windows_amd64.zip`, `loghorn-setup-X.Y.Z.exe` | `windows-2025` |
@@ -64,14 +64,11 @@ The binary's version comes from the tag: `go build` stamps it into the build inf
 `scripts/check-version.sh` checks it. Go stamps a commit's highest tag, so a prerelease
 and then the stable release can share a commit, but not the other way round.
 
-## Before April 2027: the Linux runners
+## The Linux runners
 
-GitHub removes `ubuntu-22.04` and `ubuntu-22.04-arm` on 2027-04-17, and fails jobs on
-them on 2027-03-23, 03-30, 04-06 and 04-13
-([announcement](https://github.com/actions/runner-images/issues/14254)). On a newer
-runner the Linux binary would need a newer glibc than the 2.35 that the README and
-`install.sh` promise. Either build it in an `ubuntu:22.04` container on a newer runner,
-or raise the promise.
+A Linux binary needs the glibc of the image it was built on, or newer. Moving `build.yml`
+to a newer Ubuntu therefore drops systems: raise `min_glibc` in `install.sh` and the
+README's requirement with it.
 
 ## Homebrew tap
 
