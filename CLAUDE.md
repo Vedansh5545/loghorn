@@ -274,6 +274,19 @@
   group key's text: a timestamp group sorts by its RFC 3339 string, not by
   time.
 
+## CI and releases
+
+- `test.yml` tests pushes and pull requests. `build.yml` tests a commit on
+  every release platform and builds its files; `release.yml` (tag `vX.Y.Z`)
+  and `nightly.yml` call it and publish. Steps are in `docs/RELEASING.md`.
+- `install.sh`, `action/install.sh`, `scripts/homebrew-formula.sh` and the
+  Scoop and winget manifests find release files by name. The list is in
+  `scripts/release-checksums.sh`, which stops a release that differs from
+  it: change a name in all of them.
+- An untracked file in the checkout makes `go build` stamp `+dirty` on the
+  version, so the workflows write build output outside it, or after the
+  build.
+
 ## Go modules
 
 After `go get` of a module with generated protobuf code (e.g.

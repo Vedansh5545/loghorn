@@ -1,0 +1,88 @@
+name: nightly
+
+# Publishes main as the "nightly" prerelease, once a day when main has moved
+# since the last one (or on demand). The release and its tag are replaced
+# each time; GitHub's "latest" release stays the newest stable one.
+
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - id: check
+        run: |
+          # Without the tag, gh prints GitHub's error where the SHA would be.
+          built=$(gh api "repos/$GH_REPO/git/ref/tags/nightly" --jq .object.sha 2>/dev/null) || built=
+          echo "nightly: ${built:-none}, main: $GITHUB_SHA"
+          if [ "$built" = "$GITHUB_SHA" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      version: nightly
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          pattern: release-*
+          merge-multiple: true
+      - name: checksums
+        run: bash scripts/release-checksums.sh assets nightly
+      - name: release
+        run: |
+          short=${GITHUB_SHA::7}
+          {
+            echo "Built from main at $short on $(date -u +%Y-%m-%d). Untested beyond CI:"
+            echo "use the latest stable release unless you need what's on main."
+            echo
+            echo "**Can't go back:** a nightly may upgrade the data folder past what the"
+            echo "latest stable release can read. Once a nightly has run \`serve\` on your"
+            echo "data folder, a stable release may refuse to start on it until it catches up."
+            echo
+            echo "To try it in the GitHub action, set its \`version\` to \`nightly\`. There is no"
+            echo "Windows installer here, only the zip."
+            echo
+            echo "Each archive's SHA-256 is in \`checksums.txt\`."
+          } > notes.md
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release delete nightly --cleanup-tag --yes
+          fi
+          # A tag that is left would keep the new release on the old commit.
+          if gh api "repos/$GH_REPO/git/ref/tags/nightly" > /dev/null 2>&1; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/nightly"
+          fi
+          gh release create nightly assets/* --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Nightly $(date -u +%Y-%m-%d) ($short)" --notes-file notes.md

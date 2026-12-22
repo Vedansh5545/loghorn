@@ -1,0 +1,256 @@
+name: build
+
+# Tests one commit on every platform a release has files for, and builds and
+# checks those files. release.yml and nightly.yml call it and publish what it
+# uploads, so a release is exactly what was tested here:
+#   loghorn_{linux,darwin}_{amd64,arm64}.tar.gz   loghorn, LICENSE, README.md, docs/guide/*.md
+#   loghorn_X.Y.Z_windows_amd64.zip      loghorn.exe, duckdb.dll, LICENSE, README.md, docs\guide\*.md
+#   loghorn-setup-X.Y.Z.exe              the Windows installer (packaging/windows); not in a nightly
+#   loghorn-ci_<os>_<arch>.tar.gz        loghorn-ci, LICENSE: what the GitHub action installs
+# The README links into docs/guide/, which describes this version: ship it
+# alongside. The rest of docs/ is for working on loghorn and stays out.
+#
+# loghorn needs cgo (DuckDB), so each platform builds on its own runner.
+# loghorn-ci doesn't, so one job builds it for all of them.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The release's tag (v1.2.3), or nightly.
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  RELEASE: ${{ inputs.version }}
+
+jobs:
+  unix:
+    name: ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported runners: a Linux binary needs the glibc it
+          # was built against (2.35 here) or newer, so an older image runs on
+          # more systems. GitHub removes both images on 2027-04-17, and fails
+          # jobs on them on some days from 2027-03-23 (docs/RELEASING.md).
+          - { target: linux_amd64, runner: ubuntu-22.04 }
+          - { target: linux_arm64, runner: ubuntu-22.04-arm }
+          - { target: darwin_arm64, runner: macos-latest }
+          - { target: darwin_amd64, runner: macos-26-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      # The oldest macOS the binary runs on, whatever the runner has.
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Go stamps the version from the tag only when it can see it.
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: test
+        run: go test ./...
+      - name: build
+        # DuckDB's cgo flags name -lstdc++ explicitly, which -static-libstdc++
+        # doesn't rewrite. A search folder holding only libstdc++.a, ahead of
+        # the system's, makes the linker take the static library, so the
+        # binary needs no particular libstdc++ on the user's system. macOS has
+        # its C++ library on every system.
+        run: |
+          mkdir -p dist
+          export CGO_ENABLED=1
+          if [ "$RUNNER_OS" = Linux ]; then
+            mkdir -p "$RUNNER_TEMP/static"
+            ln -s "$(g++ -print-file-name=libstdc++.a)" "$RUNNER_TEMP/static/libstdc++.a"
+            CGO_LDFLAGS="-L$RUNNER_TEMP/static" \
+              go build -trimpath -ldflags="-s -w -extldflags '-static-libgcc'" -o dist/loghorn .
+          else
+            go build -trimpath -ldflags="-s -w" -o dist/loghorn .
+          fi
+      - name: check the binary
+        run: |
+          set -x
+          wc -c dist/loghorn
+          if [ "$RUNNER_OS" = Linux ]; then
+            # Stripped.
+            if readelf -SW dist/loghorn | grep -E '\.(symtab|debug_)'; then exit 1; fi
+            # Only the C library: no libstdc++ or libgcc_s.
+            ldd dist/loghorn
+            if ldd dist/loghorn | grep -E 'libstdc\+\+|libgcc_s'; then exit 1; fi
+          else
+            # Stripped: no DWARF sections.
+            if otool -l dist/loghorn | grep __DWARF; then exit 1; fi
+            # Only libraries macOS has, and no newer a macOS than promised.
+            otool -L dist/loghorn
+            if otool -L dist/loghorn | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib/|/System/Library/)'; then exit 1; fi
+            xcrun vtool -show-build dist/loghorn | grep -E "minos $MACOSX_DEPLOYMENT_TARGET\$"
+          fi
+          bash scripts/check-version.sh dist/loghorn "$RELEASE"
+          # serve starts (DuckDB loads) and answers a query.
+          tmp=$(mktemp -d /tmp/lh.XXXXXX)
+          export HOME=$tmp LOGHORN_DATA_DIR=$tmp/data LOGHORN_SOCKET=$tmp/sock
+          dist/loghorn serve > "$tmp/serve.log" 2>&1 &
+          for i in $(seq 100); do [ -S "$tmp/sock" ] && break; sleep 0.2; done
+          dist/loghorn status
+          dist/loghorn query -sql 'select 42 as answer' | grep -x 42
+          kill %1
+          wait %1 || true
+          cat "$tmp/serve.log"
+      - name: package
+        run: |
+          cp LICENSE README.md dist/
+          mkdir -p dist/docs/guide
+          cp docs/guide/*.md dist/docs/guide/
+          # Keeps macOS's tar from adding its own files to the archive.
+          export COPYFILE_DISABLE=1
+          tar -czf loghorn_${{ matrix.target }}.tar.gz -C dist loghorn LICENSE README.md docs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.target }}
+          path: loghorn_${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  # The slim build the GitHub action installs. action/install.sh reads the
+  # archives' names.
+  loghorn-ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: build
+        # Outside the checkout: Go marks the version +dirty when the tree has
+        # an untracked file, as it would from the second archive on.
+        run: bash scripts/build-loghorn-ci.sh "$RUNNER_TEMP/ci"
+      - name: check the binaries
+        run: |
+          cd "$RUNNER_TEMP/ci"
+          for archive in loghorn-ci_*.tar.gz; do
+            dir=$(mktemp -d)
+            tar -xzf "$archive" -C "$dir"
+            bash "$GITHUB_WORKSPACE/scripts/check-version.sh" "$dir"/loghorn-ci* "$RELEASE"
+            if [ "$archive" = loghorn-ci_linux_amd64.tar.gz ]; then
+              "$dir/loghorn-ci" collect -output-dir "$dir/out" -- true
+              ls "$dir/out"/*.collect.json
+            fi
+          done
+          # publish makes one checksums.txt for the whole release.
+          rm checksums.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-loghorn-ci
+          path: ${{ runner.temp }}/ci/loghorn-ci_*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    # A pinned image, not windows-latest: the installer needs the Inno Setup
+    # it ships (6.7.1 in windows-2025), and the build step checks it.
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: DuckDB
+        id: duckdb
+        uses: ./.github/actions/duckdb-windows
+      - name: test
+        run: go test ./...
+      - name: build
+        # loghorn.exe links duckdb.dll, which ships next to it.
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags="-s -w" -o dist/loghorn.exe .
+          cp "$(cygpath -u '${{ steps.duckdb.outputs.dir }}')/duckdb.dll" dist/
+          echo "VERSION=${RELEASE#v}" >> "$GITHUB_ENV"
+      - name: check the binary
+        run: |
+          set -x
+          # Stripped: a build without -s -w is about 43 MB.
+          size=$(stat -c %s dist/loghorn.exe)
+          if [ "$size" -gt $((32 * 1024 * 1024)) ]; then echo "dist/loghorn.exe is $size bytes"; exit 1; fi
+          # No Visual C++ runtime: loghorn.exe uses only Windows, the UCRT
+          # (part of Windows 10 and later) and duckdb.dll, and duckdb.dll
+          # only Windows. A DuckDB release that needs the runtime fails here.
+          imports() { objdump -p "$1" | tr -d '\r' | sed -n 's/^[[:space:]]*DLL Name: //p' | tr 'A-Z' 'a-z'; }
+          imports dist/loghorn.exe
+          if imports dist/loghorn.exe | grep -vxE 'kernel32\.dll|api-ms-win-crt-[a-z]+-l1-1-0\.dll|duckdb\.dll'; then exit 1; fi
+          imports dist/duckdb.dll
+          if imports dist/duckdb.dll | grep -vxE 'kernel32\.dll|ws2_32\.dll|rstrtmgr\.dll'; then exit 1; fi
+          bash scripts/check-version.sh dist/loghorn.exe "$RELEASE"
+          # serve starts (DuckDB loads from dist), answers a query, and stops
+          # cleanly through 'service stop', as the installer stops it.
+          mkdir -p "$RUNNER_TEMP/smoke"
+          tmp=$(cygpath -w "$RUNNER_TEMP/smoke")
+          export HOME=$tmp USERPROFILE=$tmp LOGHORN_DATA_DIR="$tmp\\data" LOGHORN_SOCKET="$tmp\\s.sock"
+          dist/loghorn.exe serve > "$RUNNER_TEMP/smoke/serve.log" 2>&1 &
+          pid=$!
+          for i in $(seq 100); do dist/loghorn.exe status > /dev/null 2>&1 && break; sleep 0.2; done
+          dist/loghorn.exe status
+          dist/loghorn.exe query -sql 'select 42 as answer' | tr -d '\r' | grep -x 42
+          dist/loghorn.exe service stop
+          wait $pid
+          cat "$RUNNER_TEMP/smoke/serve.log"
+      - name: package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\docs\guide | Out-Null
+          Copy-Item docs\guide\*.md dist\docs\guide\
+          Compress-Archive -Path dist\loghorn.exe, dist\duckdb.dll, LICENSE, README.md, dist\docs `
+            -DestinationPath "loghorn_${env:VERSION}_windows_amd64.zip"
+      - name: installer
+        # Its version must be a number, which a nightly has none of.
+        if: inputs.version != 'nightly'
+        # The PNG wizard images need Inno Setup 6.5 or newer: use the
+        # runner's when it is, else install a pinned one.
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          $have = [version]'0.0'
+          if (Test-Path $iscc) {
+            $fi = (Get-Item $iscc).VersionInfo
+            $have = [version]"$($fi.FileMajorPart).$($fi.FileMinorPart).$($fi.FileBuildPart)"
+          }
+          Write-Output "Inno Setup: $have ($iscc)"
+          if ($have -lt [version]'6.5') {
+            choco install innosetup --version 6.7.1 -y --no-progress --allow-downgrade
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=${env:VERSION}" packaging\windows\loghorn.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Beside the zip: an artifact keeps the folders its files differ in,
+          # and publish wants every file at the top.
+          Move-Item "dist\loghorn-setup-${env:VERSION}.exe" .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          # The second is the installer, which a nightly doesn't have.
+          path: |
+            loghorn_${{ env.VERSION }}_windows_amd64.zip
+            loghorn-setup-*.exe
+          if-no-files-found: error

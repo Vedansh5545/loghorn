@@ -12,26 +12,42 @@
 set -eu
 
 repo=jimbeveridge/loghorn
-asset=loghorn_linux_amd64.tar.gz
 dir=${LOGHORN_INSTALL_DIR:-$HOME/.local/bin}
 min_glibc=2.35
+min_macos=13
 
 say() { printf '%s\n' "$@"; }
 fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 
-case "$(uname -s)/$(uname -m)" in
-Linux/x86_64 | Linux/amd64) ;;
-Linux/*) fail "releases are built for x86_64 only, not $(uname -m); build from source with 'go install' (see the README)" ;;
-*) fail "this script installs the Linux build; on $(uname -s), build from source with 'go install' (see the README)" ;;
+os=$(uname -s)
+arch=$(uname -m)
+# A shell under Rosetta says x86_64 on an Apple silicon Mac.
+if [ "$os" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+	arch=arm64
+fi
+case "$os/$arch" in
+Linux/x86_64 | Linux/amd64) asset=loghorn_linux_amd64.tar.gz ;;
+Linux/aarch64 | Linux/arm64) asset=loghorn_linux_arm64.tar.gz ;;
+Darwin/arm64) asset=loghorn_darwin_arm64.tar.gz ;;
+Darwin/x86_64) asset=loghorn_darwin_amd64.tar.gz ;;
+Linux/*) fail "releases are built for x86_64 and ARM64 only, not $arch; build from source with 'go install' (see the README)" ;;
+*) fail "this script installs the Linux and macOS builds, not one for $os (see the README)" ;;
 esac
 
-# The binary is built against glibc; musl systems (Alpine) can't run it.
-glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}') || true
-if [ -z "$glibc" ]; then
-	fail "loghorn needs glibc $min_glibc or newer, and this system has none (musl?)"
-fi
-if [ "$(printf '%s\n%s\n' "$min_glibc" "$glibc" | sort -V | head -n1)" != "$min_glibc" ]; then
-	fail "loghorn needs glibc $min_glibc or newer; this system has $glibc"
+if [ "$os" = Linux ]; then
+	# The binary is built against glibc; musl systems (Alpine) can't run it.
+	glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}') || true
+	if [ -z "$glibc" ]; then
+		fail "loghorn needs glibc $min_glibc or newer, and this system has none (musl?)"
+	fi
+	if [ "$(printf '%s\n%s\n' "$min_glibc" "$glibc" | sort -V | head -n1)" != "$min_glibc" ]; then
+		fail "loghorn needs glibc $min_glibc or newer; this system has $glibc"
+	fi
+else
+	macos=$(sw_vers -productVersion)
+	if [ "${macos%%.*}" -lt "$min_macos" ]; then
+		fail "loghorn needs macOS $min_macos or newer; this system has $macos"
+	fi
 fi
 
 if command -v curl >/dev/null 2>&1; then
@@ -41,7 +57,14 @@ elif command -v wget >/dev/null 2>&1; then
 else
 	fail "needs curl or wget"
 fi
-command -v sha256sum >/dev/null 2>&1 || fail "needs sha256sum"
+# macOS has shasum in place of sha256sum.
+if command -v sha256sum >/dev/null 2>&1; then
+	sha256() { sha256sum "$1"; }
+elif command -v shasum >/dev/null 2>&1; then
+	sha256() { shasum -a 256 "$1"; }
+else
+	fail "needs sha256sum or shasum"
+fi
 
 if [ -n "${LOGHORN_VERSION:-}" ]; then
 	base=https://github.com/$repo/releases/download/$LOGHORN_VERSION
@@ -55,8 +78,11 @@ trap 'rm -rf "$tmp"' EXIT
 say "Downloading $base/$asset"
 fetch "$base/$asset" "$tmp/$asset" || fail "download failed: $base/$asset"
 fetch "$base/checksums.txt" "$tmp/checksums.txt" || fail "download failed: $base/checksums.txt"
-(cd "$tmp" && grep " $asset\$" checksums.txt | sha256sum -c --quiet -) ||
+want=$(awk -v name="$asset" '$2 == name || $2 == "*" name { print $1; exit }' "$tmp/checksums.txt")
+got=$(sha256 "$tmp/$asset" | awk '{ print $1 }')
+if [ -z "$want" ] || [ "$got" != "$want" ]; then
 	fail "checksum mismatch for $asset"
+fi
 
 tar -xzf "$tmp/$asset" -C "$tmp" loghorn
 mkdir -p "$dir"
@@ -69,7 +95,7 @@ say "Installed $dir/loghorn"
 
 case ":$PATH:" in
 *":$dir:"*) ;;
-*) say "" "$dir is not on your PATH. Add it, for example in ~/.profile:" \
+*) say "" "$dir is not on your PATH. Add it, for example in your shell's startup file (~/.profile, ~/.zprofile):" \
 	"  export PATH=\"$dir:\$PATH\"" ;;
 esac
 
