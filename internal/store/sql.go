@@ -323,7 +323,18 @@ func runTopN(ctx context.Context, conn *sql.Conn, q string, max int) (res SQLRes
 	if !ok {
 		return SQLResult{}, false, ctx.Err()
 	}
-	ids, err := queryIDs(ctx, conn, top.IDs)
+	// The guard passed q, not the text Rows makes of it by the parser's
+	// positions, so that is checked too, with no ids: integers can't change
+	// how the rest reads, and parsing 100,000 of them is slow.
+	rows := top.Rows(nil)
+	err = duckstore.CheckReadOnly(ctx, conn, rows)
+	if err == nil {
+		err = duckstore.CheckReadOnly(ctx, conn, capped(rows, max))
+	}
+	var ids []int64
+	if err == nil {
+		ids, err = queryIDs(ctx, conn, top.IDs)
+	}
 	if err == nil {
 		res, err = runCapped(ctx, conn, top.Rows(ids), max)
 	}
