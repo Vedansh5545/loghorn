@@ -16,6 +16,7 @@ func TestLoghornCIUsage(t *testing.T) {
 	}{
 		{args: nil, code: 2, stderr: top},
 		{args: []string{"help"}, stdout: top},
+		{args: []string{"help"}, stdout: "/loghorn-ci/README.md\n"},
 		{args: []string{"-h"}, stdout: top},
 		{args: []string{"--help"}, stdout: top},
 		{args: []string{"serve"}, code: 2, stderr: `unknown command "serve"`},

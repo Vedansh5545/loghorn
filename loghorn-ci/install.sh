@@ -81,7 +81,8 @@ download=$(mktemp -d "$temp/loghorn-download.XXXXXX")
 
 version=${LOGHORN_ACTION_VERSION:-}
 ref=${LOGHORN_ACTION_REF:-}
-if [ -z "$version" ] && [[ $ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+# The tag of a release names the loghorn-ci built with this action.
+if [ -z "$version" ] && [[ $ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+ || $ref == nightly ]]; then
 	version=$ref
 fi
 if [ -n "${LOGHORN_CI_BASE_URL:-}" ]; then
@@ -96,7 +97,9 @@ elif [ -z "$version" ]; then
 	*/releases/tag/*) version=${final##*/releases/tag/} ;;
 	*) fail "loghorn has no stable release yet. Set the action's version to one of $repo/releases" ;;
 	esac
-	echo "The action is used at '$ref', not at a release's tag, so this installs the latest release, $version."
+	if [ "$ref" != latest ]; then
+		echo "The action is used at '$ref', not at a release's tag, so this installs the latest release, $version."
+	fi
 fi
 if ! [[ $version =~ ^[A-Za-z0-9._+-]+$ ]]; then
 	fail "The action's version must be a release's tag, such as v1.2.3."

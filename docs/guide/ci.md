@@ -1,12 +1,13 @@
 # Capture telemetry in CI
 
 [← README](../../README.md) · a GitHub action that saves a test run's OpenTelemetry logs,
-spans and metrics as an artifact.
+spans and metrics as an artifact. For an overview, and use without GitHub or loghorn, see
+[loghorn-ci](https://github.com/jimbeveridge/loghorn/blob/main/loghorn-ci/README.md).
 
 Swap a test step for the action:
 
 ```yaml
-- uses: jimbeveridge/loghorn@v0.4.0
+- uses: jimbeveridge/loghorn/loghorn-ci@latest
   with:
     run: npm test
 ```
@@ -15,20 +16,27 @@ The action installs `loghorn-ci`, runs your command under `loghorn-ci collect`, 
 what arrived whether or not the command passed, and passes or fails as the command did.
 The command's output stays in the job log as before. No `serve` is needed.
 
-The action needs a release that holds `loghorn-ci`; `v0.4.0` above stands for such a
-release. Reading the artifacts back into loghorn (`loghorn import`) is not built yet
+`@latest` is the newest stable [release](https://github.com/jimbeveridge/loghorn/releases).
+Use a release's own tag (`@v0.1.0`) to stay on one version, or `@nightly` for the latest
+build of `main`, which changes often. The action installs the `loghorn-ci` of the release
+it is used at.
+
+Reading the artifacts back into loghorn (`loghorn import`) is not built yet
 ([#45](https://github.com/jimbeveridge/loghorn/issues/45)).
 
 The app under test must start an OpenTelemetry SDK that takes its exporter settings from
 the standard `OTEL_*` variables: `collect` points them at itself, over HTTP, or gRPC with
-`grpc: true`. An app whose code picks an HTTP or gRPC exporter works either way, as long
-as it reads the endpoint from `OTEL_EXPORTER_OTLP_ENDPOINT`.
+`grpc: true`. An app whose code picks an HTTP or gRPC exporter works either way. `collect`
+listens on OpenTelemetry's default ports, 4318 and 4317, so an app that always sends there
+works too; when the port it needs is taken it uses a free one, prints a message, and only
+an app that reads `OTEL_EXPORTER_OTLP_ENDPOINT` is captured. A command that opens one of
+those ports itself needs `otlp-http-port` or `otlp-grpc-port` set.
 
 The runner can be Linux or macOS (x64 or ARM64) or Windows x64, and needs `curl` and
 `tar`. A failure to install that you can fix (an unsupported runner, a version that
 doesn't exist, a wrong checksum) fails the step. If GitHub is down and the download
-fails, the command runs without capture and the step warns. Telemetry never changes the
-command's result.
+fails, the command runs without capture and the step warns. Losing telemetry never changes
+the command's result.
 
 ## Inputs
 
@@ -38,10 +46,12 @@ command's result.
 | `working-directory` | the workspace | Where `run` runs |
 | `output-dir` | a new folder under `RUNNER_TEMP` | Where the files go; a relative path is in the workspace |
 | `grpc` | `false` | Tell the command's SDK to use gRPC |
+| `otlp-http-port` | `4318` | Where `loghorn-ci` receives OTLP/HTTP; `0` picks a free port |
+| `otlp-grpc-port` | `4317` | Where `loghorn-ci` receives OTLP/gRPC; `0` picks a free port |
 | `upload` | `true` | Upload the folder as an artifact |
 | `artifact-name` | `loghorn-<job>-<8 hex digits>` | The artifact's name, unique in the workflow run |
 | `retention-days` | the repository's setting | How long GitHub keeps the artifact |
-| `version` | the tag the action is used at | The `loghorn-ci` release to install; at a branch, the latest release. Required when the action is pinned to a commit |
+| `version` | the tag the action is used at | The `loghorn-ci` release to install; at a branch, the latest stable release. Required when the action is pinned to a commit |
 
 The outputs are `output-dir`, `artifact-name` and `version` (empty when the command ran
 without `loghorn-ci`).
@@ -85,7 +95,7 @@ Everything in `output-dir` is uploaded, hidden files included, so you can send c
 reports to the same place:
 
 ```yaml
-- uses: jimbeveridge/loghorn@v0.4.0
+- uses: jimbeveridge/loghorn/loghorn-ci@latest
   env:
     NODE_OPTIONS: --report-on-fatalerror --report-directory=${{ github.workspace }}/otel-out
   with:
@@ -131,7 +141,7 @@ acknowledged.
 - **Artifacts aren't masked.** GitHub hides secrets in logs, not in artifacts, and anyone
   who can read the repository can download them. An app that puts secrets in telemetry
   exposes them.
-- **Containers can't reach the receiver**, which listens on 127.0.0.1 only
+- **Containers can't reach the receiver**, which listens on loopback only
   ([#46](https://github.com/jimbeveridge/loghorn/issues/46)).
 - **The command's step outputs are lost.** What it writes to `GITHUB_OUTPUT` stays inside
   the action, so if later steps read the step's outputs, don't swap that step for it.

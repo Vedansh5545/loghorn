@@ -836,12 +836,17 @@ or has not yet answered.
 ## D-050 CI capture is one GitHub action step that wraps the command
 
 - **Date:** 2026-12-21 · **Status:** Accepted · **Decided by:** user
-- **Decision:** A composite action at the repository root: a workflow author
-  swaps a test step for it, gives `run`, and gets the telemetry as an artifact.
-  It installs `loghorn-ci`, runs the command under `collect`, uploads whether or
-  not the command passed, and passes or fails as the command did.
+- **Decision:** A composite action, `jimbeveridge/loghorn/loghorn-ci`: a
+  workflow author swaps a test step for it, gives `run`, and gets the
+  telemetry as an artifact. It installs `loghorn-ci`, runs the command under
+  `collect`, uploads whether or not the command passed, and passes or fails as
+  the command did.
 - **Why:** The receiver lives exactly as long as the tests, with no readiness
   check, stop step or fixed port. Bash scripts need no JavaScript build.
+- **Path (user, 2026-12-23):** a folder named for the binary it installs, not
+  the repository root, so the short name stays free for another action. `ci`
+  would not tell it apart from one, and `collect` is wrong without `run`. The
+  cost: GitHub Marketplace lists only an action at the root.
 - **Version (user):** the action installs the release whose tag it is used at.
   Pinned to a commit it requires `version`, because installing the latest
   release would change what a pinned job runs.
@@ -886,7 +891,29 @@ or has not yet answered.
   log collector or OTel's service) or `-lite` / `-slim` (suggest it stores and
   shows logs).
 
-## D-054 `mcp` shows views on the open page and returns no records
+## D-054 `collect` listens on OpenTelemetry's default ports
+
+- **Date:** 2026-12-23 · **Status:** Accepted · **Decided by:** user
+- **Decision:** `collect` binds 4318 and 4317 on loopback, each taking HTTP and
+  gRPC. When the one its command needs is taken, it uses a free port, puts that
+  in `OTEL_EXPORTER_OTLP_ENDPOINT` and says so. `-otlp-http-port` and
+  `-otlp-grpc-port`, serve's flags, move it; a port asked for and taken falls
+  back the same way.
+- **Why:** An app with a fixed `localhost:4318`, or one started by a tool that
+  drops the `OTEL_*` variables, is captured with no configuration. Several
+  steps sharing one receiver (#47) need a known port too.
+- **Cost:** When the port is taken, an app that ignores the variable sends to
+  whatever holds it, such as `serve`. A command that opens 4318 or 4317 itself
+  (a Collector in Compose, a fake OTLP server) fails until the flag is set. A process left by an earlier step can
+  reach the next step's `collect`. While `collect` runs on a dev machine,
+  `serve` can't start on its default ports.
+- **Alternatives:** a free port every time (before this: no collisions, but
+  only apps that read the variable are captured); failing when the port is
+  taken (a dev machine's `serve` holds it).
+
+---
+
+## D-055 `mcp` shows views on the open page and returns no records
 
 - **Date:** 2026-12-22 · **Status:** Proposed · **Decided by:** user (update the
   open page); Claude (the rest)
@@ -912,16 +939,18 @@ or has not yet answered.
 - **Alternatives:** a new tab per question (tabs pile up); serve speaking MCP
   over HTTP (an endpoint web pages can reach, and serve doesn't know the
   client's directory); the raw protocol by hand; a view from arbitrary SQL
-  (#42's escape hatch: D-055).
+  (#42's escape hatch: D-056).
 
-## D-055 The page runs read-only SQL, and `mcp` can show a query's result
+---
+
+## D-056 The page runs read-only SQL, and `mcp` can show a query's result
 
 - **Date:** 2026-12-23 · **Status:** Proposed · **Decided by:** user (SQL views
   from the AI client); Claude (the rest)
 - **Decision:** The page has a SQL view: a box and the result as a table. It
   runs through its own endpoint, `POST /api/sql/view`, with fixed limits (1000
   rows, 2 KB a value, 4 MB, 10 s). `loghorn mcp` gets a third tool, `show_sql`,
-  which offers such a view as `show_view` offers the others (D-054). This
+  which offers such a view as `show_view` offers the others (D-055). This
   amends the CLI SQL spec, whose scope was "no SQL from the web page".
 - **Why:** Filters can't express a join, a ratio or a comparison of two periods,
   and those are what debugging asks for. The user sees the query itself, so what

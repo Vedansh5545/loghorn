@@ -71,7 +71,7 @@
 
 ### Task 3: `show_sql` takes a chart, and the docs
 
-**Files:** modify `cmd_mcp.go`, `cmd_mcp_test.go`, `README.md`, `docs/guide/web-view.md`, `docs/DECISIONS.md` (D-055), `docs/features.md`, `CLAUDE.md`, the spec's status
+**Files:** modify `cmd_mcp.go`, `cmd_mcp_test.go`, `README.md`, `docs/guide/web-view.md`, `docs/DECISIONS.md` (D-056), `docs/features.md`, `CLAUDE.md`, the spec's status
 
 - [ ] Test: `show_sql` with a chart puts it in the URL; a misfit is an error that names the columns, opens nothing and holds no `MARKER`; the schema lists the types.
 - [ ] See it fail; implement; pass; docs; commit.

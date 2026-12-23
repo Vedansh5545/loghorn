@@ -52,9 +52,9 @@ func NewCaptureReceiver(capture Capture, refused func()) *Receiver {
 	return &Receiver{capture: capture, refused: refused, now: time.Now}
 }
 
-// ServeBoth serves OTLP/HTTP and OTLP/gRPC on ln, in a goroutine. Drain stops
-// it and closes ln.
-func (r *Receiver) ServeBoth(ln net.Listener) {
+// ServeBoth serves OTLP/HTTP and OTLP/gRPC on each of lns, in goroutines.
+// Drain stops them and closes lns.
+func (r *Receiver) ServeBoth(lns ...net.Listener) {
 	gsrv := r.newGRPC()
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
@@ -79,7 +79,9 @@ func (r *Receiver) ServeBoth(ln net.Listener) {
 	r.mu.Lock()
 	r.srv, r.hgsrv = srv, gsrv
 	r.mu.Unlock()
-	go func() { _ = srv.Serve(ln) }()
+	for _, ln := range lns {
+		go func() { _ = srv.Serve(ln) }()
+	}
 }
 
 // deliverCapture passes req to the capture callback. open is false, with

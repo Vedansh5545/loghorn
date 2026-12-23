@@ -4,8 +4,8 @@
 #   scripts/build-loghorn-ci.sh OUTDIR
 #
 # OUTDIR gets loghorn-ci_<os>_<arch>.tar.gz, each holding loghorn-ci
-# (loghorn-ci.exe) and LICENSE, and their checksums.txt. action/install.sh
-# reads these names.
+# (loghorn-ci.exe) and LICENSE, and their checksums.txt.
+# loghorn-ci/install.sh reads these names.
 
 set -euo pipefail
 

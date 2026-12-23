@@ -42,7 +42,7 @@
 
 ### Task 2: Point the model to it
 
-**Files:** modify `cmd_mcp.go`, `cmd_mcp_test.go`, README, `docs/guide/query.md`, `docs/guide/web-view.md`, `docs/DECISIONS.md` D-055, the spec
+**Files:** modify `cmd_mcp.go`, `cmd_mcp_test.go`, README, `docs/guide/query.md`, `docs/guide/web-view.md`, `docs/DECISIONS.md` D-056, the spec
 
 - [ ] Test: the instructions name `loghorn help query incident`, and that its rows reach the model. See it fail; write; pass; commit.
 
