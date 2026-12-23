@@ -171,8 +171,8 @@ other way round.
   `codex mcp add loghorn -- loghorn mcp`. The agent gets the number of matches, not the
   records ([details](docs/guide/web-view.md#views-from-an-ai-client)).
 - **Ask why.** "Why did checkout fail around 3pm?" sends an agent with a shell through
-  a comparison with a healthy period, a hypothesis and a test of it, to a report you can paste
-  anywhere. For this it reads records, which go to its provider
+  a comparison with a healthy period, a hypothesis and a test of it, to a report in plain text.
+  For this it reads records, which go to its provider, and the report can quote them
   ([details](docs/guide/web-view.md#finding-why-something-broke)).
 - **It sees its own branch.** Inside a git checkout, `loghorn query '<url>'` reads only
   that worktree's records in its environment, so an agent working on `fix-checkout`

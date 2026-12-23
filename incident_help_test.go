@@ -218,7 +218,12 @@ func TestIncidentHelpCrash(t *testing.T) {
 
 	wantCells(t, "apps", ask("records")[0], "shop", "app_key")
 
-	rate := ask("minute")
+	var rate []map[string]any
+	for _, r := range ask("minute") {
+		if r["service"] == "pay" {
+			rate = append(rate, r)
+		}
+	}
 	if len(rate) != 60 {
 		t.Fatalf("%d minutes", len(rate))
 	}
@@ -233,15 +238,20 @@ func TestIncidentHelpCrash(t *testing.T) {
 		t.Errorf("the rate changes at minute %d, want 30: %v", first, rate[max(0, first)])
 	}
 
-	wantCells(t, "compare", ask("err_pct_before")[0], "pay POST /pay 0 100", "service", "name", "err_pct_before", "err_pct_after")
+	wantCells(t, "onset", ask("first_failure")[0], "pay POST /pay 2026-01-31T14:00:00Z 2026-01-31T13:59:42Z", "service", "name", "first_failure", "last_success")
 
+	ops := ask("err_pct_before")
+	wantCells(t, "compare", ops[0], "pay POST /pay 0 100", "service", "name", "err_pct_before", "err_pct_after")
+	wantCells(t, "an operation that is gone", ops[1], "pricing 120 0", "service", "n_before", "n_after")
+
+	// Of failures that rose alike, the deepest first.
 	deep := ask("fails_before")
-	wantCells(t, "deepest failure", deep[0], "pay GET /price pricing timeout 0 120", "service", "name", "callee", "status_message", "fails_before", "fails_after")
+	wantCells(t, "deepest failure", deep[0], "pay GET /price pricing timeout 0 120 0", "service", "name", "callee", "latest_message", "fails_before", "fails_after", "failed_below_pct")
+	wantCells(t, "its caller", deep[1], "pay POST /pay 0 120 100", "service", "name", "fails_before", "fails_after", "failed_below_pct")
 	wantCells(t, "constant failure", where(t, deep, "callee", "profile"), "120 120", "fails_before", "fails_after")
-	for _, r := range deep {
-		if r["name"] == "POST /pay" {
-			t.Errorf("a span with a failed child isn't the deepest: %v", r)
-		}
+
+	if tr := ask("parent"); len(tr) != 7 || tr[0]["name"] != "POST /pay" {
+		t.Errorf("a failing trace, root first: %v", tr)
 	}
 
 	silent := ask("silent_pct_before")
@@ -250,13 +260,13 @@ func TestIncidentHelpCrash(t *testing.T) {
 	wantCells(t, "sampled", where(t, silent, "callee", "geo"), "80 80", "silent_pct_before", "silent_pct_after")
 
 	// The one whose records stopped comes first.
-	wantCells(t, "last records", ask("last_record")[0], "pricing pricing-1 1.0.0", "service", "instance", "version")
+	wantCells(t, "last records", ask("last_record")[0], "pricing 1.0.0 1 0", "service", "version", "instances_before", "instances_after")
 
 	logs := ask("first_seen")
 	if len(logs) != 1 {
 		t.Errorf("only warnings and worse: %v", logs)
 	}
-	wantCells(t, "the suspect's logs", logs[0], "pricing WARNING connection pool 96/100 in use", "service", "severity", "message")
+	wantCells(t, "the suspect's logs", logs[0], "pricing WARNING connection pool 96/100 in use 1 0", "service", "severity", "latest_message", "n_before", "n_after")
 }
 
 // inventory turned slow, and orders tries five times: the retries keep it so.
@@ -285,10 +295,10 @@ func TestIncidentHelpRetryStorm(t *testing.T) {
 	wantCells(t, "calls", calls[0], "orders inventory 1 5", "caller", "callee", "per_request_before", "per_request_after")
 	wantCells(t, "calls that didn't grow", where(t, calls, "callee", "postgres"), "1 1", "per_request_before", "per_request_after")
 
-	own := ask("own_ms_before")
-	wantCells(t, "own time", own[0], "inventory GET /stock 45 900", "service", "name", "own_ms_before", "own_ms_after")
+	own := ask("own_p95_before")
+	wantCells(t, "own time", own[0], "inventory GET /stock 45 900", "service", "name", "own_p95_before", "own_p95_after")
 	for _, r := range own {
-		if f, _ := r["own_ms_after"].(float64); f < 0 {
+		if f, _ := r["own_p95_after"].(float64); f < 0 {
 			t.Errorf("a child that outlives its parent: %v", r)
 		}
 	}
@@ -315,7 +325,7 @@ func TestIncidentHelpSlowRelease(t *testing.T) {
 	})
 	ask := a.serve()
 
-	wantCells(t, "own time", ask("own_ms_before")[0], "catalog SELECT products", "service", "name")
+	wantCells(t, "own time", ask("own_p95_before")[0], "catalog SELECT products", "service", "name")
 
 	vs := ask("p50_ms")
 	wantCells(t, "new version", where(t, vs, "version", "1.5.0"), "catalog 1220", "service", "p50_ms")
@@ -344,9 +354,9 @@ func TestIncidentHelpBadMessages(t *testing.T) {
 	})
 	ask := a.serve()
 
-	sent := ask("messages_sent")
-	wantCells(t, "the new version's messages", where(t, sent, "version", "2.0.0"), "orders 120 60 60", "producer", "messages_sent", "messages_read", "reads_failed")
-	wantCells(t, "the old version's messages", where(t, sent, "version", "1.9.0"), "orders 120 120 0", "producer", "messages_sent", "messages_read", "reads_failed")
+	sent := ask("sent_before")
+	wantCells(t, "the new version's messages", where(t, sent, "version", "2.0.0"), "orders mailer 120 60 60", "producer", "consumer", "sent_after", "read_after", "failed_after")
+	wantCells(t, "the old version's messages", where(t, sent, "version", "1.9.0"), "orders mailer 120 120 0", "producer", "consumer", "sent_before", "read_before", "failed_before")
 	last := ask("last_record")
 	wantCells(t, "the version that was replaced", last[0], "orders 1.9.0", "service", "version")
 	wantCells(t, "the consumer that stopped", last[1], "mailer", "service")
@@ -364,16 +374,7 @@ func TestIncidentHelpOneReplica(t *testing.T) {
 	})
 	ask := a.serve()
 
-	short := 0
-	rows := ask("last_record")
-	for _, r := range rows {
-		if strings.HasPrefix(fmt.Sprint(r["instance"]), "cart-0-r") {
-			short++
-		}
-	}
-	if short != 15 || len(rows) != 18 {
-		t.Errorf("%d restarts among %d instances, want 15 among 18", short, len(rows))
-	}
+	wantCells(t, "instances", ask("last_record")[0], "cart 3 17", "service", "instances_before", "instances_after")
 }
 
 // Nothing happened at 14:00: no query may show a change.
@@ -385,11 +386,122 @@ func TestIncidentHelpNothingWrong(t *testing.T) {
 		a.add(incidentSpan{svc: "pay", name: "GET /profile", kind: "client", trace: tr, parent: p, at: at, ms: 8, err: "404", to: "profile"})
 	})
 	ask := a.serve()
-	for column, after := range map[string]string{"err_pct_before": "err_pct_after", "fails_before": "fails_after", "silent_pct_before": "silent_pct_after", "own_ms_before": "own_ms_after", "per_request_before": "per_request_after"} {
+	for column, after := range map[string]string{"err_pct_before": "err_pct_after", "fails_before": "fails_after", "silent_pct_before": "silent_pct_after", "own_p95_before": "own_p95_after", "per_request_before": "per_request_after", "instances_before": "instances_after"} {
 		for _, r := range ask(column) {
 			if fmt.Sprint(r[column]) != fmt.Sprint(r[after]) {
 				t.Errorf("a change where there is none: %v", r)
 			}
+		}
+	}
+}
+
+// pay breaks by itself, with an id in each message, while its call to profile
+// fails as ever. Requests that a cache answered now go to the database.
+func TestIncidentHelpOwnFailure(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr, e := a.id(32), ""
+		if bad {
+			e = fmt.Sprintf("order %d failed", a.n)
+		}
+		p := a.add(incidentSpan{svc: "pay", name: "POST /pay", kind: "server", trace: tr, at: at, ms: 50, err: e})
+		a.add(incidentSpan{svc: "pay", name: "GET /profile", kind: "client", trace: tr, parent: p, at: at, ms: 8, err: "404", to: "profile"})
+		if bad || (m*4+k)%10 == 0 {
+			a.add(incidentSpan{svc: "pay", name: "SELECT price", kind: "client", trace: tr, parent: p, at: at, ms: 5, to: "postgres"})
+		}
+	})
+	ask := a.serve()
+	deep := ask("fails_before")
+	wantCells(t, "its own failure", deep[0], "pay POST /pay 0 120", "service", "name", "fails_before", "fails_after")
+	if len(deep) != 2 {
+		t.Errorf("messages that differ by an id are one failure: %v", deep)
+	}
+	wantCells(t, "a cache that stopped", ask("per_request_before")[0], "pay SELECT price 12 120 0.1 1", "caller", "name", "calls_before", "calls_after", "per_request_before", "per_request_after")
+}
+
+// Two in five requests turn slow in web's own work, which three calls side by
+// side overlap; a new operation is slow, but was never faster.
+func TestIncidentHelpPartlySlow(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr, ms := a.id(32), 210.0
+		if bad && (m*4+k)%5 < 2 {
+			ms = 1100
+		}
+		p := a.add(incidentSpan{svc: "web", name: "GET /", kind: "server", trace: tr, at: at, ms: ms})
+		for q := range 3 {
+			a.add(incidentSpan{svc: "web", name: fmt.Sprintf("GET /part%d", q), kind: "client", trace: tr, parent: p, at: at.Add(5 * time.Millisecond), ms: 200, to: "parts"})
+		}
+		if bad {
+			a.add(incidentSpan{svc: "web", name: "GET /export", kind: "server", trace: a.id(32), at: at, ms: 3000})
+		}
+	})
+	wantCells(t, "own time", a.serve()("own_p95_before")[0], "web GET / 10 900 10 10", "service", "name", "own_p95_before", "own_p95_after", "own_p50_before", "own_p50_after")
+}
+
+// On one machine every callee is localhost, and the client library adds a
+// span of its own under each call. price goes silent.
+func TestIncidentHelpLocalhost(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr := a.id(32)
+		p := a.add(incidentSpan{svc: "pay", name: "POST /pay", kind: "server", trace: tr, at: at, ms: 50})
+		for _, callee := range []string{"price", "stock", "db"} {
+			x := a.add(incidentSpan{svc: "pay", name: "GET /" + callee, kind: "client", trace: tr, parent: p, at: at, ms: 8, to: "localhost"})
+			a.add(incidentSpan{svc: "pay", name: "connect", kind: "internal", trace: tr, parent: x, at: at, ms: 1})
+			if callee == "stock" || callee == "price" && !bad {
+				a.add(incidentSpan{svc: callee, name: "GET /" + callee, kind: "server", trace: tr, parent: x, at: at, ms: 6})
+			}
+		}
+	})
+	silent := a.serve()("silent_pct_before")
+	wantCells(t, "new silence", silent[0], "GET /price localhost 0 100", "name", "callee", "silent_pct_before", "silent_pct_after")
+	wantCells(t, "healthy", where(t, silent, "name", "GET /stock"), "0 0", "silent_pct_before", "silent_pct_after")
+	wantCells(t, "never sent spans", where(t, silent, "name", "GET /db"), "100 100", "silent_pct_before", "silent_pct_after")
+}
+
+// audit reads each message in the sender's trace, without a link; mailer's
+// first try always fails and its second works, until it stops.
+func TestIncidentHelpConsumerStops(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr := a.id(32)
+		p := a.add(incidentSpan{svc: "orders", name: "send orders", kind: "producer", trace: tr, at: at, ms: 4})
+		a.add(incidentSpan{svc: "audit", name: "process orders", kind: "consumer", trace: tr, parent: p, at: at.Add(time.Second), ms: 5})
+		if !bad {
+			for _, e := range []string{"busy", ""} {
+				a.add(incidentSpan{svc: "mailer", name: "process orders", kind: "consumer", trace: a.id(32), at: at.Add(time.Second), ms: 5, err: e, link: [2]string{tr, p}})
+			}
+		}
+	})
+	sent := a.serve()("sent_before")
+	const columns = "sent_before read_before failed_before sent_after read_after failed_after"
+	wantCells(t, "the consumer that stopped", sent[0], "mailer 120 120 0 120 0 0", strings.Fields("consumer "+columns)...)
+	wantCells(t, "the healthy one", where(t, sent, "consumer", "audit"), "120 120 0 120 120 0", strings.Fields(columns)...)
+}
+
+// Two services use one database, and only pay's calls to it turn slow: the
+// database isn't the cause.
+func TestIncidentHelpSharedDependency(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		ms := 20.0
+		if bad {
+			ms = 1000
+		}
+		a.add(incidentSpan{svc: "pay", name: "SELECT stock", kind: "client", trace: a.id(32), at: at, ms: ms, to: "postgres"})
+		a.add(incidentSpan{svc: "cart", name: "SELECT cart", kind: "client", trace: a.id(32), at: at, ms: 5, to: "postgres"})
+	})
+	callers := a.serve()("callers_p95_before")
+	wantCells(t, "slow for one caller", callers[0], "shop pay SELECT stock 20 1000", "app_key", "caller", "name", "callers_p95_before", "callers_p95_after")
+	wantCells(t, "fast for another", where(t, callers, "caller", "cart"), "5 5", "callers_p95_before", "callers_p95_after")
+}
+
+// Text of the help that was read in the wrong encoding.
+func TestHelpIsUTF8(t *testing.T) {
+	for _, text := range append(helpTexts(), mcpUsage, mcpInstructions) {
+		if strings.Contains(text, "\u00e2\u20ac") {
+			t.Error("the help has garbled characters")
 		}
 	}
 }
