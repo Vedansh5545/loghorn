@@ -100,8 +100,14 @@
   scratch `serve` by hand. The tests run under an agent, so binary tests
   that start serve must append `noAgent` to the command's environment, as
   `loghornCmd` and `serveEnv.environ` do.
-- The page holds `/api/events` (an SSE stream) open while visible, so stop a
+- The page holds `/api/events` (an SSE stream) open while visible (the last
+  used tab while hidden too: `tabuse.js`), so stop a
   web `http.Server` with `Close`: `Shutdown` would wait for the streams.
+- `loghorn mcp` (`cmd_mcp.go`) prints only the protocol on stdout, and its
+  tools never return record contents (D-054): counts, names and the URL only.
+  A key added to the page's `q` that a model should set needs an argument in
+  `showViewArgs`. `/api/show` (`internal/web/show.go`) is answered on the
+  socket only; the page takes an offered view with `POST /api/show/{id}`.
 - gRPC exporters retry `Unavailable` for about a minute. An e2e test child
   that may hit the wrong port (or a closed one) needs a bounded context, or
   the test waits out the retries.

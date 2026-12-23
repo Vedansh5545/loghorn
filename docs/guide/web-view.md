@@ -111,3 +111,33 @@ and self time as shares of the operation's time, and an errors badge; `slowest`
 opens the slowest trace holding that span. A trace's spans are read from the range
 widened on each side by the longest span stored, plus a second, so a span that
 starts after its trace's root span has ended (an async follow-up, say) can be left out.
+
+## Views from an AI client
+
+`loghorn mcp` is an MCP server that lets Claude Code, Codex or another local AI client
+choose what the page shows. Add it once; the client starts and stops it:
+
+```sh
+claude mcp add --scope user loghorn -- loghorn mcp
+codex mcp add loghorn -- loghorn mcp
+```
+
+Then ask in plain words: "show me the failed checkouts of the last hour", "only the slow
+ones", "graph their p95 by name". The client looks up the app and field names
+(`list_fields`), then sends the page a view (`show_view`): any of the page's views, with its
+time range, filters, search, grouping and metrics. `serve` must be running.
+
+- **Where it shows.** On the loghorn page you used last, also when that tab is hidden. It
+  opens in a new tab when no page is open or none answers within 2 seconds, and when the page
+  has something unfinished: a change that Apply hasn't taken, an incomplete or refused filter,
+  a metric with no field, or an open dialog or column menu.
+- **It is an ordinary view.** Every filter is in the sidebar for you to read and change, and
+  the browser's Back returns to the view before.
+- **What the client gets.** The number of records selected, the app and environment, the
+  page's URL, and a note when a field doesn't exist. It never gets the records. It does see
+  the names of your apps, environments and fields. To let an agent read records, use
+  `loghorn query`.
+- **Which records.** With no app named, those of the checkout the client runs in, as with
+  `loghorn ui` (see [Environments and worktrees](focus.md)).
+- **Limits.** The client doesn't know the values in your records, so a guessed value can
+  match nothing. A view holds what the page's filters can express, not arbitrary SQL.

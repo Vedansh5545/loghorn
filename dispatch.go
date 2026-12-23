@@ -35,6 +35,7 @@ Capture
 
 Read
   ui               open the web explorer in your browser
+  mcp              let an AI client (Claude Code, Codex) show views in it
   here             show the focus ui and query use in this directory
   query <url>      print a web view's data as TSV, CSV, Markdown, JSON, ...
   status           show serve's state, its data folder and the OTEL env
@@ -64,6 +65,7 @@ func commands() map[string]func(args []string, env cliEnv) int {
 		"status":  cmdStatus,
 		"ui":      cmdUI,
 		"here":    cmdHere,
+		"mcp":     cmdMCP,
 		"config":  cmdConfig,
 		"service": cmdService,
 		"docs":    cmdDocs,

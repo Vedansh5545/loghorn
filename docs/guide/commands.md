@@ -15,6 +15,7 @@ and every topic, and `loghorn docs` prints the same as Markdown, a heading per p
 | `import` | `-app`, `-tests`, `-temp`, `-serve`, `-web-port`, `-gh-job`, `-gh-run`, `-gh-all-jobs`, `-gh-since`, `-gh-workflow`, `-gh-branch`, `-gh-max-mb`, `-gh-trace` |
 | `query` | `-tests`, `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows), `-max-cell`, `-max-bytes`, `-timeout` (10 s, at most 60 s) |
 | `ui` | `-tests`, `-print` |
+| `mcp` | none: an AI client starts it ([Views from an AI client](web-view.md#views-from-an-ai-client)) |
 | `here` | `-tests`, `-json` |
 | `status` | `-env` |
 

@@ -284,8 +284,9 @@ overlaps an earlier section or a spec, it says so.
 ### OTel
 
 1. ~~**OTLP/gRPC receiver on 4317**~~ — **done** (`db81dcb`, `ea56576` for `run -grpc`).
-2. **MCP server** — query, trace and aggregate data, logs included, for coding agents
-   (Aspire, Kopai, otelite, Spotlight). Builds on the `query` CLI and the draft
+2. **MCP server** — `loghorn mcp` shows views in the web page (D-054). Still open: views
+   from arbitrary SQL, and query, trace and aggregate data for coding agents
+   (Aspire, Kopai, otelite, Spotlight). The data part builds on the `query` CLI and the draft
    `docs/superpowers/specs/2026-11-26-otel-sql-tables-design.md`.
 3. **Live refresh of spans and traces** — hit an endpoint and its trace appears (Aspire,
    otel-desktop-viewer, otel-tui, Spotlight). Deferred in the waterfall spec.
