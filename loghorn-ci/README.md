@@ -7,8 +7,8 @@ job ends.
 - **It stands alone.** You don't need loghorn, a server, an account or an OpenTelemetry
   Collector. The files are standard OTLP/JSON Lines, which other tools can read.
 - **It is small:** a download of about 5 MB, against about 30 MB for the full `loghorn`.
-- **Telemetry never changes the result.** Once your command starts, the step passes or fails
-  as the command does, even if telemetry is lost.
+- **Losing telemetry never changes the result.** Once your command starts, the step passes or
+  fails as the command does.
 
 This folder is the GitHub action. The program's source is in
 [`cmd/loghorn-ci`](../cmd/loghorn-ci) and [`internal/collect`](../internal/collect).
@@ -117,12 +117,16 @@ with these variables:
 - **If the port it needs is taken**, by a Collector, `loghorn serve` or another `loghorn-ci`,
   it uses a free one, puts that in `OTEL_EXPORTER_OTLP_ENDPOINT` and prints a message. An app
   that reads the variable is still captured. One that ignores it sends to whatever holds the
-  default port.
+  default port. If only the other port is taken, it just says so.
+- **Your command can't open those ports itself** while `loghorn-ci` holds them. Tests that
+  start their own Collector or fake OTLP server on 4318 or 4317 would fail: start it on
+  another port, or in a step before this one.
 - **Either port takes both HTTP and gRPC.** `-grpc` (the action's `grpc: true`) changes what
   the SDK is told to use.
 - **These replace your own values.** The per-signal endpoint and protocol variables, such as
-  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, and the TLS certificate ones are removed, because
-  they would send telemetry elsewhere. Other variables pass through unchanged.
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, are removed, because they would send telemetry
+  elsewhere. So are the TLS certificate ones, which an SDK may refuse with an `http` address.
+  Other variables pass through unchanged.
 - **`OTEL_RESOURCE_ATTRIBUTES` and `OTEL_SERVICE_NAME` are kept.** Use them to
   [tag every record](../docs/guide/ci.md#tag-every-row).
 
@@ -143,6 +147,9 @@ Work through this in order. Report what you can't confirm instead of guessing.
       `OTEL_TRACES_EXPORTER=none`).
 - [ ] Check whether the job already runs something on port 4318 or 4317, such as a Collector
       service. Then the endpoint must come from the variable.
+- [ ] Check whether the test command itself opens port 4318 or 4317: Docker Compose with a
+      Collector, or a fake OTLP server in the tests. It would fail, since `loghorn-ci` holds
+      both. Move it to another port, or leave that step alone and say so.
 - [ ] Check that the SDK is shut down or flushed before each test process exits.
 - [ ] Check that `OTEL_*` variables reach the test process. Some tools drop variables they
       weren't told about, such as Turborepo (`passThroughEnv`) and tox (`pass_env`). Without
@@ -156,8 +163,12 @@ Work through this in order. Report what you can't confirm instead of guessing.
 
 - [ ] Replace the step's `run:` with `uses: jimbeveridge/loghorn/loghorn-ci@nightly`, and move
       the command to `with: run:`. Use a release's tag instead once there is one.
-- [ ] Move `working-directory:` under `with:`. Remove `shell:`, which isn't allowed beside
-      `uses:`; the command runs in `bash -eo pipefail`, on Windows too.
+- [ ] Move `working-directory:` under `with:`. If the step has none, copy the one from the
+      job's or workflow's `defaults.run`, which doesn't apply to a `uses:` step.
+- [ ] Remove `shell:`, which isn't allowed beside `uses:`. The command runs in
+      `bash -eo pipefail` on every system, so check that it is valid bash, above all if
+      `shell:` or `defaults.run.shell` named another one, or on Windows, where the default is
+      PowerShell.
 - [ ] Keep the step's `name`, `id`, `if`, `env`, `timeout-minutes` and `continue-on-error`.
 - [ ] Set `grpc: true` only if the app has just the gRPC exporter.
 - [ ] Leave `artifact-name` unset, which makes a unique one. If you set it, make it differ
@@ -170,7 +181,7 @@ Work through this in order. Report what you can't confirm instead of guessing.
 
 **Afterwards**
 
-- [ ] Run the workflow. The step's log should end with a line such as
+- [ ] Run the workflow. After the command's output, the step's log should have a line such as
       `loghorn: collected 120 log records, 48 spans and 6 metric points`.
 - [ ] If it says `no telemetry arrived`, go back to the checks before the edit.
 - [ ] Download the artifact (`gh run download <run ID>`) and check that the `.jsonl` files
@@ -203,6 +214,6 @@ or 1 if the folder or the port can't be set up.
 
 - **Artifacts aren't masked.** GitHub hides secrets in logs, not in artifacts. Anyone who can
   read the repository can download them, so keep secrets out of telemetry.
-- **Containers can't reach the receiver**, which listens on `127.0.0.1` only
+- **Containers can't reach the receiver**, which listens on loopback only
   ([#46](https://github.com/jimbeveridge/loghorn/issues/46)).
 - **The command's own output isn't saved.** It stays in the job log.

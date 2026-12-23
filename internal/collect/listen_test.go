@@ -3,6 +3,7 @@ package collect
 import (
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -12,15 +13,15 @@ func usePorts(t *testing.T) {
 	t.Helper()
 	oldHTTP, oldGRPC := httpPort, grpcPort
 	t.Cleanup(func() { httpPort, grpcPort = oldHTTP, oldGRPC })
-	a, b := occupy(t, 0), occupy(t, 0)
+	a, b := occupy(t, "127.0.0.1", 0), occupy(t, "127.0.0.1", 0)
 	httpPort, grpcPort = a.Addr().(*net.TCPAddr).Port, b.Addr().(*net.TCPAddr).Port
 	a.Close()
 	b.Close()
 }
 
-func occupy(t *testing.T, port int) net.Listener {
+func occupy(t *testing.T, host string, port int) net.Listener {
 	t.Helper()
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func TestRunDefaultPorts(t *testing.T) {
 	if s := readSummary(t, dir); s.LogRecords != len(urls) {
 		t.Errorf("%d log records, want %d", s.LogRecords, len(urls))
 	}
-	if strings.Contains(stderr, "port") {
+	if strings.Contains(stderr, "loghorn: port ") {
 		t.Errorf("stderr speaks of ports with both free:\n%s", stderr)
 	}
 }
@@ -62,18 +63,18 @@ func TestListenEndpoint(t *testing.T) {
 	}{
 		{"HTTP", false, false, false, 0},
 		{"gRPC", true, false, false, 0},
-		{"HTTP, its port taken", false, true, false, 1},
-		{"gRPC, its port taken", true, false, true, 1},
+		{"HTTP, its port taken", false, true, false, 2},
+		{"gRPC, its port taken", true, false, true, 2},
 		{"HTTP, the other taken", false, false, true, 1},
-		{"HTTP, both taken", false, true, true, 2},
+		{"HTTP, both taken", false, true, true, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			usePorts(t)
 			if tc.httpBusy {
-				occupy(t, httpPort)
+				occupy(t, "127.0.0.1", httpPort)
 			}
 			if tc.grpcBusy {
-				occupy(t, grpcPort)
+				occupy(t, "127.0.0.1", grpcPort)
 			}
 			endpoint, lns, notes, err := listen(tc.grpc)
 			if err != nil {
@@ -97,10 +98,34 @@ func TestListenEndpoint(t *testing.T) {
 	}
 }
 
+// With only ::1 taken the endpoint stands, and a note says what may be lost.
+func TestListenIPv6Taken(t *testing.T) {
+	usePorts(t)
+	if ln, err := net.Listen("tcp", "[::1]:0"); err != nil {
+		t.Skip("no IPv6 loopback")
+	} else {
+		ln.Close()
+	}
+	occupy(t, "::1", httpPort)
+	endpoint, lns, notes, err := listen(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ln := range lns {
+		defer ln.Close()
+	}
+	if want := fmt.Sprintf("http://127.0.0.1:%d", httpPort); endpoint != want {
+		t.Errorf("endpoint = %s, want %s", endpoint, want)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "[::1]") {
+		t.Errorf("notes = %q, want one about [::1]", notes)
+	}
+}
+
 func TestRunPortsTaken(t *testing.T) {
 	usePorts(t)
-	occupy(t, httpPort)
-	occupy(t, grpcPort)
+	occupy(t, "127.0.0.1", httpPort)
+	occupy(t, "127.0.0.1", grpcPort)
 	cleanEnv(t, "sdk")
 	dir := t.TempDir()
 	status, stderr := run(t, dir)

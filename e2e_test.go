@@ -58,7 +58,7 @@ func buildLoghorn(t *testing.T) string {
 		if runtime.GOOS == "windows" {
 			buildPath += ".exe" // or Windows won't run it
 		}
-		out, err := exec.Command("go", "build", "-o", buildPath, ".").CombinedOutput()
+		out, err := exec.Command("go", "build", "-tags", "anyport", "-o", buildPath, ".").CombinedOutput()
 		if err != nil {
 			buildErr = errors.New(err.Error() + "\n" + string(out))
 		}

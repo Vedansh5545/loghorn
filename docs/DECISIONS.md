@@ -901,7 +901,8 @@ or has not yet answered.
   drops the `OTEL_*` variables, is captured with no configuration. Several
   steps sharing one receiver (#47) need a known port too.
 - **Cost:** When the port is taken, an app that ignores the variable sends to
-  whatever holds it, such as `serve`. A process left by an earlier step can
+  whatever holds it, such as `serve`. A command that opens 4318 or 4317 itself
+  (a Collector in Compose, a fake OTLP server) fails. A process left by an earlier step can
   reach the next step's `collect`. While `collect` runs on a dev machine,
   `serve` can't start on its default ports.
 - **Alternatives:** a free port every time (before this: no collisions, but

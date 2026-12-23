@@ -12,8 +12,10 @@ import (
 
 // The ports an OpenTelemetry SDK sends to when it isn't told where: an app
 // with a fixed address, or whose OTEL_* variables a tool dropped, is captured
-// all the same. Tests set them to 0, any free port.
+// all the same. Tests set them to 0: one free port, and no other.
 var httpPort, grpcPort = 4318, 4317
+
+var errInUse = errors.New("is in use")
 
 // listen opens httpPort and grpcPort on loopback. Each takes both protocols,
 // and endpoint, for the command's variables, is the one grpc calls for. When
@@ -25,27 +27,40 @@ func listen(grpc bool) (endpoint string, lns []net.Listener, notes []string, err
 	if grpc {
 		main, other = other, main
 	}
-	ln, busy := listenPort("127.0.0.1", main)
-	if busy != nil {
-		if ln, err = otlp.Listen(); err != nil {
+	for _, port := range []int{main, other} {
+		if port == 0 {
+			continue
+		}
+		ln, err := listenPort("127.0.0.1", port)
+		if err != nil {
+			notes = append(notes, fmt.Sprintf("port %d %v; an app that always sends there is not captured", port, err))
+			continue
+		}
+		lns = append(lns, ln)
+		if port == main {
+			endpoint = "http://" + ln.Addr().String()
+		}
+		// For an app that takes localhost to be ::1. Without IPv6 there is
+		// nothing to say.
+		if ln, err = listenPort("::1", port); err == nil {
+			lns = append(lns, ln)
+		} else if errors.Is(err, errInUse) {
+			notes = append(notes, fmt.Sprintf("port %d %v on [::1]; an app that always sends to localhost may not be captured", port, err))
+		}
+	}
+	if endpoint == "" {
+		ln, err := otlp.Listen()
+		if err != nil {
+			for _, ln := range lns {
+				ln.Close()
+			}
 			return "", nil, nil, err
 		}
-		notes = append(notes, fmt.Sprintf("port %d %v; using %d, which OTEL_EXPORTER_OTLP_ENDPOINT says. An app that sends to %[1]d anyway is not captured",
-			main, busy, ln.Addr().(*net.TCPAddr).Port))
-	} else if v6, err := listenPort("::1", main); err == nil && main != 0 {
-		lns = append(lns, v6)
-	}
-	endpoint = "http://" + ln.Addr().String()
-	lns = append(lns, ln)
-	if other == 0 {
-		return endpoint, lns, notes, nil
-	}
-	if ln, busy = listenPort("127.0.0.1", other); busy != nil {
-		return endpoint, lns, append(notes, fmt.Sprintf("port %d %v; an app that sends to it is not captured", other, busy)), nil
-	}
-	lns = append(lns, ln)
-	if v6, err := listenPort("::1", other); err == nil {
-		lns = append(lns, v6)
+		lns = append(lns, ln)
+		endpoint = "http://" + ln.Addr().String()
+		if main != 0 {
+			notes = append(notes, "OTEL_EXPORTER_OTLP_ENDPOINT is "+endpoint+" instead")
+		}
 	}
 	return endpoint, lns, notes, nil
 }
@@ -57,11 +72,9 @@ func listen(grpc bool) (endpoint string, lns []net.Listener, notes []string, err
 // port that answers counts as in use.
 func listenPort(host string, port int) (net.Listener, error) {
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	if port != 0 {
-		if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
-			c.Close()
-			return nil, errors.New("is in use")
-		}
+	if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
+		c.Close()
+		return nil, errInUse
 	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
