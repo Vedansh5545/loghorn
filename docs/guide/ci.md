@@ -1,7 +1,8 @@
 # Capture telemetry in CI
 
 [← README](../../README.md) · a GitHub action that saves a test run's OpenTelemetry logs,
-spans and metrics as an artifact.
+spans and metrics as an artifact. For an overview, and use without GitHub or loghorn, see
+[loghorn-ci](https://github.com/jimbeveridge/loghorn/blob/main/loghorn-ci/README.md).
 
 Swap a test step for the action:
 
