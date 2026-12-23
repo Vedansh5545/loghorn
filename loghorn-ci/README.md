@@ -18,7 +18,7 @@ This folder is the GitHub action. The program's source is in
 Swap the step that runs your tests for the action:
 
 ```yaml
-- uses: jimbeveridge/loghorn/loghorn-ci@nightly
+- uses: jimbeveridge/loghorn/loghorn-ci@latest
   with:
     run: npm test
 ```
@@ -27,8 +27,9 @@ It downloads `loghorn-ci`, runs the command under it, and uploads the files as a
 whether or not the command passed. It needs no token, secret or extra permission. Runners
 can be Linux or macOS (x64 or ARM64) or Windows (x64).
 
-`@nightly` is the latest build of `main` and changes often. There is no stable release yet;
-once there is, use its tag (`@v1.2.3`) to stay on one version.
+`@latest` is the newest stable [release](https://github.com/jimbeveridge/loghorn/releases).
+Use a release's own tag (`@v0.1.0`) to stay on one version, or `@nightly` for the latest
+build of `main`, which changes often.
 
 Use the action on each step and job whose telemetry you want. `loghorn-ci` runs only as
 long as the one command it wraps. Starting it once at the beginning of a job and stopping it
@@ -164,8 +165,9 @@ Work through this in order. Report what you can't confirm instead of guessing.
 
 **The edit**
 
-- [ ] Replace the step's `run:` with `uses: jimbeveridge/loghorn/loghorn-ci@nightly`, and move
-      the command to `with: run:`. Use a release's tag instead once there is one.
+- [ ] Replace the step's `run:` with `uses: jimbeveridge/loghorn/loghorn-ci@latest`, and move
+      the command to `with: run:`. If the repository pins its other actions to a version, use
+      the newest release's tag instead.
 - [ ] Move `working-directory:` under `with:`. If the step has none, copy the one from the
       job's or workflow's `defaults.run`, which doesn't apply to a `uses:` step.
 - [ ] Remove `shell:`, which isn't allowed beside `uses:`. The command runs in

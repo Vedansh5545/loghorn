@@ -97,7 +97,9 @@ elif [ -z "$version" ]; then
 	*/releases/tag/*) version=${final##*/releases/tag/} ;;
 	*) fail "loghorn has no stable release yet. Set the action's version to one of $repo/releases" ;;
 	esac
-	echo "The action is used at '$ref', not at a release's tag, so this installs the latest release, $version."
+	if [ "$ref" != latest ]; then
+		echo "The action is used at '$ref', not at a release's tag, so this installs the latest release, $version."
+	fi
 fi
 if ! [[ $version =~ ^[A-Za-z0-9._+-]+$ ]]; then
 	fail "The action's version must be a release's tag, such as v1.2.3."

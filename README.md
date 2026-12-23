@@ -47,7 +47,7 @@ curl -fsSL https://github.com/jimbeveridge/loghorn/releases/latest/download/inst
 ```
 
 The script checks the download against the release's `checksums.txt`. Set
-`LOGHORN_INSTALL_DIR` to install elsewhere, or `LOGHORN_VERSION=v0.3.0` for a particular
+`LOGHORN_INSTALL_DIR` to install elsewhere, or `LOGHORN_VERSION=v0.1.0` for a particular
 release. Run it again to upgrade, then run `loghorn service install` again (or restart
 `serve`) so serve runs the new binary. You can also download your platform's
 `loghorn_<os>_<arch>.tar.gz` (`darwin` is macOS) from the

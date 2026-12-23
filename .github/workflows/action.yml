@@ -5,6 +5,8 @@ name: action
 on:
   workflow_dispatch:
   push:
+    # Not tags, which skip the path filters: release.yml tests those.
+    branches: ["**"]
     paths:
       - "loghorn-ci/**"
       - "cmd/loghorn-ci/**"
@@ -14,6 +16,7 @@ on:
       - "internal/identity/**"
       - "scripts/build-loghorn-ci.sh"
       - ".github/workflows/action.yml"
+      - "!**/*.md"
   pull_request:
     paths:
       - "loghorn-ci/**"
@@ -24,6 +27,7 @@ on:
       - "internal/identity/**"
       - "scripts/build-loghorn-ci.sh"
       - ".github/workflows/action.yml"
+      - "!**/*.md"
 
 permissions:
   contents: read
