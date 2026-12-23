@@ -3,6 +3,8 @@ package duckstore
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -506,25 +508,44 @@ func (e *Engine) ReadOnly(ctx context.Context, fn func(conn *sql.Conn) error) er
 	return fn(conn)
 }
 
+// modelShares is all of Engine.modelSem: more than the queries that ever run
+// at once.
+const modelShares = 1 << 30
+
+// ErrModelBusy is a WithModel call whose context ended while it waited for
+// calls on another model.
+var ErrModelBusy = errors.New("another query was running on other tables")
+
 // WithModel makes the table model of core and views (ModelDDL), unless it
 // is what was made last, and runs fn while no other call can replace it.
+// Calls on one model run together. A call that needs another one waits for
+// them, until ctx ends (ErrModelBusy, with ctx's error).
 // core runs in one transaction; views run after it, one statement each. A
 // view that fails (a favorite view that doesn't bind) is left out with a
 // warning naming it, once per model text; fn runs either way.
 func (e *Engine) WithModel(ctx context.Context, core, views []string, fn func() error) error {
 	text := strings.Join(core, ";\n") + ";\n-- views\n" + strings.Join(views, ";\n")
-	e.modelMu.Lock()
-	if text != e.model {
-		if err := e.applyModel(ctx, core, views); err != nil {
-			e.model = ""
-			e.modelMu.Unlock()
-			return err
-		}
-		e.model = text
+	if err := e.modelSem.Acquire(ctx, 1); err != nil {
+		return fmt.Errorf("%w: %w", ErrModelBusy, err)
 	}
-	e.modelMu.Unlock()
-	e.modelMu.RLock()
-	defer e.modelMu.RUnlock()
+	if text != e.model {
+		// One share can't grow into all of them: two calls would each wait
+		// for the other's.
+		e.modelSem.Release(1)
+		if err := e.modelSem.Acquire(ctx, modelShares); err != nil {
+			return fmt.Errorf("%w: %w", ErrModelBusy, err)
+		}
+		if text != e.model { // another call may have made it meanwhile
+			if err := e.applyModel(ctx, core, views); err != nil {
+				e.model = ""
+				e.modelSem.Release(modelShares)
+				return err
+			}
+			e.model = text
+		}
+		e.modelSem.Release(modelShares - 1) // keep one: no call replaces it before fn
+	}
+	defer e.modelSem.Release(1)
 	return fn()
 }
 

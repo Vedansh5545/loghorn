@@ -33,6 +33,10 @@ const SQLTimeout = 10 * time.Second
 // deadline /api/sql sets from its request), for that same reason.
 const MaxSQLTimeout = 60 * time.Second
 
+// ErrSQLBusy is a query whose time ran out while it waited for others that
+// need another table model: the other mode's, or one of changed fields.
+var ErrSQLBusy = duckstore.ErrModelBusy
+
 // errTrailingText is the answer to a query the row cap cannot wrap: most
 // often text after it, but any statement that can't run as a subquery.
 var errTrailingText = errors.New("the query can't take the row cap: it must be one SELECT that works as a subquery, with nothing after it (not even a comment)")
