@@ -3,10 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -100,7 +103,7 @@ func TestMCPTools(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, []string{"list_fields", "show_view"}) {
+	if !slices.Equal(names, []string{"list_fields", "show_sql", "show_view"}) {
 		t.Errorf("tools = %v", names)
 	}
 }
@@ -166,6 +169,15 @@ func TestMCPListFields(t *testing.T) {
 	if bad || !strings.Contains(out, "api-server (") || !strings.Contains(out, "App: * (every app)") || !strings.Contains(out, "  duration_ms, ") || !strings.Contains(out, "string: = != in") {
 		t.Errorf("every app (error %v):\n%s", bad, out)
 	}
+	for _, want := range []string{
+		"\nSQL columns of every record: seq, \"time\", app_key, env_key\n",
+		"\n  duration_ms, int, sql: duration_ms\n",
+		"\n  service.name, string, sql: \"service.name\" (fast)\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list_fields lacks %q:\n%s", want, out)
+		}
+	}
 	out, bad = c.call(t, "list_fields", map[string]any{"app": "api-server", "contains": "DURATION"})
 	if bad || !strings.Contains(out, "App: api-server\n") || !strings.Contains(out, "Environments: ") || !strings.Contains(out, "duration_ms") || strings.Contains(out, "trace_id") {
 		t.Errorf("one app (error %v):\n%s", bad, out)
@@ -218,6 +230,96 @@ func TestMCPCheckout(t *testing.T) {
 	}
 }
 
+// TestMCPShowSQL: the client gets the count and the column names, never a
+// value, and a page that isn't open yet is opened by a one-time link.
+func TestMCPShowSQL(t *testing.T) {
+	serveStore(t, markerLog(t))
+	c := newMCPClient(t, nonGitDir(t))
+	out, bad := c.call(t, "show_sql", map[string]any{"title": "Who failed", "sql": "SELECT message, \"user\", count(*) AS n FROM logs GROUP BY ALL"})
+	if bad || !strings.HasPrefix(out, "1 row, columns: message, user, n. They are opening in a new browser tab.") || strings.Contains(out, "MARKER") {
+		t.Fatalf("show_sql (error %v):\n%s", bad, out)
+	}
+	if len(*c.opened) != 1 || !strings.HasPrefix((*c.opened)[0], "http://127.0.0.1:4380/?show=") {
+		t.Errorf("opened %q", *c.opened)
+	}
+	_, link, _ := strings.Cut(out, "URL: ")
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := u.Query().Get("q"); !strings.Contains(q, `"view":"sql"`) || !strings.Contains(q, `"title":"Who failed"`) {
+		t.Errorf("URL %s", link)
+	}
+	if out, bad := c.call(t, "show_sql", map[string]any{"title": "Every number", "sql": "SELECT range AS i FROM range(5000)"}); bad || !strings.HasPrefix(out, "1000 rows (cut at the page's limit; the query has more), columns: i. ") {
+		t.Errorf("a cut result (error %v): %s", bad, out)
+	}
+
+	opened := len(*c.opened)
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"title": "x", "sql": "SELECT CAST(message AS INT) FROM logs"}, "loghorn query -sql"},
+		{map[string]any{"title": "x", "sql": "DELETE FROM logs"}, ""},
+		{map[string]any{"title": "x", "sql": "SELECT nope FROM logs"}, "nope"},
+		{map[string]any{"title": "x", "sql": " "}, "empty"},
+		{map[string]any{"sql": "SELECT 1"}, "title"},
+		{map[string]any{"title": "x"}, "sql"},
+	} {
+		if out, bad := c.call(t, "show_sql", tc.args); !bad || !strings.Contains(out, tc.want) || strings.Contains(out, "MARKER") {
+			t.Errorf("%v (error %v): %s", tc.args, bad, out)
+		}
+	}
+	if len(*c.opened) != opened {
+		t.Errorf("a refused query opened %q", (*c.opened)[opened:])
+	}
+	openBrowser = func(string) error { return errors.New("no display") }
+	if out, bad := c.call(t, "show_sql", map[string]any{"title": "x", "sql": "SELECT 1"}); bad || !strings.Contains(out, "Nothing shows them yet") || !strings.Contains(out, "Apply") {
+		t.Errorf("no browser (error %v): %s", bad, out)
+	}
+}
+
+// markerLog is a log whose every value holds MARKER.
+func markerLog(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "marker.log")
+	line := `{"time":"2026-11-17T17:00:01Z","severity":"ERROR","message":"MARKER charge failed","user":"MARKER","service":{"name":"api"}}` + "\n"
+	if err := os.WriteFile(path, []byte(strings.Repeat(line, 3)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestMCPShowSQLOldServe: a serve that shows views but not SQL ones refuses
+// the view in words of its own; the client is told to restart it.
+func TestMCPShowSQLOldServe(t *testing.T) {
+	path := sockPath(t)
+	ln, err := sock.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(sock.Session{PID: 1, Port: 4380})
+	})
+	mux.HandleFunc("POST /api/show", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"unknown view \"sql\""}`))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"not found"}`))
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+	t.Setenv("LOGHORN_SOCKET", path)
+	out, bad := newMCPClient(t, nonGitDir(t)).call(t, "show_sql", map[string]any{"title": "x", "sql": "SELECT 1"})
+	if !bad || !strings.Contains(out, "older than this command; restart it") {
+		t.Errorf("error %v: %s", bad, out)
+	}
+}
+
 func TestWriteFields(t *testing.T) {
 	var fields []schema.Field
 	for range maxMCPFields + 3 {
@@ -225,10 +327,26 @@ func TestWriteFields(t *testing.T) {
 	}
 	fields = append(fields, schema.Field{Path: "x\u202ey\x1b", Type: schema.TString, Count: 9})
 	var b strings.Builder
-	writeFields(&b, fields, map[schema.Type][]string{schema.TInt: {"=", "<"}, schema.TString: {"in"}}, "")
+	writeFields(&b, fields, map[schema.Type][]string{schema.TInt: {"=", "<"}, schema.TString: {"in"}}, "", nil)
 	out := b.String()
 	if !strings.Contains(out, "(name, type):\n  \"x\\u202ey\\x1b\", string\n") || !strings.Contains(out, "… and 4 more") || !strings.Contains(out, "  int: = <\n") {
 		t.Error(out)
+	}
+}
+
+// TestSQLNameOf: a field whose name another column takes has no column.
+func TestSQLNameOf(t *testing.T) {
+	cols := sqlColumns{`"user"`: false, `duration_ms`: true, `"seq"`: true, `a`: false}
+	for path, want := range map[string]string{
+		"duration_ms": "sql: duration_ms (fast)",
+		"user":        `sql: "user"`,
+		"A":           "no column", // DuckDB would read a
+		"seq":         "no column", // the model's own
+		"gone":        "no column",
+	} {
+		if got := cols.of(path); got != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
+		}
 	}
 }
 

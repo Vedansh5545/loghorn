@@ -912,7 +912,39 @@ or has not yet answered.
 - **Alternatives:** a new tab per question (tabs pile up); serve speaking MCP
   over HTTP (an endpoint web pages can reach, and serve doesn't know the
   client's directory); the raw protocol by hand; a view from arbitrary SQL
-  (#42's escape hatch: a later change, since no page view can show it yet).
+  (#42's escape hatch: D-055).
+
+## D-055 The page runs read-only SQL, and `mcp` can show a query's result
+
+- **Date:** 2026-12-23 · **Status:** Proposed · **Decided by:** user (SQL views
+  from the AI client); Claude (the rest)
+- **Decision:** The page has a SQL view: a box and the result as a table. It
+  runs through its own endpoint, `POST /api/sql/view`, with fixed limits (1000
+  rows, 2 KB a value, 4 MB, 10 s). `loghorn mcp` gets a third tool, `show_sql`,
+  which offers such a view as `show_view` offers the others (D-054). This
+  amends the CLI SQL spec, whose scope was "no SQL from the web page".
+- **Why:** Filters can't express a join, a ratio or a comparison of two periods,
+  and those are what debugging asks for. The user sees the query itself, so what
+  the model asked is as readable and editable as a filter.
+- **A link never runs SQL.** A page of another site can open a loghorn link, and
+  a query can hold the store's read lock for 10 s. So a page runs SQL by itself
+  only when its history entry says that this exact text ran there: Apply, Back,
+  reload, or a view it took from serve. Any other `q` waits for Apply.
+- **A view for a page that isn't open yet is held.** serve keeps it for 60 s
+  under a random one-time id, and the client opens `/?show=<id>`. A plain URL
+  would open a box that waits, and Windows drops long URLs.
+- **A separate endpoint.** `/api/sql` stays on the socket: its caller sets the
+  limits. The page's port answers any local process, so its limits are fixed,
+  and the origin guard refuses other sites' pages.
+- **The model gets no values by default.** Its answer is the row count and the
+  column names, and an error DuckDB may have filled with a record's value is
+  replaced by its kind, told by type, never by text. This is a default, not a
+  barrier: `count(*)` over a chosen condition carries a value, and so can a
+  column name made by `PIVOT`.
+- **Alternatives:** rendering what the model computed (the user couldn't check
+  it); more filter features (never enough for the next question); returning
+  rows (a non-goal of #42; `loghorn query -sql` does it for an agent the user
+  gave a shell).
 
 ---
 

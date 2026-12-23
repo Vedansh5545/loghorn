@@ -105,6 +105,8 @@
   web `http.Server` with `Close`: `Shutdown` would wait for the streams.
 - `loghorn mcp` (`cmd_mcp.go`) prints only the protocol on stdout, and its
   tools never return record contents (D-054): counts, names and the URL only.
+  An error a SQL view returns to it goes through `store.SafeSQLError`, since
+  DuckDB quotes values in some messages.
   A key added to the page's `q` that a model should set needs an argument in
   `showViewArgs`. `/api/show` (`internal/web/show.go`) is answered on the
   socket only; the page takes an offered view with `POST /api/show/{id}`.
@@ -191,6 +193,11 @@
   Windows installer's `packaging/windows/loghorn.ico` and `wizard-*.png`
   are drawn from the favicon too: rerun
   `python packaging/windows/make-icon.py` after a change.
+- The SQL view (`state.view` `sql`, `sqlview.js`) keeps `state.sql` out of
+  `/api/query` and in `q` only while it shows. A link must never run SQL
+  (D-055): `mayRunSQL` (`viewstate.js`) lets it run only when the history
+  entry's `ranSQL` equals the text, so call `showSQL` through `runResultsIn`
+  only, and put values into the page with `textContent`.
 - Before checking a page in the browser, make sure the server you start is
   the one listening: a demo left on the port makes the new one exit with
   "address already in use" while the browser keeps showing the old build.

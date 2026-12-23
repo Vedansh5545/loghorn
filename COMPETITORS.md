@@ -122,7 +122,7 @@ raw-text rung until that lands.
 ## Where loghorn is behind or exposed
 
 1. **MCP / agent access.** Aspire, Kopai, otelite and Spotlight expose MCP so a coding
-   agent can query telemetry. loghorn's MCP server only shows views in its web page; its
+   agent can query telemetry. loghorn's MCP server only shows views and SQL results in its web page; its
    `query` CLI is agent-safe, but agents don't discover it the way they discover an MCP
    server.
 2. **Metrics.** Every Tier 1 OTel rival accepts them; `serve` discards them.

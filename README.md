@@ -142,6 +142,7 @@ reputation comes from somewhere else:
   critical path and self time.
 - **Aggregate operation view** — every trace of one endpoint merged into a single
   tree, with p50/p95 and error counts per step.
+- **SQL** — your own read-only query, its rows as a table, for what filters can't express.
 - **[`loghorn query`](docs/guide/query.md)** — any view's data from the command line as TSV, CSV, Markdown,
   JSON or YAML, or the DuckDB SQL that reproduces it. `-sql` runs your own read-only
   SQL against the stored records.
@@ -165,7 +166,7 @@ other way round.
   `loghorn query -sql 'SELECT * FROM loghorn.tables'` lists what there is to read.
 - **Let it drive the page.** Ask in plain words ("show me the failed checkouts of the last
   hour") and the open web page shows them, with filters you can edit; Back returns to the
-  view before. Add loghorn's MCP server once: `claude mcp add --scope user loghorn -- loghorn mcp`, or
+  view before. A question no filter can express is shown as the result of a SQL query. Add loghorn's MCP server once: `claude mcp add --scope user loghorn -- loghorn mcp`, or
   `codex mcp add loghorn -- loghorn mcp`. The agent gets the number of matches, not the
   records ([details](docs/guide/web-view.md#views-from-an-ai-client)).
 - **It sees its own branch.** Inside a git checkout, `loghorn query '<url>'` reads only

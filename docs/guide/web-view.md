@@ -112,6 +112,23 @@ opens the slowest trace holding that span. A trace's spans are read from the ran
 widened on each side by the longest span stored, plus a second, so a span that
 starts after its trace's root span has ended (an async follow-up, say) can be left out.
 
+## SQL view
+
+Pick **SQL** in the view list to write a read-only [DuckDB](https://duckdb.org/docs/sql/introduction)
+query over `logs` and `spans` and see its rows as a table, for what filters can't express:
+a join, a ratio, one period compared with another. Apply or Ctrl+Enter runs it; Enter starts
+a new line. `loghorn help query sql` lists the tables and columns.
+
+- **What it reads.** Every app and environment, in the page's mode (app or test data).
+  Filter on `app_key` and `env_key` to narrow it. The page's range, filters and search don't
+  apply.
+- **Limits.** 1,000 rows, 2 KB a value, 4 MB in all and 10 seconds. The page says when it cut
+  something. `loghorn query -sql` takes larger limits.
+- **Links.** The query is in the page's URL, so it can be shared, but a link never runs by
+  itself: the page shows the query and waits for Apply. Reloading the page or going Back to a
+  query you ran does run it again. A SQL view can't be saved as a favorite.
+- **Traces.** A value in a column named `trace_id` links to its trace.
+
 ## Views from an AI client
 
 `loghorn mcp` is an MCP server that lets Claude Code, Codex or another local AI client
@@ -125,7 +142,9 @@ codex mcp add loghorn -- loghorn mcp
 Then ask in plain words: "show me the failed checkouts of the last hour", "only the slow
 ones", "graph their p95 by name". The client looks up the app and field names
 (`list_fields`), then sends the page a view (`show_view`): any of the page's views, with its
-time range, filters, search, grouping and metrics. `serve` must be running.
+time range, filters, search, grouping and metrics. When no view can express the question
+("which operation got slower since noon?"), it writes a query and shows the result in the
+[SQL view](#sql-view) (`show_sql`). `serve` must be running.
 
 - **Where it shows.** On the loghorn page you used last, also when that tab is hidden. It
   opens in a new tab when no page is open or none answers within 2 seconds, and when the page
@@ -134,10 +153,14 @@ time range, filters, search, grouping and metrics. `serve` must be running.
 - **It is an ordinary view.** Every filter is in the sidebar for you to read and change, and
   the browser's Back returns to the view before.
 - **What the client gets.** The number of records selected, the app and environment, the
-  page's URL, and a note when a field doesn't exist. It never gets the records. It does see
-  the names of your apps, environments and fields. To let an agent read records, use
-  `loghorn query`.
+  page's URL, and a note when a field doesn't exist. Of a SQL query it gets the number of rows
+  and the column names; an error that could quote a record is replaced by its kind. It never
+  gets the records. It does see the names of your apps, environments and fields. This is a
+  default, not a barrier: a query's count or column names can be made to carry a value, and an
+  agent with a shell can run `loghorn query`, which is how to let it read records.
 - **Which records.** With no app named, those of the checkout the client runs in, as with
-  `loghorn ui` (see [Environments and worktrees](focus.md)).
+  `loghorn ui` (see [Environments and worktrees](focus.md)). A SQL query reads every app unless
+  it filters on `app_key` and `env_key`.
 - **Limits.** The client doesn't know the values in your records, so a guessed value can
-  match nothing. A view holds what the page's filters can express, not arbitrary SQL.
+  match nothing. The page runs a SQL query again to show it, so its rows can be newer than the
+  count the client got.
