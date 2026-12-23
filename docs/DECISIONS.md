@@ -939,8 +939,7 @@ or has not yet answered.
 - **The model gets no values by default.** Its answer is the row count and the
   column names, and an error DuckDB may have filled with a record's value is
   replaced by its kind, told by type, never by text. This is a default, not a
-  barrier: `count(*)` over a chosen condition carries a value, and so can a
-  column name made by `PIVOT`.
+  barrier: the row count of a query with a chosen condition can carry a value.
 - **Alternatives:** rendering what the model computed (the user couldn't check
   it); more filter features (never enough for the next question); returning
   rows (a non-goal of #42; `loghorn query -sql` does it for an agent the user

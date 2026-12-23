@@ -156,7 +156,7 @@ time range, filters, search, grouping and metrics. When no view can express the 
   page's URL, and a note when a field doesn't exist. Of a SQL query it gets the number of rows
   and the column names; an error that could quote a record is replaced by its kind. It never
   gets the records. It does see the names of your apps, environments and fields. This is a
-  default, not a barrier: a query's count or column names can be made to carry a value, and an
+  default, not a barrier: a query can be written so that its row count carries a value, and an
   agent with a shell can run `loghorn query`, which is how to let it read records.
 - **Which records.** With no app named, those of the checkout the client runs in, as with
   `loghorn ui` (see [Environments and worktrees](focus.md)). A SQL query reads every app unless

@@ -43,10 +43,12 @@ export async function showSQL(sql, { tests, run }) {
   $("sql-title").textContent = (sql && sql.title) || "SQL";
   clear();
   if (!text.trim()) {
+    d.clearError();
     $("sql-status").textContent = "Write a query over logs and spans, then press Apply.";
     return;
   }
   if (!run) {
+    d.clearError();
     $("sql-status").textContent = "Apply runs this query.";
     return;
   }

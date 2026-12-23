@@ -371,7 +371,7 @@ func (s *server) showSQL(w http.ResponseWriter, r *http.Request, v sqlView, test
 	}
 	p := query.Focus{Tests: tests}.Values()
 	p.Set("q", string(b))
-	out.URL = "/?" + p.Encode()
+	out.URL = viewURL(p)
 	if s.offerView(r.Context(), &out); !out.Shown {
 		out.Open = s.pages.hold(out.URL, s.o.Now())
 	}
@@ -544,6 +544,7 @@ func focusScope(f query.Focus) string {
 // pageURL is the page's host-less URL of q, with trace as the Trace view's
 // row: q as the page's stateQ writes it, then the focus as focusParams does.
 // An environment left open is written as env=*, or the page would choose one.
+// viewURL adds the mode.
 func pageURL(q query.Query, trace *traceRow) (string, error) {
 	f := q.Focus
 	q.Focus, q.Format, q.Offset = nil, "", 0
@@ -566,5 +567,15 @@ func pageURL(q query.Query, trace *traceRow) (string, error) {
 			v.Set(string(query.FacetEnv), "*")
 		}
 	}
-	return "/?" + v.Encode(), nil
+	return viewURL(v), nil
+}
+
+// viewURL is the page URL of the parameters p: q, and a focus or none. With
+// none it names app mode, or a page that opens on it would take the mode its
+// app was last seen in.
+func viewURL(p url.Values) string {
+	if len(p) == 1 {
+		p.Set("mode", "app")
+	}
+	return "/?" + p.Encode()
 }

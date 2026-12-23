@@ -105,7 +105,7 @@ func newMCPServer(cwd string) *mcp.Server {
 	no := false
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "list_fields",
-		Description: "List loghorn's apps, and the environments and field names of one app, to build a show_view query from.",
+		Description: "List loghorn's apps, and the environments and field names of one app, to build a show_view or show_sql query from.",
 		InputSchema: inputSchema[listFieldsArgs](nil),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no},
 	}, m.listFields)
@@ -682,8 +682,8 @@ func (m mcpTools) showView(ctx context.Context, _ *mcp.CallToolRequest, a showVi
 	return textResult(b.String()), nil, nil
 }
 
-// maxShownColumns is the most column names a SQL view's answer lists: a
-// PIVOT can make thousands.
+// maxShownColumns is the most column names a SQL view's answer lists:
+// SELECT * has one for every field.
 const maxShownColumns = 100
 
 func (m mcpTools) showSQL(ctx context.Context, _ *mcp.CallToolRequest, a showSQLArgs) (*mcp.CallToolResult, any, error) {

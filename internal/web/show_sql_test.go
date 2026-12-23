@@ -50,6 +50,33 @@ func sqlOfURL(t *testing.T, u string) (string, sqlView, url.Values) {
 	return q.View, q.SQL, p.Query()
 }
 
+// TestShowNamesAppMode: a view of app data says so in its URL. A page opened
+// on it would else take the mode the app was last seen in, maybe Tests, and
+// show other rows than were counted.
+func TestShowNamesAppMode(t *testing.T) {
+	f := newShowFixture(t, markerLog(t))
+	for body, want := range map[string]string{
+		`{"view":"sql","sql":{"text":"SELECT 1"}}`:                                                 "app",
+		`{"view":"sql","sql":{"text":"SELECT 1"},"focus":{"tests":true}}`:                          "tests",
+		`{"source":"log","app":"api","range":{"from":"all","to":"now"}}`:                           "", // it names the app's environment
+		`{"source":"log","app":"*","range":{"from":"all","to":"now"},"focus":{}}`:                  "app",
+		`{"source":"log","app":"api","range":{"from":"all","to":"now"},"focus":{"branch":"main"}}`: "",
+	} {
+		code, got, out := f.show(t, body)
+		if code != http.StatusOK {
+			t.Errorf("%s: %d %s", body, code, out)
+			continue
+		}
+		u, err := url.Parse(got.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := u.Query().Get("mode"); mode != want {
+			t.Errorf("%s: mode=%q in %s, want %q", body, mode, got.URL, want)
+		}
+	}
+}
+
 // takeHeld opens url, "/?show=<id>", as a new tab does.
 func (f showFixture) takeHeld(t *testing.T, open string) (int, string) {
 	t.Helper()
@@ -75,7 +102,7 @@ func TestShowSQL(t *testing.T) {
 		t.Errorf("the answer holds a record: %s", body)
 	}
 	u := <-urls
-	if view, sql, p := sqlOfURL(t, u); u != got.URL || view != "sql" || sql.Text != text || sql.Title != "What failed" || p.Has("mode") {
+	if view, sql, p := sqlOfURL(t, u); u != got.URL || view != "sql" || sql.Text != text || sql.Title != "What failed" || p.Get("mode") != "app" {
 		t.Errorf("the page got %q, the caller %q", u, got.URL)
 	}
 

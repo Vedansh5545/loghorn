@@ -15,7 +15,7 @@
 // ordered: a pick keeps only what still holds below it (nextFocus). Every
 // value reaches the DOM through textContent or attributes.
 
-import { ALL_ENVS, ENV_FILTER_MIN, FOCUS_FACETS, dropLegacyFocus, envFromParams, envList, filterEnvs, isWorktree, arrival, namesMode, nextFocus, pickEnv, repoName, testsFromParams, worktreeLabels } from "./envs.js";
+import { ALL_ENVS, ENV_FILTER_MIN, FOCUS_FACETS, dropLegacyFocus, envFromParams, envList, filterEnvs, isWorktree, arrival, firstFocus, namesMode, onlyAppMode, nextFocus, pickEnv, repoName, testsFromParams, worktreeLabels } from "./envs.js";
 
 const $ = (id) => document.getElementById(id);
 const enc = encodeURIComponent;
@@ -81,11 +81,13 @@ function sent(constraints) {
 // (p is left as it is); null when they name neither a facet nor a mode. An
 // older page's keys (dropLegacyFocus) are dropped; its tests=only and
 // env=dev/test read as test mode, env=dev/app as app mode, each with no
-// env (the mode's default applies).
+// env (the mode's default applies). open is set when they name only app mode
+// (firstFocus).
 export function focusFromParams(p) {
   p = new URLSearchParams(p);
   const tests = testsFromParams(p);
   const mode = namesMode(p);
+  const open = onlyAppMode(p);
   const env = envFromParams(p);
   dropLegacyFocus(p);
   if (env === null && !mode && !FACETS.some((fc) => p.has(fc))) return null;
@@ -96,7 +98,7 @@ export function focusFromParams(p) {
     constraints[fc] = v === "" ? null : v;
   }
   if (env !== null) constraints.env = env;
-  return { tests, constraints };
+  return open ? { tests, constraints, open } : { tests, constraints };
 }
 
 // focusParams is the focus as URL parameters, "&env=…&repo=…&branch=…",
@@ -167,7 +169,7 @@ export function useFocusFor(app, fromURL) {
   envs = [];
   pendingEnv = "";
   if (fromURL) {
-    setFocus(remembers(app) ? fromURL : { tests: fromURL.tests, constraints: {} });
+    setFocus(remembers(app) ? firstFocus(fromURL, recalledFocus(app)) : { tests: fromURL.tests, constraints: {} });
     rememberFocus(app);
     return true;
   }
@@ -520,7 +522,7 @@ function pickWorktree() {
 }
 
 // setFocusFromURL gives app the focus a page URL names (Back or Forward to
-// another entry), or when it names none, app mode: the remembered focus
+// another entry), or when it names none, or only app mode, app mode: the remembered focus
 // when it is app mode's, else no focus. Under All apps only the mode.
 export function setFocusFromURL(app, f) {
   if (owner !== app) return;
@@ -528,6 +530,7 @@ export function setFocusFromURL(app, f) {
     setFocus({ tests: !!(f && f.tests), constraints: {} });
     return;
   }
+  if (f && f.open) f = null;
   const r = f ? null : recalledFocus(app);
   setFocus(f || (r && !r.tests ? r : null));
   rememberFocus(app);

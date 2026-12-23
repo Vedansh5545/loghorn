@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALL_ENVS, DEV_APP, DEV_TEST, ENV_FILTER_MIN, FOCUS_FACETS, envList, filterEnvs, defaultEnv, pickEnv, envFromParams, testsFromParams, namesMode, dropLegacyFocus, isWorktree, nextFocus, worktreeLabels } from "../static/envs.js";
+import { ALL_ENVS, DEV_APP, DEV_TEST, ENV_FILTER_MIN, FOCUS_FACETS, envList, filterEnvs, defaultEnv, pickEnv, envFromParams, testsFromParams, namesMode, firstFocus, onlyAppMode, dropLegacyFocus, isWorktree, nextFocus, worktreeLabels } from "../static/envs.js";
 
 test("constants", () => {
   assert.equal(ALL_ENVS, "*");
@@ -55,6 +55,20 @@ test("namesMode: mode=, tests= and the old dev/* envs name a mode", () => {
   assert.equal(namesMode(new URLSearchParams("env=dev/app")), true);
   assert.equal(namesMode(new URLSearchParams("env=dev/test")), true);
   assert.equal(namesMode(new URLSearchParams("env=local/dev&repo=r")), false);
+});
+test("firstFocus: a link that names only app mode never opens on test data", () => {
+  const app = { tests: false, constraints: { env: "gcp/staging" } };
+  const tests = { tests: true, constraints: { env: "local/dev" } };
+  const only = new URLSearchParams("mode=app");
+  assert.equal(onlyAppMode(only), true);
+  assert.equal(onlyAppMode(new URLSearchParams("mode=app&env=local/dev")), false);
+  assert.equal(onlyAppMode(new URLSearchParams("mode=tests")), false);
+  assert.equal(onlyAppMode(new URLSearchParams("")), false);
+  const open = { tests: false, constraints: {}, open: true };
+  assert.deepEqual(firstFocus(open, tests), { tests: false, constraints: {} });
+  assert.deepEqual(firstFocus(open, app), app); // the app's place is kept
+  assert.deepEqual(firstFocus(open, null), { tests: false, constraints: {} });
+  assert.equal(firstFocus(tests, app), tests); // a link with a place of its own
 });
 test("filterEnvs matches case-insensitively", () => {
   assert.deepEqual(filterEnvs(["local/dev", "local/test", "gcp/staging"], "TEST"), ["local/test"]);

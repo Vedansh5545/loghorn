@@ -98,13 +98,12 @@ function showError(msg) {
 }
 
 // notice is a message that the first result must not clear (a view that is no
-// longer on offer, say): clearError shows it once instead.
+// longer on offer, say): clearError shows it instead, until the first load ends.
 let notice = "";
 
 function clearError() {
   if (notice) {
     showError(notice);
-    notice = "";
     return;
   }
   $("error").hidden = true;
@@ -2045,6 +2044,8 @@ function enterMode(src, q) {
   clearExplore();
   syncBar();
   syncView();
+  // The SQL of the state left must neither land later nor stay in the box.
+  if (state.view === "sql") showSQL(state.sql, { tests: focus.tests, run: false });
 }
 
 // switchMode is enterMode plus the list and schema loads. It returns false
@@ -2970,8 +2971,13 @@ let shownRequest = ""; // the request (JSON) of the results on screen
 // must follow too.
 let pendingRange = false;
 
+// sqlWaits: Apply is green only because SQL from a link or a remembered state
+// waits for it. The URL holds that query, so leaving it loses nothing.
+let sqlWaits = false;
+
 function markPending(ranged = false) {
   if (ranged) pendingRange = true;
+  sqlWaits = false;
   $("run-query").classList.add("pending");
 }
 
@@ -2981,6 +2987,7 @@ function markPending(ranged = false) {
 export async function runQuery() {
   const ranged = pendingRange;
   pendingRange = false;
+  sqlWaits = false;
   $("run-query").classList.remove("pending");
   if (ranged) reloadLists();
   return runResults();
@@ -3018,7 +3025,11 @@ async function runResultsIn() {
     // The one place that decides whether SQL runs: Apply, or a view taken from
     // an AI client, marked this history entry with its text. A link didn't.
     const run = mayRunSQL(history.state, state.sql);
-    if (state.sql && !run) markPending();
+    if (state.sql && !run) {
+      markPending();
+      sqlWaits = true;
+    }
+    if (!run) setRail("query"); // the box and Apply, which the user needs now
     return showSQL(state.sql, { tests: focus.tests, run });
   }
   if (state.view === "aggregate") {
@@ -5268,7 +5279,7 @@ function watchEvents() {
 // was refused, or has no value yet), a metric with no field yet, or an open
 // dialog or column menu.
 function unsavedEdits() {
-  return $("run-query").classList.contains("pending")
+  return ($("run-query").classList.contains("pending") && !sqlWaits)
     || allTriples().some((t) => t.path && !t.filter && !untouchedDraft(t))
     || metricRows.some((r) => !metricReady(r))
     || !$("col-menu").hidden
@@ -5392,6 +5403,8 @@ async function init() {
     await start();
   } finally {
     carry = null; // a legacy trace or agg URL's view is in the state now
+    if (notice) showError(notice); // also when no loader cleared the banner
+    notice = "";
     markStarted();
   }
   rebuildExplore();

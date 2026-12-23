@@ -71,6 +71,20 @@ export function namesMode(p) {
   return p.has("mode") || p.has("tests") || isLegacyEnv(p.get("env"));
 }
 
+// onlyAppMode reports whether p names app mode (mode=app) and no place in
+// it, as the URL of a view an AI client shows does.
+export function onlyAppMode(p) {
+  return p.get("mode") === "app" && !FOCUS_FACETS.some((fc) => p.has(fc));
+}
+
+// firstFocus is the focus a page opens with on a URL that names f, when its
+// app's remembered focus is recalled (null: none). A URL that names only app
+// mode (f.open) keeps the remembered place, unless that is of test mode.
+export function firstFocus(f, recalled) {
+  if (!f.open) return f;
+  return recalled && !recalled.tests ? recalled : { tests: false, constraints: {} };
+}
+
 // LEGACY_KEYS are the focus parameters an older page wrote, read for one
 // release and dropped: run and at (runs are gone), tests (testsFromParams
 // reads it as a mode first), and host and commit (the focus is env, repo
