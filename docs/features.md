@@ -17,7 +17,7 @@ When an item ships, change its status and add the commit or plan that delivered 
 | Dataset name (`Pagestats`) | Shows the table being queried | **done** | The stream picker in the sidebar. |
 | ✎ rename / edit dataset | Edits the dataset's metadata | **todo** | Could edit a stream's display name and description in the schema TOML. |
 | Show dataset description | Expands a prose description of the table | **todo** | Needs a `description` field in the stream schema. |
-| View-type dropdown (`Time Series`) | Picks Samples / Table / Time Series / Pie / Distribution, etc. | **partial** | Samples, Table and Graph tabs. The graph draws lines or stacked areas (Chart; stacked only for count or sum). Missing: distribution (histogram), pie. |
+| View-type dropdown (`Time Series`) | Picks Samples / Table / Time Series / Pie / Distribution, etc. | **partial** | Samples, Table and Graph tabs. The graph draws lines or stacked areas (Chart; stacked only for count or sum). The SQL view draws a query's result as lines, bars or a timeline. Missing: distribution (histogram), pie. |
 
 ## Actions bar
 

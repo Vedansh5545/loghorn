@@ -54,6 +54,12 @@ export function defaultChart(type, columns) {
   return { type, x, y: y ? [y] : [], ...(series ? { series } : {}) };
 }
 
+// chartIsBlank: chart names no column at all, as one picked before the query
+// ever ran.
+export function chartIsBlank(chart) {
+  return !!chart && !chart.x && !(chart.y && chart.y.length) && !chart.series && !chart.label && !chart.start && !chart.end;
+}
+
 // formatNumber writes a chart's number: whole ones in full, others short.
 export function formatNumber(v, locale) {
   const a = Math.abs(v);
@@ -128,7 +134,7 @@ function drawBars(container, chart) {
   }
   const box = div("bars");
   chart.x.forEach((x, j) => {
-    const name = chart.x_kind === "number" ? String(x) : x;
+    const name = x; // a text, also of a number
     const label = div("bars-label", name);
     label.title = name;
     const group = div("bars-group");

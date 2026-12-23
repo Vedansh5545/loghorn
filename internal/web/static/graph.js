@@ -52,8 +52,9 @@ function yTicks(lo, hi, count, integer) {
 
 const pad2 = (n) => String(n).padStart(2, "0");
 const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
-const TIME_STEPS = [SEC, 2 * SEC, 5 * SEC, 10 * SEC, 15 * SEC, 30 * SEC, MIN, 2 * MIN, 5 * MIN, 10 * MIN,
-  15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY];
+const TIME_STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, SEC, 2 * SEC, 5 * SEC, 10 * SEC, 15 * SEC, 30 * SEC, MIN, 2 * MIN, 5 * MIN, 10 * MIN,
+  15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY];
+const MONTH_STEPS = [1, 2, 3, 6]; // beyond them, years
 
 // clockOf reads the moment ms as a local clock shows it. A zoneless time (a
 // SQL DATE or TIMESTAMP) is written as if in UTC, and is read back so.
@@ -84,8 +85,9 @@ const today = () => clockOf(Date.now(), false);
 // the step needs.
 export function xTicks(t0, t1, pixels, zoneless = false) {
   const want = Math.max(2, Math.floor(pixels / 90));
-  const span = Math.max(t1 - t0, SEC);
-  const step = TIME_STEPS.find((s) => span / s <= want) || TIME_STEPS[TIME_STEPS.length - 1];
+  const span = t1 - t0 || SEC;
+  const step = TIME_STEPS.find((s) => span / s <= want);
+  if (!step) return monthTicks(t0, t1, want, zoneless);
   // Align ticks to local time, so hour and day ticks land on the hour and midnight.
   const off = zoneless ? 0 : -new Date(t0).getTimezoneOffset() * MIN;
   let t = Math.ceil((t0 + off) / step) * step - off;
@@ -96,7 +98,7 @@ export function xTicks(t0, t1, pixels, zoneless = false) {
     let label;
     if (step >= DAY) label = dateLabel(d);
     else {
-      label = clockLabel(d, step < MIN);
+      label = clockLabel(d, step < MIN) + (step < SEC ? "." + String(d.ms).padStart(3, "0") : "");
       // Date-prefix the first tick when it is not today, and each day change.
       if (prev ? !sameDay(d, prev) : !sameDay(d, today())) {
         label = dateLabel(d) + " " + label;
@@ -104,6 +106,22 @@ export function xTicks(t0, t1, pixels, zoneless = false) {
     }
     ticks.push({ t, label });
     prev = d;
+  }
+  // Nothing round lies between two moments this close: name the first.
+  return ticks.length ? ticks : [{ t: t0, label: dateTime(t0, zoneless) }];
+}
+
+// monthTicks are at most about want ticks on the first of a month, or of a
+// year, with the year in the label.
+function monthTicks(t0, t1, want, zoneless) {
+  const a = clockOf(t0, zoneless), b = clockOf(t1, zoneless);
+  const first = a.y * 12 + a.mo, months = b.y * 12 + b.mo - first;
+  const step = MONTH_STEPS.find((s) => months / s <= want) || 12 * Math.max(1, Math.ceil(niceStep(months / 12 / want)));
+  const ticks = [];
+  for (let m = Math.ceil(first / step) * step; m <= first + months; m += step) {
+    const y = Math.floor(m / 12), mo = m % 12;
+    const t = zoneless ? Date.UTC(y, mo, 1) : new Date(y, mo, 1).getTime();
+    if (t >= t0 && t <= t1) ticks.push({ t, label: step % 12 ? y + "-" + pad2(mo + 1) : String(y) });
   }
   return ticks;
 }
@@ -196,11 +214,38 @@ export function onWidth(container, box, draw) {
 }
 
 // numberTicks are the round numbers between lo and hi, about one per
-// `pixels / 90`.
-function numberTicks(lo, hi, pixels, format) {
-  if (lo === hi) return [{ t: lo, label: format(lo) }];
-  return yTicks(lo, hi, Math.max(2, Math.floor(pixels / 90)), false)
-    .filter((t) => t >= lo && t <= hi).map((t) => ({ t, label: format(t) }));
+// `pixels / 90`, written as finely as their step needs. whole: the numbers are
+// whole, so no tick lies between two.
+export function numberTicks(lo, hi, pixels, whole) {
+  const want = Math.max(2, Math.floor(pixels / 90));
+  let step = niceStep((hi - lo) / want);
+  if (whole) step = Math.max(1, Math.ceil(step));
+  // One digit more than the step's first, for 2.5.
+  const digits = Math.min(20, Math.max(0, 1 - Math.floor(Math.log10(step))));
+  const label = (v) => v.toLocaleString(undefined, { maximumFractionDigits: whole ? 0 : digits });
+  if (lo === hi) return [{ t: lo, label: whole ? label(lo) : String(lo) }];
+  const ticks = [];
+  for (let i = 0; i <= want; i++) {
+    const t = Number(((Math.ceil(lo / step - 1e-9) + i) * step).toPrecision(17));
+    if (t <= hi + step * 1e-9) ticks.push({ t, label: label(t) });
+  }
+  return ticks;
+}
+
+// lineRuns are the places of values that a line joins, each run apart from the
+// next: it never crosses a null. With joined false every point is its own.
+export function lineRuns(values, joined) {
+  const runs = [];
+  let run = null;
+  values.forEach((v, j) => {
+    if (v === null || v === undefined) {
+      run = null;
+      return;
+    }
+    if (!run || !joined) runs.push(run = []);
+    run.push(j);
+  });
+  return runs;
 }
 
 function plot(chart, width, starts, series, format, { integer, stacked, numeric, zoneless, joined, dots }) {
@@ -241,7 +286,7 @@ function plot(chart, width, starts, series, format, { integer, stacked, numeric,
     t.textContent = labels[i];
     grid.append(t);
   });
-  for (const tk of numeric ? numberTicks(t0, t1, plotW, format) : xTicks(t0, t1, plotW, zoneless)) {
+  for (const tk of numeric ? numberTicks(t0, t1, plotW, starts.every(Number.isInteger)) : xTicks(t0, t1, plotW, zoneless)) {
     const xx = Math.round(x(tk.t)) + 0.5;
     grid.append(svgEl("line", { x1: xx, x2: xx, y1: PAD.top + plotH, y2: PAD.top + plotH + 4 }));
     const t = svgEl("text", { x: xx, y: HEIGHT - 6, "text-anchor": "middle" });
@@ -258,20 +303,16 @@ function plot(chart, width, starts, series, format, { integer, stacked, numeric,
     const g = svgEl("g", { class: "graph-series" });
     g.style.stroke = seriesColor(s, i);
     g.style.fill = seriesColor(s, i);
+    const at = (j) => [x(starts[j]).toFixed(1), y(s.values[j]).toFixed(1)];
     let d = "";
-    let run = 0;
-    s.values.forEach((v, j) => {
-      const isNull = v === null || v === undefined;
-      const lonely = !isNull && (!joined || (run === 0 && (j + 1 >= s.values.length || s.values[j + 1] === null || s.values[j + 1] === undefined)));
-      if (isNull) {
-        run = 0;
-        return;
+    for (const run of lineRuns(s.values, joined)) {
+      if (run.length > 1) d += "M" + run.map((j) => at(j).join(" ")).join("L");
+      if (run.length > 1 && !dots) continue;
+      for (const j of run) {
+        const [cx, cy] = at(j);
+        g.append(svgEl("circle", { cx, cy, r: 2.5, class: "graph-dot" }));
       }
-      const px = x(starts[j]).toFixed(1), py = y(v).toFixed(1);
-      if (lonely || dots) g.append(svgEl("circle", { cx: px, cy: py, r: 2.5, class: "graph-dot" }));
-      if (!lonely) d += (run === 0 ? "M" : "L") + px + " " + py;
-      run++;
-    });
+    }
     if (d) g.append(svgEl("path", { d, class: "graph-line" }));
     svg.append(g);
   }

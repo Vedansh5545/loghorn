@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // The most that a SQL view's chart draws.
@@ -48,8 +49,8 @@ type sqlChart struct {
 	Zoneless bool `json:"zoneless,omitempty"`
 	// Of a timeline: its rows by start, and the span of time that they cover.
 	Rows []chartRow `json:"rows,omitempty"`
-	From float64    `json:"from,omitempty"`
-	To   float64    `json:"to,omitempty"`
+	From float64    `json:"from"`
+	To   float64    `json:"to"`
 }
 
 type chartSeries struct {
@@ -173,13 +174,22 @@ func (r chartResult) column(name string) (int, error) {
 	}
 	var names []string
 	for _, c := range r.cols[:min(len(r.cols), maxNamedColumns)] {
-		names = append(names, c.Name)
+		names = append(names, printable(c.Name))
 	}
 	more := ""
 	if n := len(r.cols) - len(names); n > 0 {
 		more = fmt.Sprintf(" and %d more", n)
 	}
 	return 0, fmt.Errorf("there is no column %q; the result has %s%s", name, strings.Join(names, ", "), more)
+}
+
+// printable is a column's name for a message, quoted when it holds what doesn't
+// print: SELECT * takes its names from the recorded programs.
+func printable(name string) string {
+	if strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		return strconv.Quote(name)
+	}
+	return name
 }
 
 // number finds the column called name, which must hold numbers.
@@ -254,19 +264,19 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 		num    float64 // of a time or a number
 		values map[int]*float64
 	}
-	points := map[any]*point{}
+	points := map[string]*point{} // by the text of x: a float64 can't tell big ids apart
 	var order []*point
 	groups := map[any]int{} // a value of the series column -> its place
 	var groupNames []string
 	dropped := 0
 	for _, row := range r.rows {
-		x, num, ok := row[xi], 0.0, true
-		if kind == kindText {
-			ok = x != nil
-			x = cellText(x)
-		} else {
-			num, ok = place(x, kind)
-			x = num
+		key, num, ok := cellText(row[xi]), 0.0, row[xi] != nil
+		if kind != kindText {
+			num, ok = place(row[xi], kind)
+		}
+		x := any(num)
+		if c.Type == "bar" {
+			x = key // a name, also when it is a number
 		}
 		if !ok {
 			dropped++
@@ -274,17 +284,17 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 		}
 		g := 0
 		if si >= 0 {
-			key := row[si]
-			if _, seen := groups[key]; !seen {
-				groups[key] = len(groups)
-				groupNames = append(groupNames, cellText(key))
+			v := row[si]
+			if _, seen := groups[v]; !seen {
+				groups[v] = len(groups)
+				groupNames = append(groupNames, cellText(v))
 			}
-			g = groups[key]
+			g = groups[v]
 		}
-		p := points[x]
+		p := points[key]
 		if p == nil {
 			p = &point{x: x, num: num, values: map[int]*float64{}}
-			points[x] = p
+			points[key] = p
 			order = append(order, p)
 		}
 		if _, twice := p.values[g*len(ys)]; twice {
@@ -310,7 +320,7 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 		notes = append(notes, emptyNote(dropped, c.X))
 	}
 	if kind != kindText {
-		slices.SortFunc(order, func(a, b *point) int {
+		slices.SortStableFunc(order, func(a, b *point) int {
 			switch {
 			case a.num < b.num:
 				return -1
@@ -330,8 +340,18 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 		for i, p := range order {
 			times[i] = p.num
 		}
-		if gaps, out.Joined = missingBuckets(times); !out.Joined {
+		var step float64
+		step, gaps, out.Joined = missingBuckets(times)
+		switch {
+		case len(times) == 1:
+		case !out.Joined && len(times) == 2:
+			notes = append(notes, fmt.Sprintf("the points are not joined: with only two times in %q, a gap can't be told from a step", c.X))
+		case !out.Joined:
 			notes = append(notes, fmt.Sprintf("the points are not joined: the times in %q are not evenly spaced, so a gap can't be told from a pause. time_bucket gives even times", c.X))
+		default:
+			// Buckets that are all far apart look like wider ones, so say
+			// what was taken for the step.
+			notes = append(notes, fmt.Sprintf("the line joins points %s apart, the smallest step in %q, and breaks at a longer one", stepText(step), c.X))
 		}
 	}
 	out.Series = make([]chartSeries, n)
@@ -366,11 +386,15 @@ const (
 )
 
 // missingBuckets takes the bucket of sorted, distinct times as the smallest
-// step between two, and returns, by the place of the time after it, one bucket
-// of each gap. ok is false when the times are not whole steps apart. The
-// length of a day and a month varies, so their steps have slack.
-func missingBuckets(times []float64) (gaps map[int]float64, ok bool) {
-	step := math.Inf(1)
+// step between two, and returns it and, by the place of the time after it, one
+// bucket of each gap. ok is false when the times are not whole steps apart, or
+// are only two, which could be any number of steps apart. The length of a day
+// and a month varies, so their steps have slack.
+func missingBuckets(times []float64) (step float64, gaps map[int]float64, ok bool) {
+	if len(times) == 2 {
+		return 0, nil, false
+	}
+	step = math.Inf(1)
 	for i := 1; i < len(times); i++ {
 		step = min(step, times[i]-times[i-1])
 	}
@@ -378,7 +402,7 @@ func missingBuckets(times []float64) (gaps map[int]float64, ok bool) {
 	switch {
 	case step >= 28*dayMS:
 		slack, perStep = dayMS, 3*dayMS // 28 to 31 days
-	case step >= 23*hourMS:
+	case step >= 23*hourMS && math.Abs(step-math.Round(step/dayMS)*dayMS) <= hourMS:
 		step = math.Round(step/dayMS) * dayMS
 		slack = hourMS
 	case step < 10:
@@ -389,13 +413,35 @@ func missingBuckets(times []float64) (gaps map[int]float64, ok bool) {
 		d := times[i] - times[i-1]
 		k := math.Round(d / step)
 		if k < 1 || math.Abs(d-k*step) > slack+k*perStep {
-			return nil, false
+			return 0, nil, false
 		}
 		if k > 1 {
 			gaps[i] = times[i-1] + step
 		}
 	}
-	return gaps, true
+	return step, gaps, true
+}
+
+// stepText is a step of ms milliseconds in words: "5 minutes".
+func stepText(ms float64) string {
+	if ms >= 28*dayMS {
+		if n := math.Round(ms / (30.4 * dayMS)); n > 1 {
+			return fmt.Sprintf("about %v months", n)
+		}
+		return "about a month"
+	}
+	for _, u := range []struct {
+		ms   float64
+		name string
+	}{{dayMS, "day"}, {hourMS, "hour"}, {60e3, "minute"}, {1e3, "second"}} {
+		if n := ms / u.ms; n >= 1 && n == math.Trunc(n) {
+			if n == 1 {
+				return "1 " + u.name
+			}
+			return fmt.Sprintf("%v %ss", n, u.name)
+		}
+	}
+	return strconv.FormatFloat(ms, 'f', -1, 64) + " ms"
 }
 
 // timeline has a row for each row of the result that has a start.
@@ -531,8 +577,13 @@ func value(v any) *float64 {
 
 // cellText is v as the table writes it.
 func cellText(v any) string {
-	if v == nil {
+	switch x := v.(type) {
+	case nil:
 		return "NULL"
+	case float64: // as JavaScript does: 1000000, not 1e+06
+		if b, err := json.Marshal(x); err == nil {
+			return string(b)
+		}
 	}
 	return fmt.Sprint(v)
 }

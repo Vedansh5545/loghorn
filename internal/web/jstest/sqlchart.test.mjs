@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { chartFromQ, sqlFromQ } from "../static/viewstate.js";
-import { xTicks } from "../static/graph.js";
-import { barSpan, columnChoices, defaultChart, formatLength, formatNumber, zoneNote } from "../static/sqlchart.js";
+import { lineRuns, numberTicks, xTicks } from "../static/graph.js";
+import { barSpan, chartIsBlank, columnChoices, defaultChart, formatLength, formatNumber, zoneNote } from "../static/sqlchart.js";
 
 const cols = [["minute", "TIMESTAMPTZ"], ["svc", "VARCHAR"], ["n", "BIGINT"], ["p95", "DOUBLE"], ["ended", "TIMESTAMPTZ"], ["tags", "VARCHAR[]"]]
   .map(([name, type]) => ({ name, type }));
@@ -42,6 +42,44 @@ test("a zoneless time is labelled as written, wherever the page is", () => {
   const t0 = Date.UTC(2020, 0, 1), day = 86400000;
   assert.deepEqual(xTicks(t0, t0 + 2 * day, 270, true), [
     { t: t0, label: "01-01" }, { t: t0 + day, label: "01-02" }, { t: t0 + 2 * day, label: "01-03" }]);
+});
+
+const labels = (ticks) => ticks.map((k) => k.label);
+
+test("xTicks below a second", () => {
+  const t0 = Date.UTC(2020, 0, 1, 10);
+  assert.deepEqual(labels(xTicks(t0 + 100, t0 + 900, 450, true)), ["01-01 10:00:00.200", "10:00:00.400", "10:00:00.600", "10:00:00.800"]);
+  assert.equal(xTicks(t0 + 0.1, t0 + 0.4, 800, true).length, 1); // the start, when nothing round lies between
+  assert.equal(xTicks(t0 + 500, t0 + 500, 800, true).length, 1);
+});
+
+test("xTicks over months and years, with the year and never too many", () => {
+  const year = (y) => Date.UTC(y, 0, 1);
+  assert.deepEqual(labels(xTicks(Date.UTC(2023, 0, 9), year(2026), 720, true)), ["2023-07", "2024-01", "2024-07", "2025-01", "2025-07", "2026-01"]);
+  assert.deepEqual(labels(xTicks(year(1970), year(2026), 720, true)), ["1970", "1980", "1990", "2000", "2010", "2020"]);
+  for (const zoneless of [true, false]) assert.ok(xTicks(year(2026), Date.UTC(9999, 11, 31), 720, zoneless).length <= 9);
+});
+
+test("numberTicks", () => {
+  assert.deepEqual(labels(numberTicks(1, 3, 720, true)), ["1", "2", "3"]);
+  assert.deepEqual(labels(numberTicks(100.01, 100.05, 360, false)), ["100.01", "100.02", "100.03", "100.04", "100.05"]);
+  const big = numberTicks(88000000000000000, 88000000000000064, 360, true);
+  assert.ok(big.length >= 2 && big.length <= 5, String(big.length));
+  assert.equal(numberTicks(7, 7, 360, true)[0].label, "7");
+});
+
+test("lineRuns joins neighbours, never across a null", () => {
+  assert.deepEqual(lineRuns([1, 2, null, 3, undefined, 0, 5], true), [[0, 1], [3], [5, 6]]);
+  assert.deepEqual(lineRuns([1, 2, null, 3], false), [[0], [1], [3]]);
+  assert.deepEqual(lineRuns([null], true), []);
+});
+
+test("chartIsBlank: picked before the columns were known", () => {
+  assert.equal(chartIsBlank(chartFromQ({ type: "line" })), true);
+  assert.equal(chartIsBlank({ type: "timeline" }), true);
+  assert.equal(chartIsBlank(defaultChart("bar", [])), true);
+  assert.equal(chartIsBlank({ type: "line", x: "t", y: [] }), false);
+  assert.equal(chartIsBlank(null), false);
 });
 
 test("formatNumber", () => {

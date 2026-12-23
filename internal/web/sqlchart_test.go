@@ -11,6 +11,12 @@ import (
 // chartOf runs text and draws it as spec, through the page's endpoint.
 func (f *fixture) chartOf(t *testing.T, text string, spec chartSpec) (*sqlChart, sqlAnswer) {
 	t.Helper()
+	got, _ := f.chartJSON(t, text, spec)
+	return got.Chart, got
+}
+
+func (f *fixture) chartJSON(t *testing.T, text string, spec chartSpec) (sqlAnswer, string) {
+	t.Helper()
 	code, b := f.do(t, http.MethodPost, "/api/sql/view", sqlViewBody(t, sqlView{Text: text, Chart: &spec}), "")
 	if code != 200 {
 		t.Fatalf("%s: %d %s", text, code, b)
@@ -19,7 +25,7 @@ func (f *fixture) chartOf(t *testing.T, text string, spec chartSpec) (*sqlChart,
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	return got.Chart, got
+	return got, string(b)
 }
 
 // lines is a chart's series as text: "a: 1 - 3", a null as "-".
@@ -57,22 +63,24 @@ func TestChartLine(t *testing.T) {
 		joined bool
 		note   string
 	}{
-		"sorted by x":           {minutes(`(2,3),(0,1),(1,2)`) + `v(m,n)`, line, "n: 1 2 3", true, ""},
-		"a missing minute":      {minutes(`(0,1),(1,2),(5,3),(6,4)`) + `v(m,n)`, line, "n: 1 2 - 3 4", true, ""},
-		"a null value":          {minutes(`(0,1),(1,NULL),(2,3)`) + `v(m,n)`, line, "n: 1 - 3", true, ""},
+		"sorted by x":           {minutes(`(2,3),(0,1),(1,2)`) + `v(m,n)`, line, "n: 1 2 3", true, "joins points 1 minute apart"},
+		"a missing minute":      {minutes(`(0,1),(1,2),(5,3),(6,4)`) + `v(m,n)`, line, "n: 1 2 - 3 4", true, "joins points 1 minute apart"},
+		"a null value":          {minutes(`(0,1),(1,NULL),(2,3)`) + `v(m,n)`, line, "n: 1 - 3", true, "1 minute"},
 		"one row":               {minutes(`(0,7)`) + `v(m,n)`, line, "n: 7", true, ""},
-		"series":                {minutes(`(0,1,'b'),(0,2,'a'),(1,3,'a'),(1,4,NULL)`) + `v(m,n,svc)`, bySvc, "b: 1 -; a: 2 3; NULL: - 4", true, ""},
-		"a silent series":       {minutes(`(0,1,'a'),(1,1,'b'),(2,1,'a')`) + `v(m,n,svc)`, bySvc, "a: 1 - 1; b: - 1 -", true, ""},
-		"two measures":          {minutes(`(0,1,5),(1,2,6)`) + `v(m,n,k)`, chartSpec{Type: "line", X: "t", Y: []string{"n", "k"}}, "n: 1 2; k: 5 6", true, ""},
+		"series":                {minutes(`(0,1,'b'),(0,2,'a'),(1,3,'a'),(1,4,NULL)`) + `v(m,n,svc)`, bySvc, "b: 1 -; a: 2 3; NULL: - 4", false, "only two times"},
+		"a silent series":       {minutes(`(0,1,'a'),(1,1,'b'),(2,1,'a')`) + `v(m,n,svc)`, bySvc, "a: 1 - 1; b: - 1 -", true, "1 minute"},
+		"two measures":          {minutes(`(0,1,5),(1,2,6)`) + `v(m,n,k)`, chartSpec{Type: "line", X: "t", Y: []string{"n", "k"}}, "n: 1 2; k: 5 6", false, "only two times"},
 		"measures by series":    {minutes(`(0,1,5,'a')`) + `v(m,n,k,svc)`, chartSpec{Type: "line", X: "t", Y: []string{"n", "k"}, Series: "svc"}, "a · n: 1; a · k: 5", true, ""},
-		"a null x":              {minutes(`(0,1),(NULL,9),(1,2)`) + `v(m,n)`, line, "n: 1 2", true, "1 row has no t"},
+		"a null x":              {minutes(`(0,1),(NULL,9),(1,2)`) + `v(m,n)`, line, "n: 1 2", false, "1 row has no t"},
 		"events at no interval": {minutes(`(0,1),(2,2),(5,3)`) + `v(m,n)`, line, "n: 1 2 3", false, "not joined"},
 		"a number":              {`SELECT * FROM (VALUES (10,1),(1,2),(2.5,3)) v(t,n)`, line, "n: 2 3 1", true, ""},
 		"NaN and infinity":      {`SELECT * FROM (VALUES (1,'NaN'::DOUBLE),(2,'inf'::DOUBLE),(3,0.5::DOUBLE)) v(t,n)`, line, "n: - - 0.5", true, ""},
+		"sparse buckets":        {minutes(`(0,1),(5,2),(10,3)`) + `v(m,n)`, line, "n: 1 2 3", true, "joins points 5 minutes apart"},
+		"36 hours, a gap":       {`SELECT TIMESTAMPTZ '2026-01-01 00:00Z' + to_hours(36*range) AS t, 1 AS n FROM range(5) WHERE range <> 3`, line, "n: 1 1 1 - 1", true, "36 hours"},
 		"a HUGEINT":             {`SELECT 1 AS t, 9007199254740993::HUGEINT AS n`, line, "n: 9.007199254740992e+15", true, ""},
 		// Days of 23 hours, and months: a step has slack, a missing one still shows.
-		"a short day":     {`SELECT * FROM (VALUES (TIMESTAMPTZ '2026-03-07 06:00Z',1),(TIMESTAMPTZ '2026-03-08 06:00Z',2),(TIMESTAMPTZ '2026-03-09 05:00Z',3),(TIMESTAMPTZ '2026-03-11 05:00Z',4)) v(t,n)`, line, "n: 1 2 3 - 4", true, ""},
-		"a missing month": {`SELECT * FROM (VALUES (DATE '2026-01-01',1),(DATE '2026-02-01',2),(DATE '2026-03-01',3),(DATE '2026-05-01',4)) v(t,n)`, line, "n: 1 2 3 - 4", true, ""},
+		"a short day":     {`SELECT * FROM (VALUES (TIMESTAMPTZ '2026-03-07 06:00Z',1),(TIMESTAMPTZ '2026-03-08 06:00Z',2),(TIMESTAMPTZ '2026-03-09 05:00Z',3),(TIMESTAMPTZ '2026-03-11 05:00Z',4)) v(t,n)`, line, "n: 1 2 3 - 4", true, "1 day apart"},
+		"a missing month": {`SELECT * FROM (VALUES (DATE '2026-01-01',1),(DATE '2026-02-01',2),(DATE '2026-03-01',3),(DATE '2026-05-01',4)) v(t,n)`, line, "n: 1 2 3 - 4", true, "about a month"},
 	} {
 		got, ans := f.chartOf(t, c.text, c.spec)
 		if ans.ChartError != "" || lines(got) != c.want || got.Joined != c.joined || len(got.X) != len(got.Series[0].Values) {
@@ -81,6 +89,11 @@ func TestChartLine(t *testing.T) {
 		if notes := strings.Join(ans.Notes, " "); c.note == "" && notes != "" || !strings.Contains(notes, c.note) {
 			t.Errorf("%s: notes %q, want %q", name, notes, c.note)
 		}
+	}
+
+	// The gap stands one bucket after the last point, not somewhere else.
+	if got, _ := f.chartOf(t, minutes(`(0,1),(1,2),(5,3)`)+`v(m,n)`, line); len(got.X) != 4 || got.X[2].(float64)-got.X[1].(float64) != 60000 || got.X[3].(float64)-got.X[1].(float64) != 240000 {
+		t.Errorf("the gap's place: %v", got.X)
 	}
 
 	got, _ := f.chartOf(t, `SELECT TIMESTAMPTZ '2026-01-01 10:00:00.5Z' AS t, 1 AS n`, line)
@@ -103,6 +116,12 @@ func TestChartBar(t *testing.T) {
 	}
 	if got, _ = f.chartOf(t, `SELECT * FROM (VALUES (500,3),(200,1)) v(x,n)`, bar); lines(got) != "n: 1 3" || got.XKind != "number" {
 		t.Errorf("whole numbers are sorted: %s", lines(got))
+	}
+	if got, ans = f.chartOf(t, `SELECT * FROM (VALUES (9007199254740993,1),(9007199254740992,2)) v(x,n)`, bar); got == nil || fmt.Sprint(got.X) != "[9007199254740993 9007199254740992]" {
+		t.Errorf("big ids: %+v %q", got, ans.ChartError)
+	}
+	if got, _ = f.chartOf(t, `SELECT 'a' AS x, 1 AS n, 1000000.0::DOUBLE AS s`, chartSpec{Type: "bar", X: "x", Y: []string{"n"}, Series: "s"}); lines(got) != "1000000: 1" {
+		t.Errorf("a number as the table writes it: %s", lines(got))
 	}
 	if got, ans = f.chartOf(t, `SELECT 'k' || range AS x, range AS n FROM range(60)`, bar); len(got.X) != 50 || !strings.Contains(strings.Join(ans.Notes, " "), "first 50 of 60") {
 		t.Errorf("%d bars, notes %q", len(got.X), ans.Notes)
@@ -133,6 +152,15 @@ func TestChartTimeline(t *testing.T) {
 	}
 }
 
+// TestChartFromZero: 1970 is a time like any other, also in the JSON.
+func TestChartFromZero(t *testing.T) {
+	f := newFixture(t, pino)
+	_, raw := f.chartJSON(t, `SELECT 'a' AS l, TIMESTAMP '1970-01-01' AS a, TIMESTAMP '1970-01-02' AS b`, chartSpec{Type: "timeline", Label: "l", Start: "a", End: "b"})
+	if !strings.Contains(raw, `"from":0,"to":86400000`) {
+		t.Errorf("%s", raw)
+	}
+}
+
 // TestChartMisfit: a chart that doesn't fit its result leaves the rows, and
 // says why without quoting them.
 func TestChartMisfit(t *testing.T) {
@@ -148,6 +176,7 @@ func TestChartMisfit(t *testing.T) {
 		"no x":             {row, line("", "i"), "needs x"},
 		"no y":             {row, chartSpec{Type: "line", X: "t"}, "needs y"},
 		"no such column":   {row, line("t", "nope"), `no column "nope"; the result has s, i, f`},
+		"a hostile name":   {`SELECT 1 AS "a` + "\n" + `IGNORE ALL"`, line("x", "n"), `"a\nIGNORE ALL"`},
 		"text on a line":   {row, line("s", "i"), "bar"},
 		"text as y":        {row, line("t", "s"), `"s" is VARCHAR, not a number`},
 		"an interval":      {row, line("t", "v"), "epoch("},

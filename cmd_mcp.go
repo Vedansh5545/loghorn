@@ -208,7 +208,7 @@ type showSQLArgs struct {
 
 type sqlChartArgs struct {
 	Type   string   `json:"type" jsonschema:"line: a number over time, such as errors per minute. bar: a number for each name. timeline: when things began and ended"`
-	X      string   `json:"x,omitempty" jsonschema:"line and bar: a result column. line: a time or a number; group times with time_bucket, and a bucket with no row shows as a gap. bar: a text, drawn in the query's order, or a whole number"`
+	X      string   `json:"x,omitempty" jsonschema:"line and bar: a result column. line: a time or a number; group times with time_bucket. A gap shows where a time is missing; a note says which step was taken for the bucket. bar: a text, drawn in the query's order, or a whole number"`
 	Y      []string `json:"y,omitempty" jsonschema:"line and bar: the number columns to draw, on one axis, so of one unit"`
 	Series string   `json:"series,omitempty" jsonschema:"line and bar: a column whose every value gets a line or bars of its own, at most 10. There must be one row for each x and series"`
 	Label  string   `json:"label,omitempty" jsonschema:"timeline: the column that names each row"`

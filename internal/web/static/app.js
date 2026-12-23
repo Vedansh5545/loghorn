@@ -5392,6 +5392,11 @@ async function init() {
       state.sql = sqlFromQ({ text, base: state.sql && state.sql.base, chart });
       markPending();
     },
+    onFilled: (text, chart) => {
+      if (!state.sql) return;
+      state.sql = sqlFromQ({ ...state.sql, chart });
+      if (state.sql.text === text) saveURL(); // else an edit waits for Apply
+    },
     onChart: (chart) => {
       if (!state.sql) return; // no query yet: onEdit brings the chart along
       state.sql = sqlFromQ({ ...state.sql, chart });

@@ -134,13 +134,14 @@ a new line. `loghorn help query sql` lists the tables and columns.
   | Chart | Needs | Shows |
   | --- | --- | --- |
   | Line | X: a time or a number. Y: one or more numbers | a number over time |
-  | Bars | X: a text or a whole number. Y: one or more numbers | a number for each name, in the query's order; at most 50 bars |
+  | Bars | X: a text or a whole number. Y: one or more numbers | a number for each name; at most 50 bars. Texts keep the query's order, whole numbers are sorted |
   | Timeline | Label, Start: a time. End, if there is one | when things began and ended; at most 200 rows |
 
   **Series** splits a line or bars by a column's values, at most 10, with one row for each X and
-  series. A line breaks where a time bucket has no row, so silence shows as a gap: group times
-  with `time_bucket(INTERVAL 1 MINUTE, time)`. Uneven times have no bucket, so they are drawn as
-  points. Times are local, as in the page's graph; the table's are UTC. A result that was cut
+  series. Group times with `time_bucket(INTERVAL 1 MINUTE, time)`: the line then breaks where a
+  bucket has no row, so silence shows as a gap. The page takes the smallest step between two
+  times as the bucket and says which it took; when most buckets are empty that can be too wide.
+  Two times alone, or uneven ones, are drawn as points. Times are local, as in the page's graph; the table's are UTC. A result that was cut
   isn't drawn.
 
 ## Views from an AI client

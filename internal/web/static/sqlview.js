@@ -5,7 +5,7 @@
 // run (mayRunSQL).
 
 import { copyTableBar } from "./copy.js";
-import { columnChoices, defaultChart, drawSQLChart, dropChart } from "./sqlchart.js";
+import { chartIsBlank, columnChoices, defaultChart, drawSQLChart, dropChart } from "./sqlchart.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -20,7 +20,8 @@ let columnsOf = ""; // that query
 const NUMERIC = /^(U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|DOUBLE|FLOAT|DECIMAL)(\(.*\))?$/;
 
 // initSQLView wires the SQL box and the chart's controls: onEdit(text, chart)
-// as the user types, onChart(chart) as they pick, apply() on Ctrl+Enter (Enter
+// as the user types, onChart(chart) as they pick, onFilled(text, chart) when
+// the chart that ran with text, picked without columns, got them, apply() on Ctrl+Enter (Enter
 // is a new line).
 export function initSQLView(deps) {
   d = deps;
@@ -132,8 +133,20 @@ export async function showSQL(sql, { tests, run }) {
   $("sql-status").textContent = "Running…";
   abort = new AbortController();
   try {
-    const data = await d.api("POST", "/api/sql/view", { sql, tests }, { signal: abort.signal });
+    const signal = abort.signal;
+    let data = await d.api("POST", "/api/sql/view", { sql, tests }, { signal });
     if (mine !== seq) return;
+    // A chart picked before the columns were known gets them now.
+    const filled = chartIsBlank(sql.chart) ? defaultChart(sql.chart.type, data.columns) : null;
+    if (filled && !chartIsBlank(filled) && data.rows.length) {
+      data = await d.api("POST", "/api/sql/view", { sql: { ...sql, chart: filled }, tests }, { signal });
+      if (mine !== seq) return;
+      // An edit made meanwhile keeps its own chart.
+      if (chartIsBlank(chart)) {
+        chart = filled;
+        d.onFilled(text, chart);
+      }
+    }
     d.clearError();
     columns = data.columns;
     columnsOf = text;

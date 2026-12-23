@@ -943,9 +943,10 @@ or has not yet answered.
 - **Charts are data, not code.** A view names a chart's type and columns, and
   serve works it out of the rows (`sqlchart.go`), so the page and the tool get
   the same verdict. A misfit leaves the page its table and a reason; `show_sql`
-  refuses it, so that the model mends it. A line never crosses a missing time
+  refuses it, so that the model mends it. A line breaks at a missing time
   bucket: `GROUP BY minute` has no row for a silent minute, and a line across it
-  would hide the outage.
+  would hide the outage. The bucket is inferred, as the smallest step between two
+  times, so a note always names it.
 - **Alternatives:** a chart drawn by model-written code (it would run beside the
   user's records); rendering what the model computed (the user couldn't check
   it); more filter features (never enough for the next question); returning
