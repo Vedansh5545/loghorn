@@ -189,11 +189,12 @@ number x are new renderers.
 
 ### Concurrency
 
-`WithModel` takes `modelMu`'s write lock on every call, so each SQL query waits for
-the one running, and that wait ignores its deadline: in a trial `SELECT 1` with a
-3 s timeout came back after 6.9 s. The page would make this common. It takes the
-write lock only when the model's text changes, and the wait ends with the
-request's context. This also helps `query -sql`, and can land first by itself.
+`WithModel` took `modelMu`'s write lock on every call, so each SQL query waited for
+the one running, and that wait ignored its deadline: in a trial `SELECT 1` with a
+3 s timeout came back after 6.9 s. The page would make this common. Now queries
+on the same tables run together. Only a query that needs other tables (the other
+mode, or a changed field) waits, no longer than its timeout. The branch `sql-wait`
+has this as a change of its own, since it helps `query -sql` too.
 
 ## 2b. The `show_sql` tool
 
@@ -407,6 +408,6 @@ updates `mcpUsage`, `docs/guide/web-view.md` and the comment on `(*server).sql`.
 
 1. Is it fine that investigating uses `loghorn query -sql`, so records reach the
    model that way, while MCP returns none by default?
-2. Should the `WithModel` change land first, as its own fix?
+2. The `WithModel` fix is ready as its own small change. Land it first?
 3. Does loghorn need to protect records from other users of the same machine?
    `/api/query` is open to them today, whatever part 2 does.
