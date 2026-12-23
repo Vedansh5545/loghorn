@@ -253,6 +253,7 @@ func TestInstallVersion(t *testing.T) {
 		{"input wins over nightly", "v1.2.3", "nightly", "v1.2.3", false},
 		{"branch", "", "main", "v9.9.9", true},
 		{"major tag", "", "v1", "v9.9.9", true},
+		{"latest tag", "", "latest", "v9.9.9", true},
 		{"input at a commit", "v1.2.3", sha, "v1.2.3", false},
 		{"none", "", "", "v9.9.9", true},
 	} {
@@ -287,8 +288,9 @@ func TestInstallVersion(t *testing.T) {
 			if v := j.outputs()["version"]; v != tt.want {
 				t.Errorf("version output = %q, want %q", v, tt.want)
 			}
-			if tt.latest && !strings.Contains(out, "latest release, v9.9.9") {
-				t.Errorf("the log doesn't name the latest release:\n%s", out)
+			// At latest it is what was asked for, so nothing to explain.
+			if says := strings.Contains(out, "latest release, v9.9.9"); says != (tt.latest && tt.ref != "latest") {
+				t.Errorf("the log explains the latest release: %v\n%s", says, out)
 			}
 		})
 	}

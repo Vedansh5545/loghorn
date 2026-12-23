@@ -7,7 +7,7 @@ spans and metrics as an artifact. For an overview, and use without GitHub or log
 Swap a test step for the action:
 
 ```yaml
-- uses: jimbeveridge/loghorn/loghorn-ci@nightly
+- uses: jimbeveridge/loghorn/loghorn-ci@latest
   with:
     run: npm test
 ```
@@ -16,10 +16,10 @@ The action installs `loghorn-ci`, runs your command under `loghorn-ci collect`, 
 what arrived whether or not the command passed, and passes or fails as the command did.
 The command's output stays in the job log as before. No `serve` is needed.
 
-`@nightly` is the latest build of `main`, and changes often. There is no stable release
-yet. Once [there is one](https://github.com/jimbeveridge/loghorn/releases), use its tag
-(`@v1.2.3`) to stay on one version: the action installs the `loghorn-ci` of the release it
-is used at.
+`@latest` is the newest stable [release](https://github.com/jimbeveridge/loghorn/releases).
+Use a release's own tag (`@v0.1.0`) to stay on one version, or `@nightly` for the latest
+build of `main`, which changes often. The action installs the `loghorn-ci` of the release
+it is used at.
 
 Reading the artifacts back into loghorn (`loghorn import`) is not built yet
 ([#45](https://github.com/jimbeveridge/loghorn/issues/45)).
@@ -95,7 +95,7 @@ Everything in `output-dir` is uploaded, hidden files included, so you can send c
 reports to the same place:
 
 ```yaml
-- uses: jimbeveridge/loghorn/loghorn-ci@nightly
+- uses: jimbeveridge/loghorn/loghorn-ci@latest
   env:
     NODE_OPTIONS: --report-on-fatalerror --report-directory=${{ github.workspace }}/otel-out
   with:

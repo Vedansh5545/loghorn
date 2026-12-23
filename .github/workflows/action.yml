@@ -5,6 +5,8 @@ name: action
 on:
   workflow_dispatch:
   push:
+    # Not tags, which skip the path filters: release.yml tests those.
+    branches: ["**"]
     paths:
       - "loghorn-ci/**"
       - "cmd/loghorn-ci/**"

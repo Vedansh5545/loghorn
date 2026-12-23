@@ -6,6 +6,8 @@ name: packaging
 # Go or DuckDB and takes a minute.
 on:
   push:
+    # Not tags, which skip the path filters: release.yml tests those.
+    branches: ["**"]
     paths: &packaging
       - "packaging/**"
       - "LICENSE"
