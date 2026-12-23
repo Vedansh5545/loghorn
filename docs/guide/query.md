@@ -43,7 +43,7 @@ loghorn query '/?q=…'                            # no host: the running serve,
   and one process or one `loghorn run` is a filter on `"service.instance.id"` or
   `"loghorn.run.id"`.
   `loghorn help query sql` describes the tables, `loghorn help focus` the focus, and
-  `loghorn help query incident` walks through an incident with them. The answer is at most 1,000 rows unless `-limit` says more, never more than
+  `loghorn help query incident` finds why something broke with them, step by step. The answer is at most 1,000 rows unless `-limit` says more, never more than
   100,000, and a query that runs longer than 10 s (`-timeout`, at most 60 s) is stopped. Each value is cut to
   500 bytes (`-max-cell`) and rows past about 64 KiB are left out (`-max-bytes`); 0
   turns a cap off, and with `-o` both are off unless given. DESCRIBE, SHOW and

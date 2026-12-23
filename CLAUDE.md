@@ -50,7 +50,10 @@
   `loghorn help query <topic>`; only a concept several commands use
   (focus, tests) is a top-level `loghorn help <topic>`.
   `TestQueryUsageExamplesRun` runs every `loghorn query -sql` example in
-  both. Help that was asked for prints on stdout; a bad flag prints the
+  both. `help query incident` is also run, query by query, over apps whose
+  cause is known (`incident_help_test.go` finds each by a column name): a
+  changed query must still rank the cause first and show no change for the
+  healthy decoys. Help that was asked for prints on stdout; a bad flag prints the
   flag package's error and a one-line pointer on stderr (`newFlagSet`).
 - `loghorn docs` renders every help text as Markdown (`helpMarkdown` in
   `help_markdown.go`), so write help in its shape: indent what is typed

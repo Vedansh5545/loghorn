@@ -1,6 +1,6 @@
 # Ask loghorn in plain words: views and SQL through MCP — design
 
-**Date:** 2026-12-22 · **Status:** part 1 built, not merged; part 2 draft, revised after two reviews, not approved ·
+**Date:** 2026-12-22 · **Status:** parts 1 and 2 built, not merged ·
 **Issue:** #42 · **Decision:** D-054 (part 1)
 
 ## Why

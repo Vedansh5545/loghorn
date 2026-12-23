@@ -1,0 +1,395 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
+	"github.com/jimbeveridge/loghorn/internal/web"
+)
+
+// incidentApp is the app 'shop' over the hour that the queries of 'loghorn
+// help query incident' name: healthy from 13:30, in trouble from 14:00.
+type incidentApp struct {
+	t     *testing.T
+	spans []record.Record
+	logs  []string
+	n     int
+}
+
+type incidentSpan struct {
+	svc, name, kind string
+	trace, parent   string
+	at              time.Time
+	ms              float64
+	err             string // the status message; "" is no error
+	to              string // server.address
+	version, inst   string // 1.0.0 and <svc>-1 when empty
+	link            [2]string
+}
+
+func (a *incidentApp) id(width int) string {
+	a.n++
+	return fmt.Sprintf("%0*x", width, a.n)
+}
+
+// add records s and returns its span id.
+func (a *incidentApp) add(s incidentSpan) string {
+	a.t.Helper()
+	id := a.id(16)
+	if s.version == "" {
+		s.version = "1.0.0"
+	}
+	if s.inst == "" {
+		s.inst = s.svc + "-1"
+	}
+	m := map[string]any{
+		"trace_id": s.trace, "span_id": id, "parent_span_id": s.parent, "name": s.name, "kind": s.kind,
+		"start": s.at.Format(time.RFC3339Nano), "end": s.at.Add(time.Duration(s.ms * 1e6)).Format(time.RFC3339Nano),
+		"duration_ms": s.ms, "service.name": s.svc,
+		"otel.resource": map[string]any{"service.namespace": "shop", "service.version": s.version, "service.instance.id": s.inst},
+	}
+	if s.err != "" {
+		m["status"], m["status_message"] = "error", s.err
+	}
+	if s.to != "" {
+		m["attributes"] = map[string]any{"server.address": s.to}
+	}
+	if s.link[0] != "" {
+		m["links"] = []any{map[string]any{"trace_id": s.link[0], "span_id": s.link[1]}}
+	}
+	line, _ := json.Marshal(m)
+	r, ok := record.NormalizeSpan(line)
+	if !ok {
+		a.t.Fatalf("bad span %s", line)
+	}
+	a.spans = append(a.spans, r)
+	return id
+}
+
+func (a *incidentApp) log(svc, severity, message string, at time.Time) {
+	line, _ := json.Marshal(map[string]any{
+		"timestamp": at.Format(time.RFC3339Nano), "severity": severity, "message": message, "service.name": svc,
+		"otel.resource": map[string]any{"service.namespace": "shop", "service.version": "1.0.0", "service.instance.id": svc + "-1"},
+	})
+	a.logs = append(a.logs, string(line))
+}
+
+// requests calls f for four requests a minute over the hour.
+func (a *incidentApp) requests(f func(at time.Time, minute, k int, bad bool)) {
+	for m := range 60 {
+		for k := range 4 {
+			f(incidentStart.Add(time.Duration(m)*time.Minute+time.Duration(k)*14*time.Second), m, k, m >= 30)
+		}
+	}
+}
+
+var incidentStart = time.Date(2026, 1, 31, 13, 30, 0, 0, time.UTC)
+
+// serve answers 'loghorn query' over the app's records; ask runs the query of
+// the help that has the column named, and returns its rows by column.
+func (a *incidentApp) serve() (ask func(column string) []map[string]any) {
+	t := a.t
+	t.Helper()
+	testenv.SetHome(t, t.TempDir())
+	st := store.New(store.ModeLive)
+	for _, r := range a.spans {
+		st.Add(r, time.Time{})
+	}
+	if len(a.logs) > 0 {
+		f := filepath.Join(t.TempDir(), "app.log")
+		if err := os.WriteFile(f, []byte(strings.Join(a.logs, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Preload(st, []string{f}, config.Input{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Flush()
+	path := sockPath(t)
+	ln, err := sock.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	srv := &http.Server{Handler: web.New(web.Options{Store: st, ConfigBase: t.TempDir(), Now: func() time.Time { return now }, PID: 4001, Port: 5001, Started: now})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+	return func(column string) []map[string]any {
+		t.Helper()
+		var sql string
+		for _, e := range helpExamplesOf(incidentHelp) {
+			if strings.Contains(e.sql, "AS "+column) {
+				if sql != "" {
+					t.Fatalf("two queries of the help have %s", column)
+				}
+				sql = e.sql
+			}
+		}
+		if sql == "" {
+			t.Fatalf("no query of the help has %s", column)
+		}
+		r := runCLI(t, opts{sql: "@-", format: "jsonl"}, strings.NewReader(sql), path)
+		if r.code != 0 {
+			t.Fatalf("%s: exit %d %s", column, r.code, r.stderr)
+		}
+		var rows []map[string]any
+		for _, l := range strings.Split(strings.TrimSpace(r.stdout), "\n") {
+			var row map[string]any
+			if err := json.Unmarshal([]byte(l), &row); err != nil {
+				t.Fatalf("%s: %v in %q", column, err, l)
+			}
+			rows = append(rows, row)
+		}
+		return rows
+	}
+}
+
+// cells is a row's values of the columns, for comparing.
+func cells(row map[string]any, columns ...string) string {
+	var out []string
+	for _, c := range columns {
+		v, ok := row[c]
+		if !ok {
+			v = "no column " + c
+		}
+		out = append(out, fmt.Sprint(v))
+	}
+	return strings.Join(out, " ")
+}
+
+// where is the first row whose column has the value.
+func where(t *testing.T, rows []map[string]any, column, value string) map[string]any {
+	t.Helper()
+	for _, r := range rows {
+		if fmt.Sprint(r[column]) == value {
+			return r
+		}
+	}
+	t.Fatalf("no row has %s = %s in %v", column, value, rows)
+	return nil
+}
+
+func wantCells(t *testing.T, what string, row map[string]any, want string, columns ...string) {
+	t.Helper()
+	if got := cells(row, columns...); got != want {
+		t.Errorf("%s: %s = %q, want %q", what, strings.Join(columns, " "), got, want)
+	}
+}
+
+// pricing crashes. postgres never sent a span, geo sends one in five, and
+// profile always answers 404: all healthy.
+func TestIncidentHelpCrash(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr := a.id(32)
+		ms, e := 160.0, ""
+		if bad {
+			ms, e = 1200, "pricing unavailable"
+		}
+		p := a.add(incidentSpan{svc: "pay", name: "POST /pay", kind: "server", trace: tr, at: at, ms: ms, err: e})
+		a.add(incidentSpan{svc: "pay", name: "SELECT cart", kind: "client", trace: tr, parent: p, at: at, ms: 5, to: "postgres"})
+		x := a.add(incidentSpan{svc: "pay", name: "GET /geo", kind: "client", trace: tr, parent: p, at: at, ms: 8, to: "geo"})
+		if (m*4+k)%5 == 0 {
+			a.add(incidentSpan{svc: "geo", name: "GET /geo", kind: "server", trace: tr, parent: x, at: at, ms: 6})
+		}
+		x = a.add(incidentSpan{svc: "pay", name: "GET /profile", kind: "client", trace: tr, parent: p, at: at, ms: 8, err: "404", to: "profile"})
+		a.add(incidentSpan{svc: "profile", name: "GET /profile", kind: "server", trace: tr, parent: x, at: at, ms: 6})
+		if bad {
+			a.add(incidentSpan{svc: "pay", name: "GET /price", kind: "client", trace: tr, parent: p, at: at, ms: 1000, err: "timeout", to: "pricing"})
+			return
+		}
+		x = a.add(incidentSpan{svc: "pay", name: "GET /price", kind: "client", trace: tr, parent: p, at: at, ms: 30, to: "pricing"})
+		a.add(incidentSpan{svc: "pricing", name: "GET /price", kind: "server", trace: tr, parent: x, at: at, ms: 25})
+	})
+	a.log("pricing", "WARNING", "connection pool 96/100 in use", incidentStart.Add(28*time.Minute))
+	a.log("pricing", "INFO", "price list loaded", incidentStart)
+	ask := a.serve()
+
+	wantCells(t, "apps", ask("records")[0], "shop", "app_key")
+
+	rate := ask("minute")
+	if len(rate) != 60 {
+		t.Fatalf("%d minutes", len(rate))
+	}
+	first := -1
+	for i, r := range rate {
+		if fmt.Sprint(r["errors"]) != "0" {
+			first = i
+			break
+		}
+	}
+	if first != 30 {
+		t.Errorf("the rate changes at minute %d, want 30: %v", first, rate[max(0, first)])
+	}
+
+	wantCells(t, "compare", ask("err_pct_before")[0], "pay POST /pay 0 100", "service", "name", "err_pct_before", "err_pct_after")
+
+	deep := ask("fails_before")
+	wantCells(t, "deepest failure", deep[0], "pay GET /price pricing timeout 0 120", "service", "name", "callee", "status_message", "fails_before", "fails_after")
+	wantCells(t, "constant failure", where(t, deep, "callee", "profile"), "120 120", "fails_before", "fails_after")
+	for _, r := range deep {
+		if r["name"] == "POST /pay" {
+			t.Errorf("a span with a failed child isn't the deepest: %v", r)
+		}
+	}
+
+	silent := ask("silent_pct_before")
+	wantCells(t, "new silence", silent[0], "pay pricing 0 100", "caller", "callee", "silent_pct_before", "silent_pct_after")
+	wantCells(t, "never sent spans", where(t, silent, "callee", "postgres"), "100 100", "silent_pct_before", "silent_pct_after")
+	wantCells(t, "sampled", where(t, silent, "callee", "geo"), "80 80", "silent_pct_before", "silent_pct_after")
+
+	// The one whose records stopped comes first.
+	wantCells(t, "last records", ask("last_record")[0], "pricing pricing-1 1.0.0", "service", "instance", "version")
+
+	logs := ask("first_seen")
+	if len(logs) != 1 {
+		t.Errorf("only warnings and worse: %v", logs)
+	}
+	wantCells(t, "the suspect's logs", logs[0], "pricing WARNING connection pool 96/100 in use", "service", "severity", "message")
+}
+
+// inventory turned slow, and orders tries five times: the retries keep it so.
+func TestIncidentHelpRetryStorm(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr := a.id(32)
+		tries, ms, answer, e := 1, 80.0, 45.0, ""
+		if bad {
+			tries, ms, answer, e = 5, 2520, 900, "stock lookup failed"
+		}
+		o := a.add(incidentSpan{svc: "orders", name: "POST /order", kind: "server", trace: tr, at: at, ms: ms, err: e})
+		a.add(incidentSpan{svc: "orders", name: "INSERT order", kind: "client", trace: tr, parent: o, at: at, ms: 4, to: "postgres"})
+		for q := range tries {
+			c := incidentSpan{svc: "orders", name: "GET /stock", kind: "client", trace: tr, parent: o, at: at.Add(time.Duration(q) * 500 * time.Millisecond), ms: 60, to: "inventory"}
+			if bad {
+				c.ms, c.err = 500, "timeout"
+			}
+			x := a.add(c)
+			a.add(incidentSpan{svc: "inventory", name: "GET /stock", kind: "server", trace: tr, parent: x, at: c.at, ms: answer})
+		}
+	})
+	ask := a.serve()
+
+	calls := ask("per_request_before")
+	wantCells(t, "calls", calls[0], "orders inventory 1 5", "caller", "callee", "per_request_before", "per_request_after")
+	wantCells(t, "calls that didn't grow", where(t, calls, "callee", "postgres"), "1 1", "per_request_before", "per_request_after")
+
+	own := ask("own_ms_before")
+	wantCells(t, "own time", own[0], "inventory GET /stock 45 900", "service", "name", "own_ms_before", "own_ms_after")
+	for _, r := range own {
+		if f, _ := r["own_ms_after"].(float64); f < 0 {
+			t.Errorf("a child that outlives its parent: %v", r)
+		}
+	}
+}
+
+// catalog 1.5.0, rolled out from 14:00 to 14:04, makes a query slow. gateway
+// 2.1.0, out a minute earlier, is innocent.
+func TestIncidentHelpSlowRelease(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr := a.id(32)
+		ver, ms, gw := "1.4.2", 35.0, "2.0.0"
+		if m >= 30+4*(k%2) {
+			ver, ms = "1.5.0", 1200
+		}
+		if m >= 29 {
+			gw = "2.1.0"
+		}
+		inst := fmt.Sprintf("catalog-%d-%s", k%2, ver)
+		g := a.add(incidentSpan{svc: "gateway", name: "GET /products", kind: "server", trace: tr, at: at, ms: ms + 30, version: gw})
+		x := a.add(incidentSpan{svc: "gateway", name: "GET", kind: "client", trace: tr, parent: g, at: at, ms: ms + 25, to: "catalog", version: gw})
+		c := a.add(incidentSpan{svc: "catalog", name: "GET /products", kind: "server", trace: tr, parent: x, at: at, ms: ms + 20, version: ver, inst: inst})
+		a.add(incidentSpan{svc: "catalog", name: "SELECT products", kind: "client", trace: tr, parent: c, at: at, ms: ms, to: "postgres", version: ver, inst: inst})
+	})
+	ask := a.serve()
+
+	wantCells(t, "own time", ask("own_ms_before")[0], "catalog SELECT products", "service", "name")
+
+	vs := ask("p50_ms")
+	wantCells(t, "new version", where(t, vs, "version", "1.5.0"), "catalog 1220", "service", "p50_ms")
+	wantCells(t, "old version, same minutes", where(t, vs, "version", "1.4.2"), "catalog 55", "service", "p50_ms")
+	for _, r := range vs {
+		if r["version"] == "2.0.0" {
+			t.Errorf("gateway's old version had no request in those minutes: %v", r)
+		}
+	}
+}
+
+// orders 2.0.0 sends messages that mailer can't read; mailer didn't change,
+// and stops at 14:15.
+func TestIncidentHelpBadMessages(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr, ver, e := a.id(32), "1.9.0", ""
+		if bad {
+			ver, e = "2.0.0", "KeyError: currency"
+		}
+		o := a.add(incidentSpan{svc: "orders", name: "POST /orders", kind: "server", trace: tr, at: at, ms: 30, version: ver})
+		p := a.add(incidentSpan{svc: "orders", name: "send orders", kind: "producer", trace: tr, parent: o, at: at, ms: 4, version: ver})
+		if m < 45 {
+			a.add(incidentSpan{svc: "mailer", name: "process orders", kind: "consumer", trace: a.id(32), at: at.Add(400 * time.Millisecond), ms: 20, err: e, link: [2]string{tr, p}})
+		}
+	})
+	ask := a.serve()
+
+	sent := ask("messages_sent")
+	wantCells(t, "the new version's messages", where(t, sent, "version", "2.0.0"), "orders 120 60 60", "producer", "messages_sent", "messages_read", "reads_failed")
+	wantCells(t, "the old version's messages", where(t, sent, "version", "1.9.0"), "orders 120 120 0", "producer", "messages_sent", "messages_read", "reads_failed")
+	last := ask("last_record")
+	wantCells(t, "the version that was replaced", last[0], "orders 1.9.0", "service", "version")
+	wantCells(t, "the consumer that stopped", last[1], "mailer", "service")
+}
+
+// One of cart's three replicas restarts every two minutes; the others answer.
+func TestIncidentHelpOneReplica(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr, inst := a.id(32), fmt.Sprintf("cart-%d-a", k%3)
+		if bad && k%3 == 0 {
+			inst = fmt.Sprintf("cart-0-r%d", m/2)
+		}
+		a.add(incidentSpan{svc: "cart", name: "GET /cart", kind: "server", trace: tr, at: at, ms: 30, inst: inst})
+	})
+	ask := a.serve()
+
+	short := 0
+	rows := ask("last_record")
+	for _, r := range rows {
+		if strings.HasPrefix(fmt.Sprint(r["instance"]), "cart-0-r") {
+			short++
+		}
+	}
+	if short != 15 || len(rows) != 18 {
+		t.Errorf("%d restarts among %d instances, want 15 among 18", short, len(rows))
+	}
+}
+
+// Nothing happened at 14:00: no query may show a change.
+func TestIncidentHelpNothingWrong(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr := a.id(32)
+		p := a.add(incidentSpan{svc: "pay", name: "POST /pay", kind: "server", trace: tr, at: at, ms: 50})
+		a.add(incidentSpan{svc: "pay", name: "GET /profile", kind: "client", trace: tr, parent: p, at: at, ms: 8, err: "404", to: "profile"})
+	})
+	ask := a.serve()
+	for column, after := range map[string]string{"err_pct_before": "err_pct_after", "fails_before": "fails_after", "silent_pct_before": "silent_pct_after", "own_ms_before": "own_ms_after", "per_request_before": "per_request_after"} {
+		for _, r := range ask(column) {
+			if fmt.Sprint(r[column]) != fmt.Sprint(r[after]) {
+				t.Errorf("a change where there is none: %v", r)
+			}
+		}
+	}
+}

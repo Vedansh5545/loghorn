@@ -408,3 +408,13 @@ func TestMCPStdio(t *testing.T) {
 		t.Errorf("close: %v; stderr %q", err, errb.String())
 	}
 }
+
+// The model is sent to the method for a why question, and told what reading
+// records means: the tools themselves return none.
+func TestMCPInstructionsInvestigate(t *testing.T) {
+	for _, want := range []string{"'loghorn help query incident'", "in a shell", "go to your provider", "Without a shell"} {
+		if !strings.Contains(mcpInstructions, want) {
+			t.Errorf("the instructions lack %q", want)
+		}
+	}
+}

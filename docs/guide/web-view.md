@@ -179,3 +179,25 @@ time range, filters, search, grouping and metrics. When no view can express the 
 - **Limits.** The client doesn't know the values in your records, so a guessed value can
   match nothing. The page runs a SQL query again to show it, so its rows can be newer than the
   count the client got.
+
+### Finding why something broke
+
+Ask a client that has a shell (Claude Code, Codex) "why did checkout fail around 3pm?". It
+follows `loghorn help query incident`, which you can also work through by hand:
+
+1. Turn the question into a time range, an app and an environment.
+2. Compare the trouble with a healthy period before it.
+3. Follow the calls down to the deepest one that failed or slowed.
+4. Look for silence that is new: a crashed service sends no error, it stops.
+5. Look for what changed: a version, a restart, more calls per request.
+6. Test one explanation against its best rival.
+7. Report the cause, the evidence, how sure it is, what was ruled out and what is missing.
+
+- **It reads your records.** Unlike the tools above, `loghorn query -sql` returns rows, and
+  they go to the client's AI provider. Add `loghorn query` to what the client must ask before
+  running if you want to see each query first.
+- **Sharing the result.** The report holds its numbers in its text. A loghorn link in it opens
+  on your computer only; copy a table with the page's Copy button instead. Both can hold
+  values from your records, so read them before you send them.
+- **What it can't find.** A cause that no service recorded, such as a wrong answer with status
+  OK. When a service sends no data, the report names the last call to it and stops there.

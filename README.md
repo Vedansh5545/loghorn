@@ -163,13 +163,17 @@ other way round.
   every stored log and span. By default it returns at most 1,000 rows, cuts each value
   to 500 bytes and stops after 10 s, so one query can't flood the agent's context or
   tie up serve. The CLI teaches itself: `loghorn help query sql` describes the tables,
-  `loghorn help query incident` walks through an investigation step by step, and
+  `loghorn help query incident` is a method for finding why something broke, and
   `loghorn query -sql 'SELECT * FROM loghorn.tables'` lists what there is to read.
 - **Let it drive the page.** Ask in plain words ("show me the failed checkouts of the last
   hour") and the open web page shows them, with filters you can edit; Back returns to the
   view before. A question no filter can express is shown as the result of a SQL query, as a table or a chart. Add loghorn's MCP server once: `claude mcp add --scope user loghorn -- loghorn mcp`, or
   `codex mcp add loghorn -- loghorn mcp`. The agent gets the number of matches, not the
   records ([details](docs/guide/web-view.md#views-from-an-ai-client)).
+- **Ask why.** "Why did checkout fail around 3pm?" sends an agent with a shell through
+  a comparison with a healthy period, a hypothesis and a test of it, to a report you can paste
+  anywhere. For this it reads records, which go to its provider
+  ([details](docs/guide/web-view.md#finding-why-something-broke)).
 - **It sees its own branch.** Inside a git checkout, `loghorn query '<url>'` reads only
   that worktree's records in its environment, so an agent working on `fix-checkout`
   isn't misled by what `main` logged an hour ago. `loghorn here` shows that focus, and
@@ -197,7 +201,7 @@ This app's logs and traces are recorded by loghorn (`loghorn serve` is already
 running; never start it). To investigate a bug or a slow request:
 
 - Run the dev server or tests as `loghorn run -- <cmd>`; add `-filter` to print only failures.
-- `loghorn help query sql` describes the tables; `loghorn help query incident` shows a walkthrough.
+- `loghorn help query sql` describes the tables; `loghorn help query incident` finds why something broke, step by step.
 - Query with `loghorn query -sql '...'` (tables `logs`, `spans`; `-tests` for test runs),
   or run `loghorn query '<url>'` on a page URL I paste.
 - `loghorn here` shows this checkout's environment and branch; filter `-sql` on them.

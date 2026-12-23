@@ -947,6 +947,12 @@ or has not yet answered.
   bucket: `GROUP BY minute` has no row for a silent minute, and a line across it
   would hide the outage. The bucket is inferred, as the smallest step between two
   times, so a note always names it.
+- **Investigating is a method, not a tool.** A model has to read one answer to
+  choose the next question, so `loghorn help query incident` leads it through
+  `loghorn query -sql`, and says that those rows go to its provider. It is
+  written for one person debugging their own system (user, 2026-12-23): the
+  report carries its numbers as text, because a link opens on that computer
+  only.
 - **Alternatives:** a chart drawn by model-written code (it would run beside the
   user's records); rendering what the model computed (the user couldn't check
   it); more filter features (never enough for the next question); returning
