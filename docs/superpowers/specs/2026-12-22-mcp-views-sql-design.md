@@ -174,14 +174,17 @@ text or a whole number. serve checks the chart against the columns, for the
 tool and the page alike. When it doesn't fit, the page shows the table and
 says why.
 
-- Rows are sorted by x. A repeated (x, series) doesn't fit. A row with a null x is
+- Rows are sorted by x, but text bars keep the query's order. A repeated (x, series) doesn't fit. A row with a null x is
   dropped, with a note.
 - Series are the `y` columns times the values of `series`; more than 10 don't fit.
 - At most 50 bars and 200 timeline rows, with a note.
 - **A line breaks where a time bucket is missing or its value is null.** It never
   joins across a gap: `GROUP BY minute` returns no row for a silent minute, and a
-  line drawn across it would hide the outage.
-- A timeline row with no `end` is drawn open to the last time shown.
+  line drawn across it would hide the outage. The bucket is the smallest step
+  between two times; times that aren't whole steps apart are drawn as points.
+- A timeline row with no `end` is drawn open to the last time shown. With no `end`
+  column the rows are events, drawn as points.
+- In `show_sql` a chart that doesn't fit is refused, so that the model mends it.
 - A chart isn't drawn from a cut result, whose newest rows may be the ones lost.
 
 `graph.js` draws only time series on one shared axis, so `bar`, `timeline` and a

@@ -128,6 +128,20 @@ a new line. `loghorn help query sql` lists the tables and columns.
   itself: the page shows the query and waits for Apply. Reloading the page or going Back to a
   query you ran does run it again. A SQL view can't be saved as a favorite.
 - **Traces.** A value in a column named `trace_id` links to its trace.
+- **Charts.** Pick a **Chart** and Apply draws the result above its table. When a chart doesn't
+  fit the result, the page shows the table and says why.
+
+  | Chart | Needs | Shows |
+  | --- | --- | --- |
+  | Line | X: a time or a number. Y: one or more numbers | a number over time |
+  | Bars | X: a text or a whole number. Y: one or more numbers | a number for each name, in the query's order; at most 50 bars |
+  | Timeline | Label, Start: a time. End, if there is one | when things began and ended; at most 200 rows |
+
+  **Series** splits a line or bars by a column's values, at most 10, with one row for each X and
+  series. A line breaks where a time bucket has no row, so silence shows as a gap: group times
+  with `time_bucket(INTERVAL 1 MINUTE, time)`. Uneven times have no bucket, so they are drawn as
+  points. Times are local, as in the page's graph; the table's are UTC. A result that was cut
+  isn't drawn.
 
 ## Views from an AI client
 
@@ -144,7 +158,7 @@ ones", "graph their p95 by name". The client looks up the app and field names
 (`list_fields`), then sends the page a view (`show_view`): any of the page's views, with its
 time range, filters, search, grouping and metrics. When no view can express the question
 ("which operation got slower since noon?"), it writes a query and shows the result in the
-[SQL view](#sql-view) (`show_sql`). `serve` must be running.
+[SQL view](#sql-view) (`show_sql`), as a table or a chart. `serve` must be running.
 
 - **Where it shows.** On the loghorn page you used last, also when that tab is hidden. It
   opens in a new tab when no page is open or none answers within 2 seconds, and when the page

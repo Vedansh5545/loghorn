@@ -279,6 +279,41 @@ func TestMCPShowSQL(t *testing.T) {
 	}
 }
 
+// TestMCPShowSQLChart: the chart goes with the view, and one that doesn't fit
+// is refused in words a model can act on, which hold no record.
+func TestMCPShowSQLChart(t *testing.T) {
+	serveStore(t, markerLog(t))
+	c := newMCPClient(t, nonGitDir(t))
+	const byMessage = "SELECT message, count(*) AS n FROM logs GROUP BY message"
+	bar := map[string]any{"type": "bar", "x": "message", "y": []string{"n"}}
+	out, bad := c.call(t, "show_sql", map[string]any{"title": "Messages", "sql": byMessage, "chart": bar})
+	if bad || !strings.HasPrefix(out, "1 row, drawn as a bar chart, columns: message, n. ") || strings.Contains(out, "MARKER") {
+		t.Fatalf("show_sql (error %v):\n%s", bad, out)
+	}
+	_, link, _ := strings.Cut(out, "URL: ")
+	if u, err := url.Parse(strings.TrimSpace(link)); err != nil || !strings.Contains(u.Query().Get("q"), `"chart":{"type":"bar","x":"message","y":["n"]}`) {
+		t.Errorf("URL %s", link)
+	}
+	if out, bad := c.call(t, "show_sql", map[string]any{"title": "x", "sql": byMessage + " HAVING false", "chart": bar}); bad || !strings.HasPrefix(out, "0 rows, columns: ") {
+		t.Errorf("no rows (error %v): %s", bad, out)
+	}
+	opened := len(*c.opened)
+	for want, chart := range map[string]map[string]any{
+		"use a bar chart":     {"type": "line", "x": "message", "y": []string{"n"}},
+		`no column "minute"`:  {"type": "line", "x": "minute", "y": []string{"n"}},
+		"needs y":             {"type": "bar", "x": "message"},
+		"type":                {"type": "pie"},
+		"label, start or end": {"type": "bar", "x": "message", "y": []string{"n"}, "end": "n"},
+	} {
+		if out, bad := c.call(t, "show_sql", map[string]any{"title": "x", "sql": byMessage, "chart": chart}); !bad || !strings.Contains(out, want) || strings.Contains(out, "MARKER") {
+			t.Errorf("%v (error %v): %s", chart, bad, out)
+		}
+	}
+	if len(*c.opened) != opened {
+		t.Errorf("a refused chart opened %q", (*c.opened)[opened:])
+	}
+}
+
 // markerLog is a log whose every value holds MARKER.
 func markerLog(t *testing.T) string {
 	t.Helper()

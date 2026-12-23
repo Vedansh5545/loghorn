@@ -198,6 +198,9 @@
   (D-055): `mayRunSQL` (`viewstate.js`) lets it run only when the history
   entry's `ranSQL` equals the text, so call `showSQL` through `runResultsIn`
   only, and put values into the page with `textContent`.
+- A SQL view's chart is worked out in serve (`buildChart`, `sqlchart.go`), for
+  the page and `show_sql` alike; `sqlchart.js` only draws it. Its notes and
+  errors go to the model, so they name columns and counts, never a value.
 - Before checking a page in the browser, make sure the server you start is
   the one listening: a demo left on the port makes the new one exit with
   "address already in use" while the browser keeps showing the old build.

@@ -940,7 +940,14 @@ or has not yet answered.
   column names, and an error DuckDB may have filled with a record's value is
   replaced by its kind, told by type, never by text. This is a default, not a
   barrier: the row count of a query with a chosen condition can carry a value.
-- **Alternatives:** rendering what the model computed (the user couldn't check
+- **Charts are data, not code.** A view names a chart's type and columns, and
+  serve works it out of the rows (`sqlchart.go`), so the page and the tool get
+  the same verdict. A misfit leaves the page its table and a reason; `show_sql`
+  refuses it, so that the model mends it. A line never crosses a missing time
+  bucket: `GROUP BY minute` has no row for a silent minute, and a line across it
+  would hide the outage.
+- **Alternatives:** a chart drawn by model-written code (it would run beside the
+  user's records); rendering what the model computed (the user couldn't check
   it); more filter features (never enough for the next question); returning
   rows (a non-goal of #42; `loghorn query -sql` does it for an agent the user
   gave a shell).
