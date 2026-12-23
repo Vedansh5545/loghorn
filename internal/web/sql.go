@@ -58,7 +58,8 @@ type sqlRequest struct {
 // answer are left out (capCells, capBytes), with a note for each.
 // The tables hold the request's mode (tests) only; a query with no rows
 // gets a note when its mode has no records and the other has (modeHint).
-// It is served on serve's unix socket only: the page never sends SQL.
+// It is served on serve's unix socket only: the page's SQL goes to
+// /api/sql/view, whose limits a request can't raise.
 func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 	if !onUnixSocket(r) {
 		writeError(w, http.StatusForbidden, "SQL is answered only on serve's socket; use 'loghorn query -sql'")

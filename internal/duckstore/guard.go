@@ -101,7 +101,7 @@ func checkRefs(x any, ctes map[string]bool) error {
 	case map[string]any:
 		typ, _ := v["type"].(string)
 		if strings.HasSuffix(typ, "_NODE") && !queryNodes[typ] {
-			return fmt.Errorf("%s is not allowed: -sql only reads", strings.TrimSuffix(strings.TrimSuffix(typ, "_NODE"), "_QUERY"))
+			return fmt.Errorf("%s is not allowed: a query only reads", strings.TrimSuffix(strings.TrimSuffix(typ, "_NODE"), "_QUERY"))
 		}
 		switch typ {
 		case "TABLE_FUNCTION":
