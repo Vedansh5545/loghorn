@@ -209,6 +209,40 @@ func TestCapCellsRuneBoundary(t *testing.T) {
 	}
 }
 
+// TestSQLBesideASlowQuery: a query on the tables that a slow one reads runs
+// beside it; one on the other mode's tables waits, for its own timeout only,
+// and is told that it never started.
+func TestSQLBesideASlowQuery(t *testing.T) {
+	c, _ := sqlServer(t, 1)
+	slow := make(chan string, 1)
+	go func() {
+		resp, err := c.Post("http://loghorn/api/sql", "application/json",
+			strings.NewReader(`{"sql":"SELECT count(*) FROM range(10000000000) a, range(1000) b","timeout_ms":4000}`))
+		if err != nil {
+			slow <- err.Error()
+			return
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		slow <- string(b)
+	}()
+	time.Sleep(500 * time.Millisecond) // it holds the app tables by now
+	if resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT 1 AS n","timeout_ms":2500}`); resp.StatusCode != 200 || body != "n\n1\n" {
+		t.Errorf("same tables: %d %q", resp.StatusCode, body)
+	}
+	if resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT 1 AS n","tests":true,"timeout_ms":100}`); resp.StatusCode != 400 || !strings.Contains(body, "didn't start: it waited 100ms") {
+		t.Errorf("other tables: %d %q", resp.StatusCode, body)
+	}
+	select {
+	case body := <-slow:
+		t.Fatalf("the slow query ended before the checks did: %q", body)
+	default:
+	}
+	if body := <-slow; !strings.Contains(body, "ran longer than 4s") {
+		t.Errorf("slow query: %q", body)
+	}
+}
+
 func TestSQLTimeout(t *testing.T) {
 	c, _ := sqlServer(t, 1)
 	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT count(*) FROM range(10000000000) a","timeout_ms":50}`)

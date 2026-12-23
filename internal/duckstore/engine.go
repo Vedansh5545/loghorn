@@ -20,6 +20,7 @@ import (
 	"time"
 
 	duckdb "github.com/duckdb/duckdb-go/v2"
+	"golang.org/x/sync/semaphore"
 
 	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
@@ -91,12 +92,13 @@ type Engine struct {
 	warned                  map[string]bool          // warnings already given
 	ix                      *indexer                 // assigns records to _instances rows
 
-	// modelMu guards the table model's views: WithModel replaces them
-	// holding it, and queries over them hold it for reading. model is the
-	// DDL last applied.
-	modelMu sync.RWMutex
-	model   string
-	arch    archiveState
+	// modelSem guards the table model's views and model, the DDL last
+	// applied: WithModel replaces them holding all of it (modelShares), and
+	// a query over them holds one share. A semaphore, since a wait for it
+	// ends with the caller's context.
+	modelSem *semaphore.Weighted
+	model    string
+	arch     archiveState
 
 	// schemaMu keeps queries off the views while the writer changes what
 	// they read (archiving a day).
@@ -176,7 +178,7 @@ func open(in config.Input, warn func(string)) (*Engine, error) {
 	if warn == nil {
 		warn = func(string) {}
 	}
-	e := &Engine{connector: c, db: db, wc: wc, in: in, parser: adapter.New(in), warn: warn,
+	e := &Engine{modelSem: semaphore.NewWeighted(modelShares), connector: c, db: db, wc: wc, in: in, parser: adapter.New(in), warn: warn,
 		warned: map[string]bool{}}
 	e.cond = sync.NewCond(&e.mu)
 	e.ix = newIndexer(e.loadSession, e.loadTest)
