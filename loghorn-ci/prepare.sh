@@ -6,6 +6,7 @@
 #                                 a relative one is in the workspace
 #   LOGHORN_ACTION_ARTIFACT_NAME  empty for loghorn-<job>-<8 hex>
 #   LOGHORN_ACTION_GRPC, LOGHORN_ACTION_UPLOAD  true or false
+#   LOGHORN_ACTION_HTTP_PORT, LOGHORN_ACTION_GRPC_PORT  0 to 65535, or empty
 #
 # Outputs: output-dir (absolute, and made) and artifact-name.
 
@@ -31,6 +32,13 @@ case $LOGHORN_ACTION_UPLOAD in
 true | false) ;;
 *) fail "The action's upload must be true or false." ;;
 esac
+port() {
+	if [ -n "$2" ] && ! { [[ $2 =~ ^(0|[1-9][0-9]{0,4})$ ]] && [ "$2" -le 65535 ]; }; then
+		fail "The action's $1 must be 0 to 65535."
+	fi
+}
+port otlp-http-port "${LOGHORN_ACTION_HTTP_PORT:-}"
+port otlp-grpc-port "${LOGHORN_ACTION_GRPC_PORT:-}"
 
 # GitHub refuses these in an artifact's name, and would only say so after the
 # command had run.

@@ -49,7 +49,7 @@ func runCollect(t *testing.T, e serveEnv, extra ...string) result {
 	t.Helper()
 	dir := t.TempDir()
 	env := append([]string{"LOGHORN_TEST_HELPER=collect-child", "OTEL_SDK_DISABLED="}, extra...)
-	r := e.run(t, nil, env, "collect", "-output-dir", dir, "--", os.Args[0])
+	r := e.run(t, nil, env, "collect", "-otlp-http-port", "0", "-otlp-grpc-port", "0", "-output-dir", dir, "--", os.Args[0])
 	if r.code != 0 {
 		t.Fatalf("collect: code %d stderr %q", r.code, r.stderr)
 	}

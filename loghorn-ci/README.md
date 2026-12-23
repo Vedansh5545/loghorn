@@ -106,7 +106,7 @@ with these variables:
 
 | Variable | Value |
 |---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:4318`, or port 4317 with `-grpc` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:4318`, or port 4317 with `-grpc`, unless you set the ports |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf`, or `grpc` with `-grpc` |
 | `OTEL_EXPORTER_OTLP_INSECURE` | `true` |
 | `OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `otlp` |
@@ -118,9 +118,11 @@ with these variables:
   it uses a free one, puts that in `OTEL_EXPORTER_OTLP_ENDPOINT` and prints a message. An app
   that reads the variable is still captured. One that ignores it sends to whatever holds the
   default port. If only the other port is taken, it just says so.
-- **Your command can't open those ports itself** while `loghorn-ci` holds them. Tests that
-  start their own Collector or fake OTLP server on 4318 or 4317 would fail: start it on
-  another port, or in a step before this one.
+- **If your command opens one of those ports itself**, as tests with their own Collector or
+  fake OTLP server do, it would fail, because `loghorn-ci` already holds the port. Move
+  `loghorn-ci` with `-otlp-http-port` or `-otlp-grpc-port` (inputs of the same names in the
+  action). `0` picks a free port, if the command is pointed at that one. An app must then read `OTEL_EXPORTER_OTLP_ENDPOINT` to be
+  captured.
 - **Either port takes both HTTP and gRPC.** `-grpc` (the action's `grpc: true`) changes what
   the SDK is told to use.
 - **These replace your own values.** The per-signal endpoint and protocol variables, such as
@@ -149,7 +151,8 @@ Work through this in order. Report what you can't confirm instead of guessing.
       service. Then the endpoint must come from the variable.
 - [ ] Check whether the test command itself opens port 4318 or 4317: Docker Compose with a
       Collector, or a fake OTLP server in the tests. It would fail, since `loghorn-ci` holds
-      both. Move it to another port, or leave that step alone and say so.
+      both. Set `otlp-http-port: 0` (for 4318) or `otlp-grpc-port: 0` (for 4317) to move
+      `loghorn-ci` off that port. Then the app's endpoint must come from the variable.
 - [ ] Check that the SDK is shut down or flushed before each test process exits.
 - [ ] Check that `OTEL_*` variables reach the test process. Some tools drop variables they
       weren't told about, such as Turborepo (`passThroughEnv`) and tox (`pass_env`). Without

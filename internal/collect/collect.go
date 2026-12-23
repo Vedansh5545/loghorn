@@ -29,22 +29,26 @@ import (
 
 // Options is one collect.
 type Options struct {
-	Prog   string    // the program's name, for usage errors
-	Dir    string    // where the files go; made if missing
-	GRPC   bool      // the command's SDK is told to use gRPC
-	Args   []string  // the command
-	Stderr io.Writer // collect's own messages
+	Prog string // the program's name, for usage errors
+	Dir  string // where the files go; made if missing
+	GRPC bool   // the command's SDK is told to use gRPC
+	// Where to listen; 0 is a free port. Flags sets OpenTelemetry's defaults.
+	HTTPPort, GRPCPort int
+	Args               []string  // the command
+	Stderr             io.Writer // collect's own messages
 }
 
 // Flags registers collect's flags on fs into o.
 func Flags(fs *flag.FlagSet, o *Options) {
 	fs.StringVar(&o.Dir, "output-dir", "", "write the files to `DIR`, made if missing; files already in it are left alone (required)")
 	fs.BoolVar(&o.GRPC, "grpc", false, "tell the command's OpenTelemetry SDK to use gRPC instead of HTTP; an app whose code picks its exporter works either way")
+	fs.IntVar(&o.HTTPPort, "otlp-http-port", defaultHTTPPort, "OTLP/HTTP port; 0 picks a free one, or with -grpc opens none, as when the port is taken")
+	fs.IntVar(&o.GRPCPort, "otlp-grpc-port", defaultGRPCPort, "OTLP/gRPC port; 0 picks a free one, or without -grpc opens none, as when the port is taken")
 }
 
 // Usage is collect's help, without its flags, for the program named prog.
 func Usage(prog string) string {
-	return `Usage: ` + prog + ` collect -output-dir DIR [-grpc] [--] <command> [args...]
+	return `Usage: ` + prog + ` collect -output-dir DIR [flags] [--] <command> [args...]
 
 Run a command, receive the OpenTelemetry logs, spans and metrics it exports,
 and write them to files, exiting with the command's status. The command's own
@@ -55,7 +59,8 @@ is the command's.
 The command's OpenTelemetry SDK is pointed at collect through the standard
 OTEL_* variables. collect listens on this machine only, on OpenTelemetry's
 default ports 4318 and 4317; when the one it needs is taken, it uses a free
-port and says so.
+port and says so. A command that opens one of those ports itself needs collect
+on another: set -otlp-http-port or -otlp-grpc-port.
 
 Each signal that arrives gets a file of OTLP/JSON, one export request per
 line, and a summary file says how the run ended:
@@ -84,6 +89,10 @@ func (o Options) Check() error {
 		return errors.New("-output-dir is required: the directory to write the files to")
 	case len(o.Args) == 0:
 		return fmt.Errorf("collect needs a command: %s collect -output-dir DIR -- <command>", o.Prog)
+	case o.HTTPPort < 0 || o.HTTPPort > 65535:
+		return fmt.Errorf("-otlp-http-port must be 0 to 65535, not %d", o.HTTPPort)
+	case o.GRPCPort < 0 || o.GRPCPort > 65535:
+		return fmt.Errorf("-otlp-grpc-port must be 0 to 65535, not %d", o.GRPCPort)
 	}
 	return nil
 }
@@ -130,7 +139,7 @@ func Run(o Options) int {
 		say("%v", err)
 		return 1
 	}
-	endpoint, lns, notes, err := listen(o.GRPC)
+	endpoint, lns, notes, err := listen(o)
 	if err != nil {
 		_ = os.Remove(sumPath) // a summary without an end means a killed collect
 		say("%v", err)

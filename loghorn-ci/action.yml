@@ -14,6 +14,10 @@ inputs:
   grpc:
     description: Tell the command's OpenTelemetry SDK to use gRPC instead of HTTP.
     default: "false"
+  otlp-http-port:
+    description: The port loghorn-ci receives OTLP/HTTP on, for a command that opens 4318 itself. 0 picks a free one. The default is 4318.
+  otlp-grpc-port:
+    description: The port loghorn-ci receives OTLP/gRPC on, for a command that opens 4317 itself. 0 picks a free one. The default is 4317.
   upload:
     description: Upload the folder as an artifact, whether or not the command passed.
     default: "true"
@@ -55,6 +59,8 @@ runs:
         LOGHORN_ACTION_OUTPUT_DIR: ${{ inputs.output-dir }}
         LOGHORN_ACTION_ARTIFACT_NAME: ${{ inputs.artifact-name }}
         LOGHORN_ACTION_GRPC: ${{ inputs.grpc }}
+        LOGHORN_ACTION_HTTP_PORT: ${{ inputs.otlp-http-port }}
+        LOGHORN_ACTION_GRPC_PORT: ${{ inputs.otlp-grpc-port }}
         LOGHORN_ACTION_UPLOAD: ${{ inputs.upload }}
 
     - name: Run the command
@@ -67,6 +73,8 @@ runs:
         LOGHORN_ACTION_INSTALLED: ${{ steps.install.outputs.installed }}
         LOGHORN_ACTION_OUTPUT_DIR: ${{ steps.prepare.outputs.output-dir }}
         LOGHORN_ACTION_GRPC: ${{ inputs.grpc }}
+        LOGHORN_ACTION_HTTP_PORT: ${{ inputs.otlp-http-port }}
+        LOGHORN_ACTION_GRPC_PORT: ${{ inputs.otlp-grpc-port }}
 
     # Without output-dir the install or the inputs failed, and there is
     # nothing to upload.

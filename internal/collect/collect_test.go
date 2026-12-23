@@ -49,8 +49,6 @@ const (
 )
 
 func TestMain(m *testing.M) {
-	// Any free port: the real ones may be a serve's, or another test's.
-	httpPort, grpcPort = 0, 0
 	if name := os.Getenv(helperVar); name != "" {
 		if err := runHelper(name); err != nil {
 			fmt.Fprintln(os.Stderr, name+":", err)
@@ -236,11 +234,17 @@ func cleanEnv(t *testing.T, helper string) {
 // run runs collect in this process on args, or on the helper with none.
 func run(t *testing.T, dir string, args ...string) (status int, stderr string) {
 	t.Helper()
+	return runOn(t, 0, 0, dir, args...)
+}
+
+// runOn is run on the given ports. The default ones may be a serve's.
+func runOn(t *testing.T, httpPort, grpcPort int, dir string, args ...string) (status int, stderr string) {
+	t.Helper()
 	if len(args) == 0 {
 		args = os.Args[:1]
 	}
 	var b bytes.Buffer
-	status = Run(Options{Prog: "loghorn", Dir: dir, Args: args, Stderr: &b})
+	status = Run(Options{Prog: "loghorn", Dir: dir, Args: args, Stderr: &b, HTTPPort: httpPort, GRPCPort: grpcPort})
 	for line := range strings.Lines(b.String()) {
 		if !strings.HasPrefix(line, "loghorn: ") {
 			t.Errorf("stderr line %q does not start with loghorn: ", line)
@@ -662,6 +666,8 @@ func TestCheck(t *testing.T) {
 		{Options{Prog: "loghorn-ci", Args: []string{"x"}}, "-output-dir is required: the directory to write the files to"},
 		{Options{Prog: "loghorn-ci", Dir: "d"}, "collect needs a command: loghorn-ci collect -output-dir DIR -- <command>"},
 		{Options{Prog: "loghorn-ci", Dir: "d", Args: []string{"x"}}, ""},
+		{Options{Prog: "loghorn-ci", Dir: "d", Args: []string{"x"}, HTTPPort: 65536}, "-otlp-http-port must be 0 to 65535, not 65536"},
+		{Options{Prog: "loghorn-ci", Dir: "d", Args: []string{"x"}, GRPCPort: -1}, "-otlp-grpc-port must be 0 to 65535, not -1"},
 	} {
 		got := ""
 		if err := tc.o.Check(); err != nil {
@@ -678,13 +684,13 @@ func TestFlags(t *testing.T) {
 	fs := flag.NewFlagSet("collect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	Flags(fs, &o)
-	if err := fs.Parse([]string{"-output-dir", "my out", "-grpc", "--", "go", "test", "-v"}); err != nil {
+	if err := fs.Parse([]string{"-output-dir", "my out", "-grpc", "-otlp-http-port", "0", "--", "go", "test", "-v"}); err != nil {
 		t.Fatal(err)
 	}
-	if o.Dir != "my out" || !o.GRPC || !slices.Equal(fs.Args(), []string{"go", "test", "-v"}) {
+	if o.Dir != "my out" || !o.GRPC || o.HTTPPort != 0 || o.GRPCPort != 4317 || !slices.Equal(fs.Args(), []string{"go", "test", "-v"}) {
 		t.Errorf("options = %+v, args = %v", o, fs.Args())
 	}
-	if u := Usage("loghorn-ci"); !strings.HasPrefix(u, "Usage: loghorn-ci collect -output-dir DIR [-grpc] [--] <command> [args...]\n") {
+	if u := Usage("loghorn-ci"); !strings.HasPrefix(u, "Usage: loghorn-ci collect -output-dir DIR [flags] [--] <command> [args...]\n") {
 		t.Errorf("usage = %q", u)
 	}
 }

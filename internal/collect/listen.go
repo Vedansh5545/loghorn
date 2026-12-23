@@ -12,23 +12,23 @@ import (
 
 // The ports an OpenTelemetry SDK sends to when it isn't told where: an app
 // with a fixed address, or whose OTEL_* variables a tool dropped, is captured
-// all the same. Tests set them to 0: one free port, and no other.
-var httpPort, grpcPort = 4318, 4317
+// all the same.
+const defaultHTTPPort, defaultGRPCPort = 4318, 4317
 
 var errInUse = errors.New("is in use")
 
-// listen opens httpPort and grpcPort on loopback. Each takes both protocols,
-// and endpoint, for the command's variables, is the one grpc calls for. When
-// that one isn't free, endpoint has a free port instead; the other is only for
+// listen opens o's two ports on loopback. Each takes both protocols, and
+// endpoint, for the command's variables, is the one o.GRPC calls for. When that
+// one isn't free, or is 0, endpoint has a free port instead; the other is only for
 // apps that send to it unasked, so nothing stands in for it. notes say what
 // was not free.
-func listen(grpc bool) (endpoint string, lns []net.Listener, notes []string, err error) {
-	main, other := httpPort, grpcPort
-	if grpc {
+func listen(o Options) (endpoint string, lns []net.Listener, notes []string, err error) {
+	main, other := o.HTTPPort, o.GRPCPort
+	if o.GRPC {
 		main, other = other, main
 	}
-	for _, port := range []int{main, other} {
-		if port == 0 {
+	for i, port := range []int{main, other} {
+		if port == 0 || i == 1 && port == main {
 			continue
 		}
 		ln, err := listenPort("127.0.0.1", port)

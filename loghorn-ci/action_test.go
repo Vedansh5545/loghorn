@@ -410,11 +410,13 @@ func TestRunScript(t *testing.T) {
 	const script = "echo \"a b\"\nx='$HOME'; echo \"$x\"\nfalse\necho never"
 	for _, tt := range []struct {
 		name, installed, grpc string
-		want                  []string // collect's arguments before the command
+		ports                 [2]string // HTTP and gRPC
+		want                  []string  // collect's arguments before the command
 	}{
-		{"collect", "true", "false", []string{"collect", "-output-dir", "DIR", "--"}},
-		{"grpc", "true", "true", []string{"collect", "-grpc", "-output-dir", "DIR", "--"}},
-		{"not installed", "false", "false", nil},
+		{"collect", "true", "false", [2]string{}, []string{"collect", "-output-dir", "DIR", "--"}},
+		{"grpc", "true", "true", [2]string{}, []string{"collect", "-grpc", "-output-dir", "DIR", "--"}},
+		{"ports", "true", "false", [2]string{"0", "5317"}, []string{"collect", "-otlp-http-port", "0", "-otlp-grpc-port", "5317", "-output-dir", "DIR", "--"}},
+		{"not installed", "false", "false", [2]string{"0", ""}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			j := newJob(t)
@@ -422,6 +424,7 @@ func TestRunScript(t *testing.T) {
 			args, dir := filepath.Join(j.home, "args"), filepath.Join(j.workspace, "my out")
 			out, code := j.run("run.sh", "STUB_ARGS="+args, "LOGHORN_ACTION_RUN="+script,
 				"LOGHORN_ACTION_INSTALLED="+tt.installed, "LOGHORN_ACTION_GRPC="+tt.grpc,
+				"LOGHORN_ACTION_HTTP_PORT="+tt.ports[0], "LOGHORN_ACTION_GRPC_PORT="+tt.ports[1],
 				"LOGHORN_ACTION_OUTPUT_DIR="+dir)
 			if out != "a b\n$HOME\n" || code != 1 {
 				t.Errorf("printed %q and exited %d, want %q and 1", out, code, "a b\n$HOME\n")
@@ -535,6 +538,9 @@ func TestPrepare(t *testing.T) {
 		"above the workspace":        "LOGHORN_ACTION_OUTPUT_DIR=..",
 		"grpc isn't a boolean":       "LOGHORN_ACTION_GRPC=yes",
 		"upload isn't a boolean":     "LOGHORN_ACTION_UPLOAD=1",
+		"a port isn't a number":      "LOGHORN_ACTION_HTTP_PORT=http",
+		"a port is too high":         "LOGHORN_ACTION_GRPC_PORT=65536",
+		"a port reads as octal":      "LOGHORN_ACTION_GRPC_PORT=0317",
 
 		"artifact-name with a quote":     `LOGHORN_ACTION_ARTIFACT_NAME=a"b`,
 		"artifact-name with a colon":     "LOGHORN_ACTION_ARTIFACT_NAME=a:b",

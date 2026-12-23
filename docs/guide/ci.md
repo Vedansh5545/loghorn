@@ -27,8 +27,8 @@ the standard `OTEL_*` variables: `collect` points them at itself, over HTTP, or 
 `grpc: true`. An app whose code picks an HTTP or gRPC exporter works either way. `collect`
 listens on OpenTelemetry's default ports, 4318 and 4317, so an app that always sends there
 works too; when the port it needs is taken it uses a free one, prints a message, and only
-an app that reads `OTEL_EXPORTER_OTLP_ENDPOINT` is captured. The command can't open those two
-ports itself.
+an app that reads `OTEL_EXPORTER_OTLP_ENDPOINT` is captured. A command that opens one of
+those ports itself needs `otlp-http-port` or `otlp-grpc-port` set.
 
 The runner can be Linux or macOS (x64 or ARM64) or Windows x64, and needs `curl` and
 `tar`. A failure to install that you can fix (an unsupported runner, a version that
@@ -44,6 +44,8 @@ the command's result.
 | `working-directory` | the workspace | Where `run` runs |
 | `output-dir` | a new folder under `RUNNER_TEMP` | Where the files go; a relative path is in the workspace |
 | `grpc` | `false` | Tell the command's SDK to use gRPC |
+| `otlp-http-port` | `4318` | Where `loghorn-ci` receives OTLP/HTTP; `0` picks a free port |
+| `otlp-grpc-port` | `4317` | Where `loghorn-ci` receives OTLP/gRPC; `0` picks a free port |
 | `upload` | `true` | Upload the folder as an artifact |
 | `artifact-name` | `loghorn-<job>-<8 hex digits>` | The artifact's name, unique in the workflow run |
 | `retention-days` | the repository's setting | How long GitHub keeps the artifact |

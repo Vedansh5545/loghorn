@@ -87,6 +87,8 @@ jobs:
         with:
           run: node loghorn-ci/testdata/node/emit.mjs grpc
           grpc: true
+          otlp-http-port: 45318
+          otlp-grpc-port: 0
           artifact-name: telemetry-${{ matrix.os }}-grpc
 
       # Its telemetry is uploaded all the same.

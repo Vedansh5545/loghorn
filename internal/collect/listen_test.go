@@ -8,15 +8,13 @@ import (
 	"testing"
 )
 
-// usePorts makes collect's default ports two that are free on 127.0.0.1.
-func usePorts(t *testing.T) {
+// freePorts returns two ports that are free on 127.0.0.1.
+func freePorts(t *testing.T) (http, grpc int) {
 	t.Helper()
-	oldHTTP, oldGRPC := httpPort, grpcPort
-	t.Cleanup(func() { httpPort, grpcPort = oldHTTP, oldGRPC })
 	a, b := occupy(t, "127.0.0.1", 0), occupy(t, "127.0.0.1", 0)
-	httpPort, grpcPort = a.Addr().(*net.TCPAddr).Port, b.Addr().(*net.TCPAddr).Port
-	a.Close()
-	b.Close()
+	defer a.Close()
+	defer b.Close()
+	return a.Addr().(*net.TCPAddr).Port, b.Addr().(*net.TCPAddr).Port
 }
 
 func occupy(t *testing.T, host string, port int) net.Listener {
@@ -29,10 +27,9 @@ func occupy(t *testing.T, host string, port int) net.Listener {
 	return ln
 }
 
-// An app with OpenTelemetry's own addresses in its code is captured, on
-// either port.
-func TestRunDefaultPorts(t *testing.T) {
-	usePorts(t)
+// An app with collect's addresses in its code is captured, on either port.
+func TestRunFixedAddress(t *testing.T) {
+	httpPort, grpcPort := freePorts(t)
 	cleanEnv(t, "fixed")
 	urls := []string{fmt.Sprintf("http://127.0.0.1:%d", httpPort), fmt.Sprintf("http://localhost:%d", grpcPort)}
 	if ln, err := net.Listen("tcp", "[::1]:0"); err == nil {
@@ -41,7 +38,7 @@ func TestRunDefaultPorts(t *testing.T) {
 	}
 	t.Setenv(markVar, strings.Join(urls, " "))
 	dir := t.TempDir()
-	status, stderr := run(t, dir)
+	status, stderr := runOn(t, httpPort, grpcPort, dir)
 	if status != 0 {
 		t.Fatalf("status = %d; stderr:\n%s", status, stderr)
 	}
@@ -69,14 +66,14 @@ func TestListenEndpoint(t *testing.T) {
 		{"HTTP, both taken", false, true, true, 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			usePorts(t)
+			httpPort, grpcPort := freePorts(t)
 			if tc.httpBusy {
 				occupy(t, "127.0.0.1", httpPort)
 			}
 			if tc.grpcBusy {
 				occupy(t, "127.0.0.1", grpcPort)
 			}
-			endpoint, lns, notes, err := listen(tc.grpc)
+			endpoint, lns, notes, err := listen(Options{GRPC: tc.grpc, HTTPPort: httpPort, GRPCPort: grpcPort})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -100,14 +97,14 @@ func TestListenEndpoint(t *testing.T) {
 
 // With only ::1 taken the endpoint stands, and a note says what may be lost.
 func TestListenIPv6Taken(t *testing.T) {
-	usePorts(t)
+	httpPort, grpcPort := freePorts(t)
 	if ln, err := net.Listen("tcp", "[::1]:0"); err != nil {
 		t.Skip("no IPv6 loopback")
 	} else {
 		ln.Close()
 	}
 	occupy(t, "::1", httpPort)
-	endpoint, lns, notes, err := listen(false)
+	endpoint, lns, notes, err := listen(Options{HTTPPort: httpPort, GRPCPort: grpcPort})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,13 +119,32 @@ func TestListenIPv6Taken(t *testing.T) {
 	}
 }
 
+// 0 asks for a free port without a word, and leaves the other alone. One port
+// for both is opened once.
+func TestListenChosenPorts(t *testing.T) {
+	_, grpcPort := freePorts(t)
+	for _, o := range []Options{{}, {GRPCPort: grpcPort}, {HTTPPort: grpcPort, GRPCPort: grpcPort}} {
+		endpoint, lns, notes, err := listen(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ln := range lns {
+			ln.Close()
+		}
+		fixed := fmt.Sprintf("http://127.0.0.1:%d", grpcPort)
+		if len(notes) != 0 || (endpoint == fixed) != (o.HTTPPort != 0) {
+			t.Errorf("listen(%+v): endpoint %s, notes %q", o, endpoint, notes)
+		}
+	}
+}
+
 func TestRunPortsTaken(t *testing.T) {
-	usePorts(t)
+	httpPort, grpcPort := freePorts(t)
 	occupy(t, "127.0.0.1", httpPort)
 	occupy(t, "127.0.0.1", grpcPort)
 	cleanEnv(t, "sdk")
 	dir := t.TempDir()
-	status, stderr := run(t, dir)
+	status, stderr := runOn(t, httpPort, grpcPort, dir)
 	if s := readSummary(t, dir); status != 0 || s.LogRecords != 1 || s.Spans != 1 {
 		t.Errorf("status %d, %d log records and %d spans, want 0, 1 and 1", status, s.LogRecords, s.Spans)
 	}

@@ -896,13 +896,15 @@ or has not yet answered.
 - **Date:** 2026-12-23 · **Status:** Accepted · **Decided by:** user
 - **Decision:** `collect` binds 4318 and 4317 on loopback, each taking HTTP and
   gRPC. When the one its command needs is taken, it uses a free port, puts that
-  in `OTEL_EXPORTER_OTLP_ENDPOINT` and says so.
+  in `OTEL_EXPORTER_OTLP_ENDPOINT` and says so. `-otlp-http-port` and
+  `-otlp-grpc-port`, serve's flags, move it; a port asked for and taken falls
+  back the same way.
 - **Why:** An app with a fixed `localhost:4318`, or one started by a tool that
   drops the `OTEL_*` variables, is captured with no configuration. Several
   steps sharing one receiver (#47) need a known port too.
 - **Cost:** When the port is taken, an app that ignores the variable sends to
   whatever holds it, such as `serve`. A command that opens 4318 or 4317 itself
-  (a Collector in Compose, a fake OTLP server) fails. A process left by an earlier step can
+  (a Collector in Compose, a fake OTLP server) fails until the flag is set. A process left by an earlier step can
   reach the next step's `collect`. While `collect` runs on a dev machine,
   `serve` can't start on its default ports.
 - **Alternatives:** a free port every time (before this: no collisions, but

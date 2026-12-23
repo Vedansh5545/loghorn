@@ -14,7 +14,7 @@ import (
 
 const usage = `loghorn-ci — run a command and save its OpenTelemetry data to files, for CI
 
-Usage: loghorn-ci collect -output-dir DIR [-grpc] [--] <command> [args...]
+Usage: loghorn-ci collect -output-dir DIR [flags] [--] <command> [args...]
        loghorn-ci help
 
 Run 'loghorn-ci collect -h' for what it writes and its flags.
