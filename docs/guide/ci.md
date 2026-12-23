@@ -7,7 +7,7 @@ spans and metrics as an artifact. For an overview, and use without GitHub or log
 Swap a test step for the action:
 
 ```yaml
-- uses: jimbeveridge/loghorn/loghorn-ci@v0.4.0
+- uses: jimbeveridge/loghorn/loghorn-ci@nightly
   with:
     run: npm test
 ```
@@ -16,10 +16,12 @@ The action installs `loghorn-ci`, runs your command under `loghorn-ci collect`, 
 what arrived whether or not the command passed, and passes or fails as the command did.
 The command's output stays in the job log as before. No `serve` is needed.
 
-The action installs the `loghorn-ci` of the
-[release](https://github.com/jimbeveridge/loghorn/releases) it is used at; `v0.4.0` stands
-for one. There is no stable release yet: until then use `@nightly`, the latest build of
-`main`, which is replaced whenever `main` changes. Reading the artifacts back into loghorn (`loghorn import`) is not built yet
+`@nightly` is the latest build of `main`, and changes often. There is no stable release
+yet. Once [there is one](https://github.com/jimbeveridge/loghorn/releases), use its tag
+(`@v1.2.3`) to stay on one version: the action installs the `loghorn-ci` of the release it
+is used at.
+
+Reading the artifacts back into loghorn (`loghorn import`) is not built yet
 ([#45](https://github.com/jimbeveridge/loghorn/issues/45)).
 
 The app under test must start an OpenTelemetry SDK that takes its exporter settings from
@@ -93,7 +95,7 @@ Everything in `output-dir` is uploaded, hidden files included, so you can send c
 reports to the same place:
 
 ```yaml
-- uses: jimbeveridge/loghorn/loghorn-ci@v0.4.0
+- uses: jimbeveridge/loghorn/loghorn-ci@nightly
   env:
     NODE_OPTIONS: --report-on-fatalerror --report-directory=${{ github.workspace }}/otel-out
   with:
