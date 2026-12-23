@@ -21,8 +21,8 @@ const NUMERIC = /^(U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|DOUBLE|FLOAT|DECIMAL)(\(
 
 // initSQLView wires the SQL box and the chart's controls: onEdit(text, chart)
 // as the user types, onChart(chart) as they pick, onFilled(text, chart) when
-// the chart that ran with text, picked without columns, got them, apply() on Ctrl+Enter (Enter
-// is a new line).
+// the chart that ran with text, picked without columns, got them, apply() on
+// Ctrl+Enter (Enter is a new line).
 export function initSQLView(deps) {
   d = deps;
   const box = $("sql-text");
@@ -32,7 +32,11 @@ export function initSQLView(deps) {
     e.preventDefault();
     d.apply();
   });
-  $("sql-chart").addEventListener("change", (e) => setChart(defaultChart(e.target.value, columns)));
+  $("sql-chart").addEventListener("change", (e) => {
+    // An edited query may have other columns: its run gives the chart them.
+    if (columnsOf !== box.value) columns = [];
+    setChart(defaultChart(e.target.value, columns));
+  });
   $("sql-copy").replaceWith(copyTableBar(() => ({
     headers: shown ? shown.columns.map((c) => c.name) : [],
     rows: shown ? shown.rows : [],
