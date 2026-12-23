@@ -24,8 +24,10 @@ for one. There is no stable release yet: until then use `@nightly`, the latest b
 
 The app under test must start an OpenTelemetry SDK that takes its exporter settings from
 the standard `OTEL_*` variables: `collect` points them at itself, over HTTP, or gRPC with
-`grpc: true`. An app whose code picks an HTTP or gRPC exporter works either way, as long
-as it reads the endpoint from `OTEL_EXPORTER_OTLP_ENDPOINT`.
+`grpc: true`. An app whose code picks an HTTP or gRPC exporter works either way. `collect`
+listens on OpenTelemetry's default ports, 4318 and 4317, so an app that always sends there
+works too; when the port it needs is taken it uses a free one, prints a message, and only
+an app that reads `OTEL_EXPORTER_OTLP_ENDPOINT` is captured.
 
 The runner can be Linux or macOS (x64 or ARM64) or Windows x64, and needs `curl` and
 `tar`. A failure to install that you can fix (an unsupported runner, a version that

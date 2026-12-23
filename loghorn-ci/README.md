@@ -54,9 +54,10 @@ your own files to the artifact, and pinning to a commit.
 
 ## What your app needs
 
-The app under test must start an OpenTelemetry SDK that reads its exporter settings from the
-standard `OTEL_*` variables. No code or config needs to name `loghorn-ci`. If nothing
-arrives, `loghorn-ci` prints a warning.
+The app under test must start an OpenTelemetry SDK that exports over OTLP and, best, takes
+its settings from the standard `OTEL_*` variables. One that always sends to OpenTelemetry's
+default address, `localhost:4318` or `localhost:4317`, works too. No code or config needs to
+name `loghorn-ci`. If nothing arrives, `loghorn-ci` prints a warning.
 
 It must also shut the SDK down, or flush it, before it exits. SDKs send in batches, so a
 process that is killed loses its last one.
@@ -105,17 +106,20 @@ with these variables:
 
 | Variable | Value |
 |---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:<port>` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://127.0.0.1:4318`, or port 4317 with `-grpc` |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf`, or `grpc` with `-grpc` |
 | `OTEL_EXPORTER_OTLP_INSECURE` | `true` |
 | `OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `otlp` |
 | `OTEL_RESOURCE_ATTRIBUTES` | yours, then the run ID, host, repository, branch, commit and GitHub Actions run |
 
-- **The port is a free one, picked for each run**, not OpenTelemetry's usual 4317 or 4318, so
-  runs side by side, or a Collector on the same machine, don't collide. An app must take the
-  endpoint from the variable. One that has `localhost:4318` in its code won't be captured.
-- **One port takes both HTTP and gRPC.** `-grpc` (the action's `grpc: true`) only changes
-  what the SDK is told to use.
+- **It listens on OpenTelemetry's default ports**, 4318 and 4317, so it also captures an app
+  that has `localhost:4318` in its code, or that a tool started without these variables.
+- **If the port it needs is taken**, by a Collector, `loghorn serve` or another `loghorn-ci`,
+  it uses a free one, puts that in `OTEL_EXPORTER_OTLP_ENDPOINT` and prints a message. An app
+  that reads the variable is still captured. One that ignores it sends to whatever holds the
+  default port.
+- **Either port takes both HTTP and gRPC.** `-grpc` (the action's `grpc: true`) changes what
+  the SDK is told to use.
 - **These replace your own values.** The per-signal endpoint and protocol variables, such as
   `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, and the TLS certificate ones are removed, because
   they would send telemetry elsewhere. Other variables pass through unchanged.
@@ -132,12 +136,17 @@ Work through this in order. Report what you can't confirm instead of guessing.
       workflows and composite actions. Change only the steps whose telemetry is wanted.
 - [ ] Check that the app under test starts an OpenTelemetry SDK when the tests run. If it
       has none, stop and say so: `loghorn-ci` adds no instrumentation.
-- [ ] Search the code and config for a fixed endpoint (`4317`, `4318`, `OTLPTraceExporter({ url`)
-      and for settings that turn the SDK off in tests or CI (`OTEL_SDK_DISABLED`,
-      `OTEL_TRACES_EXPORTER=none`). The endpoint must come from `OTEL_EXPORTER_OTLP_ENDPOINT`.
+- [ ] Search the code and config for a fixed endpoint (such as `OTLPTraceExporter({ url`). It
+      is captured only if it is `localhost` or `127.0.0.1` on port 4318 or 4317. Otherwise,
+      let it come from `OTEL_EXPORTER_OTLP_ENDPOINT`.
+- [ ] Search for settings that turn the SDK off in tests or CI (`OTEL_SDK_DISABLED`,
+      `OTEL_TRACES_EXPORTER=none`).
+- [ ] Check whether the job already runs something on port 4318 or 4317, such as a Collector
+      service. Then the endpoint must come from the variable.
 - [ ] Check that the SDK is shut down or flushed before each test process exits.
 - [ ] Check that `OTEL_*` variables reach the test process. Some tools drop variables they
-      weren't told about, such as Turborepo (`passThroughEnv`) and tox (`pass_env`).
+      weren't told about, such as Turborepo (`passThroughEnv`) and tox (`pass_env`). Without
+      them the default address may still work, but not the exporter and attribute settings.
       Containers don't inherit them, and can't be captured yet
       ([#46](https://github.com/jimbeveridge/loghorn/issues/46)).
 - [ ] Check whether a later step reads outputs that the test step writes to `GITHUB_OUTPUT`.
