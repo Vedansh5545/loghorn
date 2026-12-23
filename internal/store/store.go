@@ -36,8 +36,8 @@ const (
 )
 
 // readWait is how long a read waits for records added before it to be
-// written (D-015).
-const readWait = 250 * time.Millisecond
+// written (D-015). Tests, which add and then read, set it longer.
+var readWait = 250 * time.Millisecond
 
 // Info summarises the session.
 type Info struct {

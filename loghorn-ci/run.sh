@@ -7,6 +7,7 @@
 #   LOGHORN_ACTION_INSTALLED          false to run it without loghorn-ci
 #   LOGHORN_ACTION_OUTPUT_DIR         absolute
 #   LOGHORN_ACTION_GRPC               true or false
+#   LOGHORN_ACTION_HTTP_PORT, LOGHORN_ACTION_GRPC_PORT  empty for the default
 
 set -euo pipefail
 
@@ -21,6 +22,8 @@ set -- bash -eo pipefail "$file"
 if [ "$LOGHORN_ACTION_INSTALLED" = true ]; then
 	set -- -output-dir "$LOGHORN_ACTION_OUTPUT_DIR" -- "$@"
 	if [ "$LOGHORN_ACTION_GRPC" = true ]; then set -- -grpc "$@"; fi
+	if [ -n "${LOGHORN_ACTION_GRPC_PORT:-}" ]; then set -- -otlp-grpc-port "$LOGHORN_ACTION_GRPC_PORT" "$@"; fi
+	if [ -n "${LOGHORN_ACTION_HTTP_PORT:-}" ]; then set -- -otlp-http-port "$LOGHORN_ACTION_HTTP_PORT" "$@"; fi
 	set -- loghorn-ci collect "$@"
 fi
 
@@ -34,5 +37,6 @@ if [ -n "${LOGHORN_ACTION_WORKING_DIRECTORY:-}" ]; then
 fi
 
 unset LOGHORN_ACTION_RUN LOGHORN_ACTION_WORKING_DIRECTORY LOGHORN_ACTION_INSTALLED \
-	LOGHORN_ACTION_OUTPUT_DIR LOGHORN_ACTION_GRPC
+	LOGHORN_ACTION_OUTPUT_DIR LOGHORN_ACTION_GRPC \
+	LOGHORN_ACTION_HTTP_PORT LOGHORN_ACTION_GRPC_PORT
 exec "$@"

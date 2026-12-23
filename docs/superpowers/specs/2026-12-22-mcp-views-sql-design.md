@@ -1,7 +1,7 @@
 # Ask loghorn in plain words: views and SQL through MCP — design
 
 **Date:** 2026-12-22 · **Status:** part 1 built, not merged; part 2 draft, revised after two reviews, not approved ·
-**Issue:** #42 · **Decision:** D-054 (part 1)
+**Issue:** #42 · **Decision:** D-055 (part 1)
 
 ## Why
 
@@ -391,7 +391,7 @@ Heatmap and trace below are views of part 1.
 | 4 | Charts | fourth |
 | 5 | 2c and the investigation checks | fifth |
 
-Step 3 adds D-055, which amends the CLI SQL spec's "no SQL from the web page", and
+Step 3 adds D-056, which amends the CLI SQL spec's "no SQL from the web page", and
 updates `mcpUsage`, `docs/guide/web-view.md` and the comment on `(*server).sql`.
 
 ## Risks

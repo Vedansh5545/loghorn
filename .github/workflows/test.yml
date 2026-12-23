@@ -6,6 +6,8 @@ name: test
 # paths-ignore: only `paths` can take README.md back in after excluding *.md.
 on:
   push:
+    # Not tags, which skip the path filters: release.yml tests those.
+    branches: ["**"]
     paths:
       - "**"
       - "!packaging/**"

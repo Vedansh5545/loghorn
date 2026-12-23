@@ -104,7 +104,7 @@
   used tab while hidden too: `tabuse.js`), so stop a
   web `http.Server` with `Close`: `Shutdown` would wait for the streams.
 - `loghorn mcp` (`cmd_mcp.go`) prints only the protocol on stdout, and its
-  tools never return record contents (D-054): counts, names and the URL only.
+  tools never return record contents (D-055): counts, names and the URL only.
   An error a SQL view returns to it goes through `store.SafeSQLError`, since
   DuckDB quotes values in some messages.
   A key added to the page's `q` that a model should set needs an argument in
@@ -143,6 +143,8 @@
   don't retry (500, `Internal`). `ServeBoth` never `GracefulStop`s its gRPC
   server (it panics on `ServeHTTP` connections). `CollectEnv` differs from
   `ChildEnv` on purpose: it overrides the user's OTLP endpoint and protocol.
+  It listens on 4318 and 4317 when they are free, so a test that runs the
+  program passes `-otlp-http-port 0 -otlp-grpc-port 0`.
 
 ## Web view (`internal/web`)
 
@@ -195,7 +197,7 @@
   `python packaging/windows/make-icon.py` after a change.
 - The SQL view (`state.view` `sql`, `sqlview.js`) keeps `state.sql` out of
   `/api/query` and in `q` only while it shows. A link must never run SQL
-  (D-055): `mayRunSQL` (`viewstate.js`) lets it run only when the history
+  (D-056): `mayRunSQL` (`viewstate.js`) lets it run only when the history
   entry's `ranSQL` equals the text, so call `showSQL` through `runResultsIn`
   only, and put values into the page with `textContent`.
 - Before checking a page in the browser, make sure the server you start is
@@ -292,10 +294,12 @@
 - `test.yml` tests pushes and pull requests. `build.yml` tests a commit on
   every release platform and builds its files; `release.yml` (tag `vX.Y.Z`)
   and `nightly.yml` call it and publish. Steps are in `docs/RELEASING.md`.
-- `install.sh`, `action/install.sh`, `scripts/homebrew-formula.sh` and the
+- `install.sh`, `loghorn-ci/install.sh`, `scripts/homebrew-formula.sh` and the
   Scoop and winget manifests find release files by name. The list is in
   `scripts/release-checksums.sh`, which stops a release that differs from
   it: change a name in all of them.
+- `loghorn-ci/` is the GitHub action's folder, so `go build ./cmd/loghorn-ci`
+  at the root needs `-o` with another path.
 - An untracked file in the checkout makes `go build` stamp `+dirty` on the
   version, so the workflows write build output outside it, or after the
   build.

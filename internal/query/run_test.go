@@ -399,9 +399,10 @@ func TestQuery50kUnder2s(t *testing.T) {
 		t.Skip("slow")
 	}
 	// A slow machine's time says nothing about loghorn: GitHub's Intel Macs take
-	// 6s, and WSL2 (its kernel names Microsoft) has a slow disk.
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
-		t.Skip("speed is not checked on Intel Macs")
+	// 6s and its Windows machines about 2s, and WSL2 (its kernel names Microsoft)
+	// has a slow disk.
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
+		t.Skip("speed is not checked on Windows or Intel Macs")
 	}
 	if v, _ := os.ReadFile("/proc/version"); bytes.Contains(bytes.ToLower(v), []byte("microsoft")) {
 		t.Skip("speed is not checked under WSL2")

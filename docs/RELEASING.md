@@ -2,7 +2,9 @@
 
 `.github/workflows/build.yml` tests a commit on every platform below and builds its
 files there, since loghorn needs cgo (DuckDB) and nothing cross-compiles. The release
-and nightly workflows call it, so what they publish is what was just tested.
+and nightly workflows call it, so what they publish is what was just tested. On the Intel
+Mac, which is slow, it runs only the root package's tests, which include those of the
+real binary.
 
 | Files | Runner |
 |---|---|
@@ -16,19 +18,22 @@ and nightly workflows call it, so what they publish is what was just tested.
 `install.sh` and `checksums.txt` complete a release. `scripts/release-checksums.sh`
 stops one with a missing or unknown file.
 
-`loghorn-ci` is the small build that the GitHub action (`action.yml`) installs. The
-action at tag `vX.Y.Z` installs that release's `loghorn-ci`, so a release is also a
+`loghorn-ci` is the small build that the GitHub action (`loghorn-ci/action.yml`)
+installs. `jimbeveridge/loghorn/loghorn-ci@vX.Y.Z` installs that release's `loghorn-ci`,
+`@latest` the newest stable release's and `@nightly` the nightly's, so a release is also a
 version of the action.
 
 ## Channels
 
 - **Stable**: a tag `vX.Y.Z`, cut by hand. It becomes GitHub's "latest" release, which
-  `install.sh` and the Homebrew tap follow.
-- **Prerelease**: a tag with a suffix (`v0.3.0-rc.1`). It is never "latest" and leaves
+  `install.sh` and the Homebrew tap follow. `release.yml` also moves the git tag `latest`
+  to it, since `uses: …@latest` needs a tag, and then tries the action at `@latest`.
+- **Prerelease**: a tag with a suffix (`v0.1.0-rc.1`). It is never "latest" and leaves
   the tap alone.
 - **Nightly**: `nightly.yml` publishes `main` as the `nightly` prerelease every day
   that `main` moved, or on demand from the Actions tab. The release and its tag are
-  replaced each time. It has no Windows installer, whose version must be a number.
+  replaced each time, and then `nightly.yml` tries the action at `@nightly`. It has no
+  Windows installer, whose version must be a number.
 
 Upgrades can't be undone: a new `serve` may upgrade the data folder, and an older one
 then refuses to start on it. The release notes (`.github/release-notes.md`) and the
@@ -39,20 +44,21 @@ nightly's notes say so.
 1. Check that `main` is green, and that the last nightly was built: it runs the same
    `build.yml`.
 2. For the first release, and after a change to the workflows, `install.sh` or
-   `packaging/`, tag `v0.3.0-rc.1` first and try what it publishes. A nightly doesn't
+   `packaging/`, tag `v0.1.0-rc.1` first and try what it publishes. A nightly doesn't
    build the Windows installer, check the version against a tag, or run `release.yml`;
-   a prerelease does all but update the tap.
-3. Tag what is on GitHub, and push the tag:
+   a prerelease does all but move `latest` and update the tap.
+3. Tag what is on GitHub, and push the tag. After a prerelease, wait for its run to
+   finish and tag the same commit (`git tag v0.1.0 v0.1.0-rc.1`):
 
    ```sh
    git fetch
-   git tag v0.3.0 origin/main
-   git push origin v0.3.0
+   git tag v0.1.0 origin/main
+   git push origin v0.1.0
    ```
 
 4. `release.yml` tests, builds and publishes the release, with notes that list the
-   commits since the previous stable tag, then updates the Homebrew tap in a job of its
-   own. Re-run the failed jobs of a failed run. A published release is never replaced:
+   commits since the previous stable tag, then moves `latest` and updates the Homebrew
+   tap, each in a job of its own. Re-run the failed jobs of a failed run. A published release is never replaced:
    tag a new version.
 5. Update the Scoop and winget manifests (`packaging/`).
 
@@ -62,7 +68,8 @@ a reason in the code is used up: fix it and tag the next version.
 The binary's version comes from the tag: `go build` stamps it into the build info
 (`go version -m loghorn` shows it), so there are no `-ldflags -X` flags.
 `scripts/check-version.sh` checks it. Go stamps a commit's highest tag, so a prerelease
-and then the stable release can share a commit, but not the other way round.
+and then the stable release can share a commit, but not the other way round: a
+prerelease's builds fail once the stable tag is there.
 
 ## The Linux runners
 
