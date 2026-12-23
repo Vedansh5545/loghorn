@@ -525,15 +525,15 @@ var ErrModelBusy = errors.New("another query was running on other tables")
 // warning naming it, once per model text; fn runs either way.
 func (e *Engine) WithModel(ctx context.Context, core, views []string, fn func() error) error {
 	text := strings.Join(core, ";\n") + ";\n-- views\n" + strings.Join(views, ";\n")
-	if err := e.modelSem.Acquire(ctx, 1); err != nil {
-		return fmt.Errorf("%w: %w", ErrModelBusy, err)
+	if err := e.lockModel(ctx, 1); err != nil {
+		return err
 	}
 	if text != e.model {
 		// One share can't grow into all of them: two calls would each wait
 		// for the other's.
 		e.modelSem.Release(1)
-		if err := e.modelSem.Acquire(ctx, modelShares); err != nil {
-			return fmt.Errorf("%w: %w", ErrModelBusy, err)
+		if err := e.lockModel(ctx, modelShares); err != nil {
+			return err
 		}
 		if text != e.model { // another call may have made it meanwhile
 			if err := e.applyModel(ctx, core, views); err != nil {
@@ -547,6 +547,18 @@ func (e *Engine) WithModel(ctx context.Context, core, views []string, fn func() 
 	}
 	defer e.modelSem.Release(1)
 	return fn()
+}
+
+// lockModel takes n shares of modelSem. It is ErrModelBusy only when others
+// hold them: Acquire alone fails on an ended ctx, also when they are free.
+func (e *Engine) lockModel(ctx context.Context, n int64) error {
+	if e.modelSem.TryAcquire(n) {
+		return nil
+	}
+	if err := e.modelSem.Acquire(ctx, n); err != nil {
+		return fmt.Errorf("%w: %w", ErrModelBusy, err)
+	}
+	return nil
 }
 
 func (e *Engine) applyModel(ctx context.Context, core, views []string) error {

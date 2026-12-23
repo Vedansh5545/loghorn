@@ -145,3 +145,17 @@ func TestWithModelKeepsItsModel(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// TestWithModelPastDeadline: a call whose time ran out before it came to the
+// lock blames no other call when none is running.
+func TestWithModelPastDeadline(t *testing.T) {
+	e := memoryEngine(t)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	for _, name := range []string{"a", "b"} {
+		err := e.WithModel(ctx, modelNamed(name), nil, func() error { return ctx.Err() })
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrModelBusy) {
+			t.Fatalf("got %v, want only the deadline", err)
+		}
+	}
+}
