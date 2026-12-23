@@ -81,7 +81,8 @@ download=$(mktemp -d "$temp/loghorn-download.XXXXXX")
 
 version=${LOGHORN_ACTION_VERSION:-}
 ref=${LOGHORN_ACTION_REF:-}
-if [ -z "$version" ] && [[ $ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+# The tag of a release names the loghorn-ci built with this action.
+if [ -z "$version" ] && [[ $ref =~ ^v[0-9]+\.[0-9]+\.[0-9]+ || $ref == nightly ]]; then
 	version=$ref
 fi
 if [ -n "${LOGHORN_CI_BASE_URL:-}" ]; then

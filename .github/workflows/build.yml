@@ -122,7 +122,7 @@ jobs:
           path: loghorn_${{ matrix.target }}.tar.gz
           if-no-files-found: error
 
-  # The slim build the GitHub action installs. action/install.sh reads the
+  # The slim build the GitHub action installs. loghorn-ci/install.sh reads the
   # archives' names.
   loghorn-ci:
     runs-on: ubuntu-latest

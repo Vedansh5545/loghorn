@@ -16,9 +16,9 @@ and nightly workflows call it, so what they publish is what was just tested.
 `install.sh` and `checksums.txt` complete a release. `scripts/release-checksums.sh`
 stops one with a missing or unknown file.
 
-`loghorn-ci` is the small build that the GitHub action (`action.yml`) installs. The
-action at tag `vX.Y.Z` installs that release's `loghorn-ci`, so a release is also a
-version of the action.
+`loghorn-ci` is the small build that the GitHub action (`loghorn-ci/action.yml`)
+installs. `jimbeveridge/loghorn/loghorn-ci@vX.Y.Z` installs that release's `loghorn-ci`,
+and `@nightly` the nightly's, so a release is also a version of the action.
 
 ## Channels
 
@@ -28,7 +28,8 @@ version of the action.
   the tap alone.
 - **Nightly**: `nightly.yml` publishes `main` as the `nightly` prerelease every day
   that `main` moved, or on demand from the Actions tab. The release and its tag are
-  replaced each time. It has no Windows installer, whose version must be a number.
+  replaced each time, and then `nightly.yml` tries the action at `@nightly`. It has no
+  Windows installer, whose version must be a number.
 
 Upgrades can't be undone: a new `serve` may upgrade the data folder, and an older one
 then refuses to start on it. The release notes (`.github/release-notes.md`) and the

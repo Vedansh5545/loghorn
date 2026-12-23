@@ -836,12 +836,17 @@ or has not yet answered.
 ## D-050 CI capture is one GitHub action step that wraps the command
 
 - **Date:** 2026-12-21 · **Status:** Accepted · **Decided by:** user
-- **Decision:** A composite action at the repository root: a workflow author
-  swaps a test step for it, gives `run`, and gets the telemetry as an artifact.
-  It installs `loghorn-ci`, runs the command under `collect`, uploads whether or
-  not the command passed, and passes or fails as the command did.
+- **Decision:** A composite action, `jimbeveridge/loghorn/loghorn-ci`: a
+  workflow author swaps a test step for it, gives `run`, and gets the
+  telemetry as an artifact. It installs `loghorn-ci`, runs the command under
+  `collect`, uploads whether or not the command passed, and passes or fails as
+  the command did.
 - **Why:** The receiver lives exactly as long as the tests, with no readiness
   check, stop step or fixed port. Bash scripts need no JavaScript build.
+- **Path (user, 2026-12-23):** a folder named for the binary it installs, not
+  the repository root, so the short name stays free for another action. `ci`
+  would not tell it apart from one, and `collect` is wrong without `run`. The
+  cost: GitHub Marketplace lists only an action at the root.
 - **Version (user):** the action installs the release whose tag it is used at.
   Pinned to a commit it requires `version`, because installing the latest
   release would change what a pinned job runs.

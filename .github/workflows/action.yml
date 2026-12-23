@@ -1,13 +1,12 @@
 name: action
 
-# Runs action.yml as a workflow would, on every runner it supports, with
+# Runs loghorn-ci/action.yml as a workflow would, on every runner it supports, with
 # loghorn-ci built from this commit instead of a release.
 on:
   workflow_dispatch:
   push:
     paths:
-      - "action.yml"
-      - "action/**"
+      - "loghorn-ci/**"
       - "cmd/loghorn-ci/**"
       - "internal/collect/**"
       - "internal/otlp/**"
@@ -17,8 +16,7 @@ on:
       - ".github/workflows/action.yml"
   pull_request:
     paths:
-      - "action.yml"
-      - "action/**"
+      - "loghorn-ci/**"
       - "cmd/loghorn-ci/**"
       - "internal/collect/**"
       - "internal/otlp/**"
@@ -76,18 +74,18 @@ jobs:
           curl -sSf --retry 10 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8000/checksums.txt
           echo LOGHORN_CI_BASE_URL=http://127.0.0.1:8000 >> "$GITHUB_ENV"
       - name: Install the test program
-        run: npm ci --prefix action/testdata/node
+        run: npm ci --prefix loghorn-ci/testdata/node
 
       - name: HTTP
-        uses: ./
+        uses: ./loghorn-ci
         with:
-          run: node action/testdata/node/emit.mjs http
+          run: node loghorn-ci/testdata/node/emit.mjs http
           artifact-name: telemetry-${{ matrix.os }}-http
 
       - name: gRPC
-        uses: ./
+        uses: ./loghorn-ci
         with:
-          run: node action/testdata/node/emit.mjs grpc
+          run: node loghorn-ci/testdata/node/emit.mjs grpc
           grpc: true
           artifact-name: telemetry-${{ matrix.os }}-grpc
 
@@ -95,10 +93,10 @@ jobs:
       - name: A failing command
         id: fail
         continue-on-error: true
-        uses: ./
+        uses: ./loghorn-ci
         with:
           run: |
-            node action/testdata/node/emit.mjs http
+            node loghorn-ci/testdata/node/emit.mjs http
             exit 3
           artifact-name: telemetry-${{ matrix.os }}-fail
       - name: The failing command failed its step
@@ -111,12 +109,12 @@ jobs:
 
       # output-dir is relative to the workspace, whatever working-directory is.
       - name: A folder of its own
-        uses: ./
+        uses: ./loghorn-ci
         with:
           run: |
             node emit.mjs http
             echo written > "../../../otel out/wrote.txt"
-          working-directory: action/testdata/node
+          working-directory: loghorn-ci/testdata/node
           output-dir: otel out
           artifact-name: telemetry-${{ matrix.os }}-dir
 
@@ -135,7 +133,7 @@ jobs:
           status=0
           for os in ubuntu-latest ubuntu-24.04-arm macos-latest windows-latest; do
             for use in http grpc fail dir; do
-              bash action/testdata/check.sh "telemetry/telemetry-$os-$use" logs traces metrics || status=1
+              bash loghorn-ci/testdata/check.sh "telemetry/telemetry-$os-$use" logs traces metrics || status=1
             done
             if [ ! -f "telemetry/telemetry-$os-dir/wrote.txt" ]; then
               echo "telemetry-$os-dir: the file the command wrote is not there" >&2

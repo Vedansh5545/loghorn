@@ -279,10 +279,12 @@
 - `test.yml` tests pushes and pull requests. `build.yml` tests a commit on
   every release platform and builds its files; `release.yml` (tag `vX.Y.Z`)
   and `nightly.yml` call it and publish. Steps are in `docs/RELEASING.md`.
-- `install.sh`, `action/install.sh`, `scripts/homebrew-formula.sh` and the
+- `install.sh`, `loghorn-ci/install.sh`, `scripts/homebrew-formula.sh` and the
   Scoop and winget manifests find release files by name. The list is in
   `scripts/release-checksums.sh`, which stops a release that differs from
   it: change a name in all of them.
+- `loghorn-ci/` is the GitHub action's folder, so `go build ./cmd/loghorn-ci`
+  at the root needs `-o` with another path.
 - An untracked file in the checkout makes `go build` stamp `+dirty` on the
   version, so the workflows write build output outside it, or after the
   build.

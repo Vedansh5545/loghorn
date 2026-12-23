@@ -249,6 +249,8 @@ func TestInstallVersion(t *testing.T) {
 		{"input wins over a tag", "v1.2.3", "v2.0.0", "v1.2.3", false},
 		{"input at a branch", "v1.2.3", "main", "v1.2.3", false},
 		{"tag", "", "v1.2.3", "v1.2.3", false},
+		{"nightly tag", "", "nightly", "nightly", false},
+		{"input wins over nightly", "v1.2.3", "nightly", "v1.2.3", false},
 		{"branch", "", "main", "v9.9.9", true},
 		{"major tag", "", "v1", "v9.9.9", true},
 		{"input at a commit", "v1.2.3", sha, "v1.2.3", false},
@@ -580,7 +582,7 @@ func TestPrepare(t *testing.T) {
 // An input pasted into a script could change the script, so action.yml may
 // use ${{ }} only outside run:. Each variable a script reads must be set.
 func TestActionYAML(t *testing.T) {
-	data, err := os.ReadFile("../action.yml")
+	data, err := os.ReadFile("action.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +593,7 @@ func TestActionYAML(t *testing.T) {
 		t.Errorf("%d run: lines, want 3", len(runs))
 	}
 	for _, r := range runs {
-		if !regexp.MustCompile(`^exec bash "\$GITHUB_ACTION_PATH/action/[a-z]+\.sh"$`).MatchString(r[1]) {
+		if !regexp.MustCompile(`^exec bash "\$GITHUB_ACTION_PATH/[a-z]+\.sh"$`).MatchString(r[1]) {
 			t.Errorf("run: %s, want only one of the action's scripts", r[1])
 		}
 	}
@@ -600,7 +602,7 @@ func TestActionYAML(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, step, _ := strings.Cut(text, "/action/"+script)
+		_, step, _ := strings.Cut(text, "GITHUB_ACTION_PATH/"+script)
 		step, _, _ = strings.Cut(step, "\n    - ")
 		for _, v := range regexp.MustCompile(`LOGHORN_ACTION_[A-Z_]+`).FindAllString(string(src), -1) {
 			if !strings.Contains(step, " "+v+": ") {

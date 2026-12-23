@@ -6,7 +6,7 @@ spans and metrics as an artifact.
 Swap a test step for the action:
 
 ```yaml
-- uses: jimbeveridge/loghorn@v0.4.0
+- uses: jimbeveridge/loghorn/loghorn-ci@v0.4.0
   with:
     run: npm test
 ```
@@ -15,8 +15,10 @@ The action installs `loghorn-ci`, runs your command under `loghorn-ci collect`, 
 what arrived whether or not the command passed, and passes or fails as the command did.
 The command's output stays in the job log as before. No `serve` is needed.
 
-The action needs a release that holds `loghorn-ci`; `v0.4.0` above stands for such a
-release. Reading the artifacts back into loghorn (`loghorn import`) is not built yet
+The action installs the `loghorn-ci` of the
+[release](https://github.com/jimbeveridge/loghorn/releases) it is used at; `v0.4.0` stands
+for one. There is no stable release yet: until then use `@nightly`, the latest build of
+`main`, which is replaced whenever `main` changes. Reading the artifacts back into loghorn (`loghorn import`) is not built yet
 ([#45](https://github.com/jimbeveridge/loghorn/issues/45)).
 
 The app under test must start an OpenTelemetry SDK that takes its exporter settings from
@@ -41,7 +43,7 @@ command's result.
 | `upload` | `true` | Upload the folder as an artifact |
 | `artifact-name` | `loghorn-<job>-<8 hex digits>` | The artifact's name, unique in the workflow run |
 | `retention-days` | the repository's setting | How long GitHub keeps the artifact |
-| `version` | the tag the action is used at | The `loghorn-ci` release to install; at a branch, the latest release. Required when the action is pinned to a commit |
+| `version` | the tag the action is used at | The `loghorn-ci` release to install; at a branch, the latest stable release. Required when the action is pinned to a commit |
 
 The outputs are `output-dir`, `artifact-name` and `version` (empty when the command ran
 without `loghorn-ci`).
@@ -85,7 +87,7 @@ Everything in `output-dir` is uploaded, hidden files included, so you can send c
 reports to the same place:
 
 ```yaml
-- uses: jimbeveridge/loghorn@v0.4.0
+- uses: jimbeveridge/loghorn/loghorn-ci@v0.4.0
   env:
     NODE_OPTIONS: --report-on-fatalerror --report-directory=${{ github.workspace }}/otel-out
   with:
