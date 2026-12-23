@@ -375,6 +375,11 @@ func TestIncidentHelpOneReplica(t *testing.T) {
 	ask := a.serve()
 
 	wantCells(t, "instances", ask("last_record")[0], "cart 3 17", "service", "instances_before", "instances_after")
+	lives := ask("last_seen")
+	wantCells(t, "the newest life", lives[0], "cart-0-r29 2026-01-31T14:28:00Z 2026-01-31T14:29:42Z", "instance", "started", "last_seen")
+	if len(lives) != 18 {
+		t.Errorf("%d instances, want 18", len(lives))
+	}
 }
 
 // Nothing happened at 14:00: no query may show a change.

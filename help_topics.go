@@ -409,7 +409,7 @@ With more than one environment, add env_key = '...' to every query. Without
 logs or without spans, the steps that read them show nothing: say so in the
 report. Find the start where a service's rate changes, not at the first error:
 some errors are always there. More requests to an inner service can be
-retries, and fewer a caller that stopped.
+retries, and fewer a caller that stopped. For a long range take wider buckets.
   loghorn query -sql @- <<'SQL'
   SELECT time_bucket(INTERVAL 1 MINUTE, time) AS minute, "service.name" AS service, count(*) AS requests,
     count(*) FILTER (severity = 'ERROR') AS errors, round(quantile_cont(duration_ms, 0.95)) AS p95_ms
@@ -455,7 +455,8 @@ before is a new operation, not a slower one; n_after 0 is one that stopped.
 them first. failed_below_pct is how many of them had a failing span under
 them; a caller at 100 only passes on a failure that rose too. Messages are
 grouped with their numbers and ids left out. A timeout points at the callee,
-which may show no error itself.
+which may show no error itself; "connection refused" says that nothing
+listened there, so look at its instances (step 5).
   loghorn query -sql @- <<'SQL'
   WITH e AS (
     SELECT time, trace_id, span_id, parent_span_id, "service.name" AS service, name, "server.address" AS callee, status_message,
@@ -564,7 +565,7 @@ If everything goes silent at once, suspect the telemetry before the services.
 5. Look for what changed. Each service's versions, how many instances of each
 sent records, and its first and last record. More instances after the start
 can be a crash loop, which the service's totals hide; fewer, one that stopped.
-Add "service.instance.id" to see each. A restart that keeps its instance id
+A restart that keeps its instance id
 shows in the logs only, and a crash can lose the last spans, as a span is sent
 when it ends. What merely stopped at the same time is no cause: do the
 failing requests call it?
@@ -580,6 +581,16 @@ failing requests call it?
     count(DISTINCT instance) FILTER (time >= TIMESTAMPTZ '2026-01-31 14:00:00Z') AS instances_after,
     min(time) AS first_record, max(time) AS last_record
   FROM r GROUP BY ALL ORDER BY last_record LIMIT 60
+  SQL
+Each instance of the suspect, here cart, the newest first. Do the failures
+fall in the gaps when one was gone?
+  loghorn query -sql @- <<'SQL'
+  SELECT "service.instance.id" AS instance, min(time) AS started, max(time) AS last_seen, count(*) AS n,
+    count(*) FILTER (severity = 'ERROR') AS errors
+  FROM spans
+  WHERE time >= TIMESTAMPTZ '2026-01-31 13:30:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
+    AND app_key = 'shop' AND "service.name" = 'cart'
+  GROUP BY ALL ORDER BY started DESC LIMIT 60
   SQL
 Calls per request that the caller took: a retry, a query in a loop or a cache
 that stopped multiplies the load on the callee.
@@ -652,7 +663,7 @@ opens on this computer only. Put the numbers in the text, times in the
 user's zone, and leave out tokens, addresses and other personal values.
   What broke:          the trigger, and when it began
   What kept it going:  retries, a queue, a crash loop; or nothing seen
-  Still happening:     the last failure, or when it ended
+  Still happening:     the last failure, beside the last record of any app
   Evidence:            two or three numbers, before and after
   How sure:            high, medium or low, and why
   What was ruled out:  the rival, and the result that spoke against it
