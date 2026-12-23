@@ -891,6 +891,24 @@ or has not yet answered.
   log collector or OTel's service) or `-lite` / `-slim` (suggest it stores and
   shows logs).
 
+## D-054 `collect` listens on OpenTelemetry's default ports
+
+- **Date:** 2026-12-23 · **Status:** Accepted · **Decided by:** user
+- **Decision:** `collect` binds 4318 and 4317 on loopback, each taking HTTP and
+  gRPC. When the one its command needs is taken, it uses a free port, puts that
+  in `OTEL_EXPORTER_OTLP_ENDPOINT` and says so.
+- **Why:** An app with a fixed `localhost:4318`, or one started by a tool that
+  drops the `OTEL_*` variables, is captured with no configuration. Several
+  steps sharing one receiver (#47) need a known port too.
+- **Cost:** When the port is taken, an app that ignores the variable sends to
+  whatever holds it, such as `serve`. A command that opens 4318 or 4317 itself
+  (a Collector in Compose, a fake OTLP server) fails. A process left by an earlier step can
+  reach the next step's `collect`. While `collect` runs on a dev machine,
+  `serve` can't start on its default ports.
+- **Alternatives:** a free port every time (before this: no collisions, but
+  only apps that read the variable are captured); failing when the port is
+  taken (a dev machine's `serve` holds it).
+
 ---
 
 ## Open questions

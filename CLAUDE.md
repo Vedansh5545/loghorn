@@ -135,6 +135,9 @@
   don't retry (500, `Internal`). `ServeBoth` never `GracefulStop`s its gRPC
   server (it panics on `ServeHTTP` connections). `CollectEnv` differs from
   `ChildEnv` on purpose: it overrides the user's OTLP endpoint and protocol.
+  It listens on 4318 and 4317 when they are free, so its package's tests set
+  `httpPort` and `grpcPort` to 0, and the root package's build it with
+  `-tags anyport`.
 
 ## Web view (`internal/web`)
 

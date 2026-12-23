@@ -53,8 +53,12 @@ is meant for CI. Flags go before the command: everything from the command on
 is the command's.
 
 The command's OpenTelemetry SDK is pointed at collect through the standard
-OTEL_* variables. Each signal that arrives gets a file of OTLP/JSON, one
-export request per line, and a summary file says how the run ended:
+OTEL_* variables. collect listens on this machine only, on OpenTelemetry's
+default ports 4318 and 4317; when the one it needs is taken, it uses a free
+port and says so.
+
+Each signal that arrives gets a file of OTLP/JSON, one export request per
+line, and a summary file says how the run ended:
 
   <run ID>.logs.jsonl
   <run ID>.traces.jsonl
@@ -126,7 +130,7 @@ func Run(o Options) int {
 		say("%v", err)
 		return 1
 	}
-	ln, err := otlp.Listen()
+	endpoint, lns, notes, err := listen(o.GRPC)
 	if err != nil {
 		_ = os.Remove(sumPath) // a summary without an end means a killed collect
 		say("%v", err)
@@ -145,7 +149,10 @@ func Run(o Options) int {
 		return err
 	}, func() { refused.Add(1) })
 	say("collecting OTLP to %s (run %s)", o.Dir, id)
-	recv.ServeBoth(ln)
+	for _, note := range notes {
+		say("%s", note)
+	}
+	recv.ServeBoth(lns...)
 
 	// Taken before the command starts and until the summary is written, so none
 	// ends collect without it. Notify, not Ignore: an ignored signal stays
@@ -153,7 +160,7 @@ func Run(o Options) int {
 	sigs := make(chan os.Signal, 8)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
-	env := otlp.CollectEnv(environ, "http://"+ln.Addr().String(), id, ident, o.GRPC)
+	env := otlp.CollectEnv(environ, endpoint, id, ident, o.GRPC)
 	status, startErr := runCommand(o.Args, env, sigs)
 
 	// Only after Drain is nothing capturing.

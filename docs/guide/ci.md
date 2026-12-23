@@ -1,7 +1,8 @@
 # Capture telemetry in CI
 
 [← README](../../README.md) · a GitHub action that saves a test run's OpenTelemetry logs,
-spans and metrics as an artifact.
+spans and metrics as an artifact. For an overview, and use without GitHub or loghorn, see
+[loghorn-ci](https://github.com/jimbeveridge/loghorn/blob/main/loghorn-ci/README.md).
 
 Swap a test step for the action:
 
@@ -23,14 +24,17 @@ for one. There is no stable release yet: until then use `@nightly`, the latest b
 
 The app under test must start an OpenTelemetry SDK that takes its exporter settings from
 the standard `OTEL_*` variables: `collect` points them at itself, over HTTP, or gRPC with
-`grpc: true`. An app whose code picks an HTTP or gRPC exporter works either way, as long
-as it reads the endpoint from `OTEL_EXPORTER_OTLP_ENDPOINT`.
+`grpc: true`. An app whose code picks an HTTP or gRPC exporter works either way. `collect`
+listens on OpenTelemetry's default ports, 4318 and 4317, so an app that always sends there
+works too; when the port it needs is taken it uses a free one, prints a message, and only
+an app that reads `OTEL_EXPORTER_OTLP_ENDPOINT` is captured. The command can't open those two
+ports itself.
 
 The runner can be Linux or macOS (x64 or ARM64) or Windows x64, and needs `curl` and
 `tar`. A failure to install that you can fix (an unsupported runner, a version that
 doesn't exist, a wrong checksum) fails the step. If GitHub is down and the download
-fails, the command runs without capture and the step warns. Telemetry never changes the
-command's result.
+fails, the command runs without capture and the step warns. Losing telemetry never changes
+the command's result.
 
 ## Inputs
 
@@ -133,7 +137,7 @@ acknowledged.
 - **Artifacts aren't masked.** GitHub hides secrets in logs, not in artifacts, and anyone
   who can read the repository can download them. An app that puts secrets in telemetry
   exposes them.
-- **Containers can't reach the receiver**, which listens on 127.0.0.1 only
+- **Containers can't reach the receiver**, which listens on loopback only
   ([#46](https://github.com/jimbeveridge/loghorn/issues/46)).
 - **The command's step outputs are lost.** What it writes to `GITHUB_OUTPUT` stays inside
   the action, so if later steps read the step's outputs, don't swap that step for it.

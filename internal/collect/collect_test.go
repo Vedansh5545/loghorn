@@ -49,6 +49,8 @@ const (
 )
 
 func TestMain(m *testing.M) {
+	// Any free port: the real ones may be a serve's, or another test's.
+	httpPort, grpcPort = 0, 0
 	if name := os.Getenv(helperVar); name != "" {
 		if err := runHelper(name); err != nil {
 			fmt.Fprintln(os.Stderr, name+":", err)
@@ -84,6 +86,15 @@ func runHelper(name string) error {
 		return nil
 	case "post":
 		return postAll()
+	case "fixed":
+		// Apps that ignore OTEL_EXPORTER_OTLP_ENDPOINT.
+		for _, u := range strings.Fields(os.Getenv(markVar)) {
+			os.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", u)
+			if err := post("logs", logJSON(u)); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "malformed":
 		if err := post("logs", "{"); err == nil {
 			return errors.New("a malformed request was accepted")
