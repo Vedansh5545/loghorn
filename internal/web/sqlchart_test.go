@@ -1,0 +1,204 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+)
+
+// chartOf runs text and draws it as spec, through the page's endpoint.
+func (f *fixture) chartOf(t *testing.T, text string, spec chartSpec) (*sqlChart, sqlAnswer) {
+	t.Helper()
+	code, b := f.do(t, http.MethodPost, "/api/sql/view", sqlViewBody(t, sqlView{Text: text, Chart: &spec}), "")
+	if code != 200 {
+		t.Fatalf("%s: %d %s", text, code, b)
+	}
+	var got sqlAnswer
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got.Chart, got
+}
+
+// lines is a chart's series as text: "a: 1 - 3", a null as "-".
+func lines(c *sqlChart) string {
+	if c == nil {
+		return "no chart"
+	}
+	var out []string
+	for _, s := range c.Series {
+		line := s.Label + ":"
+		for _, v := range s.Values {
+			if v == nil {
+				line += " -"
+			} else {
+				line += " " + fmt.Sprint(*v)
+			}
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "; ")
+}
+
+func minutes(rows string) string {
+	return `SELECT TIMESTAMPTZ '2026-01-01 10:00:00Z' + to_minutes(m) AS t, * FROM (VALUES ` + rows + `) `
+}
+
+func TestChartLine(t *testing.T) {
+	f := newFixture(t, pino)
+	line := chartSpec{Type: "line", X: "t", Y: []string{"n"}}
+	bySvc := chartSpec{Type: "line", X: "t", Y: []string{"n"}, Series: "svc"}
+	for name, c := range map[string]struct {
+		text   string
+		spec   chartSpec
+		want   string
+		joined bool
+		note   string
+	}{
+		"sorted by x":           {minutes(`(2,3),(0,1),(1,2)`) + `v(m,n)`, line, "n: 1 2 3", true, ""},
+		"a missing minute":      {minutes(`(0,1),(1,2),(5,3),(6,4)`) + `v(m,n)`, line, "n: 1 2 - 3 4", true, ""},
+		"a null value":          {minutes(`(0,1),(1,NULL),(2,3)`) + `v(m,n)`, line, "n: 1 - 3", true, ""},
+		"one row":               {minutes(`(0,7)`) + `v(m,n)`, line, "n: 7", true, ""},
+		"series":                {minutes(`(0,1,'b'),(0,2,'a'),(1,3,'a'),(1,4,NULL)`) + `v(m,n,svc)`, bySvc, "b: 1 -; a: 2 3; NULL: - 4", true, ""},
+		"a silent series":       {minutes(`(0,1,'a'),(1,1,'b'),(2,1,'a')`) + `v(m,n,svc)`, bySvc, "a: 1 - 1; b: - 1 -", true, ""},
+		"two measures":          {minutes(`(0,1,5),(1,2,6)`) + `v(m,n,k)`, chartSpec{Type: "line", X: "t", Y: []string{"n", "k"}}, "n: 1 2; k: 5 6", true, ""},
+		"measures by series":    {minutes(`(0,1,5,'a')`) + `v(m,n,k,svc)`, chartSpec{Type: "line", X: "t", Y: []string{"n", "k"}, Series: "svc"}, "a · n: 1; a · k: 5", true, ""},
+		"a null x":              {minutes(`(0,1),(NULL,9),(1,2)`) + `v(m,n)`, line, "n: 1 2", true, "1 row has no t"},
+		"events at no interval": {minutes(`(0,1),(2,2),(5,3)`) + `v(m,n)`, line, "n: 1 2 3", false, "not joined"},
+		"a number":              {`SELECT * FROM (VALUES (10,1),(1,2),(2.5,3)) v(t,n)`, line, "n: 2 3 1", true, ""},
+		"NaN and infinity":      {`SELECT * FROM (VALUES (1,'NaN'::DOUBLE),(2,'inf'::DOUBLE),(3,0.5::DOUBLE)) v(t,n)`, line, "n: - - 0.5", true, ""},
+		"a HUGEINT":             {`SELECT 1 AS t, 9007199254740993::HUGEINT AS n`, line, "n: 9.007199254740992e+15", true, ""},
+		// Days of 23 hours, and months: a step has slack, a missing one still shows.
+		"a short day":     {`SELECT * FROM (VALUES (TIMESTAMPTZ '2026-03-07 06:00Z',1),(TIMESTAMPTZ '2026-03-08 06:00Z',2),(TIMESTAMPTZ '2026-03-09 05:00Z',3),(TIMESTAMPTZ '2026-03-11 05:00Z',4)) v(t,n)`, line, "n: 1 2 3 - 4", true, ""},
+		"a missing month": {`SELECT * FROM (VALUES (DATE '2026-01-01',1),(DATE '2026-02-01',2),(DATE '2026-03-01',3),(DATE '2026-05-01',4)) v(t,n)`, line, "n: 1 2 3 - 4", true, ""},
+	} {
+		got, ans := f.chartOf(t, c.text, c.spec)
+		if ans.ChartError != "" || lines(got) != c.want || got.Joined != c.joined || len(got.X) != len(got.Series[0].Values) {
+			t.Errorf("%s: %s, want %s (%q)", name, lines(got), c.want, ans.ChartError)
+		}
+		if notes := strings.Join(ans.Notes, " "); c.note == "" && notes != "" || !strings.Contains(notes, c.note) {
+			t.Errorf("%s: notes %q, want %q", name, notes, c.note)
+		}
+	}
+
+	got, _ := f.chartOf(t, `SELECT TIMESTAMPTZ '2026-01-01 10:00:00.5Z' AS t, 1 AS n`, line)
+	if got.XKind != "time" || got.Zoneless || got.X[0] != 1767261600500.0 {
+		t.Errorf("a time: %+v", got)
+	}
+	for _, typ := range []string{"DATE", "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS"} {
+		if got, ans := f.chartOf(t, `SELECT '2026-01-01'::`+typ+` AS t, 1 AS n`, line); got == nil || !got.Zoneless || got.X[0] != 1767225600000.0 {
+			t.Errorf("%s: %+v %q", typ, got, ans.ChartError)
+		}
+	}
+}
+
+func TestChartBar(t *testing.T) {
+	f := newFixture(t, pino)
+	bar := chartSpec{Type: "bar", X: "x", Y: []string{"n"}}
+	got, ans := f.chartOf(t, `SELECT * FROM (VALUES ('b',3),('a',-1),(NULL,4),('c',NULL)) v(x,n)`, bar)
+	if lines(got) != "n: 3 -1 -" || fmt.Sprint(got.X) != "[b a c]" || got.XKind != "text" || !strings.Contains(strings.Join(ans.Notes, " "), "1 row has no x") {
+		t.Errorf("text keeps the query's order: %v %s, notes %q", got.X, lines(got), ans.Notes)
+	}
+	if got, _ = f.chartOf(t, `SELECT * FROM (VALUES (500,3),(200,1)) v(x,n)`, bar); lines(got) != "n: 1 3" || got.XKind != "number" {
+		t.Errorf("whole numbers are sorted: %s", lines(got))
+	}
+	if got, ans = f.chartOf(t, `SELECT 'k' || range AS x, range AS n FROM range(60)`, bar); len(got.X) != 50 || !strings.Contains(strings.Join(ans.Notes, " "), "first 50 of 60") {
+		t.Errorf("%d bars, notes %q", len(got.X), ans.Notes)
+	}
+	two := chartSpec{Type: "bar", X: "x", Y: []string{"n"}, Series: "s"}
+	if got, ans = f.chartOf(t, `SELECT 'k' || r.range AS x, r.range AS n, s FROM range(30) r, (VALUES ('a'),('b')) v(s) ORDER BY r.range`, two); len(got.X) != 25 || len(got.Series) != 2 || len(ans.Notes) != 1 {
+		t.Errorf("50 bars in all: %d groups, notes %q", len(got.X), ans.Notes)
+	}
+}
+
+func TestChartTimeline(t *testing.T) {
+	f := newFixture(t, pino)
+	spec := chartSpec{Type: "timeline", Label: "l", Start: "a", End: "b"}
+	const at = `TIMESTAMPTZ '2026-01-01 10:00:00Z' + to_seconds(%s)`
+	text := `SELECT l, ` + fmt.Sprintf(at, "a") + ` AS a, ` + fmt.Sprintf(at, "b") + ` AS b FROM (VALUES `
+	got, ans := f.chartOf(t, text+`('late',5,9),('open',2,NULL),('none',NULL,3),(NULL,3,1)) v(l,a,b)`, spec)
+	if got == nil || len(got.Rows) != 3 || got.To-got.From != 7000 {
+		t.Fatalf("%+v %q", got, ans.ChartError)
+	}
+	if got.Rows[0].Label != "open" || got.Rows[0].End != nil || got.Rows[1].Label != "NULL" || got.Rows[2].Label != "late" || *got.Rows[2].End-got.Rows[2].Start != 4000 {
+		t.Errorf("rows %+v", got.Rows)
+	}
+	if notes := strings.Join(ans.Notes, " "); !strings.Contains(notes, "1 row has no a") || !strings.Contains(notes, "1 row ends before it starts") {
+		t.Errorf("notes %q", ans.Notes)
+	}
+	if got, ans = f.chartOf(t, `SELECT 'e' || range AS l, TIMESTAMPTZ '2026-01-01 10:00:00Z' + to_seconds(range) AS a FROM range(201)`, chartSpec{Type: "timeline", Label: "l", Start: "a"}); len(got.Rows) != 200 || got.Rows[1].End == nil || *got.Rows[1].End != got.Rows[1].Start || !strings.Contains(strings.Join(ans.Notes, " "), "first 200 of 201") {
+		t.Errorf("%d rows, notes %q", len(got.Rows), ans.Notes)
+	}
+}
+
+// TestChartMisfit: a chart that doesn't fit its result leaves the rows, and
+// says why without quoting them.
+func TestChartMisfit(t *testing.T) {
+	f := newFixture(t, pino)
+	line := func(x, y string) chartSpec { return chartSpec{Type: "line", X: x, Y: []string{y}} }
+	const row = `SELECT 'MARKER' AS s, 1 AS i, 1.5 AS f, now() AS t, DATE '2026-01-01' AS d, true AS b, INTERVAL 1 HOUR AS v, [1] AS l`
+	for name, c := range map[string]struct {
+		text string
+		spec chartSpec
+		want string
+	}{
+		"no such type":     {row, chartSpec{Type: "pie", X: "s", Y: []string{"i"}}, "line, bar, timeline"},
+		"no x":             {row, line("", "i"), "needs x"},
+		"no y":             {row, chartSpec{Type: "line", X: "t"}, "needs y"},
+		"no such column":   {row, line("t", "nope"), `no column "nope"; the result has s, i, f`},
+		"text on a line":   {row, line("s", "i"), "bar"},
+		"text as y":        {row, line("t", "s"), `"s" is VARCHAR, not a number`},
+		"an interval":      {row, line("t", "v"), "epoch("},
+		"time bars":        {row, chartSpec{Type: "bar", X: "t", Y: []string{"i"}}, "line"},
+		"fraction bars":    {row, chartSpec{Type: "bar", X: "f", Y: []string{"i"}}, "whole number"},
+		"timeline of text": {row, chartSpec{Type: "timeline", Label: "s", Start: "s"}, "not a time"},
+		"no label":         {row, chartSpec{Type: "timeline", Start: "t"}, "needs label"},
+		"mixed zones":      {row, chartSpec{Type: "timeline", Label: "s", Start: "t", End: "d"}, "time zone"},
+		"not its field":    {row, chartSpec{Type: "timeline", Label: "s", Start: "t", X: "i"}, "takes label, start and end"},
+		"not a line's":     {row, chartSpec{Type: "line", X: "t", Y: []string{"i"}, End: "t"}, "takes x, y and series"},
+		"a repeated x":     {`SELECT 'MARKER' AS s, 1 AS i FROM range(2)`, chartSpec{Type: "bar", X: "s", Y: []string{"i"}}, "more than one row"},
+		"a repeated y":     {row, chartSpec{Type: "line", X: "t", Y: []string{"i", "i"}}, "twice"},
+		"11 series":        {`SELECT 1 AS x, 1 AS n, 'MARKER' || range AS s FROM range(11)`, chartSpec{Type: "line", X: "x", Y: []string{"n"}, Series: "s"}, "11 series; at most 10"},
+		"a cut result":     {`SELECT range AS x, 1 AS n FROM range(1001)`, line("x", "n"), "cut"},
+		"only null x":      {`SELECT NULL::INT AS x, 1 AS n`, line("x", "n"), "every row"},
+	} {
+		got, ans := f.chartOf(t, c.text, c.spec)
+		if got != nil || !strings.Contains(ans.ChartError, c.want) || strings.Contains(ans.ChartError, "MARKER") || len(ans.Rows) == 0 {
+			t.Errorf("%s: %q, want %q; chart %v, %d rows", name, ans.ChartError, c.want, got, len(ans.Rows))
+		}
+	}
+	if got, ans := f.chartOf(t, `SELECT 1 AS x, 1 AS n WHERE false`, line("x", "n")); got != nil || ans.ChartError != "" {
+		t.Errorf("no rows: %+v %q", got, ans.ChartError)
+	}
+	if got, ans := f.chartOf(t, `SELECT 1 AS x`, chartSpec{Type: "table"}); got != nil || ans.ChartError != "" {
+		t.Errorf("a table: %+v %q", got, ans.ChartError)
+	}
+}
+
+// TestShowSQLChart: the page gets the chart; one that doesn't fit is refused,
+// since a model can mend it, with none of the records.
+func TestShowSQLChart(t *testing.T) {
+	f := newShowFixture(t, markerLog(t))
+	urls := f.takes(f.openPage(t), `{}`)
+	body := func(text, chart string) string {
+		return fmt.Sprintf(`{"view":"sql","sql":{"text":%q,"title":"x","chart":%s}}`, text, chart)
+	}
+	code, got, b := f.show(t, body(`SELECT message, count(*) AS n FROM logs GROUP BY message`, `{"type":"bar","x":"message","y":["n"]}`))
+	if code != 200 || strings.Contains(b, "MARKER") {
+		t.Fatalf("%d %s", code, b)
+	}
+	<-urls
+	if _, sql, _ := sqlOfURL(t, got.URL); sql.Chart == nil || sql.Chart.Type != "bar" || sql.Chart.X != "message" || fmt.Sprint(sql.Chart.Y) != "[n]" {
+		t.Errorf("the URL's chart: %+v", sql.Chart)
+	}
+	for text, want := range map[string]string{
+		`SELECT message, 1 AS n FROM logs`: "more than one row",
+		`SELECT message AS n FROM logs`:    "no column",
+	} {
+		if code, _, b := f.show(t, body(text, `{"type":"bar","x":"message","y":["n"]}`)); code != 400 || !strings.Contains(b, want) || strings.Contains(b, "MARKER") {
+			t.Errorf("%s: %d %s", text, code, b)
+		}
+	}
+}

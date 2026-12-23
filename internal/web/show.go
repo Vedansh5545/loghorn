@@ -347,7 +347,11 @@ func (s *server) offerView(ctx context.Context, out *shownJSON) {
 // columns; the page that takes the view runs it again. Its answers go to a
 // model, so an error that could quote a record is only named.
 func (s *server) showSQL(w http.ResponseWriter, r *http.Request, v sqlView, tests bool) {
-	if err := v.check(); err != nil {
+	err := v.check()
+	if err == nil && v.Chart.wanted() {
+		err = v.Chart.check()
+	}
+	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -358,6 +362,11 @@ func (s *server) showSQL(w http.ResponseWriter, r *http.Request, v sqlView, test
 			msg = "the query failed: " + store.SQLErrorClass(err) + ". Its message can hold recorded values, so it isn't given here: run the query with 'loghorn query -sql' to see it"
 		}
 		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	// The page would show the table and the reason; the model can mend it.
+	if res.ChartError != "" {
+		writeError(w, http.StatusBadRequest, "the query works, but its chart doesn't fit: "+res.ChartError)
 		return
 	}
 	out := shownJSON{App: allApps, Tests: tests, Matched: len(res.Rows), Truncated: res.Truncated, Notes: res.Notes}

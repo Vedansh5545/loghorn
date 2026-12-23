@@ -27,11 +27,13 @@ const (
 const maxSafeInt = 1<<53 - 1
 
 // sqlView is the SQL view in the page's q: a read-only query over the table
-// model, what its result shows, and the repo's base branch ("" for main).
+// model, what its result shows and how to draw it, and the repo's base branch
+// ("" for main).
 type sqlView struct {
-	Text  string `json:"text"`
-	Title string `json:"title,omitempty"`
-	Base  string `json:"base,omitempty"`
+	Text  string     `json:"text"`
+	Title string     `json:"title,omitempty"`
+	Base  string     `json:"base,omitempty"`
+	Chart *chartSpec `json:"chart,omitempty"`
 }
 
 // check refuses a view without a query, or one too long for a page's URL.
@@ -55,12 +57,15 @@ type sqlColumn struct {
 }
 
 // sqlAnswer is a SQL view's result. Each row is a JSON array with a string,
-// number, bool or null for each column (sqlCell).
+// number, bool or null for each column (sqlCell). When the chart asked for
+// doesn't fit the result, ChartError says why.
 type sqlAnswer struct {
-	Columns   []sqlColumn       `json:"columns"`
-	Rows      []json.RawMessage `json:"rows"`
-	Truncated bool              `json:"truncated"`
-	Notes     []string          `json:"notes"`
+	Columns    []sqlColumn       `json:"columns"`
+	Rows       []json.RawMessage `json:"rows"`
+	Truncated  bool              `json:"truncated"`
+	Notes      []string          `json:"notes"`
+	Chart      *sqlChart         `json:"chart,omitempty"`
+	ChartError string            `json:"chart_error,omitempty"`
 }
 
 // sqlEnded is a query that ran out of time, with what to do about it.
@@ -146,6 +151,14 @@ func (s *server) runSQLView(ctx context.Context, v sqlView, tests bool) (sqlAnsw
 	}
 	if favNote != "" {
 		out.Notes = append(out.Notes, favNote)
+	}
+	if v.Chart.wanted() {
+		var notes []string
+		var err error
+		if out.Chart, notes, err = buildChart(*v.Chart, out.Columns, res.Rows, out.Truncated); err != nil {
+			out.ChartError = err.Error()
+		}
+		out.Notes = append(out.Notes, notes...)
 	}
 	if len(out.Rows) == 0 && s.modeHint(reqCtx, tests) != "" {
 		if tests {
