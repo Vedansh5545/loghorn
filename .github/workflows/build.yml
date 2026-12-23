@@ -40,7 +40,7 @@ jobs:
           - { target: linux_amd64, runner: ubuntu-24.04, tests: ./... }
           - { target: linux_arm64, runner: ubuntu-24.04-arm, tests: ./... }
           - { target: darwin_arm64, runner: macos-latest, tests: ./... }
-          # Only the root package, whose tests run the real binary: these
+          # Only the root package, which has the tests of the real binary: these
           # machines are about ten times slower than a developer's, and the
           # other runners cover both macOS and x86-64.
           - { target: darwin_amd64, runner: macos-26-intel, tests: . }
