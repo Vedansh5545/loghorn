@@ -278,6 +278,8 @@ func TestReplayNeverSkips(t *testing.T) {
 // A request makes two reads (schema then query, span then trace). When the
 // writer is behind, only the first may wait: the second would time out too.
 func TestReadsWaitOnceWhileWriterIsBehind(t *testing.T) {
+	defer func(d time.Duration) { readWait = d }(readWait)
+	readWait = 250 * time.Millisecond
 	s := New(ModeLive)
 	defer s.Close()
 	waits := 0
@@ -292,6 +294,10 @@ func TestReadsWaitOnceWhileWriterIsBehind(t *testing.T) {
 		t.Errorf("two reads took %v", el)
 	}
 }
+
+// A test that adds records and reads them back must not lose the race with
+// the writer: a busy CI Mac took longer than readWait, and the read was empty.
+func init() { readWait = 30 * time.Second }
 
 func mustInfo(t testing.TB, s *Store) Info {
 	t.Helper()
