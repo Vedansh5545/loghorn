@@ -2,7 +2,8 @@
 
 `.github/workflows/build.yml` tests a commit on every platform below and builds its
 files there, since loghorn needs cgo (DuckDB) and nothing cross-compiles. The release
-and nightly workflows call it, so what they publish is what was just tested.
+and nightly workflows call it, so what they publish is what was just tested. On the Intel
+Mac, which is slow, it runs only the root package's tests: those that run the real binary.
 
 | Files | Runner |
 |---|---|
