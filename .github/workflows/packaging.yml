@@ -10,6 +10,7 @@ on:
       - "packaging/**"
       - "LICENSE"
       - ".github/workflows/packaging.yml"
+      - "!**/*.md"
   pull_request:
     paths: *packaging
 

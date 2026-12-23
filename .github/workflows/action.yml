@@ -14,6 +14,7 @@ on:
       - "internal/identity/**"
       - "scripts/build-loghorn-ci.sh"
       - ".github/workflows/action.yml"
+      - "!**/*.md"
   pull_request:
     paths:
       - "loghorn-ci/**"
@@ -24,6 +25,7 @@ on:
       - "internal/identity/**"
       - "scripts/build-loghorn-ci.sh"
       - ".github/workflows/action.yml"
+      - "!**/*.md"
 
 permissions:
   contents: read
