@@ -40,7 +40,7 @@ export const state = {
   // trace is the Trace view's fixed row, { ids, op }: in q only while the
   // view is trace (stateQ), kept in memory across other views.
   trace: { ids: [], op: "=" },
-  // sql is the SQL view's query, { text, title, base }, or null: like trace,
+  // sql is the SQL view's query, { text, title, base, chart }, or null: like trace,
   // in q only while its view is on show.
   sql: null,
 };
@@ -5386,10 +5386,15 @@ async function init() {
   if (state.view !== "trace") hideTraces(); // a stale span= or focus= goes with the next saveURL
   initAggregate({ api, el, showError, clearError, formatDuration, openView });
   initSQLView({
-    api, el, clearError, openView, apply: () => submitQuery(true),
+    api, el, clearError, openView, formatDuration, apply: () => submitQuery(true),
     // An edited query no longer is what its title says.
-    onEdit: (text) => {
-      state.sql = sqlFromQ({ text, base: state.sql && state.sql.base });
+    onEdit: (text, chart) => {
+      state.sql = sqlFromQ({ text, base: state.sql && state.sql.base, chart });
+      markPending();
+    },
+    onChart: (chart) => {
+      if (!state.sql) return; // no query yet: onEdit brings the chart along
+      state.sql = sqlFromQ({ ...state.sql, chart });
       markPending();
     },
   });

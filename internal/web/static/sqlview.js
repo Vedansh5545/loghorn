@@ -1,10 +1,11 @@
 // loghorn SQL view (state.view "sql"): the result of any read-only query as a
-// table, whatever its columns. Every value reaches the DOM through
+// table, whatever its columns, with a chart above it if asked. Every value reaches the DOM through
 // textContent, never innerHTML. app.js passes its helpers to initSQLView, so
 // this module does not import app.js; it also decides whether a query may
 // run (mayRunSQL).
 
 import { copyTableBar } from "./copy.js";
+import { columnChoices, defaultChart, drawSQLChart, dropChart } from "./sqlchart.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -12,27 +13,100 @@ let d = null; // deps from initSQLView
 let seq = 0; // the newest showSQL; older answers are dropped
 let abort = null; // the AbortController of the request that is out
 let shown = null; // the answer on screen: { columns, rows, truncated, notes }
+let chart = null; // the chart that the controls ask for (chartFromQ), null for none
+let columns = []; // of the last result of the query in the box, for the controls
+let columnsOf = ""; // that query
 
 const NUMERIC = /^(U?(TINY|SMALL|BIG|HUGE)INT|U?INTEGER|DOUBLE|FLOAT|DECIMAL)(\(.*\))?$/;
 
-// initSQLView wires the SQL box: onEdit(text) as the user types, apply() on
-// Ctrl+Enter (Enter is a new line).
+// initSQLView wires the SQL box and the chart's controls: onEdit(text, chart)
+// as the user types, onChart(chart) as they pick, apply() on Ctrl+Enter (Enter
+// is a new line).
 export function initSQLView(deps) {
   d = deps;
   const box = $("sql-text");
-  box.addEventListener("input", () => d.onEdit(box.value));
+  box.addEventListener("input", () => d.onEdit(box.value, chart));
   box.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.isComposing || !(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
     d.apply();
   });
+  $("sql-chart").addEventListener("change", (e) => setChart(defaultChart(e.target.value, columns)));
   $("sql-copy").replaceWith(copyTableBar(() => ({
     headers: shown ? shown.columns.map((c) => c.name) : [],
     rows: shown ? shown.rows : [],
   }), "sql-copy"));
 }
 
-// showSQL shows sql, { text, title, base } or null, over the records of the
+// setChart takes the chart picked in the controls; Apply draws it.
+function setChart(c) {
+  chart = c;
+  drawControls();
+  d.onChart(chart);
+}
+
+// drawControls shows the chart's type and, for each thing it draws, the
+// columns of the last result that can be it.
+function drawControls() {
+  const box = $("sql-chart-columns");
+  const had = box.contains(document.activeElement) ? document.activeElement.id : "";
+  $("sql-chart").value = chart ? chart.type : "table";
+  const rows = [];
+  const row = (label, control) => {
+    const r = d.el("div", "sb-field");
+    const l = d.el(control.id ? "label" : "span", "sb-l", label);
+    if (control.id) l.htmlFor = control.id;
+    const body = d.el("div", "sb-body");
+    body.append(control);
+    r.append(l, body);
+    rows.push(r);
+  };
+  const pick = (label, role, none) => {
+    const sel = d.el("select");
+    sel.id = "sql-chart-" + role;
+    const now = chart[role] || "";
+    if (none || !now) sel.append(new Option(none || "pick a column", ""));
+    for (const c of columnChoices(role, chart.type, columns, [now])) {
+      sel.append(new Option(c.gone && columns.length ? c.name + " (not in the result)" : c.name, c.name));
+    }
+    sel.value = now;
+    sel.addEventListener("change", () => {
+      const { [role]: _, ...rest } = chart;
+      setChart(sel.value ? { ...rest, [role]: sel.value } : rest);
+    });
+    row(label, sel);
+  };
+  if (chart && chart.type === "timeline") {
+    pick("Label", "label");
+    pick("Start", "start");
+    pick("End", "end", "none");
+  } else if (chart) {
+    pick("X", "x");
+    const ys = d.el("div", "sql-ys");
+    ys.setAttribute("role", "group");
+    ys.setAttribute("aria-label", "Y");
+    const choices = columnChoices("y", chart.type, columns, chart.y);
+    choices.forEach((c, i) => {
+      const l = d.el("label", "sql-y");
+      const b = d.el("input");
+      b.type = "checkbox";
+      b.id = "sql-chart-y" + i;
+      b.checked = chart.y.includes(c.name);
+      b.addEventListener("change", () => {
+        setChart({ ...chart, y: b.checked ? [...chart.y, c.name] : chart.y.filter((n) => n !== c.name) });
+      });
+      l.append(b, d.el("span", "", c.gone && columns.length ? c.name + " (not in the result)" : c.name));
+      ys.append(l);
+    });
+    if (!choices.length) ys.append(d.el("span", "muted", columns.length ? "The result has no numbers." : "Apply the query to see its columns."));
+    row("Y", ys);
+    pick("Series", "series", "none");
+  }
+  box.replaceChildren(...rows);
+  if (had && $(had)) $(had).focus(); // the control in use was replaced
+}
+
+// showSQL shows sql, { text, title, base, chart } or null, over the records of the
 // mode tests. It runs the query only when run says so; else the box holds it
 // and waits for Apply. A newer call, or hideSQL, supersedes this one and
 // cancels its query.
@@ -42,6 +116,9 @@ export async function showSQL(sql, { tests, run }) {
   if ($("sql-text").value !== text) $("sql-text").value = text;
   $("sql-title").textContent = (sql && sql.title) || "SQL";
   clear();
+  if (columnsOf !== text) columns = [];
+  chart = (sql && sql.chart) || null;
+  drawControls();
   if (!text.trim()) {
     d.clearError();
     $("sql-status").textContent = "Write a query over logs and spans, then press Apply.";
@@ -58,6 +135,9 @@ export async function showSQL(sql, { tests, run }) {
     const data = await d.api("POST", "/api/sql/view", { sql, tests }, { signal: abort.signal });
     if (mine !== seq) return;
     d.clearError();
+    columns = data.columns;
+    columnsOf = text;
+    drawControls();
     draw(data, tests);
   } catch (err) {
     if (mine !== seq) return; // aborted, or a newer query's turn
@@ -84,6 +164,8 @@ function clear() {
   $("sql-status").textContent = "";
   $("sql-error").hidden = true;
   $("sql-notes").replaceChildren();
+  $("sql-plot").hidden = true;
+  dropChart($("sql-plot"));
   $("sql-table").replaceChildren();
   $("sql-tools").hidden = true;
 }
@@ -94,6 +176,9 @@ function draw(data, tests) {
   $("sql-status").textContent = (data.truncated ? "first " : "") + n.toLocaleString() + (n === 1 ? " row" : " rows")
     + " · every app and environment, " + (tests ? "test" : "app") + " records";
   $("sql-notes").replaceChildren(...data.notes.map((t) => d.el("p", "sql-note", t)));
+  if (data.chart_error) $("sql-notes").prepend(d.el("p", "sql-misfit", "No chart: " + data.chart_error));
+  $("sql-plot").hidden = !data.chart; // before drawing, which needs its width
+  if (data.chart) drawSQLChart($("sql-plot"), data.chart, d.formatDuration);
   $("sql-tools").hidden = n === 0;
   const head = d.el("tr");
   for (const c of data.columns) {

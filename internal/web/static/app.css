@@ -560,6 +560,30 @@ td .muted { color: var(--muted); }
 .sql-grid th { white-space: nowrap; }
 .sql-grid th.num { text-align: right; }
 .sql-error { font-family: var(--mono); font-size: 12.5px; }
+.sql-misfit { margin: 6px 0; padding: 6px 8px; color: var(--bad-fg); background: var(--bad-bg); border-radius: 4px; font-size: 12.5px; overflow-wrap: anywhere; }
+#sql-plot { padding: 8px 0 20px; }
+.sql-zone { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.sql-ys { display: flex; flex-direction: column; gap: 3px; max-height: 9rem; overflow-y: auto; padding-top: 4px; font-size: 12.5px; }
+.sql-y { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+/* Bars and the timeline: a name, then a track that the marks are placed on in
+   percent. */
+.bars, .tl { display: grid; grid-template-columns: fit-content(32%) minmax(0, 1fr); gap: 8px 10px; align-items: center; font-size: 12.5px; }
+.bars-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.bars-group { display: grid; gap: 2px; min-width: 0; padding-right: 7em; } /* room for a value beside the longest bar */
+.bars-track { position: relative; height: 16px; }
+.bars-bar { position: absolute; top: 0; bottom: 0; border-radius: 0 4px 4px 0; }
+.bars-bar.bars-neg { border-radius: 4px 0 0 4px; }
+.bars-track:hover .bars-bar, .tl-track:hover .tl-bar { filter: brightness(1.15); }
+.bars-value { position: absolute; top: 0; padding-left: 6px; line-height: 16px; white-space: nowrap; font-family: var(--mono); font-size: 12px; }
+.tl { grid-template-columns: fit-content(32%) minmax(0, 1fr) auto; gap: 4px 10px; }
+.tl-axis { height: 18px; padding: 0 2.5em; }
+.tl-ticks { position: relative; height: 100%; border-bottom: 1px solid var(--line); }
+.tl-tick { position: absolute; bottom: 3px; transform: translateX(-50%); white-space: nowrap; color: var(--muted); font-size: 11px; }
+.tl-tick::after { content: ""; position: absolute; left: 50%; bottom: -4px; height: 4px; border-left: 1px solid var(--line); }
+.tl-track { position: relative; height: 14px; margin: 0 2.5em; }
+.tl-bar { position: absolute; top: 0; bottom: 0; min-width: 4px; border-radius: 3px; background: var(--series-1); }
+.tl-open { border-radius: 3px 0 0 3px; -webkit-mask-image: linear-gradient(to right, #000 40%, rgba(0, 0, 0, 0.35)); mask-image: linear-gradient(to right, #000 40%, rgba(0, 0, 0, 0.35)); }
+.tl-length { color: var(--muted); font-family: var(--mono); font-size: 12px; white-space: nowrap; }
 .sql-note { margin: 6px 0; color: var(--muted); font-size: 12.5px; }
 .trace-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .trace-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; min-width: 0; }

@@ -102,6 +102,18 @@
         <p class="muted sb-note">Reads every app and environment, in the page's mode (app or test data). To narrow it, filter on <code>app_key</code> and <code>env_key</code>.</p>
       </div>
     </div>
+    <div id="sb-sql-chart" class="sb-field" data-views="sql">
+      <label class="sb-l" for="sql-chart">Chart</label>
+      <div class="sb-body">
+        <select id="sql-chart" title="draw the result above its table; Apply takes the change">
+          <option value="table">None</option>
+          <option value="line">Line</option>
+          <option value="bar">Bars</option>
+          <option value="timeline">Timeline</option>
+        </select>
+      </div>
+    </div>
+    <div id="sql-chart-columns" class="sb-form" data-views="sql"></div>
     <div id="sb-from" class="sb-field" data-views="samples table graph heatmap aggregate">
       <label class="sb-l" for="from">From</label>
       <div class="sb-body">
@@ -240,6 +252,7 @@
   </div>
   <div id="sql-notes"></div>
   <pre id="sql-error" class="banner sql-error" role="alert" hidden></pre>
+  <div id="sql-plot" hidden></div>
   <div class="sql-grid"><table id="sql-table"></table></div>
 </section>
 <section id="agg" class="trace agg" aria-label="aggregate operation" hidden>

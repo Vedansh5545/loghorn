@@ -141,12 +141,24 @@ export function sectionScales(sections, mode) {
   });
 }
 
-// sqlFromQ reads q.sql, the SQL view's query, { text, title, base }; null
-// without a text.
+// chartFromQ reads q.sql.chart, how a SQL view draws its result; null for the
+// table alone. Whether it fits the result is serve's to say.
+export function chartFromQ(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const names = (keys) => Object.fromEntries(keys.filter((k) => typeof raw[k] === "string" && raw[k]).map((k) => [k, raw[k]]));
+  if (raw.type === "timeline") return { type: raw.type, ...names(["label", "start", "end"]) };
+  if (raw.type !== "line" && raw.type !== "bar") return null;
+  const y = Array.isArray(raw.y) ? raw.y.filter((v, i, all) => typeof v === "string" && v && all.indexOf(v) === i) : [];
+  return { type: raw.type, ...names(["x"]), y, ...names(["series"]) };
+}
+
+// sqlFromQ reads q.sql, the SQL view's query, { text, title, base } and its
+// chart if it has one; null without a text.
 export function sqlFromQ(raw) {
   if (!raw || typeof raw !== "object" || typeof raw.text !== "string" || !raw.text.trim()) return null;
   const str = (v) => (typeof v === "string" ? v : "");
-  return { text: raw.text, title: str(raw.title), base: str(raw.base) };
+  const chart = chartFromQ(raw.chart);
+  return { text: raw.text, title: str(raw.title), base: str(raw.base), ...(chart ? { chart } : {}) };
 }
 
 // mayRunSQL reports whether the page may run sql without the user's Apply:

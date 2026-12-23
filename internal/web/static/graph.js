@@ -15,7 +15,7 @@ function svgEl(tag, attrs) {
   return e;
 }
 
-function div(cls, text) {
+export function div(cls, text) {
   const e = document.createElement("div");
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
@@ -23,7 +23,7 @@ function div(cls, text) {
 }
 
 // seriesColor is the CSS colour of the i-th series; "other" is grey.
-function seriesColor(s, i) {
+export function seriesColor(s, i) {
   if (s.other) return "var(--series-other)";
   return "var(--series-" + ((i % SERIES_COLORS) + 1) + ")";
 }
@@ -55,38 +55,50 @@ const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const TIME_STEPS = [SEC, 2 * SEC, 5 * SEC, 10 * SEC, 15 * SEC, 30 * SEC, MIN, 2 * MIN, 5 * MIN, 10 * MIN,
   15 * MIN, 30 * MIN, HOUR, 2 * HOUR, 3 * HOUR, 6 * HOUR, 12 * HOUR, DAY, 2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY];
 
-function dateLabel(d) {
-  return pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+// clockOf reads the moment ms as a local clock shows it. A zoneless time (a
+// SQL DATE or TIMESTAMP) is written as if in UTC, and is read back so.
+function clockOf(ms, zoneless) {
+  const d = new Date(ms);
+  return zoneless
+    ? { y: d.getUTCFullYear(), mo: d.getUTCMonth(), d: d.getUTCDate(), h: d.getUTCHours(), mi: d.getUTCMinutes(), s: d.getUTCSeconds(), ms: d.getUTCMilliseconds() }
+    : { y: d.getFullYear(), mo: d.getMonth(), d: d.getDate(), h: d.getHours(), mi: d.getMinutes(), s: d.getSeconds(), ms: d.getMilliseconds() };
 }
 
-function clockLabel(d, seconds) {
-  const t = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
-  return seconds ? t + ":" + pad2(d.getSeconds()) : t;
+function dateLabel(c) {
+  return pad2(c.mo + 1) + "-" + pad2(c.d);
+}
+
+function clockLabel(c, seconds) {
+  const t = pad2(c.h) + ":" + pad2(c.mi);
+  return seconds ? t + ":" + pad2(c.s) : t;
 }
 
 function sameDay(a, b) {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  return a.y === b.y && a.mo === b.mo && a.d === b.d;
 }
 
-// xTicks picks local-time ticks between t0 and t1 (ms), about one per
-// `pixels / 90` and labelled at the precision the step needs.
-export function xTicks(t0, t1, pixels) {
+const today = () => clockOf(Date.now(), false);
+
+// xTicks picks ticks between t0 and t1 (ms) in local time, or as written when
+// they are zoneless, about one per `pixels / 90` and labelled at the precision
+// the step needs.
+export function xTicks(t0, t1, pixels, zoneless = false) {
   const want = Math.max(2, Math.floor(pixels / 90));
   const span = Math.max(t1 - t0, SEC);
   const step = TIME_STEPS.find((s) => span / s <= want) || TIME_STEPS[TIME_STEPS.length - 1];
   // Align ticks to local time, so hour and day ticks land on the hour and midnight.
-  const off = -new Date(t0).getTimezoneOffset() * MIN;
+  const off = zoneless ? 0 : -new Date(t0).getTimezoneOffset() * MIN;
   let t = Math.ceil((t0 + off) / step) * step - off;
   const ticks = [];
   let prev = null;
   for (; t <= t1; t += step) {
-    const d = new Date(t);
+    const d = clockOf(t, zoneless);
     let label;
     if (step >= DAY) label = dateLabel(d);
     else {
       label = clockLabel(d, step < MIN);
       // Date-prefix the first tick when it is not today, and each day change.
-      if (prev ? !sameDay(d, prev) : !sameDay(d, new Date())) {
+      if (prev ? !sameDay(d, prev) : !sameDay(d, today())) {
         label = dateLabel(d) + " " + label;
       }
     }
@@ -96,11 +108,12 @@ export function xTicks(t0, t1, pixels) {
   return ticks;
 }
 
-// fullTime labels a bucket start in the hover readout.
-function fullTime(d) {
-  let s = clockLabel(d, true);
-  if (d.getMilliseconds()) s += "." + String(d.getMilliseconds()).padStart(3, "0");
-  if (!sameDay(d, new Date())) s = d.getFullYear() + "-" + dateLabel(d) + " " + s;
+// dateTime labels the moment ms in a readout, without the date if it is today.
+export function dateTime(ms, zoneless = false) {
+  const c = clockOf(ms, zoneless);
+  let s = clockLabel(c, true);
+  if (c.ms) s += "." + String(c.ms).padStart(3, "0");
+  if (!sameDay(c, today())) s = c.y + "-" + dateLabel(c) + " " + s;
   return s;
 }
 
@@ -121,12 +134,14 @@ export function stackSeries(series, n) {
 // drawGraph renders graph (the server's Graph JSON) into container. format(v)
 // labels a metric value; stacked draws stacked areas instead of lines. It
 // redraws itself when the container is resized.
+//
+// A SQL view's line (sqlchart.js) is a graph too, whose starts are numbers:
+// milliseconds, or any number when graph.numeric. graph.joined false draws the
+// points alone, graph.dots marks them on the line too, and graph.zoneless labels
+// the times as written.
 export function drawGraph(container, graph, format, stacked) {
-  const old = observers.get(container);
-  if (old) old.disconnect();
-  observers.delete(container);
-  container.replaceChildren();
-  const starts = ((graph && graph.starts) || []).map((s) => new Date(s).getTime());
+  dropGraph(container);
+  const starts = ((graph && graph.starts) || []).map((s) => (typeof s === "number" ? s : new Date(s).getTime()));
   const series = (graph && graph.series) || [];
   if (!series.length || !starts.length) {
     container.append(div("empty", "Nothing to plot in this range."));
@@ -140,25 +155,55 @@ export function drawGraph(container, graph, format, stacked) {
     const item = div("graph-key");
     const sw = div("graph-swatch");
     sw.style.background = seriesColor(s, i);
-    item.append(sw, div("graph-key-label", s.label), div("graph-key-count", s.count.toLocaleString()));
-    item.title = s.label + " · " + s.count.toLocaleString() + " records";
+    item.append(sw, div("graph-key-label", s.label));
+    item.title = s.label;
+    if (s.count !== undefined) {
+      item.append(div("graph-key-count", s.count.toLocaleString()));
+      item.title += " · " + s.count.toLocaleString() + " records";
+    }
     legend.append(item);
   }
 
-  let lastWidth = -1;
-  const draw = () => {
-    const width = Math.floor(chart.clientWidth);
-    if (width <= 0 || width === lastWidth) return;
-    lastWidth = width;
-    plot(chart, width, starts, series, format, graph.metric && graph.metric.type === "int", !!stacked);
+  const opts = {
+    integer: graph.metric && graph.metric.type === "int", stacked: !!stacked,
+    numeric: !!graph.numeric, zoneless: !!graph.zoneless, joined: graph.joined !== false, dots: !!graph.dots,
   };
-  const ro = new ResizeObserver(draw);
-  ro.observe(chart);
-  observers.set(container, ro);
-  draw();
+  onWidth(container, chart, (width) => plot(chart, width, starts, series, format, opts));
 }
 
-function plot(chart, width, starts, series, format, integer, stacked) {
+// dropGraph empties container and stops following its width.
+export function dropGraph(container) {
+  const old = observers.get(container);
+  if (old) old.disconnect();
+  observers.delete(container);
+  container.replaceChildren();
+}
+
+// onWidth calls draw(width) now and whenever box, in container, gets another
+// width, until dropGraph(container).
+export function onWidth(container, box, draw) {
+  let last = -1;
+  const check = () => {
+    const width = Math.floor(box.clientWidth);
+    if (width <= 0 || width === last) return;
+    last = width;
+    draw(width);
+  };
+  const ro = new ResizeObserver(check);
+  ro.observe(box);
+  observers.set(container, ro);
+  check();
+}
+
+// numberTicks are the round numbers between lo and hi, about one per
+// `pixels / 90`.
+function numberTicks(lo, hi, pixels, format) {
+  if (lo === hi) return [{ t: lo, label: format(lo) }];
+  return yTicks(lo, hi, Math.max(2, Math.floor(pixels / 90)), false)
+    .filter((t) => t >= lo && t <= hi).map((t) => ({ t, label: format(t) }));
+}
+
+function plot(chart, width, starts, series, format, { integer, stacked, numeric, zoneless, joined, dots }) {
   chart.replaceChildren();
   const stack = stacked ? stackSeries(series, starts.length) : null;
   let lo = 0, hi = -Infinity;
@@ -186,7 +231,7 @@ function plot(chart, width, starts, series, format, integer, stacked) {
   const y = (v) => PAD.top + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
 
   const svg = svgEl("svg", { width, height: HEIGHT, viewBox: "0 0 " + width + " " + HEIGHT, role: "img" });
-  svg.setAttribute("aria-label", (stack ? "stacked area graph of " : "graph of ") + series.length + " series over " + starts.length + " time buckets");
+  svg.setAttribute("aria-label", (stack ? "stacked area graph of " : "graph of ") + series.length + " series over " + starts.length + (numeric || !joined ? " points" : " time buckets"));
 
   const grid = svgEl("g", { class: "graph-grid" });
   ticks.forEach((v, i) => {
@@ -196,7 +241,7 @@ function plot(chart, width, starts, series, format, integer, stacked) {
     t.textContent = labels[i];
     grid.append(t);
   });
-  for (const tk of xTicks(t0, t1, plotW)) {
+  for (const tk of numeric ? numberTicks(t0, t1, plotW, format) : xTicks(t0, t1, plotW, zoneless)) {
     const xx = Math.round(x(tk.t)) + 0.5;
     grid.append(svgEl("line", { x1: xx, x2: xx, y1: PAD.top + plotH, y2: PAD.top + plotH + 4 }));
     const t = svgEl("text", { x: xx, y: HEIGHT - 6, "text-anchor": "middle" });
@@ -217,14 +262,14 @@ function plot(chart, width, starts, series, format, integer, stacked) {
     let run = 0;
     s.values.forEach((v, j) => {
       const isNull = v === null || v === undefined;
-      const lonely = !isNull && run === 0 && (j + 1 >= s.values.length || s.values[j + 1] === null || s.values[j + 1] === undefined);
+      const lonely = !isNull && (!joined || (run === 0 && (j + 1 >= s.values.length || s.values[j + 1] === null || s.values[j + 1] === undefined)));
       if (isNull) {
         run = 0;
         return;
       }
       const px = x(starts[j]).toFixed(1), py = y(v).toFixed(1);
-      if (lonely) g.append(svgEl("circle", { cx: px, cy: py, r: 2.5, class: "graph-dot" }));
-      else d += (run === 0 ? "M" : "L") + px + " " + py;
+      if (lonely || dots) g.append(svgEl("circle", { cx: px, cy: py, r: 2.5, class: "graph-dot" }));
+      if (!lonely) d += (run === 0 ? "M" : "L") + px + " " + py;
       run++;
     });
     if (d) g.append(svgEl("path", { d, class: "graph-line" }));
@@ -255,7 +300,7 @@ function plot(chart, width, starts, series, format, integer, stacked) {
     rule.setAttribute("x1", xx);
     rule.setAttribute("x2", xx);
     rule.setAttribute("visibility", "visible");
-    box.replaceChildren(div("graph-tip-time", fullTime(new Date(starts[j]))));
+    box.replaceChildren(div("graph-tip-time", numeric ? format(starts[j]) : dateTime(starts[j], zoneless)));
     series.forEach((s, i) => {
       const v = s.values[j];
       const line = div("graph-tip-row");
