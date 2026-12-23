@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -25,6 +26,7 @@ import (
 const (
 	viewTrace     = "trace"
 	viewAggregate = "aggregate"
+	viewSQL       = "sql"
 )
 
 // maxTraceIDs is the most traces the Trace view shows (MAX_IDS in
@@ -35,6 +37,10 @@ const maxTraceIDs = 20
 // tests can shorten it.
 var showWait = 2 * time.Second
 
+// holdFor is how long a held view waits for the page it was held for: a
+// browser's start and the page's first load.
+const holdFor = 60 * time.Second
+
 // pageHub is the pages holding /api/events and the views offered to them. A
 // view is offered to one page, by id, and the page takes it with
 // POST /api/show/{id}. An offer is taken or withdrawn, never both, so a view
@@ -43,6 +49,15 @@ type pageHub struct {
 	mu     sync.Mutex
 	pages  []openPage // one per open stream, the last used last
 	offers map[string]*offer
+	held   map[string]heldView
+}
+
+// heldView is a view kept for a page that is about to load, by an id only
+// that page is given. So a view reaches a page that isn't open yet without a
+// long URL, and the page can tell it from a link, which must not run SQL.
+type heldView struct {
+	url   string
+	until time.Time
 }
 
 type openPage struct {
@@ -57,10 +72,12 @@ type offer struct {
 
 // takeRequest is the page's answer to an offer. Busy refuses it: the page
 // holds edits that showing the view would lose. Hidden says the page is in a
-// background tab or a covered window.
+// background tab or a covered window. Stale says that it was served by an
+// earlier serve, so it will load the view's URL afresh.
 type takeRequest struct {
 	Busy   bool `json:"busy"`
 	Hidden bool `json:"hidden"`
+	Stale  bool `json:"stale"`
 }
 
 // join adds the stream of a page last used at used and returns the channel
@@ -127,36 +144,64 @@ func (h *pageHub) offer(ctx context.Context, url string, wait time.Duration) (ta
 	}
 }
 
-// take answers the offer id with t and returns its URL. It is false when
-// there is no such offer, or it was withdrawn.
-func (h *pageHub) take(id string, t takeRequest) (string, bool) {
+// take answers the offer id with t and returns the URL to show: "" for a page
+// that is busy, a held view's for one that is stale. An id may also be a held
+// view's, which is given once. It is false when there is no such view, or it
+// was withdrawn or held too long.
+func (h *pageHub) take(id string, t takeRequest, now time.Time) (string, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if v, ok := h.held[id]; ok {
+		delete(h.held, id)
+		return v.url, now.Before(v.until)
+	}
 	o, ok := h.offers[id]
 	if !ok {
 		return "", false
 	}
 	delete(h.offers, id)
 	o.taken <- t
+	switch {
+	case t.Busy:
+		return "", true
+	case t.Stale:
+		return h.holdLocked(o.url, now), true
+	}
 	return o.url, true
 }
 
+// hold keeps the view url for the page that opens the URL it returns, once
+// and within holdFor.
+func (h *pageHub) hold(url string, now time.Time) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.holdLocked(url, now)
+}
+
+func (h *pageHub) holdLocked(url string, now time.Time) string {
+	maps.DeleteFunc(h.held, func(_ string, v heldView) bool { return !now.Before(v.until) })
+	if h.held == nil {
+		h.held = map[string]heldView{}
+	}
+	id := newInstance()
+	h.held[id] = heldView{url: url, until: now.Add(holdFor)}
+	return "/?show=" + id
+}
+
 // takeShow answers POST /api/show/{id}, the page taking (or, busy, refusing)
-// a view offered on its stream: the page URL to show, "" when it refused. A
-// view no longer on offer is a 410, and the page then stays as it is.
+// a view offered on its stream, or one held for the /?show= URL it was opened
+// with: the page URL to show, "" when it refused. A view no longer on offer
+// is a 410, and the page then stays as it is.
 func (s *server) takeShow(w http.ResponseWriter, r *http.Request) {
 	var t takeRequest
 	if err := decode(r, &t); err != nil {
 		writeError(w, http.StatusBadRequest, "bad request: "+err.Error())
 		return
 	}
-	u, ok := s.pages.take(r.PathValue("id"), t)
+	u, ok := s.pages.take(r.PathValue("id"), t, s.o.Now())
 	if !ok {
 		writeError(w, http.StatusGone, "this view is no longer on offer")
 		return
-	}
-	if t.Busy {
-		u = ""
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"url": u})
 }
@@ -174,18 +219,24 @@ type shownJSON struct {
 	App     string `json:"app"`
 	Scope   string `json:"scope"` // the focus's facets as text, "" for none
 	Tests   bool   `json:"tests"`
-	Matched int    `json:"matched"` // records selected
+	Matched int    `json:"matched"` // records selected; the rows of a SQL view
+	// Of a SQL view: whether its rows were cut, and its columns' names.
+	Truncated bool     `json:"truncated,omitempty"`
+	Columns   []string `json:"columns,omitempty"`
 	// Shown: an open page took the view. Hidden: that page is in a background
 	// tab or a covered window. Busy: the page refused it, to keep edits.
 	Shown  bool     `json:"shown"`
 	Hidden bool     `json:"hidden"`
 	Busy   bool     `json:"busy"`
 	Notes  []string `json:"notes"`
+	// Open is what to open in the browser in place of URL when no page took a
+	// SQL view: the page that URL opens would wait for Apply.
+	Open string `json:"open,omitempty"`
 }
 
 // show answers POST /api/show: the body is the page's q (a query, whose view
-// may also be trace, with "trace": {"ids": […]}, or aggregate) with the
-// request's focus. It validates the query, counts what it selects and shows
+// may also be trace, with "trace": {"ids": […]}, aggregate, or sql, see
+// showSQL) with the request's focus. It validates the query, counts what it selects and shows
 // the view on the last used open page. When no page takes it, the caller
 // opens the URL: serve never starts a browser. It is served on the unix
 // socket only, so a web page can't drive the view.
@@ -200,10 +251,19 @@ func (s *server) show(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var own struct {
+		View  string   `json:"view"`
 		Trace traceRow `json:"trace"`
+		SQL   sqlView  `json:"sql"`
+		Focus struct {
+			Tests bool `json:"tests"`
+		} `json:"focus"`
 	}
 	if err := json.Unmarshal(body, &own); err != nil {
 		writeError(w, http.StatusBadRequest, "bad query: "+err.Error())
+		return
+	}
+	if own.View == viewSQL {
+		s.showSQL(w, r, own.SQL, own.Focus.Tests)
 		return
 	}
 	view := ""
@@ -270,9 +330,51 @@ func (s *server) show(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	t, answered := s.pages.offer(r.Context(), out.URL, showWait)
+	s.offerView(r.Context(), &out)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// offerView offers out.URL to the last used page and notes in out what became
+// of it.
+func (s *server) offerView(ctx context.Context, out *shownJSON) {
+	t, answered := s.pages.offer(ctx, out.URL, showWait)
 	out.Shown, out.Busy = answered && !t.Busy, answered && t.Busy
 	out.Hidden = out.Shown && t.Hidden
+}
+
+// showSQL is show for the view sql: "sql" is the query, and of the focus only
+// the mode counts. It runs the query once, for the answer's count and
+// columns; the page that takes the view runs it again. Its answers go to a
+// model, so an error that could quote a record is only named.
+func (s *server) showSQL(w http.ResponseWriter, r *http.Request, v sqlView, tests bool) {
+	if err := v.check(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	res, err := s.runSQLView(r.Context(), v, tests)
+	if err != nil {
+		msg := err.Error()
+		if !store.SafeSQLError(err) {
+			msg = "the query failed: " + store.SQLErrorClass(err) + ". Its message can hold recorded values, so it isn't given here: run the query with 'loghorn query -sql' to see it"
+		}
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	out := shownJSON{App: allApps, Tests: tests, Matched: len(res.Rows), Truncated: res.Truncated, Notes: res.Notes}
+	for _, c := range res.Columns {
+		out.Columns = append(out.Columns, c.Name)
+	}
+	b, err := json.Marshal(map[string]any{"view": viewSQL, "sql": v})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	p := query.Focus{Tests: tests}.Values()
+	p.Set("q", string(b))
+	out.URL = "/?" + p.Encode()
+	if s.offerView(r.Context(), &out); !out.Shown {
+		out.Open = s.pages.hold(out.URL, s.o.Now())
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 

@@ -47,6 +47,18 @@ func SafeSQLError(err error) bool {
 	return false
 }
 
+// SQLErrorClass is the kind of err, an error of Store.SQL, as DuckDB names it
+// ("Conversion Error"), without its message; "an error" when it has no kind.
+func SQLErrorClass(err error) string {
+	var de *duckdb.Error
+	if errors.As(err, &de) && de.Type != duckdb.ErrorTypeInvalid {
+		if class, _, ok := strings.Cut(de.Msg, ": "); ok {
+			return class
+		}
+	}
+	return "an error"
+}
+
 // rewrite is err with its text replaced by msg, or err itself when msg is
 // its text already.
 func rewrite(err error, msg string) error {

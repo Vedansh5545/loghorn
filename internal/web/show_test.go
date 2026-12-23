@@ -27,7 +27,12 @@ type showFixture struct {
 
 func newShowFixture(t *testing.T, files ...string) showFixture {
 	t.Helper()
-	f := newFixture(t, files...)
+	return newShowFixtureWith(t, func(*Options) {}, files...)
+}
+
+func newShowFixtureWith(t *testing.T, mod func(*Options), files ...string) showFixture {
+	t.Helper()
+	f := newFixtureWith(t, mod, files...)
 	path := filepath.Join(shortTemp(t), "s.sock")
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -117,13 +122,14 @@ func (f showFixture) takes(ids <-chan string, body string) <-chan string {
 
 func TestPageHub(t *testing.T) {
 	var h pageHub
+	now := time.Now()
 	ctx := context.Background()
 	if _, ok := h.offer(ctx, "/a", time.Minute); ok {
 		t.Error("an offer with no page open was answered")
 	}
 	second := h.join(20)
 	first := h.join(10) // connects later, but was used before
-	go func() { h.take(<-second, takeRequest{Hidden: true}) }()
+	go func() { h.take(<-second, takeRequest{Hidden: true}, now) }()
 	if got, ok := h.offer(ctx, "/a", time.Minute); !ok || !got.Hidden {
 		t.Errorf("offer = %+v, %v; want the last page's answer", got, ok)
 	}
@@ -134,11 +140,11 @@ func TestPageHub(t *testing.T) {
 	if _, ok := h.offer(ctx, "/b", time.Millisecond); ok {
 		t.Error("an unanswered offer was answered")
 	}
-	if u, ok := h.take(<-second, takeRequest{}); ok {
+	if u, ok := h.take(<-second, takeRequest{}, now); ok {
 		t.Errorf("a withdrawn offer gave %q", u)
 	}
 	h.leave(second)
-	go func() { h.take(<-first, takeRequest{}) }()
+	go func() { h.take(<-first, takeRequest{}, now) }()
 	if _, ok := h.offer(ctx, "/c", time.Minute); !ok {
 		t.Error("the page left open got no offer")
 	}
@@ -146,7 +152,7 @@ func TestPageHub(t *testing.T) {
 	many := h.join(30)
 	go func() {
 		for id := range many {
-			h.take(id, takeRequest{})
+			h.take(id, takeRequest{}, now)
 		}
 	}()
 	var wg sync.WaitGroup

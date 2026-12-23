@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_IDS, parseIds, normTrace, aggToFilters, legacyView, seedTrace, splitSections, sectionScales } from "../static/viewstate.js";
+import { MAX_IDS, parseIds, normTrace, aggToFilters, legacyView, seedTrace, splitSections, sectionScales, sqlFromQ, mayRunSQL, ranSQLState } from "../static/viewstate.js";
 
 test("MAX_IDS", () => assert.equal(MAX_IDS, 20));
 
@@ -110,4 +110,33 @@ test("sectionScales", () => {
   const mix = [{ t0: 0, t1: 0 }, { t0: 0, t1: 50 }];
   assert.deepEqual(sectionScales(mix, "fill"), [0.001, 50]);
   assert.deepEqual(sectionScales(mix, "same"), [50, 50]);
+});
+
+test("sqlFromQ", () => {
+  assert.deepEqual(sqlFromQ({ text: "SELECT 1", title: "one", base: "dev", chart: {} }), { text: "SELECT 1", title: "one", base: "dev" });
+  assert.deepEqual(sqlFromQ({ text: "SELECT 1", title: 3, base: null }), { text: "SELECT 1", title: "", base: "" });
+  for (const bad of [undefined, null, "SELECT 1", [], {}, { text: 1 }, { text: "" }, { text: " \n" }]) {
+    assert.equal(sqlFromQ(bad), null, JSON.stringify(bad));
+  }
+});
+
+// A link never runs SQL by itself: only the exact text that this history entry ran.
+test("mayRunSQL", () => {
+  const sql = { text: "SELECT 1", title: "", base: "" };
+  assert.equal(mayRunSQL({ ranSQL: "SELECT 1" }, sql), true);
+  assert.equal(mayRunSQL({ ranSQL: "SELECT 1" }, { ...sql, title: "renamed" }), true);
+  assert.equal(mayRunSQL({ ranSQL: "SELECT 1 " }, sql), false);
+  for (const other of [null, undefined, "SELECT 1", {}, { ranSQL: true }, { traceFocus: true }]) {
+    assert.equal(mayRunSQL(other, sql), false, JSON.stringify(other));
+  }
+  assert.equal(mayRunSQL({ ranSQL: "" }, { text: "" }), false);
+  assert.equal(mayRunSQL({}, null), false);
+});
+
+test("ranSQLState", () => {
+  const was = { traceFocus: true, ranSQL: "old" };
+  assert.deepEqual(ranSQLState(was, { text: "SELECT 1" }), { traceFocus: true, ranSQL: "SELECT 1" });
+  assert.equal(was.ranSQL, "old");
+  assert.deepEqual(ranSQLState(null, { text: "SELECT 1" }), { ranSQL: "SELECT 1" });
+  assert.deepEqual(ranSQLState("x", { text: "SELECT 1" }), { ranSQL: "SELECT 1" });
 });

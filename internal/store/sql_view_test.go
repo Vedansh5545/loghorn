@@ -66,9 +66,16 @@ func TestSafeSQLError(t *testing.T) {
 		`SELECT strptime(message, '%Y') FROM logs`,
 		`SELECT error('Binder Error: ' || message) FROM logs ORDER BY seq LIMIT 1`,
 	} {
-		if err := run(q); err == nil || SafeSQLError(err) {
+		err := run(q)
+		if err == nil || SafeSQLError(err) {
 			t.Errorf("%s: safe: %v", q, err)
 		}
+		if c := SQLErrorClass(err); !strings.HasSuffix(c, " Error") || len(c) > 30 {
+			t.Errorf("%s: class %q", q, c)
+		}
+	}
+	if c := SQLErrorClass(errors.New("m0: x")); c != "an error" {
+		t.Errorf("no kind: %q", c)
 	}
 
 	oom := &duckdb.Error{Type: duckdb.ErrorTypeOutOfMemory, Msg: "Out of Memory Error: failed to allocate"}
