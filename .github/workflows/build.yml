@@ -37,10 +37,13 @@ jobs:
           # Never ubuntu-latest: a Linux binary needs the glibc it was built
           # against (2.39 here) or newer, so a newer image would drop systems
           # that the README and install.sh (min_glibc) promise.
-          - { target: linux_amd64, runner: ubuntu-24.04 }
-          - { target: linux_arm64, runner: ubuntu-24.04-arm }
-          - { target: darwin_arm64, runner: macos-latest }
-          - { target: darwin_amd64, runner: macos-26-intel }
+          - { target: linux_amd64, runner: ubuntu-24.04, tests: ./... }
+          - { target: linux_arm64, runner: ubuntu-24.04-arm, tests: ./... }
+          - { target: darwin_arm64, runner: macos-latest, tests: ./... }
+          # Only the root package, which has the tests of the real binary: these
+          # machines are about ten times slower than a developer's, and the
+          # other runners cover both macOS and x86-64.
+          - { target: darwin_amd64, runner: macos-26-intel, tests: . }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -58,10 +61,8 @@ jobs:
         with:
           node-version: 24
       - name: test
-        # GitHub's Intel Macs run these tests about ten times slower than a
-        # developer's machine: duckstore alone passes go test's limit of 10
-        # minutes.
-        run: go test -timeout 30m ./...
+        # A slow runner can pass go test's limit of 10 minutes for a package.
+        run: go test -timeout 30m ${{ matrix.tests }}
       - name: build
         # DuckDB's cgo flags name -lstdc++ explicitly, which -static-libstdc++
         # doesn't rewrite. A search folder holding only libstdc++.a, ahead of
