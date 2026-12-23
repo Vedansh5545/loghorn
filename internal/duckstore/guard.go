@@ -3,7 +3,6 @@ package duckstore
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -44,17 +43,27 @@ var modelSchemas = map[string]bool{
 // schema; nothing else there may be read.
 var modelTables = map[string]bool{"logs": true, "spans": true}
 
+// QueryRefused is CheckReadOnly's answer to a query it doesn't let through.
+// Its message holds only the query's own text and names.
+type QueryRefused struct{ msg string }
+
+func (e *QueryRefused) Error() string { return e.msg }
+
 // CheckReadOnly lets q through only when DuckDB's parser reads it as exactly
 // one query (SELECT, WITH, FROM-first, DESCRIBE, SHOW, SUMMARIZE or a set
 // operation of them) whose tables are the table model's or DuckDB's catalog
 // views and whose table functions read no files. Everything else, including
-// writes, ATTACH, INSTALL, SET, COPY and several statements, is refused.
+// writes, ATTACH, INSTALL, SET, COPY and several statements, is refused with a
+// *QueryRefused.
 func CheckReadOnly(ctx context.Context, db querier, q string) error {
 	stmt, err := parseOne(ctx, db, q)
 	if err != nil {
 		return err
 	}
-	return checkRefs(stmt, nil)
+	if err := checkRefs(stmt, nil); err != nil {
+		return &QueryRefused{err.Error()}
+	}
+	return nil
 }
 
 // parseOne is the one query of q as DuckDB's parser reads it
@@ -74,10 +83,10 @@ func parseOne(ctx context.Context, db querier, q string) (map[string]any, error)
 		return nil, err
 	}
 	if tree.Error && tree.ErrorType == "parser" {
-		return nil, errors.New(tree.Message)
+		return nil, &QueryRefused{tree.Message}
 	}
 	if tree.Error || len(tree.Statements) != 1 {
-		return nil, errors.New("only one query (SELECT, WITH, FROM, DESCRIBE, SHOW or SUMMARIZE) is allowed; it reads the logs and spans tables")
+		return nil, &QueryRefused{"only one query (SELECT, WITH, FROM, DESCRIBE, SHOW or SUMMARIZE) is allowed; it reads the logs and spans tables"}
 	}
 	return tree.Statements[0], nil
 }

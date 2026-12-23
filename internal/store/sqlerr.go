@@ -1,10 +1,14 @@
 package store
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/duckdb/duckdb-go/v2"
 
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/record"
@@ -19,6 +23,29 @@ type sqlError struct {
 
 func (e *sqlError) Error() string { return e.msg }
 func (e *sqlError) Unwrap() error { return e.err }
+
+// SafeSQLError reports whether the message of err, an error of Store.SQL, can
+// hold only the query's own text and the names of tables and columns. DuckDB
+// quotes the value it failed on in others ("Could not convert string '…'"),
+// which is a stored record's. The kind comes from the error's type, never its
+// text, which a query can choose with error(). A kind not known here isn't
+// safe.
+func SafeSQLError(err error) bool {
+	var refused *duckstore.QueryRefused
+	var de *duckdb.Error
+	switch {
+	case errors.As(err, &refused), errors.Is(err, errTrailingText),
+		errors.Is(err, ErrSQLBusy), errors.Is(err, context.DeadlineExceeded):
+		return true
+	case errors.As(err, &de):
+		switch de.Type {
+		case duckdb.ErrorTypeParser, duckdb.ErrorTypeSyntax, duckdb.ErrorTypeBinder,
+			duckdb.ErrorTypeCatalog, duckdb.ErrorTypeOutOfMemory:
+			return true
+		}
+	}
+	return false
+}
 
 // rewrite is err with its text replaced by msg, or err itself when msg is
 // its text already.
