@@ -1,5 +1,9 @@
 // Command loghorn-ci is 'loghorn collect' alone, built without cgo or DuckDB
 // so that CI can build and download it for any runner.
+//
+// Its guide, with a checklist for adding it to a GitHub workflow, is
+// loghorn-ci/README.md, in the GitHub action's folder:
+// https://github.com/jimbeveridge/loghorn/blob/main/loghorn-ci/README.md
 package main
 
 import (
@@ -14,10 +18,13 @@ import (
 
 const usage = `loghorn-ci — run a command and save its OpenTelemetry data to files, for CI
 
-Usage: loghorn-ci collect -output-dir DIR [-grpc] [--] <command> [args...]
+Usage: loghorn-ci collect -output-dir DIR [flags] [--] <command> [args...]
        loghorn-ci help
 
 Run 'loghorn-ci collect -h' for what it writes and its flags.
+
+Guide, and a checklist for adding it to a GitHub workflow:
+https://github.com/jimbeveridge/loghorn/blob/main/loghorn-ci/README.md
 `
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }

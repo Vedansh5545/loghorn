@@ -47,7 +47,7 @@ curl -fsSL https://github.com/jimbeveridge/loghorn/releases/latest/download/inst
 ```
 
 The script checks the download against the release's `checksums.txt`. Set
-`LOGHORN_INSTALL_DIR` to install elsewhere, or `LOGHORN_VERSION=v0.3.0` for a particular
+`LOGHORN_INSTALL_DIR` to install elsewhere, or `LOGHORN_VERSION=v0.1.0` for a particular
 release. Run it again to upgrade, then run `loghorn service install` again (or restart
 `serve`) so serve runs the new binary. You can also download your platform's
 `loghorn_<os>_<arch>.tar.gz` (`darwin` is macOS) from the
@@ -250,7 +250,8 @@ topic. The details are in `docs/`:
 |---|---|
 | [Running loghorn](docs/guide/running.md) | `serve` and `service install`, wrapping a command, recording a pipe, `-filter`, apps that send OpenTelemetry themselves, what `run` does when serve is down, one-shot `run -serve`, `import` for finished logs and GitHub Actions jobs |
 | [Configuration](docs/guide/configuration.md) | `config.toml` keys, which file wins, gcloud's JSON and YAML output |
-| [Capture telemetry in CI](docs/guide/ci.md) | the GitHub action that saves a test run's logs, spans and metrics as an artifact |
+| [loghorn-ci](https://github.com/jimbeveridge/loghorn/blob/main/loghorn-ci/README.md) | the small stand-alone program, and GitHub action, that saves a test run's OpenTelemetry logs, spans and metrics as standard files; it works without loghorn |
+| [Capture telemetry in CI](docs/guide/ci.md) | the `loghorn-ci` action's inputs, tagging records, matrix jobs, your own files in the artifact, limits |
 | [Where data lives](docs/guide/data.md) | the data folder, the Parquet archive, `keep-days` and `archive-cap`, a second instance |
 | [Environments and worktrees](docs/guide/focus.md) | the focus (app › environment › worktree), app data versus test data |
 | [The web view](docs/guide/web-view.md) | Samples, Table and Graph, favorites and field settings, the trace waterfall, the aggregate operation view |

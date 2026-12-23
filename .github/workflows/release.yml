@@ -2,9 +2,10 @@ name: release
 
 # Pushing a tag vX.Y.Z publishes a stable release: build.yml tests that commit
 # and builds every file, and this publishes them with install.sh and their
-# checksums, then updates the Homebrew tap when the HOMEBREW_TAP_TOKEN secret
-# is set. A tag with a suffix (v0.3.0-rc.1) is a prerelease: neither GitHub's
-# "latest" nor the tap follows it. docs/RELEASING.md has the steps.
+# checksums, then moves the tag "latest" (for the GitHub action at @latest) and
+# updates the Homebrew tap when the HOMEBREW_TAP_TOKEN secret is set. A tag with
+# a suffix (v0.1.0-rc.1) is a prerelease: neither GitHub's "latest", the tag nor
+# the tap follows it. docs/RELEASING.md has the steps.
 
 on:
   push:
@@ -31,6 +32,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+    outputs:
+      latest: ${{ steps.publish.outputs.latest }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -48,11 +51,15 @@ jobs:
       - name: checksums
         run: bash scripts/release-checksums.sh assets "$TAG"
       - name: publish
+        id: publish
         # Commits land on main without pull requests, which GitHub's own notes
         # list, so these list the commits since the previous stable tag.
         run: |
-          prerelease=()
-          case $TAG in *-*) prerelease=(--prerelease --latest=false) ;; esac
+          prerelease=() latest=true
+          case $TAG in *-*) prerelease=(--prerelease) latest=false ;; esac
+          # Nor is a fix to an older version the latest: GitHub would take it for that.
+          newest=$(git tag -l 'v[0-9]*' | sed '/-/d' | sort -V | tail -n 1)
+          if [ "$newest" != "$TAG" ]; then latest=false; fi
           prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "$TAG^" 2>/dev/null || true)
           {
             if [ ${#prerelease[@]} -gt 0 ]; then
@@ -86,12 +93,72 @@ jobs:
             ;;
           esac
           gh release create "$TAG" assets/* --verify-tag --title "$TAG" \
-            --notes-file notes.md "${prerelease[@]}"
+            --notes-file notes.md --latest="$latest" "${prerelease[@]}"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+  # "uses: …/loghorn-ci@latest" needs a tag of that name: GitHub's "latest
+  # release" is not a ref.
+  latest:
+    needs: publish
+    if: needs.publish.outputs.latest == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: release-latest
+    permissions:
+      contents: write
+    outputs:
+      moved: ${{ steps.move.outputs.moved }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - id: move
+        run: |
+          # A late re-run isn't the latest release any more.
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          if [ "$latest" != "$TAG" ]; then
+            echo "::notice::The latest release is $latest, so the tag latest stays there."
+            exit 0
+          fi
+          # Not an update: GitHub may refuse this token one across a change to
+          # the workflows. nightly.yml replaces its tag this way too.
+          if gh api "repos/$GH_REPO/git/ref/tags/latest" > /dev/null 2>&1; then
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/latest"
+          fi
+          gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/latest -f sha="$GITHUB_SHA"
+          echo moved=true >> "$GITHUB_OUTPUT"
+
+  # Uses the action as another repository does, as nightly.yml's try job.
+  try:
+    needs: latest
+    if: needs.latest.outputs.moved == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - id: loghorn
+        uses: jimbeveridge/loghorn/loghorn-ci@latest
+        with:
+          # What an OpenTelemetry SDK would send.
+          run: |
+            curl -sSf -H 'Content-Type: application/json' "$OTEL_EXPORTER_OTLP_ENDPOINT/v1/logs" \
+              -d '{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"stringValue":"hello release"}}]}]}]}'
+          upload: false
+      - name: It installed the release and saved the log
+        env:
+          VERSION: ${{ steps.loghorn.outputs.version }}
+          DIR: ${{ steps.loghorn.outputs.output-dir }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          echo "version: $VERSION"
+          [ "$VERSION" = "$TAG" ]
+          grep 'hello release' "$DIR"/*.logs.jsonl
 
   # Its own job, so a failed tap update re-runs without touching the release.
   homebrew:
     needs: publish
-    if: ${{ !contains(github.ref_name, '-') }}
+    if: needs.publish.outputs.latest == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

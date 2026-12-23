@@ -17,7 +17,7 @@ An LLM agent debugging an app should be able to ask Loghorn questions in SQL, on
 ## Non-goals
 
 - No writes of any kind through `-sql`, and no SQL from the web page
-  (since D-055 the page has a SQL view, through an endpoint of its own).
+  (since D-056 the page has a SQL view, through an endpoint of its own).
 - No new storage: the table model is views over `records` and the Parquet archives; nothing is copied.
 - YAML, TOON and SQL output formats for `-sql`.
 - Per-service tables or per-service saved field settings in the model: a stream's table uses the stream's schema over every service, as the web does for service `*`.

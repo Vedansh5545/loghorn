@@ -249,8 +249,11 @@ func TestInstallVersion(t *testing.T) {
 		{"input wins over a tag", "v1.2.3", "v2.0.0", "v1.2.3", false},
 		{"input at a branch", "v1.2.3", "main", "v1.2.3", false},
 		{"tag", "", "v1.2.3", "v1.2.3", false},
+		{"nightly tag", "", "nightly", "nightly", false},
+		{"input wins over nightly", "v1.2.3", "nightly", "v1.2.3", false},
 		{"branch", "", "main", "v9.9.9", true},
 		{"major tag", "", "v1", "v9.9.9", true},
+		{"latest tag", "", "latest", "v9.9.9", true},
 		{"input at a commit", "v1.2.3", sha, "v1.2.3", false},
 		{"none", "", "", "v9.9.9", true},
 	} {
@@ -285,8 +288,9 @@ func TestInstallVersion(t *testing.T) {
 			if v := j.outputs()["version"]; v != tt.want {
 				t.Errorf("version output = %q, want %q", v, tt.want)
 			}
-			if tt.latest && !strings.Contains(out, "latest release, v9.9.9") {
-				t.Errorf("the log doesn't name the latest release:\n%s", out)
+			// At latest it is what was asked for, so nothing to explain.
+			if says := strings.Contains(out, "latest release, v9.9.9"); says != (tt.latest && tt.ref != "latest") {
+				t.Errorf("the log explains the latest release: %v\n%s", says, out)
 			}
 		})
 	}
@@ -408,11 +412,13 @@ func TestRunScript(t *testing.T) {
 	const script = "echo \"a b\"\nx='$HOME'; echo \"$x\"\nfalse\necho never"
 	for _, tt := range []struct {
 		name, installed, grpc string
-		want                  []string // collect's arguments before the command
+		ports                 [2]string // HTTP and gRPC
+		want                  []string  // collect's arguments before the command
 	}{
-		{"collect", "true", "false", []string{"collect", "-output-dir", "DIR", "--"}},
-		{"grpc", "true", "true", []string{"collect", "-grpc", "-output-dir", "DIR", "--"}},
-		{"not installed", "false", "false", nil},
+		{"collect", "true", "false", [2]string{}, []string{"collect", "-output-dir", "DIR", "--"}},
+		{"grpc", "true", "true", [2]string{}, []string{"collect", "-grpc", "-output-dir", "DIR", "--"}},
+		{"ports", "true", "false", [2]string{"0", "5317"}, []string{"collect", "-otlp-http-port", "0", "-otlp-grpc-port", "5317", "-output-dir", "DIR", "--"}},
+		{"not installed", "false", "false", [2]string{"0", ""}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			j := newJob(t)
@@ -420,6 +426,7 @@ func TestRunScript(t *testing.T) {
 			args, dir := filepath.Join(j.home, "args"), filepath.Join(j.workspace, "my out")
 			out, code := j.run("run.sh", "STUB_ARGS="+args, "LOGHORN_ACTION_RUN="+script,
 				"LOGHORN_ACTION_INSTALLED="+tt.installed, "LOGHORN_ACTION_GRPC="+tt.grpc,
+				"LOGHORN_ACTION_HTTP_PORT="+tt.ports[0], "LOGHORN_ACTION_GRPC_PORT="+tt.ports[1],
 				"LOGHORN_ACTION_OUTPUT_DIR="+dir)
 			if out != "a b\n$HOME\n" || code != 1 {
 				t.Errorf("printed %q and exited %d, want %q and 1", out, code, "a b\n$HOME\n")
@@ -533,6 +540,9 @@ func TestPrepare(t *testing.T) {
 		"above the workspace":        "LOGHORN_ACTION_OUTPUT_DIR=..",
 		"grpc isn't a boolean":       "LOGHORN_ACTION_GRPC=yes",
 		"upload isn't a boolean":     "LOGHORN_ACTION_UPLOAD=1",
+		"a port isn't a number":      "LOGHORN_ACTION_HTTP_PORT=http",
+		"a port is too high":         "LOGHORN_ACTION_GRPC_PORT=65536",
+		"a port reads as octal":      "LOGHORN_ACTION_GRPC_PORT=0317",
 
 		"artifact-name with a quote":     `LOGHORN_ACTION_ARTIFACT_NAME=a"b`,
 		"artifact-name with a colon":     "LOGHORN_ACTION_ARTIFACT_NAME=a:b",
@@ -580,7 +590,7 @@ func TestPrepare(t *testing.T) {
 // An input pasted into a script could change the script, so action.yml may
 // use ${{ }} only outside run:. Each variable a script reads must be set.
 func TestActionYAML(t *testing.T) {
-	data, err := os.ReadFile("../action.yml")
+	data, err := os.ReadFile("action.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +601,7 @@ func TestActionYAML(t *testing.T) {
 		t.Errorf("%d run: lines, want 3", len(runs))
 	}
 	for _, r := range runs {
-		if !regexp.MustCompile(`^exec bash "\$GITHUB_ACTION_PATH/action/[a-z]+\.sh"$`).MatchString(r[1]) {
+		if !regexp.MustCompile(`^exec bash "\$GITHUB_ACTION_PATH/[a-z]+\.sh"$`).MatchString(r[1]) {
 			t.Errorf("run: %s, want only one of the action's scripts", r[1])
 		}
 	}
@@ -600,7 +610,7 @@ func TestActionYAML(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, step, _ := strings.Cut(text, "/action/"+script)
+		_, step, _ := strings.Cut(text, "GITHUB_ACTION_PATH/"+script)
 		step, _, _ = strings.Cut(step, "\n    - ")
 		for _, v := range regexp.MustCompile(`LOGHORN_ACTION_[A-Z_]+`).FindAllString(string(src), -1) {
 			if !strings.Contains(step, " "+v+": ") {

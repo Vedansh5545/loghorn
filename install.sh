@@ -4,7 +4,7 @@
 #   curl -fsSL https://github.com/jimbeveridge/loghorn/releases/latest/download/install.sh | sh
 #
 # Settings, from the environment:
-#   LOGHORN_VERSION      a release tag such as v0.3.0 (default: the latest)
+#   LOGHORN_VERSION      a release tag such as v0.1.0 (default: the latest)
 #   LOGHORN_INSTALL_DIR  where the binary goes (default: ~/.local/bin)
 #
 # It needs no root unless LOGHORN_INSTALL_DIR does. Run it again to upgrade.
