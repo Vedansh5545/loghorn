@@ -158,6 +158,7 @@ export async function showSQL(sql, { tests, run }) {
     draw(data, tests);
   } catch (err) {
     if (mine !== seq) return; // aborted, or a newer query's turn
+    d.clearError(); // an older failure's banner would pass for this one's
     $("sql-status").textContent = "The query failed.";
     $("sql-error").textContent = err.detail || err.message;
     $("sql-error").hidden = false;

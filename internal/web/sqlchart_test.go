@@ -123,6 +123,12 @@ func TestChartBar(t *testing.T) {
 	if got, _ = f.chartOf(t, `SELECT 'a' AS x, 1 AS n, 1000000.0::DOUBLE AS s`, chartSpec{Type: "bar", X: "x", Y: []string{"n"}, Series: "s"}); lines(got) != "1000000: 1" {
 		t.Errorf("a number as the table writes it: %s", lines(got))
 	}
+	// Of too many bars, the query's order picks which are drawn, numbers too:
+	// sorting them first would always drop the highest.
+	got, ans = f.chartOf(t, `SELECT range AS x, range AS n FROM range(60) ORDER BY x DESC`, bar)
+	if len(got.X) != 50 || fmt.Sprint(got.X[0], "-", got.X[49]) != "10-59" || !strings.Contains(strings.Join(ans.Notes, " "), "the first 50 of 60 values of \"x\" in the query's order") {
+		t.Errorf("the first bars of the query: %v, notes %q", got.X, ans.Notes)
+	}
 	if got, ans = f.chartOf(t, `SELECT 'k' || range AS x, range AS n FROM range(60)`, bar); len(got.X) != 50 || !strings.Contains(strings.Join(ans.Notes, " "), "first 50 of 60") {
 		t.Errorf("%d bars, notes %q", len(got.X), ans.Notes)
 	}

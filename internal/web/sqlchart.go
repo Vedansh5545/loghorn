@@ -319,6 +319,11 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 	if dropped > 0 {
 		notes = append(notes, emptyNote(dropped, c.X))
 	}
+	// Before the sort: the query's ORDER BY picks the bars, not their size.
+	if most := max(1, maxChartBars/n); c.Type == "bar" && len(order) > most {
+		notes = append(notes, fmt.Sprintf("the chart shows the first %d of %d values of %q in the query's order, which ORDER BY sets; the table has them all", most, len(order), c.X))
+		order = order[:most]
+	}
 	if kind != kindText {
 		slices.SortStableFunc(order, func(a, b *point) int {
 			switch {
@@ -329,10 +334,6 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 			}
 			return 0
 		})
-	}
-	if most := max(1, maxChartBars/n); c.Type == "bar" && len(order) > most {
-		notes = append(notes, fmt.Sprintf("the chart shows the first %d of %d values of %q; the table has them all", most, len(order), c.X))
-		order = order[:most]
 	}
 	gaps := map[int]float64{} // a place in order -> a bucket missing before it
 	if c.Type == "line" && kind == kindTime {

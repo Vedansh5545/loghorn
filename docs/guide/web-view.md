@@ -134,7 +134,7 @@ a new line. `loghorn help query sql` lists the tables and columns.
   | Chart | Needs | Shows |
   | --- | --- | --- |
   | Line | X: a time or a number. Y: one or more numbers | a number over time |
-  | Bars | X: a text or a whole number. Y: one or more numbers | a number for each name; at most 50 bars. Texts keep the query's order, whole numbers are sorted |
+  | Bars | X: a text or a whole number. Y: one or more numbers | a number for each name; at most 50 bars, the first in the query's order (`ORDER BY n DESC` keeps the largest). Texts keep that order, whole numbers are then sorted |
   | Timeline | Label, Start: a time. End, if there is one | when things began and ended; at most 200 rows |
 
   **Series** splits a line or bars by a column's values, at most 10, with one row for each X and
