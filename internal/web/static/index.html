@@ -49,6 +49,7 @@
       <option value="heatmap" hidden disabled>Heatmap</option>
       <option value="trace">Trace</option>
       <option value="aggregate" hidden disabled>Aggregate</option>
+      <option value="sql">SQL</option>
     </select>
   </div>
   <div class="rail-head">
@@ -87,11 +88,18 @@
     <button id="run-query" type="button" class="apply" title="apply the filters, search and settings and run the query (Enter in any text box); green when a change is waiting">Apply <span class="kbd" aria-hidden="true">↵</span></button>
   </div>
   <div class="sb-form">
-    <div id="sb-mode" class="sb-field">
+    <div id="sb-mode" class="sb-field" data-views="samples table graph heatmap trace aggregate">
       <span class="sb-l" id="sb-mode-label">Mode</span>
       <div class="sb-body tabs" role="group" aria-labelledby="sb-mode-label">
         <button type="button" class="tab" data-source="otel">Spans<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h7"/><path d="M5 8h8"/><path d="M7 12.5h5"/></svg></button>
         <button type="button" class="tab" data-source="log">Logs<svg class="tab-sym tab-svg" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5.5L12.5 4.5v10h-8.5z"/><path d="M9.5 1.5v3h3"/><path d="M6 8h4.5"/><path d="M6 11h4.5"/></svg></button>
+      </div>
+    </div>
+    <div id="sb-sql" class="sb-field sb-wide" data-views="sql">
+      <label class="sb-l" for="sql-text">SQL</label>
+      <div class="sb-body">
+        <textarea id="sql-text" rows="14" placeholder="SELECT name, count(*) AS n&#10;FROM spans&#10;GROUP BY name&#10;ORDER BY n DESC" title="one read-only DuckDB query over logs and spans; Ctrl+Enter applies" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+        <p class="muted sb-note">Reads every app and environment, in the page's mode (app or test data). To narrow it, filter on <code>app_key</code> and <code>env_key</code>.</p>
       </div>
     </div>
     <div id="sb-from" class="sb-field" data-views="samples table graph heatmap aggregate">
@@ -158,7 +166,7 @@
       <div id="sb-bucket-body" class="sb-body" role="group" aria-labelledby="sb-bucket-label"></div>
     </div>
   </div>
-  <section id="sb-filters" class="sb">
+  <section id="sb-filters" class="sb" data-views="samples table graph heatmap trace aggregate">
     <h2>Filters</h2>
     <div id="triples" class="triples"></div>
     <div id="view-filters" class="triples" hidden></div>
@@ -224,6 +232,15 @@
     <div id="trace-detail" class="detail trace-detail"></div>
     <div id="trace-self" class="trace-self"></div>
   </div>
+</section>
+<section id="sqlv" class="trace sqlv" aria-label="SQL result" hidden>
+  <div class="trace-top">
+    <div class="trace-head"><strong id="sql-title"></strong><span id="sql-status" class="muted" role="status"></span></div>
+    <div id="sql-tools" class="trace-tools" hidden><span id="sql-copy"></span></div>
+  </div>
+  <div id="sql-notes"></div>
+  <pre id="sql-error" class="banner sql-error" role="alert" hidden></pre>
+  <div class="sql-grid"><table id="sql-table"></table></div>
 </section>
 <section id="agg" class="trace agg" aria-label="aggregate operation" hidden>
   <div class="trace-top">

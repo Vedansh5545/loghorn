@@ -5,11 +5,12 @@ import { drawGraph } from "./graph.js";
 import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceURLParams } from "./trace.js";
-import { MAX_IDS, aggToFilters, legacyView, normTrace, parseIds, seedTrace } from "./viewstate.js";
+import { MAX_IDS, aggToFilters, legacyView, mayRunSQL, normTrace, parseIds, ranSQLState, seedTrace, sqlFromQ } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
 import { makeTabUse } from "./tabuse.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
+import { hideSQL, initSQLView, showSQL } from "./sqlview.js";
 import { dropLegacyFocus, testsFromParams } from "./envs.js";
 import { adoptDefault, adoptEnv, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, hideBranchBanner, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
 
@@ -39,11 +40,14 @@ export const state = {
   // trace is the Trace view's fixed row, { ids, op }: in q only while the
   // view is trace (stateQ), kept in memory across other views.
   trace: { ids: [], op: "=" },
+  // sql is the SQL view's query, { text, title, base }, or null: like trace,
+  // in q only while its view is on show.
+  sql: null,
 };
 
-const VIEWS = ["samples", "table", "graph", "heatmap", "trace", "aggregate"];
+const VIEWS = ["samples", "table", "graph", "heatmap", "trace", "aggregate", "sql"];
 // ownView: a view in place of the results (no search bar, no favorite).
-const ownView = (v) => v === "trace" || v === "aggregate";
+const ownView = (v) => v === "trace" || v === "aggregate" || v === "sql";
 // fixedFilters: a view of its own values, whose fixed rows (viewRows) stand
 // in Filters for the query's filter rows. Aggregate reads the query's rows.
 const fixedFilters = (v) => v === "trace";
@@ -93,7 +97,16 @@ function showError(msg) {
   b.hidden = false;
 }
 
+// notice is a message that the first result must not clear (a view that is no
+// longer on offer, say): clearError shows it once instead.
+let notice = "";
+
 function clearError() {
+  if (notice) {
+    showError(notice);
+    notice = "";
+    return;
+  }
   $("error").hidden = true;
   $("error").textContent = "";
 }
@@ -118,17 +131,17 @@ function busyEnd() {
   }, 0);
 }
 
-async function api(method, path, body) {
+async function api(method, path, body, { signal } = {}) {
   busyStart();
   try {
-    return await apiCall(method, path, body);
+    return await apiCall(method, path, body, signal);
   } finally {
     busyEnd();
   }
 }
 
-async function apiCall(method, path, body) {
-  const opts = { method, headers: {} };
+async function apiCall(method, path, body, signal) {
+  const opts = { method, headers: {}, signal };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
@@ -428,8 +441,8 @@ function favValue() {
 }
 
 // withView stamps ref (a parsed fav=) with the view on show, the view a
-// favorite naming none opened in (see openFav; Trace and Aggregate, views of
-// their own values, read as Samples); null stays null.
+// favorite naming none opened in (see openFav; Trace, Aggregate and SQL, views
+// of their own values, read as Samples); null stays null.
 function withView(ref) {
   return ref ? Object.assign(ref, { view: ownView(state.view) ? "samples" : state.view }) : null;
 }
@@ -460,6 +473,7 @@ function stateQ() {
   if (!full.app) delete full.app;
   // A view's own values go only with that view; in memory they stay.
   if (full.view !== "trace") delete full.trace;
+  if (full.view !== "sql" || !full.sql) delete full.sql;
   return JSON.stringify(full);
 }
 
@@ -545,11 +559,12 @@ const fromRuns = (q) => ({ app: q.app, service: q.service, range: q.range });
 function applyQuery(q) {
   if (!q || typeof q !== "object") return;
   if (q.source === OLD_RUNS) q = fromRuns(q);
-  const { trace } = state;
+  const { trace, sql } = state;
   Object.assign(state, q);
   // A q without trace (any other view's) keeps the Trace view's row in
   // memory.
   state.trace = q.trace === undefined ? trace : normTrace(q.trace);
+  state.sql = sqlFromQ(q.sql) || sql; // likewise
   delete state.agg; // an older page's Aggregate rows: read into the filters below
   delete state.stream; // an old link's stream is ignored; the filters say what it held
   state.source = SOURCES.includes(q.source) ? q.source : "otel";
@@ -858,7 +873,7 @@ function wireBar() {
 // syncView shows the current view in the View select and only the sidebar
 // sections whose data-views list the current view.
 //
-// The Trace and Aggregate views take the place of the search bar, the
+// The Trace, Aggregate and SQL views take the place of the search bar, the
 // results and their header.
 function syncView() {
   const spansOnly = state.source !== "otel"; // only spans have durations and root spans
@@ -876,16 +891,19 @@ function syncView() {
   $("heatmap").hidden = state.view !== "heatmap";
   const tr = state.view === "trace";
   const ag = state.view === "aggregate";
-  const own = tr || ag;
+  const sq = state.view === "sql";
+  const own = ownView(state.view);
   const none = !!session && session.count === 0; // loadSession's empty note shows instead
   $("trace").hidden = !tr;
   $("agg").hidden = !ag;
+  $("sqlv").hidden = !sq;
   $("bar").hidden = own;
   $("results").hidden = own || none;
   $("results-head").hidden = own || none;
   $("fav-save").disabled = own; // a view of its own values: no favorite (first version)
   if (!tr) hideTraces();
   if (!ag) hideAggregate();
+  if (!sq) hideSQL();
   drawViewFilters();
 }
 
@@ -1205,7 +1223,7 @@ const GROUPED_BY = ["name", "service.name"];
 // metric's field, and over every record a field numeric in some but text in
 // others is text, so a leftover metric would fail the query.
 function request(q) {
-  const { trace, ...query } = q; // the Trace view's own values: never a record query's
+  const { trace, sql, ...query } = q; // the Trace and SQL views' own values: never a record query's
   if (query.view !== "samples" && query.view !== "heatmap") return withFocus(query);
   const { groupBy, aggregates, plot, order, top, ...rest } = query;
   return withFocus(rest);
@@ -1233,7 +1251,7 @@ function listQuery() {
   if (state.view !== "heatmap") return request(Object.assign({}, state));
   const cell = heatCell();
   if (heatTab === "grouped") {
-    return withFocus(Object.assign({}, state, {
+    return request(Object.assign({}, state, {
       view: "table",
       groupBy: GROUPED_BY.slice(),
       aggregates: ["p50", "p90", "p95"].map((op) => ({ op, field: "duration_ms" })).concat([{ op: "error_rate" }]),
@@ -2043,8 +2061,9 @@ function switchMode(src, q) {
 // entry of this mode with another query or favorite (a favorite opened, a
 // view opened from a link): the URL's query, favorite and focus replace the
 // page's. Between entries of one trace (a focus on one of its spans) only
-// the span and focus follow.
-async function followURL() {
+// the span and focus follow. again loads the entry also when the page shows
+// its query already.
+async function followURL({ again = false } = {}) {
   const p = new URLSearchParams(location.search);
   let q = {};
   try {
@@ -2054,7 +2073,7 @@ async function followURL() {
   }
   if (q.source === OLD_RUNS) q = fromRuns(q); // an entry of an older page's Runs view
   const src = SOURCES.includes(q.source) ? q.source : "otel";
-  if (src === state.source) {
+  if (src === state.source && !again) {
     const tests = !!focusFromParams(p)?.tests;
     if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue() && tests === focus.tests) {
       if (state.view === "trace") followTraceURL();
@@ -2993,6 +3012,15 @@ async function runResultsIn() {
     saveURL();
     return done;
   }
+  if (state.view === "sql") {
+    ++querySeq; // a record query still out must not land
+    saveURL();
+    // The one place that decides whether SQL runs: Apply, or a view taken from
+    // an AI client, marked this history entry with its text. A link didn't.
+    const run = mayRunSQL(history.state, state.sql);
+    if (state.sql && !run) markPending();
+    return showSQL(state.sql, { tests: focus.tests, run });
+  }
   if (state.view === "aggregate") {
     ++querySeq; // a record query still out must not land
     saveURL();
@@ -3536,6 +3564,11 @@ function commitTriple(t) {
 // row and the search box as typed, then runs the query once.
 async function submitQuery(e) {
   if (e) flashSubmit(); // a click; an Enter flashed already
+  if (state.view === "sql") {
+    if (state.sql) history.replaceState(ranSQLState(history.state, state.sql), "");
+    runQuery();
+    return;
+  }
   if (fixedFilters(state.view)) {
     if (commitViewRow()) runQuery(); // the query's own rows wait for their views
     return;
@@ -4823,7 +4856,7 @@ function favSaved(name) {
 // savedQuery is the query a favorite keeps: state without the app (the
 // scope says where it belongs), the batch offset, a heatmap cell or format.
 function savedQuery() {
-  const { app, offset, cell, format, ...q } = JSON.parse(JSON.stringify(state));
+  const { app, offset, cell, format, sql, ...q } = JSON.parse(JSON.stringify(state));
   return q;
 }
 
@@ -5259,25 +5292,47 @@ function takeView(id) {
 // offer that waits too long.
 async function takeNow(id) {
   const busy = unsavedEdits();
+  const stale = !$("reload").hidden;
   let url = "";
   try {
-    ({ url } = await api("POST", "/api/show/" + encodeURIComponent(id), { busy, hidden: document.hidden }));
+    ({ url } = await api("POST", "/api/show/" + encodeURIComponent(id), { busy, hidden: document.hidden, stale }));
   } catch {
     return; // no longer on offer: the client opened a new tab for it
   }
-  if (url) await showView(url);
+  if (url) await showView(url, stale);
 }
 
-// showView goes to url, a page URL, as a history step: Back returns to the
-// view before. A stale page loads it, which also takes serve's new page.
-async function showView(url) {
-  if (!$("reload").hidden) {
+// showView goes to url, the page URL of a view taken from serve, as a history
+// step: Back returns to the view before. A stale page loads it, which also
+// takes serve's new page; serve then holds the view for it (takeHeld).
+async function showView(url, stale) {
+  if (stale) {
     location.assign(url);
     return;
   }
-  history.pushState(null, "", url);
+  history.pushState(takenState(url), "", url);
   if (!session || session.count === 0) await loadSession(); // records may have arrived since
-  await followURL();
+  await followURL({ again: true }); // the client's count is new, so the rows must be
+}
+
+// takenState is the history state of url, a view taken from serve: its SQL,
+// if any, runs without Apply.
+function takenState(url) {
+  const sql = sqlFromQ(JSON.parse(new URLSearchParams(url.slice(1)).get("q") || "{}").sql);
+  return sql ? ranSQLState(null, sql) : null;
+}
+
+// takeHeld takes the view that serve holds for this page, opened as
+// /?show=<id>, and puts the view's own URL in its place. It is given once and
+// for a minute; later the page opens as it does with no query, and says so.
+async function takeHeld(id) {
+  try {
+    const { url } = await api("POST", "/api/show/" + encodeURIComponent(id), { hidden: document.hidden });
+    history.replaceState(takenState(url), "", url);
+  } catch (err) {
+    notice = (err.detail || err.message) + ": ask for it again";
+    history.replaceState(null, "", location.pathname);
+  }
 }
 
 // start is the first load: with a q in the URL, the URL's state (refresh);
@@ -5298,6 +5353,8 @@ async function start() {
 async function init() {
   wireSidebarToggle();
   watchEvents();
+  const held = new URLSearchParams(location.search).get("show");
+  if (held !== null) await takeHeld(held);
   loadURL();
   wireBar();
   syncView();
@@ -5317,6 +5374,14 @@ async function init() {
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL, getSource: () => state.source });
   if (state.view !== "trace") hideTraces(); // a stale span= or focus= goes with the next saveURL
   initAggregate({ api, el, showError, clearError, formatDuration, openView });
+  initSQLView({
+    api, el, clearError, openView, apply: () => submitQuery(true),
+    // An edited query no longer is what its title says.
+    onEdit: (text) => {
+      state.sql = sqlFromQ({ text, base: state.sql && state.sql.base });
+      markPending();
+    },
+  });
   initFocus({
     api,
     onChange: focusChanged,

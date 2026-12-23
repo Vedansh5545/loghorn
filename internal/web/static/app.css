@@ -340,6 +340,10 @@ button.apply.flash { animation: submit-flash 0.35s ease-out; }
    starts at the same x. */
 .sb-form { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .sb-field { display: grid; grid-template-columns: 4.4rem minmax(0, 1fr); gap: 0 6px; align-items: start; min-width: 0; }
+.sb-wide { grid-template-columns: minmax(0, 1fr); }
+.sb-wide > .sb-l { text-align: left; }
+#sql-text { width: 100%; box-sizing: border-box; padding: 6px 8px; color: inherit; background: var(--input-bg); border: 1px solid var(--line); border-radius: 4px; resize: vertical; font-family: var(--mono); font-size: 12.5px; line-height: 1.45; }
+.sb-note { margin: 0; font-size: 12px; line-height: 1.4; }
 .sb-l { text-align: right; color: var(--muted); font-size: 12.5px; padding-top: 5px; line-height: 1.3; overflow-wrap: anywhere; }
 .sb-field .sb-body > select, .sb-field .sb-body > input:not([type=checkbox]), .sb-field .sb-body > .field-pick { width: 100%; }
 .sb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -550,6 +554,13 @@ td .muted { color: var(--muted); }
 .trace-link { color: var(--accent); text-decoration: none; }
 .trace-link:hover { text-decoration: underline; }
 .trace { padding: 8px 0 16px; }
+.sql-grid { overflow-x: auto; }
+.sql-grid table { width: auto; min-width: 50%; }
+.sql-grid td { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 4em; max-width: 60ch; }
+.sql-grid th { white-space: nowrap; }
+.sql-grid th.num { text-align: right; }
+.sql-error { font-family: var(--mono); font-size: 12.5px; }
+.sql-note { margin: 6px 0; color: var(--muted); font-size: 12.5px; }
 .trace-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .trace-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; min-width: 0; }
 .trace-head .trace-id { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
