@@ -270,6 +270,9 @@ func TestSummaries(t *testing.T) {
 		entry{"d.collect.json", `{"version":1,"run_id":"killed","started":"2026-12-26T10:00:00Z"}`},
 		entry{"e.collect.json", `{"version":1,"run_id":"big","x":"` + strings.Repeat("x", 1<<20) + `"}`},
 		entry{"f.json", `{"version":1,"run_id":"misnamed"}`},
+		// What is kept of a summary is short.
+		entry{"h.collect.json", `{"version":1,"run_id":"long","started":"` + strings.Repeat("s", 65) + `"}`},
+		entry{"i.collect.json", `{"version":1,"run_id":"long2","ended":"` + strings.Repeat("e", 65) + `"}`},
 		// A second summary of a run does not hide that the first is not whole.
 		entry{"g.collect.json", `{"version":1,"run_id":"killed","ended":"2026-12-26T10:01:00Z"}`},
 	)

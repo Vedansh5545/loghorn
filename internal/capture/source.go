@@ -33,6 +33,7 @@ const (
 	maxSummary    = 1 << 20
 	maxSummaries  = 1000 // read from one source
 	maxRunID      = 128
+	maxTime       = 64 // bytes of a summary's started and ended
 )
 
 // Source is telemetry found in one place. Close releases the zip.
@@ -206,7 +207,8 @@ func (s *Source) addSummary(size int64, open func() (io.ReadCloser, error)) erro
 		return err
 	}
 	var m Summary
-	if len(b) > maxSummary || json.Unmarshal(b, &m) != nil || m.Version != 1 || m.RunID == "" || len(m.RunID) > maxRunID {
+	if len(b) > maxSummary || json.Unmarshal(b, &m) != nil || m.Version != 1 || m.RunID == "" || len(m.RunID) > maxRunID ||
+		len(m.Started) > maxTime || len(m.Ended) > maxTime { // kept: bound them
 		return nil
 	}
 	// Of two summaries of one run, one that is not whole stays.
