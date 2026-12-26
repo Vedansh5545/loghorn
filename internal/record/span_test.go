@@ -3,8 +3,10 @@ package record
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,5 +175,33 @@ func TestSourceOrLogAndParseSource(t *testing.T) {
 	}
 	if got, ok := ParseSource("x"); ok || got != "" {
 		t.Errorf("ParseSource(x) = %q,%v", got, ok)
+	}
+}
+
+// Collisions are found through an index, not by reading every other attribute:
+// 200,000 of them took minutes.
+func TestNormalizeSpanManyAttributes(t *testing.T) {
+	const n = 200_000
+	var b strings.Builder
+	b.WriteString(`{"trace_id":"01","span_id":"02","name":"s","start":"2030-01-01T00:00:00Z","otel.resource":{"r":1},"attributes":{`)
+	for i := range n {
+		fmt.Fprintf(&b, `"k%d.x":1,`, i)
+	}
+	b.WriteString(`"k7":2,"k7.x.y":3,"otel":4}}`)
+	done := make(chan Record, 1)
+	go func() {
+		r, _ := NormalizeSpan([]byte(b.String()))
+		done <- r
+	}()
+	select {
+	case r := <-done:
+		// k7 comes before k7.x, and k7.x is beneath it.
+		for k, want := range map[string]string{"k7": "2", "attributes.k7.x": "1", "attributes.otel": "4", "k9.x": "1"} {
+			if r.Fields[k] != json.Number(want) {
+				t.Errorf("%s = %v, want %s", k, r.Fields[k], want)
+			}
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("still running after 30 s")
 	}
 }

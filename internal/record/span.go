@@ -119,6 +119,11 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 	// path that meets one of the span's own fields, or sits above or beneath
 	// another attribute's path, is moved whole to attributes.<key>.
 	aw := newPathWriter(map[string]any{})
+	aw.parents = map[string]bool{}
+	fieldParents := map[string]bool{}
+	for k := range fields {
+		addParents(fieldParents, k)
+	}
 	for _, k := range sortedKeys(attrs) {
 		// Flatten into a scratch map first: a map-valued attribute expands to
 		// dotted keys that can collide with a span key even when k itself
@@ -127,7 +132,10 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 		scratch.flatten(k, attrs[k], strings.Contains(k, "."))
 		collides := false
 		for sk := range scratch.fields {
-			if spanKeyTaken(fields, sk) || pathKinTaken(aw.fields, sk) {
+			// The key itself counts only for the span's own fields:
+			// pathWriter settles it for attributes.
+			_, own := fields[sk]
+			if own || fieldParents[sk] || ancestorTaken(fields, sk) || aw.parents[sk] || ancestorTaken(aw.fields, sk) {
 				collides = true
 				break
 			}
@@ -205,9 +213,8 @@ func IsSpanAttribute(path string) bool {
 	return true
 }
 
-// pathKinTaken reports whether an ancestor path of key, or a path beneath it,
-// is a field of m. The key itself does not count: pathWriter settles that.
-func pathKinTaken(m map[string]any, key string) bool {
+// ancestorTaken reports whether an ancestor path of key is a field of m.
+func ancestorTaken(m map[string]any, key string) bool {
 	for i := 0; i < len(key); i++ {
 		if key[i] == '.' {
 			if _, ok := m[key[:i]]; ok {
@@ -215,31 +222,19 @@ func pathKinTaken(m map[string]any, key string) bool {
 			}
 		}
 	}
-	for k := range m {
-		if strings.HasPrefix(k, key+".") {
-			return true
-		}
-	}
 	return false
 }
 
-// spanKeyTaken reports whether key, an ancestor path of it, or a key beneath
-// it is already a field.
-func spanKeyTaken(fields map[string]any, key string) bool {
-	if _, ok := fields[key]; ok {
-		return true
-	}
-	for i := 0; i < len(key); i++ {
+// addParents adds every ancestor path of key to parents, so that looking for a
+// path beneath another need not read every field: a span may have a hundred
+// thousand attributes.
+func addParents(parents map[string]bool, key string) {
+	for i := len(key) - 1; i >= 0; i-- {
 		if key[i] == '.' {
-			if _, ok := fields[key[:i]]; ok {
-				return true
+			if parents[key[:i]] {
+				return // and so are the shorter ones
 			}
+			parents[key[:i]] = true
 		}
 	}
-	for k := range fields {
-		if strings.HasPrefix(k, key+".") {
-			return true
-		}
-	}
-	return false
 }
