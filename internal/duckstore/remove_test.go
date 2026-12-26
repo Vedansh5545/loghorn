@@ -501,7 +501,8 @@ func TestRemoveReplacedArtifactCrash(t *testing.T) {
 // A job's log line made to look like the importer's record opens no range,
 // also when its gh.job_id is null or stands on the resource.
 func TestRemoveReplacedArtifactForged(t *testing.T) {
-	for _, job := range []string{`"gh.job_id":"11"`, `"gh.job_id":null`, `"otel.resource.gh.job_id":"11"`, `"otel.resource.gh.job_id":null`} {
+	for _, job := range []string{`"gh.job_id":"11"`, `"gh.job_id":null`, `"otel.resource.gh.job_id":"11"`, `"otel.resource.gh.job_id":null`,
+		`"gh.job_id":{"a":1}`, `"gh.job_id":{}`, `"otel.resource.gh.job_id":{"a":1}`, `"gh":{"job_id":{"a":1}}`} {
 		e := openFiles(t, t.TempDir(), nil)
 		first := (archDay-3)<<32 + 1
 		mustImport(t, e, []record.Record{

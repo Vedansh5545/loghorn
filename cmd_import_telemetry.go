@@ -311,7 +311,7 @@ func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Se
 		fmt.Fprintf(env.stderr, "loghorn: can't check which captures are stored (%v); not importing, so as not to store them twice\n", err)
 		return 1
 	}
-	app, runID := importApp(o.app, o.src, ""), otlp.NewRunID(time.Now())
+	app, runID := ghjob.CleanText(importApp(o.app, o.src, "")), otlp.NewRunID(time.Now())
 	t := telemetry{src: src, label: label, app: app, skip: index.runs, lazy: true,
 		fill: []otlp.ResourceAttr{{Key: otlp.AttrRunID, Value: runID}, {Key: "service.name", Value: app}}}
 	if o.tests {

@@ -553,7 +553,7 @@ marks AS MATERIALIZED (
 SELECT attributes ->> '/event.name' AS event, attributes ->> '/` + duckstore.ArtifactResourceKey + `' AS artifact,
   attributes -> '/` + duckstore.ImportRunIDs + `' AS runs
 FROM found
-WHERE json_exists(attributes, '/gh.job_id') IS NOT TRUE AND json_exists(attributes, '/otel.resource.gh.job_id') IS NOT TRUE)
+WHERE NOT ` + duckstore.HoldsJobSQL + `)
 SELECT DISTINCT kind, id FROM (
 SELECT 'started' AS kind, artifact AS id FROM marks WHERE event = '` + duckstore.ImportStarted + `'
 UNION ALL

@@ -282,8 +282,11 @@ func TestStoredImportsIgnoresJobLines(t *testing.T) {
 		return `{"message":"m","otel.scope.name":"loghorn.import","event.name":"loghorn.import.finished","loghorn.import.run_ids":["run` + id + `"],"otel.resource":{"gh.artifact_id":"` + id + `"` + extra + `}}` + "\n"
 	}
 	p := filepath.Join(t.TempDir(), "job.log")
-	if err := os.WriteFile(p, []byte(finish("1", "")+finish("2", `,"gh.job_id":"7"`)+finish("3", `,"gh.job_id":null`)+
-		strings.Replace(finish("4", ""), `{`, `{"gh.job_id":null,`, 1)), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(finish("1", "")+finish("2", `,"gh.job_id":"7"`)+finish("3", `,"gh.job_id":null`)+finish("5", `,"gh.job_id":{"a":1}`)+
+		strings.Replace(finish("4", ""), `{`, `{"gh.job_id":null,`, 1)+
+		strings.Replace(finish("6", ""), `{`, `{"gh.job_id":{"a":1},`, 1)+
+		strings.Replace(finish("7", ""), `{`, `{"gh.job_id":{},`, 1)+
+		strings.Replace(finish("8", ""), `{`, `{"gh":{"job_id":{"a":1}},`, 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	e.importRun(t, 0, "-tests", p)

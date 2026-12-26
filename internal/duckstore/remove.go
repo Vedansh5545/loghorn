@@ -38,6 +38,11 @@ const (
 	ImportRunIDs   = "loghorn.import.run_ids"
 )
 
+// HoldsJobSQL is whether a row's attributes hold a job's ID, whatever its
+// value: an object's members are stored as keys of their own (gh.job_id.x).
+// Such a row is a job's log line, so it is never an import record.
+const HoldsJobSQL = `coalesce(len(list_filter(json_keys(attributes), lambda k: k IN ('gh.job_id', 'otel.resource.gh.job_id') OR starts_with(k, 'gh.job_id.') OR starts_with(k, 'otel.resource.gh.job_id.'))) > 0, false)`
+
 // The writer connection's temporary tables of one removal: the ids to
 // remove, the import records of the artifacts to remove, and what the removed
 // rows added to _fields and _instances.
@@ -288,8 +293,7 @@ func (e *Engine) artifactRanges(r Replaced) ([][2]int64, error) {
 		" AND _id < " + strconv.FormatInt(r.Before, 10)
 	if err := e.eachRange(marks, func(src string) error {
 		return e.exec("INSERT INTO " + goneMarks + " SELECT * FROM (SELECT _id, attributes ->> " + lit(jsonPointer(ArtifactResourceKey)) +
-			" AS artifact, attributes ->> " + lit(jsonPointer("event.name")) + " AS event FROM (" + src + ") WHERE NOT " + hasKey("gh.job_id") +
-			" AND NOT " + hasKey("otel.resource.gh.job_id") + ") WHERE artifact IN " + litList(r.ArtifactIDs) +
+			" AS artifact, attributes ->> " + lit(jsonPointer("event.name")) + " AS event FROM (" + src + ") WHERE NOT " + HoldsJobSQL + ") WHERE artifact IN " + litList(r.ArtifactIDs) +
 			" AND event IN " + litList([]string{ImportStarted, ImportFinished}))
 	}); err != nil {
 		return nil, err
