@@ -4,11 +4,14 @@ import (
 	"encoding/hex"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
+	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // dupLine is an artifact's log line as MapLogs makes it: at 1,790,000,000.000s
@@ -115,23 +118,48 @@ func TestImportGHArtifactDuplicates(t *testing.T) {
 	}
 }
 
-// Only what serve confirmed counts: a refused artifact removes no line.
+// Only what serve confirmed counts: an artifact it refused, or one with a
+// record it could not store, removes no line. The stub answers once it has read
+// the whole request, so every line has been sent by then.
 func TestImportGHArtifactSendFails(t *testing.T) {
-	path := refusingServe(t, func(w http.ResponseWriter, r *http.Request) {})
-	dir := t.TempDir()
-	zip := dir + "/a.zip"
-	rec := telLog("from app")
-	rec.SpanId = []byte{0, 0, 0, 0, 0, 0, 0, 1}
-	writeStub(t, dir, "a.zip", zipOf(t, "l.jsonl", telLines(t, telLogs(telRes("loghorn.run.id", "r1"), "lib", rec))))
-	var dup dupKeys
-	var n artifactCounts
-	_, err := sendArtifact(path, ghjob.RunRef{Repo: "o/r", Run: "900"}, fetchedArtifact{a: ghjob.Artifact{ID: 501, Name: "tel"}, path: zip},
-		artifactSource{app: "r"}, config.Default(), &n, &dup, io.Discard)
-	if err == nil {
-		t.Fatal("the artifact was stored")
-	}
-	line := `{"time":1790000000000,"msg":"from app","span_id":"0000000000000001"}`
-	if _, dropped := filtered(&dup, line); dropped != 0 {
-		t.Error("a line was dropped for an artifact that wasn't stored")
+	for _, c := range []struct {
+		name, answer string
+		status       int
+		dropped      int
+	}{
+		{"refused", "storing failed", http.StatusInternalServerError, 0},
+		{"a record not stored", `{"records":2,"skipped":1,"first_id":1}`, http.StatusOK, 0},
+		{"stored", `{"records":3,"first_id":1}`, http.StatusOK, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			testenv.SetHome(t, t.TempDir())
+			path := sockPath(t)
+			ln, err := sock.Listen(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.WriteHeader(c.status)
+				_, _ = io.WriteString(w, c.answer)
+			})}
+			go func() { _ = srv.Serve(ln) }()
+			t.Cleanup(func() { srv.Close() })
+			dir := t.TempDir()
+			rec := telLog("from app")
+			rec.SpanId = []byte{0, 0, 0, 0, 0, 0, 0, 1}
+			writeStub(t, dir, "a.zip", zipOf(t, "l.jsonl", telLines(t, telLogs(telRes("loghorn.run.id", "r1"), "lib", rec))))
+			var dup dupKeys
+			var n artifactCounts
+			_, err = sendArtifact(path, ghjob.RunRef{Repo: "o/r", Run: "900"}, fetchedArtifact{a: ghjob.Artifact{ID: 501, Name: "tel"}, path: filepath.Join(dir, "a.zip")},
+				artifactSource{app: "r"}, config.Default(), &n, &dup, io.Discard)
+			if (err != nil) != (c.status != http.StatusOK) {
+				t.Fatalf("sendArtifact: %v", err)
+			}
+			line := `{"time":1790000000000,"msg":"from app","span_id":"0000000000000001"}`
+			if _, dropped := filtered(&dup, line); dropped != c.dropped {
+				t.Errorf("%d lines dropped, want %d", dropped, c.dropped)
+			}
+		})
 	}
 }
