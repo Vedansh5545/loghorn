@@ -749,6 +749,7 @@ func TestQueryURLFocus(t *testing.T) {
 		{"/app/shop?branch=x", "", `{"branch":"x"}`, "loghorn: no env in the URL: reading branch x in every environment\n"},
 		{"/app/shop?branch=", "", `{"branch":null}`, "loghorn: no env in the URL: reading records with no branch in every environment\n"},
 		{"/app/shop?branch=x", "env=ci", `{"env":"ci"}`, ""},
+		{"/app?branch=x", "", `{"branch":"x"}`, "loghorn: no env in the URL: reading branch x in every environment\n"},
 		{"/app/*?branch=x", "", `{"branch":"x"}`, ""}, // All apps has no branch: serve drops it
 		{"/app/billing", "", `null`, ""},
 	} {

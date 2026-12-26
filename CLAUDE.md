@@ -255,8 +255,8 @@
   and open favorite (`loghorn.state.<app>.<app|test>.<source>`, `*` for All),
   each in `sessionStorage` (the tab's, read first) and `localStorage`
   (`lastused.js`); `rememberState` writes them with every `saveURL`. `/`,
-  `/app` and `/tests` with no parameter, a mode switch and an app switch
-  restore the query, or open the mode's default built-in (`DEFAULT_FAV` in
+  `/app` and `/tests` with no parameter, a mode switch, an app switch and a
+  switch between Spans and Logs restore the query, or open the mode's default built-in (`DEFAULT_FAV` in
   `columns.js`); a URL that names an app opens what it says. Unreadable state
   is ignored without a banner. `columns.js` holds the page's pure column and
   favorite logic; its tests in `internal/web/jstest/` run under

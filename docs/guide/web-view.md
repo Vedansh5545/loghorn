@@ -76,7 +76,7 @@ Each part of the path is percent-encoded, so `GET /users/{id}` is
 | `env` | the environment; `*` is all | the page picks one, and writes it |
 | `branch` | the branch; empty is `(no branch)` | all branches |
 | `from`, `to` | the range: `from` takes `all`, a time such as `1h` or RFC 3339; `to` takes `now` or RFC 3339 | `all`, `now` |
-| `view` | `table`, `graph`, `heatmap`, `trace` or `aggregate` | Samples |
+| `view` | `table`, `graph`, `heatmap`, `trace` or `aggregate` (`heatmap` and `aggregate` for spans only) | Samples |
 | `fav` | the open favorite; empty is none | the default favorite (All spans, All logs) |
 | `span`, `focus` | the Trace view's selected and focused span | none |
 | `q` | JSON of every other setting that differs from its default | all defaults |

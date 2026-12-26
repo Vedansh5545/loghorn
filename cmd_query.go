@@ -216,8 +216,9 @@ func runQuery(o opts, env queryEnv) int {
 		q.Focus = &f
 	default:
 		q.Focus = page.Focus()
-		// An app's branch with no environment: say which records that is.
-		if page.HasBranch && page.Env == nil && page.App != "" && page.App != "*" {
+		// A branch with no environment: say which records that is. Only All
+		// apps drops the branch; serve reads no app as the app "default".
+		if page.HasBranch && page.Env == nil && page.App != "*" {
 			branch := "records with no branch"
 			if page.Branch != nil {
 				branch = "branch " + *page.Branch

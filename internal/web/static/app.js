@@ -481,7 +481,9 @@ function pageURL() {
 // saveURL writes the state into the URL and remembers it. The URL waits while
 // no app is chosen, while openDefault is replacing the state, and while a
 // branch carried to another place isn't known to exist there: the run that
-// waits for that (runResultsIn) writes it then.
+// waits for that (runResultsIn) writes it then. Any new reason to skip the
+// write needs a write where that reason ends without its effect too
+// (superseded, failed), or the URL stays on the page left.
 function saveURL() {
   if (state.app && !replacing() && !branchCarried()) {
     const url = pageURL();
@@ -1408,6 +1410,7 @@ async function chooseApp() {
     return;
   }
   const data = await api("GET", "/api/apps?" + rangeQuery() + testsParam());
+  if (state.app) return; // Back or Forward to an entry naming one, meanwhile
   const appList = Array.isArray(data.apps) ? data.apps : [];
   const top = appList.reduce((a, b) => (!a || b.count > a.count ? b : a), null);
   state.app = top ? top.key : "";
@@ -2021,6 +2024,8 @@ function enterMode(src, q) {
 // switchMode is enterMode plus the list and schema loads. It returns false
 // when a newer selection superseded the schema load; a default still
 // waiting for its list (openDefault) is superseded too.
+// A caller sets openFav in the same tick, with no await between: the list
+// load's saveURL may write the new state with the old favorite otherwise.
 function switchMode(src, q) {
   defaultSeq++;
   enterMode(src, q);

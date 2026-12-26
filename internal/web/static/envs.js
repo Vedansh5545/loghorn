@@ -45,8 +45,8 @@ export function pickEnv(current, list) {
 
 // ---- the focus ----
 
-// FOCUS_FACETS are the facets the page's focus constrains, in the order the
-// URL writes them.
+// FOCUS_FACETS are the facets the page's focus constrains
+// (pageurl.js sets their order in a URL).
 export const FOCUS_FACETS = ["env", "branch"];
 
 // nextFocus is the focus ({tests, constraints}) after a pick in the header's
