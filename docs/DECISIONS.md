@@ -1062,6 +1062,82 @@ or has not yet answered.
 
 ---
 
+## D-063 A GitHub run's artifacts are stored between a start and a finish record
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** user (import artifacts, discard duplicates where possible); Claude (the rest)
+- **Decision:** `import` writes a `loghorn.import.started` log record before
+  an artifact's records and a `loghorn.import.finished` one after them, in
+  one request, and checks them by the resource key `gh.artifact_id`, which
+  the importer sets over whatever the file says. A finish record means
+  stored; a start alone means cut off, so the artifact is stored again and
+  the partial copy deleted. A capture whose `loghorn.run.id` a finish record
+  lists is skipped. A record of scope `loghorn.import` inside a source is
+  dropped, and the check ignores records that carry `gh.job_id`.
+- **Why:** Importing twice must store nothing twice, and an import cut off
+  partway must be mended by running it again. Records need no schema, expire
+  with the data they describe, and a query can see them.
+- **Alternatives:** dedup on `loghorn.run.id` alone (a half-stored capture
+  looks finished); comparing stored counts with the file's (needs the
+  download each time); a database table of finished imports (a second place
+  to expire, invisible to a query); trusting artifact names (the workflow
+  chooses them); dropping all identical records (deletes real events).
+- **Would reopen it:** a store too large for the one query that reads the
+  records (it refuses at 100,000 rows), or an artifact ID that stops being
+  unique in a repository.
+
+## D-064 `-replace`, and a cut-off artifact, delete artifact records too
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** Claude
+- **Decision:** This reopens D-060. `Engine.RemoveReplaced` also takes
+  artifact IDs: it deletes the logs and spans whose resource holds that
+  `gh.artifact_id`, below the new copy's first `_id`, reading only the days
+  between the earlier copy's start and finish records. It is used for an
+  artifact found cut off, and for a run's artifacts under `-replace`. New
+  first, old second, as for jobs; an expired artifact's copy stays. Removing
+  a job leaves rows that hold an artifact's ID.
+- **Why:** Without it a cut-off import could only be mended by storing its
+  records a second time.
+- **Alternatives:** leaving the partial copy (every mended import shows
+  records twice); searching all stored days for the ID (reads every record's
+  attributes).
+- **Would reopen it:** a need to delete anything other than a job or an
+  artifact just stored again.
+
+## D-065 A job-log line is dropped only on time, message and span ID
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** user (discard duplicates where possible); Claude (the rule)
+- **Decision:** An artifact's log record and a job-log line are one record
+  when the line is a JSON object with a time of its own, a message and a span
+  ID, and time (to the millisecond), message and span ID all match. Matches
+  are one for one, and only artifacts serve has confirmed stored count;
+  artifacts are sent before job logs. The artifact's copy is kept.
+- **Why:** An app that prints JSON logs and also exports them puts each
+  record in both. The artifact's copy has the resource and the scope. A wrong
+  match loses a log line for good, so the rule prefers a duplicate.
+- **Alternatives:** matching plain text by message (messages repeat in CI
+  logs, and GitHub's stamp is when the line was printed, not the record's
+  time); dropping all identical records (deletes real events).
+- **Would reopen it:** real runs whose duplicates mostly lack a span ID, with
+  another field that identifies a record as surely.
+
+## D-066 An artifact over 1 MB is looked into before it is downloaded
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** Claude
+- **Decision:** For an artifact over 1 MB, `import` reads the zip's list of
+  files and the first bytes of up to 32 entries by HTTP range, likely names
+  first, and downloads it only if one is telemetry or some were not looked
+  at. A range answer of the wrong length means downloading instead. An
+  artifact of 1 MB or less is downloaded without looking.
+- **Why:** This repository's release build uploads five artifacts of 25 to
+  35 MB with no telemetry, while a `loghorn-ci` artifact is about 3 KB:
+  downloading everything would spend 150 MB a run on nothing, and a
+  `-gh-since` window would reach `-gh-max-mb` before its telemetry.
+- **Alternatives:** downloading everything; choosing by name (#45 decided
+  against names, and the action lets a workflow choose its own).
+- **Would reopen it:** GitHub's artifact storage no longer answering ranges.
+
+---
+
 ## Open questions
 
 - **O-1 Scope split** — *Resolved 2026-11-23 by D-010 (one design).* Asked

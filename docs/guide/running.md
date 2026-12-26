@@ -191,14 +191,16 @@ start (a port in use, say), `run` says why and fails, or spools with `-spool`. W
 
 ## Import a finished log
 
-`import` stores a file, stdin or GitHub Actions jobs in `serve`, as one app's records
-(`-app`; the default is the file's base name, `default` for stdin, the repository's name
-for GitHub). Nothing is shown; look at it with `loghorn ui` or `loghorn query`. GitHub
+`import` stores a file, a folder of telemetry, stdin or GitHub Actions jobs in `serve`, as
+one app's records (`-app`; the default is the file's or folder's base name, `default` for
+stdin, the repository's name for GitHub; telemetry that names its own app keeps it). Nothing is shown; look at it with `loghorn ui` or `loghorn query`. GitHub
 records are test data (`loghorn query -tests`), as are a file's with `-tests`, and a
 GitHub job already stored is skipped, so importing the same run twice stores nothing new:
 
 ```sh
 loghorn import capture.json
+loghorn import telemetry/
+loghorn import -gh-run 43954926722
 kubectl logs pod | loghorn import -app pod -
 loghorn import https://github.com/owner/repo/actions/runs/43954926722/job/133607019104
 loghorn import https://github.com/owner/repo/actions/runs/43954926722
@@ -209,8 +211,9 @@ loghorn import -gh-since 3d
 
 `-replace` imports GitHub jobs that are already stored again, for example after a
 loghorn update that reads more from a run. The new copy is stored first and the earlier
-one deleted after it, so nothing is lost if the import stops in between. A job whose log
-GitHub no longer has keeps its stored copy. It skips nothing, so an import that
+one deleted after it, so nothing is lost if the import stops in between. It does the same
+for the run's artifacts. A job log or artifact that GitHub no longer has keeps
+its stored copy. It skips nothing, so an import that
 `-gh-max-mb` or GitHub's rate limit stopped starts over the next time:
 
 ```sh
@@ -254,10 +257,13 @@ step they came from. With `-temp`, `-gh-trace` shows a single run as a trace ins
 only failed jobs' logs are downloaded, and the trace keeps only their error and warning
 lines.
 
-`-gh-all-jobs`, `-gh-trace` and `-gh-since` stop downloading job logs once 1 GB is
-downloaded, with a warning that says how many were left out; `-gh-max-mb N` changes the
-limit (0 removes it). One limit covers the whole import, and it is checked before each
-download, so the last log can take it past.
+A `-gh-run` or `-gh-since` import stops downloading once it has 1 GB of job logs and
+artifacts together, with a warning that says what was left out; `-gh-max-mb N` changes
+the limit (0 removes it). One limit covers the whole import. A run's job logs come first,
+then its artifacts, smallest first. The limit is checked before each job log, so the last
+one can take it past. An artifact costs the larger of its download and its telemetry
+unzipped, and is read whole or not at all; one larger than the whole limit is left out
+every time until you raise the limit.
 
 A GitHub log's lines are records of the `github-actions` stream: GitHub's
 `##[error]`, `##[warning]`, `##[notice]` and `##[debug]` markers become their severity,
@@ -266,6 +272,55 @@ A GitHub log's lines are records of the `github-actions` stream: GitHub's
 Escape sequences, control characters and bidi marks the workflow printed are removed
 before anything is stored or shown. An old per-project day from earlier versions
 (`.loghorn/loghorn-2026-11-20.log`) imports the same way.
+
+### Telemetry in artifacts and folders
+
+A `-gh-run` or `-gh-since` import also stores the logs and spans in each run's artifacts,
+as test data: what the [`loghorn-ci` action](ci.md) uploads, or any other artifact holding
+files of OTLP/JSON, one export request per line. Artifacts are chosen by what the files
+hold, not by their names, and belong to the run, not to one job. `-gh-no-artifacts` leaves
+them out, and `-gh-job` never reads them. An artifact over 1 MB is looked into before it
+is downloaded, so a build's large artifacts without telemetry are normally not fetched. An expired
+artifact can't be imported; a copy already stored stays. Each record from an artifact
+carries `gh.artifact_id` and `gh.artifact_name` on its resource.
+
+`loghorn import DIR` searches a folder, subfolders included, for the same files: those
+`loghorn collect` wrote on another machine, in a container or under another CI system. A
+single such file is read the same way. They are test data only with `-tests` (or if the
+records mark a test themselves), and `-replace` refuses them.
+
+Metrics are counted and skipped. A line that can't be read is skipped and counted, and a
+last line with no newline, cut off by a kill, is ignored.
+
+Around each artifact, folder or file, `import` writes two log records of scope
+`loghorn.import`: `loghorn.import.started` first and `loghorn.import.finished` last. The
+second says what was stored and what was skipped, and is a warning when the capture's
+summary says it isn't whole. They are how a later import knows what is stored, and they
+expire with the data:
+
+- An artifact with a finish record is not downloaded again.
+- An artifact with only a start record was cut off: it is stored again, and then the
+  partial copy is deleted.
+- Except under `-replace`, a capture (a `loghorn.run.id`) already stored is skipped, whether it came from a folder
+  or from an artifact.
+
+A record that an app both printed to the job log and exported is stored once, from the
+artifact. The job-log line is dropped only when it is a JSON object with a time of its
+own, a message and a span ID that match an artifact record, one line for one record.
+
+What can still be stored twice:
+
+- Plain text lines, and lines without a span ID, beside their artifact copy.
+- A job log stored before its run's artifacts, or by a later command than theirs (`-gh-run`,
+  then `-gh-all-jobs`), keeps its duplicate lines. `-replace` stores both again.
+- A folder or file cut off partway leaves its partial copy, and importing it again stores
+  it again. So do files with no run ID, each time they are imported.
+- An artifact cut off after its new copy was stored, but before the old partial copy was
+  deleted, keeps both until `-replace`.
+- With `-replace`, a capture held by two artifacts is stored once for each.
+
+Records that are alike within one capture are all kept: an app that logs in a loop sends
+real events.
 
 ## Look at it
 

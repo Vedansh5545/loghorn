@@ -1,6 +1,6 @@
 # Import a GitHub run's telemetry artifacts — design
 
-**Date:** 2026-12-26 · **Status:** approved 2026-12-26 ·
+**Date:** 2026-12-26 · **Status:** built 2026-12-26 ·
 **Issue:** #45 · **Follows:** `2026-12-21-collect-command-design.md` (what
 the files promise) and `2026-12-20-import-archive-design.md` (where imported
 rows go)
