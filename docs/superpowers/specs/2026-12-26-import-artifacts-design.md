@@ -1,6 +1,6 @@
 # Import a GitHub run's telemetry artifacts — design
 
-**Date:** 2026-12-26 · **Status:** draft, for the user's review ·
+**Date:** 2026-12-26 · **Status:** approved 2026-12-26 ·
 **Issue:** #45 · **Follows:** `2026-12-21-collect-command-design.md` (what
 the files promise) and `2026-12-20-import-archive-design.md` (where imported
 rows go)
@@ -227,10 +227,10 @@ worked out from the job's number.
 ### `-replace` and partial copies
 
 `sock.ReplaceRequest` and `duckstore.Replaced` gain **`ArtifactIDs`**.
-`findReplaced` selects logs and spans by `gh.artifact_id` (as a record or a
-resource attribute), below `Before`. It reads the days the artifact's start
-records arrived on and the day after each, since a request can cross
-midnight, in bounded `_id` ranges as for jobs.
+`findReplaced` selects logs and spans by the resource's `gh.artifact_id`, below
+`Before`. It reads only from each start record's `_id` to the finish record
+after it, or, for a copy that was cut off, to the end of the day after
+(a request can cross midnight), in bounded `_id` ranges as for jobs.
 
 It is used for artifacts found cut off, and for all of a run's artifacts under
 `-replace`. The new copy is stored first, as for jobs (D-060). An artifact that
@@ -241,7 +241,7 @@ has expired leaves the stored copy alone.
 An app that prints JSON logs and also exports them puts each record in both.
 The artifact's copy is kept, because it has the resource and the scope.
 
-- While an artifact is read at fetch time, each log record gives a key: its
+- As an artifact is sent, each log record gives a key: its
   time cut to the millisecond, its message (cleaned), and its span ID.
 - A job-log line is dropped when it is a JSON object with a **timestamp of its
   own**, a message **and a span ID**, and its key matches one not yet used up.
@@ -249,10 +249,10 @@ The artifact's copy is kept, because it has the resource and the scope.
 - Plain text is never dropped, nor a line without a span ID. GitHub's stamp
   is the time the line was printed, not the record's, and messages repeat, so
   a match there would be a guess that could lose a real line.
-- Only artifacts about to be stored count. One left out by the limit removes
-  no lines.
-- **Artifacts are sent before job logs**, so a failure partway can't leave a
-  line dropped for a record that was never stored.
+- **Artifacts are sent before job logs**, and only the keys of an artifact serve
+  has confirmed stored count. So one left out by the limit removes no lines,
+  and a failure partway can't leave a line dropped for a record that was
+  never stored.
 - The summary says how many: "; 1,180 job-log lines also in an artifact, not
   stored twice".
 
@@ -302,7 +302,8 @@ files, one export request per line, as 'loghorn collect' writes them".
 ## Known limits
 
 - A job log stored *before* its run's artifacts keeps its duplicate lines.
-  `-replace` stores both again and drops them.
+  `-replace` stores both again and drops them. The same goes for a job log
+  stored *after* them by a later command (`-gh-run`, then `-gh-all-jobs`).
 - A log line printed without a span ID stays beside its artifact copy.
 - Records that `loghorn run` sent to a `collect` are stored with the line as
   the message; the run's input settings are not applied.
