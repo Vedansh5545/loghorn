@@ -162,7 +162,8 @@ var durationField = schema.Field{Path: "duration_ms", Type: schema.TFloat}
 //
 // A log's trace and span IDs are normalized from other fields (trace,
 // spanId), a span's message column holds its name, and a log's duration_ms
-// column is empty: those are read from JSON.
+// column is empty: those are read from JSON. (The SQL table model reads a
+// log's span_id from the column all the same: isLogSpanID.)
 func storedRead(source string, f schema.Field) (string, int) {
 	t := norm(f.Type)
 	text := t == schema.TString || t == schema.TJSON

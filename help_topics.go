@@ -258,7 +258,8 @@ attributes; attributes->>'$.a.b' reads the nested form, which is not stored.
 Fast columns: a few columns are stored on their own, and a query that filters,
 sorts or groups on them alone reads millions of records in under a second:
 time, seq, app_key, env_key, severity, "service.name" and other well-known
-OpenTelemetry attributes, and on spans trace_id, "span.kind" and duration_ms.
+OpenTelemetry attributes, span_id, and on spans trace_id, "span.kind" and
+duration_ms.
 List them all:
   loghorn query -sql 'SELECT source, sql_name, sql_type FROM loghorn.columns WHERE fast'
 Every other column is parsed from each record's JSON, 5 to 40 times slower:
