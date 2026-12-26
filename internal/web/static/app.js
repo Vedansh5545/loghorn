@@ -1949,8 +1949,13 @@ async function openDefault(source, { push = false } = {}) {
     return await openDefaultIn(source, push, mine);
   } finally {
     // However this call ends (superseded, failed, done), the state is no
-    // longer its placeholder.
-    if (pendingDefault === mine) pendingDefault = 0;
+    // longer its placeholder. When nothing replaced the state (a newer list
+    // load took over, or the load failed), the page shows it as it is: write
+    // what saveURL skipped.
+    if (pendingDefault === mine) {
+      pendingDefault = 0;
+      if (mine === defaultSeq) saveURL();
+    }
   }
 }
 
