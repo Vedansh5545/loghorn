@@ -151,25 +151,29 @@ func (e runSkip) Error() string { return e.msg }
 // in memory whole (only the failed jobs' logs the trace read ahead, up to
 // maxHeldLogBytes). Once the downloads reach -gh-max-mb, a log still to
 // download is left unread; one the trace kept costs nothing and is read. ix
-// holds the captures loaded so far, for a window.
+// holds the captures loaded so far, for a window. A run with no log to read is
+// still loaded for its trace and artifacts; it is a runSkip when they give
+// nothing either.
 func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, ix importIndex, st *store.Store, app string, cfg config.Config, dir string, stderr io.Writer) (runLoad, error) {
 	var res runLoad
 	budget := o.gh.budget
 	var logs []ghLog
+	var spans [][]byte
 	var err error
 	if o.gh.trace {
-		var spans [][]byte
-		if logs, spans, err = fetchGHTrace(run, jobs, o.gh.allJobs, budget, app, stderr); err != nil {
-			return res, err
-		}
-		for _, l := range spans {
-			if r, ok := record.NormalizeSpan(l); ok {
-				st.AddWait(r, time.Time{})
-				res.spans++
-			}
-		}
-	} else if logs, err = jobLogs(run, jobs, nil, nil, budget, stderr); err != nil {
+		logs, spans, err = fetchGHTrace(run, jobs, o.gh.allJobs, budget, app, stderr)
+	} else {
+		logs, err = jobLogs(run, jobs, nil, nil, budget, stderr)
+	}
+	var noLogs runSkip
+	if err != nil && !errors.As(err, &noLogs) {
 		return res, err
+	}
+	for _, l := range spans {
+		if r, ok := record.NormalizeSpan(l); ok {
+			st.AddWait(r, time.Time{})
+			res.spans++
+		}
 	}
 	res.logs = len(logs)
 	var files []string // the logs read, as ghLogData made them
@@ -213,6 +217,9 @@ func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, ix importIndex, s
 		_ = os.Remove(path)
 	}
 	loadDups(dropped, stderr)
+	if noLogs.msg != "" && res.spans+n.logs+n.spans == 0 {
+		return res, noLogs
+	}
 	return res, nil
 }
 
@@ -420,7 +427,8 @@ func (l *ghLog) take() ([]byte, bool) {
 // maxHeldLogBytes. Once budget is full the other failed jobs' logs are left
 // unread, and their spans have no error lines. It returns the logs to read,
 // and the span lines, whose service is app. A run none of whose jobs ran is
-// a runSkip.
+// a runSkip; so is one none of whose logs can be read with allJobs, which still
+// returns the spans.
 func fetchGHTrace(run ghjob.RunRef, jobs []ghjob.Job, allJobs bool, budget *ghBudget, app string, stderr io.Writer) ([]ghLog, [][]byte, error) {
 	logs := map[int64]ghtrace.Log{}
 	held, heldBytes := map[int64][]byte{}, 0
@@ -460,7 +468,7 @@ func fetchGHTrace(run ghjob.RunRef, jobs []ghjob.Job, allJobs bool, budget *ghBu
 	if allJobs {
 		var err error
 		if read, err = jobLogs(run, jobs, held, unfetchable, budget, stderr); err != nil {
-			return nil, nil, err
+			return nil, spans, err
 		}
 	}
 	return read, spans, nil

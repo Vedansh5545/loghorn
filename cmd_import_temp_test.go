@@ -666,3 +666,35 @@ func TestImportTempArtifactsLimit(t *testing.T) {
 	}
 	wantStderr(t, r, "loghorn: warning: GitHub's API rate limit is used up; run 900's artifacts were not all read\n")
 }
+
+// A run none of whose job logs can be fetched is still read for its artifacts,
+// and with -gh-trace its spans.
+func TestImportTempArtifactsNoJobLogs(t *testing.T) {
+	env, dir := withStubGH(t, artFiles(t, nil, "900", stubArt{id: 501, name: "tel", body: captureZip(t, "r1")}))
+	for _, f := range []string{"log11.txt", "log12.txt"} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-gh-run", "900", "-gh-all-jobs"}, "art\tjob\top\n1\t0\t1\n"},
+		{[]string{"-gh-run", "900", "-gh-all-jobs", "-gh-trace"}, "art\tjob\top\n1\t0\t1\n"},
+		{[]string{"-gh-since", "3d", "https://github.com/o/r"}, "art\tjob\top\n1\t2\t1\n"},
+	} {
+		r := ghTemp(t, env, tempCounts, c.args...)
+		if r.code != 0 || r.stdout != c.want {
+			t.Errorf("%q: code %d stdout %q, want %q; stderr %q", c.args, r.code, r.stdout, c.want, r.stderr)
+		}
+		if strings.Contains(r.stderr, "left out") {
+			t.Errorf("%q: stderr %q", c.args, r.stderr)
+		}
+	}
+	// The trace's spans stay: 7 of them, and the artifact's one.
+	r := ghTemp(t, env, "SELECT count(*) AS n FROM spans", "-gh-run", "900", "-gh-all-jobs", "-gh-trace")
+	if r.code != 0 || r.stdout != "n\n8\n" {
+		t.Errorf("spans: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
