@@ -21,7 +21,7 @@ var helpTopics = []helpTopic{
 	{"query", "views", "the Trace and Aggregate views of a set of traces: -view, -trace, -sql", viewsHelp},
 	{"query", "favorites", "favorites and field statistics as SQL", favoritesHelp},
 	{"query", "incident", "investigating an incident in SQL, step by step", incidentHelp},
-	{"", "focus", "the focus: app, environment, worktree; one process or one run as a filter", focusHelp},
+	{"", "focus", "the focus: app, environment, branch; one process or one run as a filter", focusHelp},
 	{"", "tests", "test data: a mode apart from app data, -tests on query, ui and here", testsHelp},
 }
 
@@ -315,14 +315,18 @@ subtract from the day to reach back further:
 A range on the time column skips older records unread too.
 `
 
-const focusHelp = `loghorn help focus: the focus: app, environment, worktree; one process or one run as a filter
+const focusHelp = `loghorn help focus: the focus: app, environment, branch; one process or one run as a filter
 
-A focus narrows a query to one app's records in one environment and, within
-it, one worktree (a repo and a branch). ui, query and here fill it from the
-git checkout they run in: the app whose records came from that checkout,
-its most recently active environment, and the checkout's repo and branch;
-query notes it on stderr. 'loghorn here' shows the focus of the current
-directory. A focus is always in one mode, app data or test data (-tests;
+A focus narrows a query to one app's records in one environment and,
+optionally, one branch or one worktree (a repo and a branch). A page URL
+with no branch= reads every branch, and the records with none.
+
+In a git checkout, query reads the checkout's worktree when the URL has no
+focus: the app whose records came from that checkout, its most recently
+active environment, and the checkout's repo and branch; it notes that on
+stderr. ui opens on the checkout's branch or, with nothing from it yet, on
+all branches. 'loghorn here' shows the checkout's match and ui's URL. A
+focus is always in one mode, app data or test data (-tests;
 'loghorn help tests').
 
 query's -focus sets the focus of a URL's query, winning over the URL's own:

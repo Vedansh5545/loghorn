@@ -176,9 +176,9 @@ other way round.
   tree, with each span's self time, wait and critical path; `-view aggregate` merges up
   to 1,000 traces, named by ID or picked by `-sql`, into one breakdown of where the time
   goes. A Trace or Aggregate page URL works as it is (`loghorn help query views`).
-- **It sees its own branch.** Inside a git checkout, `loghorn query '<url>'` reads only
-  that worktree's records in its environment, so an agent working on `fix-checkout`
-  isn't misled by what `main` logged an hour ago. `loghorn here` shows that focus, and
+- **It sees its own branch.** Inside a git checkout, `loghorn query` on a URL with no
+  focus reads only that worktree's records in its environment, so an agent working on
+  `fix-checkout` isn't misled by what `main` logged an hour ago. `loghorn here` shows that focus, and
   `-sql` queries narrow to it with a filter on `env_key` and `"vcs.ref.head.name"`
   (`loghorn help focus`).
 - **Short output when it runs things.** `loghorn run -filter -- go test ./...` records
@@ -263,7 +263,7 @@ topic. The details are in `docs/`:
 | [loghorn-ci](https://github.com/jimbeveridge/loghorn/blob/main/loghorn-ci/README.md) | the small stand-alone program, and GitHub action, that saves a test run's OpenTelemetry logs, spans and metrics as standard files; it works without loghorn |
 | [Capture telemetry in CI](docs/guide/ci.md) | the `loghorn-ci` action's inputs, tagging records, matrix jobs, your own files in the artifact, limits |
 | [Where data lives](docs/guide/data.md) | the data folder, the Parquet archive, `keep-days` and `archive-cap`, a second instance |
-| [Environments and worktrees](docs/guide/focus.md) | the focus (app › environment › worktree), app data versus test data |
+| [Environments and branches](docs/guide/focus.md) | the focus (app › environment, and the Branch row), app data versus test data |
 | [The web view](docs/guide/web-view.md) | Samples, Table and Graph, favorites and field settings, the trace waterfall, the aggregate operation view |
 | [Query from the command line](docs/guide/query.md) | `loghorn query` on a page URL, `-to-sql`, `-sql` and its limits |
 | [Commands and flags](docs/guide/commands.md) | every command's flags, and where the old top-level flags went |

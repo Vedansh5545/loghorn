@@ -66,7 +66,7 @@ func nonGitDir(t *testing.T) string {
 // TestUIHelp: ui's help names the app, the environment and the worktree, and
 // no machine or runs.
 func TestUIHelp(t *testing.T) {
-	if !strings.Contains(uiUsage, "its app, its environment,\nthis worktree.") {
+	if !strings.Contains(uiUsage, "its app, its environment\nand its branch.") {
 		t.Errorf("ui help:\n%s", uiUsage)
 	}
 	for _, bad := range []string{"this machine", "all runs"} {

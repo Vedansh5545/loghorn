@@ -15,6 +15,12 @@ text search, and lists favorites — saved queries, each with its count in the r
 duration); a value that does not fit its type is shown raw and flagged, and is
 left out of comparisons. `serve` loads the stored days when it starts.
 
+The header reads `<app> › <environment>`. The first row under *Filters* is **Branch**:
+`all` (the default), `(no branch)` or one branch, chosen from a searchable menu. Like
+the other query controls a pick waits for **Apply**, and with a branch chosen the From
+box offers "since this branch began". See
+[Environments and branches](focus.md#the-branch-row).
+
 The sidebar's Query tab holds the rest of the query: the mode, the view tabs, the time
 range and the filters, one row per field / operator / value (a bad value is flagged on
 its own row and the other filters keep working). Three modes share it:

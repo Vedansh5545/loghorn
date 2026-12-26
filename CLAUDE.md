@@ -231,15 +231,22 @@
   every app's favorites, but writes to app favorites (and field settings)
   stay refused; global favorites can be written under any app.
 - The page's focus is not in `q`: it is URL parameters (`app`, `env`,
-  `repo`, `branch`; empty = NULL; `mode=tests` in test mode), remembered
-  per app (`loghorn.focus.<app>`), and sent with each record request
-  (`focus.js`). A new request that selects records must send
-  `focusJSON()`. An older page's `run`, `at`, `tests`, `host`, `commit`
-  (and `service` beside `app`) are dropped as they are read
-  (`dropLegacyFocus` in `envs.js`, after `testsFromParams` reads `tests`
-  and `env`); `env=dev/app` and `env=dev/test` read as a mode. The
-  header's group is ordered, mode › app › environment › worktree: a pick
-  keeps only what still holds below it (`nextFocus` in `envs.js`).
+  `branch`; no `branch` = all, `branch=` = NULL; `mode=tests` in test
+  mode; `repo` is ignored), and sent with each record request
+  (`focus.js`). Only the mode and environment are remembered per app
+  (`loghorn.focus.<app>`), never the branch. A new request that selects
+  records must send `focusJSON()`. An older page's `run`, `at`, `tests`,
+  `host`, `commit` (and `service` beside `app`) are dropped as they are
+  read (`dropLegacyFocus` in `envs.js`, after `testsFromParams` reads
+  `tests` and `env`); `env=dev/app` and `env=dev/test` read as a mode. The
+  header's group is ordered, mode › app › environment: a pick keeps only
+  what still holds below it (`nextFocus` in `envs.js`), and the branch is
+  carried if the new place has it.
+- The page never picks a branch, and the server's default focus
+  (`Store.DefaultFocus`) is the default environment alone.
+- A branch pick waits in `focus.js` until `runQuery` applies it, so a new
+  request reads `focusJSON()`, never the row. One sent outside
+  `runResultsIn` must send nothing while `branchCarried()`.
 - The page state (query and open favorite) is remembered per app and mode
   in `localStorage` under `loghorn.state.<app>.<app|test>.<source>` (`*`
   for All; app mode reads the older `loghorn.state.<app>.<source>`),

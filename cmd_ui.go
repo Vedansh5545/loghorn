@@ -16,10 +16,11 @@ const uiUsage = `Usage: loghorn ui [-print] [-tests]
 Open the running serve's web explorer in your default browser. -print only
 prints its URL. Exits 1 when serve isn't running; it never starts serve.
 
-Inside a git repo it opens the page on that checkout: its app, its environment,
-this worktree. Before the checkout has sent anything it opens the
-app that its records will most likely reach; one that sends under a new name (a
-new worktree's first run) needs ui again once its records arrive.
+Inside a git repo it opens the page on that checkout: its app, its environment
+and its branch. With nothing from the checkout yet, it opens on all branches of
+the app that its records will most likely reach; one that sends under a new
+name (a new worktree's first run) needs ui again once its records arrive. An app
+that sends no branch opens on all branches too.
 
 -tests opens the page in test mode: the test processes' records (see
 'loghorn help tests').

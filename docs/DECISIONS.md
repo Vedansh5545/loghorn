@@ -1062,6 +1062,25 @@ or has not yet answered.
 
 ---
 
+## D-061 The worktree leaves the page's header; a Branch row narrows the query
+
+- **Date:** 2026-12-26 · **Status:** Accepted · **Decided by:** user
+- **Decision:** The header is `mode › app › environment`. A Branch row in the
+  Query pane narrows to one branch or to the records without one, sent as the
+  focus's `branch` and applied by Apply. The default is `all`: the page never
+  picks a branch, and the server's default focus is the environment alone.
+  The page reads and writes no `repo`. `query` in a checkout still narrows to
+  that checkout's worktree.
+- **Why:** The header's box was a major mode that the page chose by itself,
+  so it hid every other branch, and every record without one, unasked. With
+  hundreds of worktrees it was also hard to pick from.
+- **Alternatives:** an ordinary filter on `vcs.ref.head.name` with a shortcut
+  to add it (opening a favorite drops it, and its value box doesn't know which
+  branches are recent); keeping the header box, defaulting to All worktrees
+  (still looks like a mode, still can't be searched).
+- **Would reopen it:** a need to choose a repository as well as a branch, or
+  to keep one branch chosen across visits.
+
 ## D-063 A GitHub run's artifacts are stored between a start and a finish record
 
 - **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** user (import artifacts, discard duplicates where possible); Claude (the rest)
