@@ -36,6 +36,11 @@ const (
 	maxTime       = 64 // bytes of a summary's started and ended
 )
 
+// maxSniffTotal is how much of a zip is read to learn what its entries are,
+// or the zip's own size if that is more: entries that don't share their bytes
+// never need more than that.
+var maxSniffTotal int64 = 256 << 20
+
 // Source is telemetry found in one place. Close releases the zip.
 type Source struct {
 	files     []file // the telemetry files
@@ -108,19 +113,24 @@ func (s *Source) addZip(f *os.File) error {
 	if err != nil {
 		return err
 	}
+	total := max(maxSniffTotal, info.Size())
 	for _, e := range z.File {
 		if !e.Mode().IsRegular() {
 			continue
 		}
-		budget := int64(maxSniffRead)
+		budget, msg := int64(maxSniffRead), "a zip entry takes too much reading"
 		if strings.HasSuffix(e.Name, summarySuffix) {
 			budget += maxSummary
 		}
-		limit.set(budget, "a zip entry takes too much reading")
+		if total < budget {
+			budget, msg = total, "the zip's entries take too much reading"
+		}
+		limit.set(budget, msg)
 		size := int64(min(e.UncompressedSize64, math.MaxInt64))
 		if err := s.add(e.Name, size, e.Open); err != nil {
 			return fmt.Errorf("zip entry %q: %w", e.Name, err)
 		}
+		total -= budget - limit.left
 	}
 	limit.lift() // the telemetry is read whole
 	return nil

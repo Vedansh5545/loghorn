@@ -42,6 +42,21 @@ var copyBase int64 = 256 << 20
 // maxLine is the longest line read, without its newline.
 var maxLine = 128 << 20
 
+// A decoded line takes memory for each value in it, however short: an empty
+// log record is 3 bytes of a line and about 400 once decoded. So a line may
+// hold maxObjects objects and maxValues values in lists and objects, which
+// bounds it near 1 GB. Both are counted by their punctuation, also where a
+// string holds it, and are far more than the receiver's 16 MiB requests need.
+const (
+	maxObjects = 2_000_000
+	maxValues  = 8_000_000
+)
+
+// tooMany says whether a line holds more than maxObjects or maxValues.
+func tooMany(b []byte) bool {
+	return bytes.Count(b, []byte("{")) > maxObjects || bytes.Count(b, []byte(",")) > maxValues
+}
+
 // Options says what Read changes and leaves out.
 type Options struct {
 	Clean    func(string) string // applied to each line of every text and key; nil leaves them alone
@@ -58,7 +73,7 @@ type Sink struct{ Log, Span func(line []byte) error }
 type Stats struct {
 	Logs, Spans  int      // given to the sink
 	Metrics      int      // data points, which are not stored
-	LinesSkipped int      // lines too long, not decodable or unpacking to too much, and forged import records
+	LinesSkipped int      // lines too long, not decodable, holding or unpacking to too much, and forged import records
 	RunIDs       []string // of the records given to the sink; sorted, at most 1,000
 	RunsSkipped  []string // those in SkipRuns; sorted, at most 1,000
 }
@@ -168,7 +183,7 @@ func (r *reader) line(b []byte) error {
 		req = &colmetricspb.ExportMetricsServiceRequest{}
 	}
 	// UnmarshalJSON ignores what follows the request; Valid doesn't.
-	if req == nil || !json.Valid(b) || otlp.UnmarshalJSON(b, req) != nil {
+	if req == nil || tooMany(b) || !json.Valid(b) || otlp.UnmarshalJSON(b, req) != nil {
 		r.stats.LinesSkipped++
 		return nil
 	}

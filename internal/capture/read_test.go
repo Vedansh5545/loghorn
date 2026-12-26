@@ -238,6 +238,27 @@ func TestReadLongLine(t *testing.T) {
 	}
 }
 
+// A line that zips to a few KB must not decode to gigabytes.
+func TestReadManyValues(t *testing.T) {
+	one := line(t, logsReq(nil, "", logRec("one")))
+	for name, bad := range map[string]string{
+		"records": `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{}` + strings.Repeat(",{}", maxObjects) + "]}]}]}\n",
+		"numbers": `{"resourceMetrics":[],"x":[0` + strings.Repeat(",0", maxValues+1) + "]}\n",
+	} {
+		got, st := readBody(t, bad+one, Options{})
+		if m := messages(t, got.logs); !slices.Equal(m, []string{"one"}) || st.LinesSkipped != 1 {
+			t.Errorf("%s: %d logs, %d skipped; want the other line's log alone, 1 skipped", name, st.Logs, st.LinesSkipped)
+		}
+	}
+	many := make([]*logspb.LogRecord, 50_000)
+	for i := range many {
+		many[i] = &logspb.LogRecord{}
+	}
+	if _, st := readBody(t, line(t, logsReq(nil, "", many...)), Options{}); st.Logs != len(many) || st.LinesSkipped != 0 {
+		t.Errorf("%d records: %+v", len(many), st)
+	}
+}
+
 // zipStating makes a zip whose one entry holds body but states size bytes and
 // the checksum sum.
 func zipStating(t *testing.T, body string, size int, sum uint32) *Source {

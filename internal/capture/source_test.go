@@ -3,6 +3,7 @@ package capture
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -181,6 +182,60 @@ func TestOpenZipHugeDirectory(t *testing.T) {
 	}
 	if _, _, err := Probe(bytes.NewReader(b.Bytes()), int64(b.Len()), 32); err == nil {
 		t.Error("Probe: no error")
+	}
+}
+
+// Many entries that share one body can't make a small zip take long to look
+// inside; entries of their own can be as many as they like.
+func TestOpenZipSharedBody(t *testing.T) {
+	old := maxSniffTotal
+	maxSniffTotal = 1 << 20
+	t.Cleanup(func() { maxSniffTotal = old })
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	body := append(bytes.Repeat([]byte{0, 0, 0, 0xff, 0xff}, 20_000), 1, 0, 0, 0xff, 0xff) // 100 KB, unpacks to nothing
+	f, err := w.CreateRaw(&zip.FileHeader{Name: "a", Method: zip.Deflate, CompressedSize64: uint64(len(body))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.Write(body)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const endLen = 22
+	raw := b.Bytes()
+	end := raw[len(raw)-endLen:]
+	dir := raw[binary.LittleEndian.Uint32(end[16:]) : len(raw)-endLen]
+	for _, tc := range []struct {
+		entries int
+		ok      bool
+	}{{1, true}, {10, true}, {11, false}, {1000, false}} {
+		e := bytes.Clone(end)
+		binary.LittleEndian.PutUint16(e[8:], uint16(tc.entries))
+		binary.LittleEndian.PutUint16(e[10:], uint16(tc.entries))
+		binary.LittleEndian.PutUint32(e[12:], uint32(tc.entries*len(dir)))
+		path := filepath.Join(t.TempDir(), "a.zip")
+		writeFile(t, path, string(slices.Concat(raw[:len(raw)-endLen-len(dir)], bytes.Repeat(dir, tc.entries), e)))
+		s, err := OpenZip(path)
+		if err == nil {
+			s.Close()
+		}
+		if (err == nil) != tc.ok || err != nil && !strings.Contains(err.Error(), "the zip's entries take too much reading") {
+			t.Errorf("%d entries: %v; want ok %v", tc.entries, err, tc.ok)
+		}
+	}
+
+	noise := make([]byte, 6000)
+	r := rand.NewChaCha8([32]byte{1})
+	var own []entry
+	for i := range 400 { // 2.4 MB
+		_, _ = r.Read(noise)
+		own = append(own, entry{fmt.Sprintf("f%d", i), string(noise)})
+	}
+	own = append(own, entry{"t.jsonl", logLine})
+	s, err := OpenZip(writeZip(t, own...))
+	if got := names(t, closeAtEnd(t, s, err)); !slices.Equal(got, []string{"t.jsonl"}) {
+		t.Errorf("a zip over the limit whose entries share nothing: %q", got)
 	}
 }
 
