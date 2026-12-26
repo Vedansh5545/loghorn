@@ -258,10 +258,6 @@ func cmdImport(args []string, env cliEnv) int {
 			return usageError(env, "%v", err)
 		}
 	}
-	if o.temp && src.kind == "dir" {
-		fmt.Fprintln(env.stderr, "loghorn: -temp can't read a folder; import it without -temp to store it in serve")
-		return 1
-	}
 	cfg, _, cwd, code, ok := loadRepoConfig(env)
 	if !ok {
 		return code

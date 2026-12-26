@@ -363,13 +363,6 @@ func TestImportDirReplaceRefused(t *testing.T) {
 	}
 }
 
-func TestImportDirTempRefused(t *testing.T) {
-	code, stderr := runImport("-temp", "-serve", telDir(t))
-	if code != 1 || !strings.HasPrefix(stderr, "loghorn: -temp can't read a folder") {
-		t.Errorf("code %d stderr %q", code, stderr)
-	}
-}
-
 // refusingServe answers /api/sql with sql, and /api/import by reading a little
 // and refusing.
 func refusingServe(t *testing.T, sql http.HandlerFunc) string {

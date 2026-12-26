@@ -297,11 +297,16 @@ func storeDir(o importOpts, path string, sess sock.Session, cfg config.Config, e
 	}
 	defer src.Close()
 	if src.Empty() {
-		fmt.Fprintf(env.stderr, "loghorn: no telemetry in %s: import looks for OTLP/JSON files, one export request per line, as 'loghorn collect' writes them\n",
-			ghjob.CleanText(o.src.value))
-		return 1
+		return noTelemetry(o.src.value, env.stderr)
 	}
 	return storeTelemetry(src, o, path, sess, cfg, env)
+}
+
+// noTelemetry says a folder holds no telemetry, which is an error.
+func noTelemetry(path string, stderr io.Writer) int {
+	fmt.Fprintf(stderr, "loghorn: no telemetry in %s: import looks for OTLP/JSON files, one export request per line, as 'loghorn collect' writes them\n",
+		ghjob.CleanText(path))
+	return 1
 }
 
 // storeTelemetry stores the telemetry found in a folder or file in the serve

@@ -544,3 +544,125 @@ func TestImportTempServeModeTests(t *testing.T) {
 		s.wait(t)
 	}
 }
+
+// tempCounts counts an artifact's and a job's logs, and the spans named op
+// that artifacts hold.
+const tempCounts = `SELECT (SELECT count(*) FROM logs WHERE "otel.scope.name" = 'lib') AS art,
+	(SELECT count(*) FROM logs WHERE "otel.scope.name" IS NULL) AS job, (SELECT count(*) FROM spans WHERE name = 'op') AS op`
+
+// -temp reads a run's artifacts, however the run is read, unless
+// -gh-no-artifacts. The downloads are gone before the command runs, and the
+// load line counts what they held.
+func TestImportTempArtifacts(t *testing.T) {
+	files := artFiles(t, nil, "900", stubArt{id: 501, name: "tel", body: captureZip(t, "r1")}, stubArt{id: 502, name: "none", body: zipOf(t, "a.txt", "plain")},
+		stubArt{id: 503, name: "same", body: captureZip(t, "r1")}, stubArt{id: 504, name: "old", expired: true})
+	env, dir := withStubGH(t, files)
+	for _, c := range []struct {
+		args      []string
+		want, say string
+	}{
+		{[]string{"-gh-run", "900"}, "1\t2\t1", "loghorn: loaded 3 records and 1 span from job 12, "},
+		{[]string{"-gh-run", "900", "-gh-all-jobs"}, "1\t3\t1", "loghorn: loaded 4 records and 1 span from run 900, "},
+		{[]string{"-gh-run", "900", "-gh-trace"}, "1\t0\t1", " from run 900, "},
+		{[]string{"-gh-since", "3d", "https://github.com/o/r"}, "1\t5\t1", "loghorn: loaded 6 records and 1 span from 2 runs since "},
+	} {
+		tmp := t.TempDir()
+		r := runWithEnv(t, append([]string{"TMPDIR=" + tmp}, env...), append(append([]string{"import", "-temp"}, c.args...), "--",
+			"sh", "-c", `ls "$TMPDIR" | grep -c loghorn-import; exec "$0" query -tests -sql "$1"`, buildLoghorn(t), tempCounts)...)
+		if want := "0\nart\tjob\top\n" + c.want + "\n"; r.code != 0 || r.stdout != want {
+			t.Errorf("%q: code %d stdout %q, want %q; stderr %q", c.args, r.code, r.stdout, want, r.stderr)
+		}
+		wantStderr(t, r, c.say, "loghorn: artifact tel: 1 log, 1 span (", "; 1 capture already stored\n",
+			"loghorn: 1 artifact has expired and can't be imported\n")
+	}
+	resetCalls(t, dir)
+	r := ghTemp(t, env, tempCounts, "-gh-run", "900", "-gh-all-jobs", "-gh-no-artifacts")
+	if r.code != 0 || r.stdout != "art\tjob\top\n0\t3\t0\n" || stubCalled(t, dir, "/artifacts") {
+		t.Errorf("-gh-no-artifacts: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+// A job-log line an artifact holds too is loaded once.
+func TestImportTempArtifactDuplicates(t *testing.T) {
+	const span = "0000000000000001"
+	rec := telLog("from app")
+	rec.SpanId = []byte{0, 0, 0, 0, 0, 0, 0, 1}
+	body := zipOf(t, "l.jsonl", telLines(t, telLogs(telRes("loghorn.run.id", "r1"), "lib", rec)))
+	line := "2026-11-16T20:00:21.0000000Z " + `{"time":1790000000000,"msg":"from app","span_id":"` + span + `"}` + "\n"
+	env, _ := withStubGH(t, artFiles(t, map[string]string{"log12.txt": stubLog12 + line + line}, "900", stubArt{id: 501, name: "tel", body: body}))
+	const sql = `SELECT count(*) FILTER (WHERE "otel.scope.name" = 'lib') AS art, count(*) FILTER (WHERE "otel.scope.name" IS NULL) AS job
+		FROM logs WHERE message = 'from app' OR attributes ->> '/msg' = 'from app'`
+	for _, args := range [][]string{{"-gh-run", "900"}, {"-gh-run", "900", "-gh-all-jobs"}} {
+		r := ghTemp(t, env, sql, args...)
+		if r.code != 0 || r.stdout != "art\tjob\n1\t1\n" {
+			t.Errorf("%q: code %d stdout %q stderr %q", args, r.code, r.stdout, r.stderr)
+		}
+		wantStderr(t, r, "loghorn: 1 job-log line also in an artifact, not loaded twice\n")
+	}
+}
+
+// -temp reads a folder or a file of telemetry, as test data only with -tests.
+func TestImportTempDir(t *testing.T) {
+	unixOnly(t, "the tests run sh")
+	dir := telDir(t)
+	const sql = `SELECT (SELECT count(*) FROM logs) AS l, (SELECT count(*) FROM spans) AS s`
+	for _, c := range []struct {
+		tests bool
+		args  []string
+		want  string
+	}{
+		{false, []string{dir}, "l\ts\n2\t1\n"},
+		{true, []string{"-tests", dir}, "l\ts\n2\t1\n"},
+		{true, []string{dir}, "l\ts\n0\t0\n"},
+		{false, []string{filepath.Join(dir, "logs.jsonl")}, "l\ts\n2\t0\n"},
+	} {
+		r := importQuery(t, t.TempDir(), nil, c.tests, sql, c.args...)
+		if r.code != 0 || r.stdout != c.want {
+			t.Errorf("%q (tests %v): code %d stdout %q, want %q; stderr %q", c.args, c.tests, r.code, r.stdout, c.want, r.stderr)
+		}
+	}
+	r := importQuery(t, t.TempDir(), nil, false, sql, dir)
+	wantStderr(t, r, "loghorn: loaded 2 records and 1 span from "+filepath.Base(dir)+", as app "+filepath.Base(dir)+"\n")
+	empty := t.TempDir()
+	r = importQuery(t, t.TempDir(), nil, false, sql, empty)
+	if r.code != 1 || r.stdout != "" {
+		t.Errorf("empty folder: code %d stdout %q", r.code, r.stdout)
+	}
+	wantStderr(t, r, "loghorn: no telemetry in "+empty+": ")
+}
+
+// A temporary store holds no import records: it starts empty and nothing
+// checks it.
+func TestImportTempNoImportRecords(t *testing.T) {
+	env, _ := withStubGH(t, artFiles(t, nil, "900", stubArt{id: 501, name: "tel", body: captureZip(t, "r1")}, stubArt{id: 502, name: "none", body: zipOf(t, "a.txt", "plain")}))
+	const sql = `SELECT count(*) AS n FROM logs WHERE "otel.scope.name" = 'loghorn.import'`
+	r := ghTemp(t, env, sql, "-gh-run", "900", "-gh-all-jobs")
+	if r.code != 0 || r.stdout != "n\n0\n" {
+		t.Errorf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+// -gh-max-mb bounds artifacts and job logs together, after the job logs, and
+// nothing says to import again: nothing is stored. GitHub's rate limit at an
+// artifact keeps what was loaded.
+func TestImportTempArtifactsLimit(t *testing.T) {
+	big := zipOf(t, "l.jsonl", telLines(t, telLogs(telRes("loghorn.run.id", "r2"), "lib", telLog(strings.Repeat("x", 3<<19)))))
+	env, dir := withStubGH(t, artFiles(t, map[string]string{"log11.txt": bigLog}, "900",
+		stubArt{id: 501, name: "tel", body: captureZip(t, "r1")}, stubArt{id: 502, name: "bomb", body: big}))
+	r := ghTemp(t, env, tempCounts, "-gh-run", "900", "-gh-all-jobs", "-gh-max-mb", "1")
+	if r.code != 0 || r.stdout != "art\tjob\top\n0\t20000\t0\n" {
+		t.Errorf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	wantStderr(t, r, "loghorn: warning: artifact tel (", ") not read: 1.1 MB of job logs were downloaded, and it would pass the -gh-max-mb limit (raise it, or 0 for no limit)\n")
+	if n := stubCalls(t, dir, "/zip"); n != 0 || strings.Contains(r.stderr, "import again") {
+		t.Errorf("%d artifact requests past the limit; stderr %q", n, r.stderr)
+	}
+
+	env, _ = withStubGH(t, artFiles(t, map[string]string{"ratelimit502": "x"}, "900",
+		stubArt{id: 501, name: "one", body: captureZip(t, "r1")}, stubArt{id: 502, name: "two", body: captureZip(t, "r2") + "x"}))
+	r = ghTemp(t, env, tempCounts, "-gh-run", "900", "-gh-all-jobs")
+	if r.code != 0 || r.stdout != "art\tjob\top\n1\t3\t1\n" {
+		t.Errorf("rate limit: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+	wantStderr(t, r, "loghorn: warning: GitHub's API rate limit is used up; run 900's artifacts were not all read\n")
+}

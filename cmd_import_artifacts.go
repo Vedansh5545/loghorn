@@ -127,7 +127,11 @@ func fetchArtifacts(run ghjob.RunRef, ix importIndex, o importOpts, dir string, 
 			return got, n, errRateLimit
 		case errors.As(err, &over):
 			n.unread++
-			fmt.Fprint(stderr, artifactLimitWarning(a.Name, over, o.gh.budget, o.replace))
+			again := ""
+			if !o.temp {
+				again = continueHint(o.replace) // -temp stores nothing to continue from
+			}
+			fmt.Fprint(stderr, artifactLimitWarning(a.Name, over, o.gh.budget, again))
 		case err != nil:
 			fmt.Fprintf(stderr, "loghorn: warning: skipping artifact %s: %s\n", a.Name, ghjob.CleanText(err.Error()))
 		default:
@@ -187,8 +191,9 @@ func fetchArtifact(run ghjob.RunRef, a ghjob.Artifact, dir string, budget *ghBud
 }
 
 // artifactLimitWarning is the warning for an artifact left out at -gh-max-mb.
-// One larger than the whole limit would be left out every time.
-func artifactLimitWarning(name string, over overLimit, b *ghBudget, replace bool) string {
+// One larger than the whole limit would be left out every time; again ends the
+// warning for any other (continueHint).
+func artifactLimitWarning(name string, over overLimit, b *ghBudget, again string) string {
 	size := byteSize64(over.cost)
 	if over.unzipped {
 		size += " unzipped"
@@ -198,7 +203,7 @@ func artifactLimitWarning(name string, over overLimit, b *ghBudget, replace bool
 		return s + fmt.Sprintf("it is larger than the whole -gh-max-mb limit of %d MB; raise it, or 0 for no limit\n", b.max>>20)
 	}
 	return s + fmt.Sprintf("%s of %s were downloaded, and it would pass the -gh-max-mb limit (raise it, or 0 for no limit)%s\n",
-		byteSize(b.used), b.what(), continueHint(replace))
+		byteSize(b.used), b.what(), again)
 }
 
 // expiredLine says how many artifacts GitHub no longer has; "" for none.
@@ -223,6 +228,36 @@ type artifactSource struct {
 // import records, and adds what it did to n. Once serve has stored all of the
 // artifact's records, their keys join dup.
 func sendArtifact(path string, run ghjob.RunRef, f fetchedArtifact, from artifactSource, cfg config.Config, n *artifactCounts, dup *dupKeys, stderr io.Writer) (telemetryStored, error) {
+	t, err := artifactTelemetry(run, f, from)
+	if err != nil {
+		return telemetryStored{}, err
+	}
+	if t.src != nil {
+		defer t.src.Close()
+	}
+	label := t.label
+	var keys dupKeys
+	t.onLog = keys.add
+	s, err := sendTelemetry(path, t, cfg)
+	if err != nil {
+		return s, fmt.Errorf("can't store %s (%w); importing again stores the whole of it again", label, err)
+	}
+	if s.Refused > 0 {
+		fmt.Fprintf(stderr, "loghorn: warning: serve could not store %s of %s\n", count(s.Refused, "record"), label)
+	} else {
+		// Which records serve refused isn't known, so then none counts: a job
+		// line dropped for one of them would be lost.
+		dup.merge(keys)
+	}
+	if t.src != nil {
+		noteArtifact(label, f.bytes, s.Stats, s.Incomplete, from, n, stderr)
+	}
+	return s, nil
+}
+
+// artifactTelemetry is the telemetry of one artifact of run. The caller closes
+// its source, which is nil for an artifact that holds none.
+func artifactTelemetry(run ghjob.RunRef, f fetchedArtifact, from artifactSource) (telemetry, error) {
 	label := "artifact " + ghjob.CleanText(f.a.Name)
 	app := ghjob.CleanText(from.app)
 	t := telemetry{label: label, app: app, clean: ghjob.CleanText, skip: from.skip,
@@ -239,30 +274,20 @@ func sendArtifact(path string, run ghjob.RunRef, f fetchedArtifact, from artifac
 	if f.path != "" {
 		src, err := capture.OpenZip(f.path)
 		if err != nil {
-			return telemetryStored{}, fmt.Errorf("can't read back %s: %s", label, ghjob.CleanText(err.Error()))
+			return t, fmt.Errorf("can't read back %s: %s", label, ghjob.CleanText(err.Error()))
 		}
-		defer src.Close()
 		t.src = src
 	}
-	var keys dupKeys
-	t.onLog = keys.add
-	s, err := sendTelemetry(path, t, cfg)
-	if err != nil {
-		return s, fmt.Errorf("can't store %s (%w); importing again stores the whole of it again", label, err)
-	}
-	if s.Refused > 0 {
-		fmt.Fprintf(stderr, "loghorn: warning: serve could not store %s of %s\n", count(s.Refused, "record"), label)
-	} else {
-		// Which records serve refused isn't known, so then none counts: a job
-		// line dropped for one of them would be lost.
-		dup.merge(keys)
-	}
-	if t.src == nil {
-		return s, nil
-	}
-	fmt.Fprintln(stderr, "loghorn:", telemetryLine(label, f.bytes, s.Stats))
-	if s.Incomplete != "" {
-		fmt.Fprintf(stderr, "loghorn: warning: %s: %s\n", label, s.Incomplete)
+	return t, nil
+}
+
+// noteArtifact says what was read of an artifact that holds telemetry and was
+// stored, or loaded (-temp), and adds it to n. The captures it held join those
+// from skips.
+func noteArtifact(label string, bytes int64, s capture.Stats, incomplete string, from artifactSource, n *artifactCounts, stderr io.Writer) {
+	fmt.Fprintln(stderr, "loghorn:", telemetryLine(label, bytes, s))
+	if incomplete != "" {
+		fmt.Fprintf(stderr, "loghorn: warning: %s: %s\n", label, incomplete)
 	}
 	if s.Logs+s.Spans == 0 && len(s.RunsSkipped) > 0 {
 		n.skipped++ // from a folder, or another artifact
@@ -273,8 +298,7 @@ func sendArtifact(path string, run ghjob.RunRef, f fetchedArtifact, from artifac
 	n.spans += s.Spans
 	if from.skip != nil {
 		for _, id := range s.RunIDs {
-			from.skip[id] = true // the finish record that lists it is stored
+			from.skip[id] = true // stored: with -temp loaded, else its finish record lists it
 		}
 	}
-	return s, nil
 }

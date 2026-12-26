@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -101,13 +102,20 @@ func tempGHRun(o importOpts, sockPath string, cfg config.Config, cwd string, env
 	}
 	repo := repoOf(run, jobs)
 	app := importApp(o.app, o.src, repo)
+	dir, done, err := importTempDir()
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return tempLoad{}, 1
+	}
+	defer done()
 	// Listen before downloading the logs, so a port in use fails first.
 	ws := startView(o.webPort, cwd, repo+" run "+run.Run, store.ModeGHRun, cfg.Input, sockPath, true)
 	st := ws.store()
 	st.SetFallbackApp(app)
 	load := tempLoad{ws: ws, from: "run " + run.Run, github: true}
-	res, err := loadRun(o, run, jobs, st, app, cfg, env.stderr)
-	load.spans = res.spans
+	res, err := loadRun(o, run, jobs, importIndex{runs: map[string]bool{}}, st, app, cfg, dir, env.stderr)
+	load.spans = res.spans + res.artifacts.spans
+	fmt.Fprint(env.stderr, expiredLine(res.artifacts.expired))
 	if err != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return load, 1
@@ -126,6 +134,7 @@ type runLoad struct {
 	read      int // job logs read
 	readBytes int
 	unread    int // job logs left out at the -gh-max-mb limit
+	artifacts artifactCounts
 }
 
 // runSkip is a run that has nothing to load (no job ran, no log could be
@@ -135,12 +144,15 @@ type runSkip struct{ msg string }
 func (e runSkip) Error() string { return e.msg }
 
 // loadRun reads one run of jobs into st as -gh-trace and -gh-all-jobs say, in
-// app: with trace the run's spans, then every job's log (with allJobs) one at
-// a time, each fetched at its turn and let go once read, so a large run never
-// sits in memory whole (only the failed jobs' logs the trace read ahead, up
-// to maxHeldLogBytes). Once the downloads reach -gh-max-mb, a log still to
-// download is left unread; one the trace kept costs nothing and is read.
-func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, st *store.Store, app string, cfg config.Config, stderr io.Writer) (runLoad, error) {
+// app: with trace the run's spans, then (with allJobs) every job's log, then
+// the run's artifacts. The job logs are fetched first, so -gh-max-mb is theirs
+// before the artifacts', but loaded last, so that a line an artifact holds too
+// is left out. Each waits its turn in a file in dir, so a large run never sits
+// in memory whole (only the failed jobs' logs the trace read ahead, up to
+// maxHeldLogBytes). Once the downloads reach -gh-max-mb, a log still to
+// download is left unread; one the trace kept costs nothing and is read. ix
+// holds the captures loaded so far, for a window.
+func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, ix importIndex, st *store.Store, app string, cfg config.Config, dir string, stderr io.Writer) (runLoad, error) {
 	var res runLoad
 	budget := o.gh.budget
 	var logs []ghLog
@@ -160,6 +172,7 @@ func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, st *store.Store, 
 		return res, err
 	}
 	res.logs = len(logs)
+	var files []string // the logs read, as ghLogData made them
 	for i := range logs {
 		l := &logs[i]
 		if !l.fetched && budget.full() {
@@ -173,11 +186,33 @@ func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, st *store.Store, 
 		res.read++
 		res.readBytes += len(data)
 		fmt.Fprintf(stderr, "loghorn: job %s %q (%s)\n", l.id, l.name, byteSize(len(data)))
+		path := filepath.Join(dir, l.id+".log")
+		if err := os.WriteFile(path, ghLogData(data, l), 0o600); err != nil {
+			return res, fmt.Errorf("can't keep job %s's log: %v", l.id, err)
+		}
+		files = append(files, path)
+	}
+	from := artifactSource{app: app, fill: runAttrs(run.Host, repoOf(run, jobs), jobs), skip: ix.runs}
+	dup, n, err := loadArtifacts(st, run, o, ix, from, cfg, dir, stderr)
+	res.artifacts = n
+	if err != nil {
+		return res, err
+	}
+	dropped := 0
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return res, fmt.Errorf("can't read back a job's log: %v", err)
+		}
+		data, d := dup.filter(data, cfg.Input)
+		dropped += d
 		rec := recorder.New(recorder.Options{Store: st, Input: cfg.Input, App: app, Wait: true})
-		if err := wrap.Pipe(bytes.NewReader(ghLogData(data, l)), wrap.Options{Recorder: rec, Frame: configuredFrame(cfg), JoinQuiet: -1, Stdout: io.Discard}); err != nil {
+		if err := wrap.Pipe(bytes.NewReader(data), wrap.Options{Recorder: rec, Frame: configuredFrame(cfg), JoinQuiet: -1, Stdout: io.Discard}); err != nil {
 			return res, err
 		}
+		_ = os.Remove(path)
 	}
+	loadDups(dropped, stderr)
 	return res, nil
 }
 
@@ -260,10 +295,17 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 	if repo != "" {
 		title = repo + " " + title
 	}
+	dir, done, err := importTempDir()
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return tempLoad{}, 1
+	}
+	defer done()
 	ws := startView(o.webPort, cwd, title, store.ModeGHRun, cfg.Input, sockPath, true)
 	st := ws.store()
 	budget := o.gh.budget
 	load := tempLoad{ws: ws, github: true}
+	ix := importIndex{runs: map[string]bool{}}
 	var total runLoad
 	loaded, notReached := 0, 0
 	for i, r := range runs {
@@ -284,8 +326,9 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 		app := importApp(o.app, o.src, repoOf(run, jobs))
 		st.SetFallbackApp(app)
 		fmt.Fprintf(env.stderr, "loghorn: run %s: %s\n", run.Run, plural(len(jobs), "job"))
-		res, err := loadRun(o, run, jobs, st, app, cfg, env.stderr)
-		total.spans += res.spans
+		res, err := loadRun(o, run, jobs, ix, st, app, cfg, dir, env.stderr)
+		total.spans += res.spans + res.artifacts.spans
+		total.artifacts.add(res.artifacts)
 		total.logs += res.logs
 		total.read += res.read
 		total.readBytes += res.readBytes
@@ -302,6 +345,7 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 		loaded++
 	}
 	load.from = plural(loaded, "run") + " since " + since
+	fmt.Fprint(env.stderr, expiredLine(total.artifacts.expired))
 	if budget.rateLimited() {
 		fmt.Fprintf(env.stderr, "loghorn: GitHub's API rate limit is used up; the store holds %s of the window, not all of it\n", plural(loaded, "run"))
 	} else if w := limitWarning(total.unread, notReached, budget, ""); w != "" {
