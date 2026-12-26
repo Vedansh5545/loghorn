@@ -33,6 +33,12 @@ const ImportScope = "loghorn.import"
 
 const maxRuns = 1000 // run IDs listed in Stats
 
+// Resources and scopes may be repeated in the records of one source up to
+// copyBase bytes, plus copyRatio for each byte of its lines.
+const copyRatio = 16
+
+var copyBase int64 = 256 << 20
+
 // maxLine is the longest line read, without its newline.
 var maxLine = 128 << 20
 
@@ -52,7 +58,7 @@ type Sink struct{ Log, Span func(line []byte) error }
 type Stats struct {
 	Logs, Spans  int      // given to the sink
 	Metrics      int      // data points, which are not stored
-	LinesSkipped int      // lines too long or not decodable, and forged import records
+	LinesSkipped int      // lines too long, not decodable or unpacking to too much, and forged import records
 	RunIDs       []string // of the records given to the sink; sorted, at most 1,000
 	RunsSkipped  []string // those in SkipRuns; sorted, at most 1,000
 }
@@ -64,7 +70,7 @@ func (s *Source) Read(o Options, k Sink) (Stats, error) {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	r := reader{Options: o, sink: k, runs: map[string]bool{}, skipped: map[string]bool{}}
+	r := reader{Options: o, sink: k, copyLeft: copyBase, runs: map[string]bool{}, skipped: map[string]bool{}}
 	var err error
 	for _, f := range s.files {
 		if err = r.file(f); err != nil {
@@ -80,6 +86,7 @@ type reader struct {
 	Options
 	sink          Sink
 	stats         Stats
+	copyLeft      int64 // see copyBase
 	runs, skipped map[string]bool
 }
 
@@ -150,6 +157,7 @@ func (r *reader) line(b []byte) error {
 	if b = bytes.TrimSpace(b); len(b) == 0 {
 		return nil
 	}
+	r.copyLeft += copyRatio * int64(len(b))
 	var req proto.Message
 	switch requestKey(b) {
 	case "resourceLogs":
@@ -192,12 +200,26 @@ func (r *reader) logs(q *collogspb.ExportLogsServiceRequest) error {
 		rl.Resource = setAttrs(rl.Resource, r.Set)
 	}
 	otlp.FillResource(q, r.Fill)
-	if err := r.send(otlp.MapLogs(q, r.Now()), r.sink.Log, &r.stats.Logs); err != nil {
-		return err
-	}
+	copied := int64(0)
 	for _, rl := range q.ResourceLogs {
-		if slices.ContainsFunc(rl.ScopeLogs, func(sl *logspb.ScopeLogs) bool { return len(sl.LogRecords) > 0 }) {
-			note(r.runs, runID(rl.Resource))
+		for _, sl := range rl.ScopeLogs {
+			copied += copies(rl.Resource, sl.Scope, len(sl.LogRecords))
+		}
+	}
+	if !r.afford(copied) {
+		return nil
+	}
+	now := r.Now()
+	for _, rl := range q.ResourceLogs {
+		id := runID(rl.Resource)
+		for _, sl := range rl.ScopeLogs {
+			for i := range sl.LogRecords {
+				one := &collogspb.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{{Resource: rl.Resource,
+					ScopeLogs: []*logspb.ScopeLogs{{Scope: sl.Scope, LogRecords: sl.LogRecords[i : i+1]}}}}}
+				if err := r.send(otlp.MapLogs(one, now), r.sink.Log, &r.stats.Logs, id); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil
@@ -214,19 +236,52 @@ func (r *reader) spans(q *coltracepb.ExportTraceServiceRequest) error {
 		rs.Resource = setAttrs(rs.Resource, r.Set)
 	}
 	otlp.FillResource(q, r.Fill)
-	if err := r.send(otlp.MapSpans(q), r.sink.Span, &r.stats.Spans); err != nil {
-		return err
+	copied := int64(0)
+	for _, rs := range q.ResourceSpans {
+		for _, ss := range rs.ScopeSpans {
+			copied += copies(rs.Resource, ss.Scope, len(ss.Spans))
+		}
+	}
+	if !r.afford(copied) {
+		return nil
 	}
 	for _, rs := range q.ResourceSpans {
-		if slices.ContainsFunc(rs.ScopeSpans, func(ss *tracepb.ScopeSpans) bool { return len(ss.Spans) > 0 }) {
-			note(r.runs, runID(rs.Resource))
+		id := runID(rs.Resource)
+		for _, ss := range rs.ScopeSpans {
+			for i := range ss.Spans {
+				one := &coltracepb.ExportTraceServiceRequest{ResourceSpans: []*tracepb.ResourceSpans{{Resource: rs.Resource,
+					ScopeSpans: []*tracepb.ScopeSpans{{Scope: ss.Scope, Spans: ss.Spans[i : i+1]}}}}}
+				if err := r.send(otlp.MapSpans(one), r.sink.Span, &r.stats.Spans, id); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil
 }
 
-// send gives lines to one of the sink's functions, counting them in n.
-func (r *reader) send(lines [][]byte, sink func([]byte) error, n *int) error {
+// copies is the size of what n records of one scope repeat: each is stored
+// with its resource and scope.
+func copies(res *respb.Resource, scope *commonpb.InstrumentationScope, n int) int64 {
+	return int64(n) * int64(proto.Size(res)+proto.Size(scope))
+}
+
+// afford takes a request's copies out of what the source may still use, or
+// counts the request as skipped. Without a limit, a file of 1 MB could hold
+// one large resource and 100,000 empty records: 100 GB when stored.
+func (r *reader) afford(copied int64) bool {
+	if copied > r.copyLeft {
+		r.stats.LinesSkipped++
+		return false
+	}
+	r.copyLeft -= copied
+	return true
+}
+
+// send gives one record's line to one of the sink's functions, and notes its
+// run. Records go one at a time, because a request's lines together can be
+// far larger than the request.
+func (r *reader) send(lines [][]byte, sink func([]byte) error, n *int, run string) error {
 	for _, l := range lines {
 		if forgedLine(l) {
 			r.stats.LinesSkipped++
@@ -236,6 +291,7 @@ func (r *reader) send(lines [][]byte, sink func([]byte) error, n *int) error {
 			return err
 		}
 		*n++
+		note(r.runs, run)
 	}
 	return nil
 }

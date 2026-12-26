@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -282,6 +283,46 @@ func TestReadLyingSize(t *testing.T) {
 	}
 }
 
+// Each record is stored with its resource, so a small file can hold very much.
+func TestReadManyCopies(t *testing.T) {
+	old := copyBase
+	copyBase = 1 << 20
+	t.Cleanup(func() { copyBase = old })
+	big := kvs{str("big", strings.Repeat("x", 100_000))}
+	recs := make([]*logspb.LogRecord, 60)
+	spans := make([]*tracepb.Span, 60)
+	for i := range recs {
+		recs[i], spans[i] = &logspb.LogRecord{}, &tracepb.Span{}
+	}
+	small := line(t, logsReq(nil, "", logRec("one")))
+	// 60 copies are 6 MB, of 1 MB and 16 times 100 KB for each line.
+	body := line(t, logsReq(big, "", recs...)) + small + line(t, spansReq(big, "", spans...)) + small
+	if _, st := readBody(t, body, Options{}); st.Logs != 2 || st.Spans != 0 || st.LinesSkipped != 2 {
+		t.Errorf("%+v", st)
+	}
+	if _, st := readBody(t, line(t, logsReq(big, "", recs[:20]...)), Options{}); st.Logs != 20 || st.LinesSkipped != 0 {
+		t.Errorf("20 copies: %+v", st)
+	}
+
+	// The lines of one request are never all in memory.
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	writeFile(t, path, line(t, logsReq(kvs{str("big", strings.Repeat("x", 1<<20))}, "", recs...)))
+	copyBase = old
+	s, err := OpenFile(path)
+	closeAtEnd(t, s, err)
+	most := uint64(0)
+	_, err = s.Read(Options{}, Sink{Log: func([]byte) error {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		most = max(most, m.HeapAlloc)
+		return nil
+	}})
+	if err != nil || most == 0 || most > 32<<20 {
+		t.Errorf("%v: %d bytes of heap for 60 lines of 1 MB", err, most)
+	}
+}
+
 func TestReadMetricsCounted(t *testing.T) {
 	points := func(run string) string {
 		return line(t, &colmetricspb.ExportMetricsServiceRequest{ResourceMetrics: []*metricspb.ResourceMetrics{{
@@ -449,13 +490,13 @@ func TestReadErrors(t *testing.T) {
 	closeAtEnd(t, s, err)
 	full := errors.New("full")
 	n := 0
-	st, err := s.Read(Options{}, Sink{Log: func([]byte) error {
+	st, err := s.Read(Options{Fill: []otlp.ResourceAttr{{Key: otlp.AttrRunID, Value: "r"}}}, Sink{Log: func([]byte) error {
 		if n++; n == 2 {
 			return full
 		}
 		return nil
 	}})
-	if !errors.Is(err, full) || st.Logs != 1 {
+	if !errors.Is(err, full) || st.Logs != 1 || !slices.Equal(st.RunIDs, []string{"r"}) {
 		t.Errorf("sink: %v, %+v", err, st)
 	}
 	if err := os.Remove(path); err != nil {
