@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, stateKey, DEFAULT_FAV, exactRange, nameRow } from "../static/columns.js";
+import { fillOn, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, DEFAULT_FAV, exactRange, nameRow } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -140,13 +140,6 @@ test("isModified: reading a URL doesn't modify a favorite", () => {
   // Other rows keep their order.
   const two = (a, b) => [a, b].map((v) => ({ field: "a", op: "=", values: [v] }));
   assert.equal(isModified(Object.assign(opened(), { filters: two("1", "2") }), Object.assign(builtin(), { filters: two("2", "1") }), defaults), true);
-});
-
-test("stateKey names the app, the mode and the source", () => {
-  assert.equal(stateKey("shop", "otel", true), "loghorn.state.shop.test.otel");
-  assert.equal(stateKey("shop", "otel", false), "loghorn.state.shop.app.otel");
-  assert.equal(stateKey("*", "otel", false), "loghorn.state.*.app.otel");
-  assert.equal(stateKey("", "log", true), "loghorn.state.default.test.log");
 });
 
 test("DEFAULT_FAV", () => assert.deepEqual(DEFAULT_FAV, { otel: "all_spans", log: "all_logs" }));

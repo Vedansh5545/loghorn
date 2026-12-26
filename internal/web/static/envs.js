@@ -52,7 +52,7 @@ export const FOCUS_FACETS = ["env", "branch"];
 // nextFocus is the focus ({tests, constraints}) after a pick in the header's
 // ordered group: mode, (app,) environment. part is "tests" (value: true for
 // Tests, false for App) or "env" (value: an env, or ALL_ENVS). A mode clears
-// the environment (the new mode's default applies); an environment keeps the
+// the environment (the caller fills in the new mode's); an environment keeps the
 // mode. Both keep the branch, a null one too; whether the new place has it is
 // settled when its branches load (focus.js).
 export function nextFocus(focus, part, value) {

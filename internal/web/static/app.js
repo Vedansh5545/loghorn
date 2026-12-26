@@ -7,12 +7,13 @@ import { makeSplit } from "./split.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { DEFAULT_FAV, appLabel, exactRange, fillOn, isModified, liveFrom, normalizeFav, pinAt, removeColumn, stableAdaptive, stateKey, timeSet, unhide } from "./columns.js";
+import { DEFAULT_FAV, appLabel, exactRange, fillOn, isModified, liveFrom, normalizeFav, pinAt, removeColumn, stableAdaptive, timeSet, unhide } from "./columns.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
+import { KEYS, lastPlace, memory } from "./lastused.js";
 import { isBranchPath } from "./branches.js";
 import { placeUnder } from "./branchrow.js";
-import { adoptDefault, adoptEnv, applyBranchPick, appliedBranch, branchCarried, branchSettled, clearBranch, currentBranch, emptyText, focus, focusFromPage, focusJSON, focusKey, focusParts, fullTitle, hasFocus, initFocus, loadBranches, loadEnvs, pickBranch, renderBranches, renderEnvs, setFocusFromURL, shortLocal, shownBranch, syncBranchRow, useFocusFor } from "./focus.js";
+import { adoptDefault, adoptEnv, applyBranchPick, appliedBranch, branchCarried, branchSettled, clearBranch, currentBranch, emptyText, focus, focusFromPage, focusJSON, focusKey, focusParts, fullTitle, hasFocus, initFocus, loadBranches, loadEnvs, pickBranch, rememberEnv, renderBranches, renderEnvs, setFocusFromURL, shortLocal, shownBranch, syncBranchRow, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -71,11 +72,11 @@ let openFav = null;
 let hiddenOpen = false; // the favorites list's Hidden is expanded
 
 const ALL_APPS = "*";
-const APP_KEY = "loghorn.app"; // localStorage: the last app chosen
 const SIDEBAR_KEY = "loghorn.sidebar"; // localStorage: "closed" when the controls are hidden
 let lastResult = null;
 let lastResultKey = ""; // the resultKey() lastResult belongs to
 let urlFocus = null; // the page URL's focus, until the app takes it (see syncFocusApp)
+let urlApp = ""; // the app of the last place, when the URL asks for it, until chooseApp takes it
 let urlFav = null; // the page URL's favorite, until the app is known (see syncFocusApp)
 let schemaData = null; // {schema, ops} of the mode and app
 
@@ -497,17 +498,17 @@ function saveURL() {
 // stays).
 let restoredFav = null;
 
-// rememberState writes the state under stateKey(app, source, mode), so that
-// the next load, or a switch of app, source or mode (App / Tests), can
-// restore it (restoreState). Nothing is written before the app is chosen,
-// or while openDefault is replacing the state.
+// rememberState keeps, for this tab and this browser (lastused.js), the place
+// (app, mode, source), its environment and its query, so that the next load,
+// or a switch of app, source or mode (App / Tests), can return to them.
+// Nothing is written before the app is chosen and has taken the URL's focus
+// (its mode), or while openDefault is replacing the state.
 function rememberState() {
-  if (!state.app || replacing()) return;
-  try {
-    localStorage.setItem(stateKey(state.app, state.source, focus.tests), JSON.stringify({ q: stateQ(), fav: favValue() }));
-  } catch {
-    // remembered state is a per-browser convenience only
-  }
+  if (!state.app || urlFocus || replacing()) return;
+  const { app, source } = state;
+  memory.set(KEYS.place, JSON.stringify({ app, tests: focus.tests, source }));
+  rememberEnv(app);
+  memory.set(KEYS.state(app, source, focus.tests), JSON.stringify({ q: stateQ(), fav: favValue() }));
 }
 
 // readState reads the remembered state of app and source in the page's mode:
@@ -515,7 +516,7 @@ function rememberState() {
 // opens instead).
 function readState(app, source) {
   try {
-    const e = JSON.parse(localStorage.getItem(stateKey(app, source, focus.tests)) || "null");
+    const e = JSON.parse(memory.get(KEYS.state(app, source, focus.tests)) || "null");
     const q = e && (typeof e.q === "string" ? JSON.parse(e.q) : e.q);
     if (!q || typeof q !== "object" || Array.isArray(q)) return null;
     return { q, fav: typeof e.fav === "string" ? e.fav : "" };
@@ -622,12 +623,24 @@ function pageFav(page) {
   return withView(parseFav(page.fav ?? "global:" + DEFAULT_FAV[page.query.source]));
 }
 
+// enterLast puts the page at the last place, for a page that opensLast: its
+// source, its mode unless the URL gives one, and its app, which chooseApp
+// takes. The query is a placeholder until start restores the remembered one.
+function enterLast(page) {
+  const place = lastPlace(memory);
+  urlApp = place.app;
+  urlFocus = { tests: page.last ? place.tests : page.tests, constraints: {} };
+  applyQuery(defaultQuery(place.source));
+}
+
 // loadURL reads the page URL into the state, as far as it goes: the focus and
 // the favorite wait for the app (syncFocusApp). It returns the page, for start.
 function loadURL() {
   const page = readLocation();
-  if (!page.last) urlFocus = focusFromPage(page);
-  if (!opensLast(page)) {
+  if (opensLast(page)) {
+    enterLast(page);
+  } else {
+    urlFocus = focusFromPage(page);
     applyQuery({ ...page.query, app: page.app });
     urlFav = page;
   }
@@ -1370,22 +1383,6 @@ async function loadSession() {
 
 // ---- mode, app and favorites list ----
 
-function storedApp() {
-  try {
-    return localStorage.getItem(APP_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-
-function storeApp(app) {
-  try {
-    localStorage.setItem(APP_KEY, app);
-  } catch {
-    // the last app is a per-browser convenience only
-  }
-}
-
 // rangeQuery is the &source=&from=&to= of the mode and range.
 function rangeQuery(source = state.source) {
   return "source=" + encodeURIComponent(source) +
@@ -1398,20 +1395,22 @@ function testsParam() {
   return (urlFocus ? urlFocus.tests : focus.tests) ? "&tests=1" : "";
 }
 
-// chooseApp picks the app when the URL named none, from the apps of the
-// mode (testsParam): with exactly one app in the interval, that one; else
-// the last one used in this browser; else the one with the most records.
-// With no records and nothing stored the choice waits for the next refresh.
+// chooseApp picks the app when the URL named none: the last one used, in this
+// tab or else in this browser; else, of the mode's apps in the interval
+// (testsParam), the one with the most records. With no records and nothing
+// remembered the choice waits for the next refresh.
 async function chooseApp() {
   if (state.app) return;
-  const data = await api("GET", "/api/apps?" + rangeQuery() + testsParam());
-  const appList = Array.isArray(data.apps) ? data.apps : [];
-  if (appList.length === 1) {
-    state.app = appList[0].key;
+  const last = urlApp || lastPlace(memory).app;
+  urlApp = "";
+  if (last) {
+    state.app = last;
     return;
   }
+  const data = await api("GET", "/api/apps?" + rangeQuery() + testsParam());
+  const appList = Array.isArray(data.apps) ? data.apps : [];
   const top = appList.reduce((a, b) => (!a || b.count > a.count ? b : a), null);
-  state.app = storedApp() || (top ? top.key : "");
+  state.app = top ? top.key : "";
 }
 
 let listsSeq = 0;
@@ -1912,7 +1911,6 @@ async function openFavorite(f, { push = true } = {}) {
   state.app = prev.app;
   if (f.scope === "app" && f.app && prev.app === ALL_APPS) {
     state.app = f.app;
-    storeApp(f.app);
     syncReadOnly();
   }
   openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id, view: prev.view };
@@ -2048,19 +2046,19 @@ async function followURL() {
   }
   dropRuns(); // before the focus changes: a run waiting for a carried branch would write this entry's URL
   urlFav = null;
-  urlFocus = page.last ? null : focusFromPage(page);
+  urlApp = "";
+  if (opensLast(page)) {
+    enterLast(page);
+    return start(page);
+  }
+  urlFocus = focusFromPage(page);
   if (!page.app) {
-    if (opensLast(page)) {
-      applyQuery(defaultQuery("otel"));
-      return start(page);
-    }
     state.app = "";
     await chooseApp();
     if (mine !== followSeq) return;
   } else if (page.app !== state.app) {
     // Set first, so the entry's query is not remembered under the app left.
     state.app = page.app;
-    storeApp(page.app);
   }
   syncReadOnly();
   syncFocusApp();
@@ -2074,15 +2072,14 @@ async function followURL() {
   runQuery();
 }
 
-// setApp switches the app and remembers it in this browser. In Spans and
-// Logs the state is kept per app (rememberState): the old app's is kept,
-// the new app's returns, or the mode's default built-in opens.
+// setApp switches the app. In Spans and Logs the state is kept per app
+// (rememberState): the old app's is kept, the new app's returns, or the
+// mode's default built-in opens.
 async function setApp(app) {
   if (app === state.app) return;
   rememberState();
   dropRuns();
   state.app = app;
-  storeApp(app);
   syncReadOnly();
   await keepingTrace(async () => {
     if (await restoreState(app, state.source)) return;
@@ -5284,10 +5281,8 @@ function watchInstance() {
 }
 
 // start is the first load of page (loadURL's): a complete one opens as it
-// says; else the state remembered for the app, source and mode (the URL's
-// mode, or the app's remembered focus's) returns, or the source's default
-// built-in opens. The source itself is not remembered: such a load starts in
-// Spans.
+// says; else the query remembered for the last place (enterLast) returns, or
+// its source's default built-in opens.
 async function start(page) {
   if (!opensLast(page)) return refresh();
   const mine = followSeq;

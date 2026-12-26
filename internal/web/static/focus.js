@@ -1,8 +1,8 @@
 // loghorn page focus: the mode (App or Tests), the environment and the branch
 // of one app the page looks at. The focus is not part of the query: a page URL
 // holds the mode in its path and env and branch as parameters (pageurl.js;
-// env=* is All environments, branch= the records without a branch). The mode
-// and environment are remembered per app in localStorage, the branch never.
+// env=* is All environments, branch= the records without a branch). An app's
+// environment is remembered, one per mode (lastused.js), the branch never.
 // Every request that selects records sends the focus (focusJSON, which leaves
 // All environments out: no env condition). The mode is known first; the
 // environment is adopted next among the mode's (adoptEnv: the chosen one when
@@ -23,13 +23,13 @@
 import { branchList, branchText, listed } from "./branches.js";
 import { drawBranchRow, initBranchRow } from "./branchrow.js";
 import { ALL_ENVS, ENV_FILTER_MIN, FOCUS_FACETS, envList, filterEnvs, nextFocus, pickEnv } from "./envs.js";
+import { KEYS, memory } from "./lastused.js";
 
 const $ = (id) => document.getElementById(id);
 const enc = encodeURIComponent;
 
 const ALL_APPS = "*";
 const FACETS = FOCUS_FACETS;
-const KEY = "loghorn.focus."; // localStorage: loghorn.focus.<app> = env=<env>, then &mode=tests in test mode
 
 // focus is the page's focus: tests is the mode (true: Tests); constraints
 // maps a facet to a string, or null for NULL; a facet absent from it is
@@ -55,7 +55,7 @@ let waiting = null;
 let carried = null;
 let d = null; // deps from initFocus
 
-// remembers reports whether app keeps a focus of its own: a single app,
+// remembers reports whether app keeps an environment of its own: a single app,
 // not All apps or none.
 const remembers = (app) => !!app && app !== ALL_APPS;
 
@@ -170,52 +170,30 @@ export function focusJSON() {
   return o;
 }
 
-// rememberFocus stores the mode and environment as app's, for the next visit;
-// with no environment yet it leaves what is there. Never the branch, and never
-// for All apps.
-export function rememberFocus(app) {
-  if (!remembers(app) || !present || !focus.constraints.env) return;
-  const p = new URLSearchParams({ env: focus.constraints.env });
-  if (focus.tests) p.set("mode", "tests");
-  try {
-    localStorage.setItem(KEY + app, p.toString());
-  } catch {
-    // the remembered focus is a per-browser convenience only
-  }
+// rememberEnv keeps the focus's environment as app's in the focus's mode, for
+// the next visit; with no environment yet it leaves what is there. Never the
+// branch, and never for All apps.
+export function rememberEnv(app) {
+  if (!remembers(app) || app !== owner || !present || !focus.constraints.env) return;
+  memory.set(KEYS.env(app, focus.tests), focus.constraints.env);
 }
 
-// recalledFocus is app's remembered focus, a mode and an environment, or null.
-export function recalledFocus(app) {
-  if (!remembers(app)) return null;
-  try {
-    const p = new URLSearchParams(localStorage.getItem(KEY + app) || "");
-    const env = p.get("env");
-    return env ? { tests: p.get("mode") === "tests", constraints: { env } } : null;
-  } catch {
-    return null;
-  }
-}
-
-// completed is f, the focus a URL names for app, with the environment it
-// leaves out: app's remembered one when that is of f's mode, else none yet
-// (adoptEnv picks the default). Under All apps only the mode holds.
+// completed is f, a focus of app's, with the environment it leaves out: the
+// one remembered for app in f's mode, else none yet (adoptEnv picks the
+// default). Under All apps only the mode holds.
 function completed(app, f) {
   if (!remembers(app)) return { tests: f.tests, constraints: {} };
-  const r = has(f.constraints, "env") ? null : recalledFocus(app);
-  return r && r.tests === f.tests ? { tests: f.tests, constraints: { ...r.constraints, ...f.constraints } } : f;
+  if (has(f.constraints, "env")) return f;
+  const env = memory.get(KEYS.env(app, f.tests));
+  return env ? { tests: f.tests, constraints: { env, ...f.constraints } } : f;
 }
 
 // useFocusFor gives the focus to app, unless it is app's already: fromURL
-// (completed, and remembered as app's) when given; else under All apps
-// only the mode; else on the first app the remembered one (its mode
-// included); else the remembered one when it is of the page's mode (a new
-// app keeps the mode: nextFocus's order), else no focus in the mode, so
-// the mode's default applies until the environments load. Without fromURL the
-// branch of the app left is carried along, but not to All apps. It reports
-// whether the focus changed hands.
+// when given, else the page's mode (a new app keeps it: nextFocus's order)
+// with the branch of the app left carried along, but not to All apps; either
+// one completed. It reports whether the focus changed hands.
 export function useFocusFor(app, fromURL) {
   if (owner === app) return false;
-  const first = owner === null;
   const branch = fromURL || !remembers(app) ? undefined : shownBranch();
   owner = app;
   if (branch === undefined) shown = []; // else they stay until app's are in, so the row doesn't blink
@@ -223,17 +201,9 @@ export function useFocusFor(app, fromURL) {
   pendingEnv = "";
   if (fromURL) {
     setFocus(completed(app, fromURL));
-    rememberFocus(app);
-    return true;
+  } else {
+    setFocus(completed(app, { tests: focus.tests, constraints: withBranch({}, branch) }), true);
   }
-  const mode = { tests: focus.tests, constraints: {} };
-  if (!remembers(app)) {
-    setFocus(mode);
-    return true;
-  }
-  const r = recalledFocus(app);
-  const f = r && (first || r.tests === focus.tests) ? r : mode;
-  setFocus({ tests: f.tests, constraints: withBranch(f.constraints, branch) }, true);
   return true;
 }
 
@@ -246,7 +216,6 @@ export function adoptDefault(app) {
   focus.constraints = { env: pendingEnv };
   present = true;
   pendingEnv = "";
-  rememberFocus(app);
   return true;
 }
 
@@ -287,7 +256,6 @@ export function adoptEnv(app, list) {
   const env = pickEnv(focus.constraints.env ?? null, list);
   if (focus.constraints.env === env) return false;
   focus.constraints.env = env;
-  rememberFocus(app);
   return (env === ALL_ENVS ? null : env) !== was;
 }
 
@@ -336,7 +304,6 @@ function pickEnvBox() {
   const v = $("env").value;
   if (!remembers(owner) || !v || (present && focus.constraints.env === v)) return;
   setFocus(nextFocus(shownFocus(), "env", v), v !== ALL_ENVS || branchCarried());
-  rememberFocus(owner);
   renderEnvs(owner, envs);
   d.onChange();
 }
@@ -499,12 +466,12 @@ let measure = null; // fullTitle's canvas context
 export function setFocusFromURL(app, f) {
   if (owner !== app) return;
   setFocus(completed(app, f));
-  rememberFocus(app);
 }
 
 // pickTests applies the mode switch's choice (on: Tests): nextFocus clears
-// the environment, so the new mode's default is adopted as the lists reload,
-// and the branch is carried along. It keeps the app, All apps included. The page
+// the environment, so the one remembered for the new mode returns, else its
+// default is adopted as the lists reload; the branch is carried along. It
+// keeps the app, All apps included. The page
 // remembers the query of the mode left (beforeMode), then shows the new
 // mode's (onMode).
 function pickTests(on) {
@@ -512,8 +479,7 @@ function pickTests(on) {
   d.beforeMode();
   const next = nextFocus(shownFocus(), "tests", on);
   if (!has(next.constraints, "branch")) shown = [];
-  setFocus(next, true);
-  rememberFocus(owner);
+  setFocus(completed(owner, next), true);
   d.onMode();
 }
 
