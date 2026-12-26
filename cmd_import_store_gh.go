@@ -44,6 +44,7 @@ type runStored struct {
 	records int
 	spans   int
 	bytes   int // job-log bytes stored
+	dups    int // job-log lines not stored, as an artifact holds them
 
 	artifacts artifactCounts
 }
@@ -58,6 +59,7 @@ func (r *runStored) add(o runStored) {
 	r.records += o.records
 	r.spans += o.spans
 	r.bytes += o.bytes
+	r.dups += o.dups
 	r.artifacts.add(o.artifacts)
 }
 
@@ -368,6 +370,7 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 	if tot.running > 0 {
 		s += fmt.Sprintf("; %d still running, not imported", tot.running)
 	}
+	s += dupClause(tot.dups)
 	fmt.Fprintln(env.stderr, s)
 	if tot.any() {
 		fmt.Fprintf(env.stderr, "loghorn: stored as test data in app %s (add -tests to query them); web view at %s?mode=tests\n",
@@ -408,7 +411,16 @@ func runSummary(run string, r runStored) string {
 	if r.running > 0 {
 		s += fmt.Sprintf("; %d still running, not imported", r.running)
 	}
-	return s
+	return s + dupClause(r.dups)
+}
+
+// dupClause ends a summary with the job-log lines left to an artifact's copy;
+// "" for none.
+func dupClause(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return "; " + count(n, "job-log line") + " also in an artifact, not stored twice"
 }
 
 // importableJobs are the jobs an import stores: those that completed after
@@ -615,8 +627,9 @@ func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, i
 // was stored, for the caller to finish.
 func sendGHRun(f fetchedRun, path string, cfg config.Config, rep *replacing, stderr io.Writer) (runStored, error) {
 	res := f.res
+	var dup dupKeys // what the run's stored artifacts hold
 	for _, a := range f.artifacts {
-		s, err := sendArtifact(path, f.run, a, f.from, cfg, &res.artifacts, stderr)
+		s, err := sendArtifact(path, f.run, a, f.from, cfg, &res.artifacts, &dup, stderr)
 		if err != nil {
 			return res, err
 		}
@@ -630,6 +643,7 @@ func sendGHRun(f fetchedRun, path string, cfg config.Config, rep *replacing, std
 				return res, fmt.Errorf("can't read back job %d's log: %v", p.jobID, err)
 			}
 		}
+		log, dropped := dup.filter(log, cfg.Input)
 		r, forged, err := storeJob(path, p.h, log, p.spans, cfg)
 		if forged > 0 {
 			fmt.Fprintf(stderr, "loghorn: warning: %s of job %d's log claimed to be loghorn's own import records; not stored\n", plural(forged, "line"), p.jobID)
@@ -645,6 +659,7 @@ func sendGHRun(f fetchedRun, path string, cfg config.Config, rep *replacing, std
 		res.records += r.Records
 		res.spans += r.Spans
 		res.bytes += p.bytes
+		res.dups += dropped
 	}
 	if f.root != nil {
 		r, _, err := storeJob(path, f.root.h, nil, f.root.spans, cfg)

@@ -220,8 +220,9 @@ type artifactSource struct {
 }
 
 // sendArtifact stores one artifact of run in the serve at path, with its
-// import records, and adds what it did to n.
-func sendArtifact(path string, run ghjob.RunRef, f fetchedArtifact, from artifactSource, cfg config.Config, n *artifactCounts, stderr io.Writer) (telemetryStored, error) {
+// import records, and adds what it did to n. Once serve has stored all of the
+// artifact's records, their keys join dup.
+func sendArtifact(path string, run ghjob.RunRef, f fetchedArtifact, from artifactSource, cfg config.Config, n *artifactCounts, dup *dupKeys, stderr io.Writer) (telemetryStored, error) {
 	label := "artifact " + ghjob.CleanText(f.a.Name)
 	app := ghjob.CleanText(from.app)
 	t := telemetry{label: label, app: app, clean: ghjob.CleanText, skip: from.skip,
@@ -243,12 +244,18 @@ func sendArtifact(path string, run ghjob.RunRef, f fetchedArtifact, from artifac
 		defer src.Close()
 		t.src = src
 	}
+	var keys dupKeys
+	t.onLog = keys.add
 	s, err := sendTelemetry(path, t, cfg)
 	if err != nil {
 		return s, fmt.Errorf("can't store %s (%w); importing again stores the whole of it again", label, err)
 	}
 	if s.Refused > 0 {
 		fmt.Fprintf(stderr, "loghorn: warning: serve could not store %s of %s\n", count(s.Refused, "record"), label)
+	} else {
+		// Which records serve refused isn't known, so then none counts: a job
+		// line dropped for one of them would be lost.
+		dup.merge(keys)
 	}
 	if t.src == nil {
 		return s, nil
