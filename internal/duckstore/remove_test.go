@@ -399,8 +399,8 @@ func replacedArt(before int, ids ...string) Replaced {
 }
 
 func TestImportScopeIsCaptures(t *testing.T) {
-	if importScope != capture.ImportScope {
-		t.Errorf("importScope %q, capture's %q", importScope, capture.ImportScope)
+	if ImportScope != capture.ImportScope {
+		t.Errorf("importScope %q, capture's %q", ImportScope, capture.ImportScope)
 	}
 }
 

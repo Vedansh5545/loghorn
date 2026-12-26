@@ -16,7 +16,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
-const importUsage = `Usage: loghorn import [flags] <file | - | GitHub Actions URL>
+const importUsage = `Usage: loghorn import [flags] <file | folder | - | GitHub Actions URL>
        loghorn import [flags] -gh-job ID
        loghorn import [flags] -gh-run ID [-gh-all-jobs]
        loghorn import [flags] -gh-since TIME [-gh-workflow W] [-gh-branch B] [repo URL]
@@ -25,8 +25,11 @@ const importUsage = `Usage: loghorn import [flags] <file | - | GitHub Actions UR
 
 Store a finished log in loghorn serve: a file, stdin (-), or GitHub Actions
 jobs fetched with the gh CLI. Lines that name no app take -app (default: the
-file's base name, 'default' for stdin, the repository's name for GitHub).
-GitHub records are test data ('loghorn query -tests'), as are a file's with
+file's or folder's base name, 'default' for stdin, the repository's name for
+GitHub). A folder is searched for telemetry, files of OTLP/JSON as 'loghorn
+collect' writes them, and its logs and spans are stored; such a file by itself
+is read the same way. A capture already stored is skipped.
+GitHub records are test data ('loghorn query -tests'), as are others with
 -tests. A GitHub job already stored is skipped, or with -replace fetched and
 stored again, and its earlier copy deleted once the new one is in. A run
 imports its first failed job (or its first job), -gh-all-jobs every job, and
@@ -46,7 +49,7 @@ stdout (the web URL and the rest on stderr) and serves until Ctrl-C.
 
 // importSrc is the one source import reads.
 type importSrc struct {
-	kind  string // "file", "stdin", "gh-job", "gh-run" or "gh-since"
+	kind  string // "file", "dir", "stdin", "gh-job", "gh-run" or "gh-since"
 	value string // the path, URL or ID; for gh-since the repository URL, "" for the current one
 }
 
@@ -55,7 +58,8 @@ type importSrc struct {
 var repoURL = regexp.MustCompile(`^https?://github\.com/[^/]+/[^/]+/?$`)
 
 // importSource decides import's source from its positional argument, its
-// GitHub flags and whether -gh-since was given. A GitHub URL with /job/ in
+// GitHub flags and whether -gh-since was given. A path that is a folder is a
+// "dir". A GitHub URL with /job/ in
 // its path names a job, any other one a run; with -gh-since the only
 // positional taken is a repository URL.
 func importSource(pos, ghJob, ghRun string, since bool) (importSrc, error) {
@@ -77,7 +81,11 @@ func importSource(pos, ghJob, ghRun string, since bool) (importSrc, error) {
 			srcs = append(srcs, importSrc{"gh-run", pos})
 		}
 	default:
-		srcs = append(srcs, importSrc{"file", pos})
+		kind := "file"
+		if info, err := os.Stat(pos); err == nil && info.IsDir() {
+			kind = "dir"
+		}
+		srcs = append(srcs, importSrc{kind, pos})
 	}
 	if ghJob != "" {
 		srcs = append(srcs, importSrc{"gh-job", ghJob})
@@ -86,7 +94,7 @@ func importSource(pos, ghJob, ghRun string, since bool) (importSrc, error) {
 		srcs = append(srcs, importSrc{"gh-run", ghRun})
 	}
 	if len(srcs) != 1 {
-		return importSrc{}, errors.New("import needs one log: a file, -, a GitHub Actions URL, -gh-job ID, -gh-run ID or -gh-since TIME")
+		return importSrc{}, errors.New("import needs one log: a file, a folder, -, a GitHub Actions URL, -gh-job ID, -gh-run ID or -gh-since TIME")
 	}
 	return srcs[0], nil
 }
@@ -108,7 +116,8 @@ func splitDashDash(args []string) (flags, command []string, dash bool) {
 
 // defaultApp is the app of records that name none when -app isn't given:
 // for GitHub the repository's name (the part after "/"), for a file its base
-// name without its last extension, and otherwise record.DefaultApp.
+// name without its last extension, for a folder its base name, and otherwise
+// record.DefaultApp.
 func defaultApp(src importSrc, repo string) string {
 	switch {
 	case src.github():
@@ -118,6 +127,10 @@ func defaultApp(src importSrc, repo string) string {
 	case src.kind == "file":
 		b := filepath.Base(src.value)
 		if n := strings.TrimSuffix(b, filepath.Ext(b)); n != "" {
+			return n
+		}
+	case src.kind == "dir":
+		if n := dirApp(src.value); n != "" {
 			return n
 		}
 	}
@@ -162,8 +175,8 @@ func cmdImport(args []string, env cliEnv) int {
 	fs := newFlagSet("import", importUsage, env)
 	temp := fs.Bool("temp", false, "load into a temporary store with its own socket instead of serve; nothing is stored (needs '-- <command>' or -serve)")
 	serveFlag := fs.Bool("serve", false, "with -temp, keep the temporary store up until Ctrl-C; its socket path is the one line on stdout")
-	app := fs.String("app", "", "app of records that name none (default: the file's base name, 'default' for stdin, the repository's name for GitHub)")
-	tests := fs.Bool("tests", false, "store a file's or stdin's records as test data (GitHub records always are)")
+	app := fs.String("app", "", "app of records that name none (default: the file's or folder's base name, 'default' for stdin, the repository's name for GitHub)")
+	tests := fs.Bool("tests", false, "store a file's, folder's or stdin's records as test data (GitHub records always are)")
 	replace := fs.Bool("replace", false, "with a GitHub import, store jobs already stored again and delete their earlier copy (default: skip them)")
 	webPort := fs.Int("web-port", 0, "with -temp, port for the web view (0 picks a free one)")
 	ghJob := fs.String("gh-job", "", "a GitHub Actions job's log, by job ID or job URL (needs gh)")
@@ -240,6 +253,10 @@ func cmdImport(args []string, env cliEnv) int {
 		if o.since, err = parseSince(*ghSince, time.Now()); err != nil {
 			return usageError(env, "%v", err)
 		}
+	}
+	if o.temp && src.kind == "dir" {
+		fmt.Fprintln(env.stderr, "loghorn: -temp can't read a folder; import it without -temp to store it in serve")
+		return 1
 	}
 	cfg, _, cwd, code, ok := loadRepoConfig(env)
 	if !ok {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/capture"
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
@@ -54,12 +55,15 @@ func importHeader(app, runID string, in config.Input, attrs map[string]string) s
 
 // storeLog stores a file or stdin in the serve at path: it frames the data as
 // run does and streams each record to serve, which answers once they are
-// committed. The summary goes to stderr only.
+// committed. A folder, or a file of telemetry, goes to storeTelemetry instead.
+// The summary goes to stderr only.
 func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) int {
 	var data io.Reader
 	frame := configuredFrame(cfg)
 	var joinQuiet time.Duration
 	switch o.src.kind {
+	case "dir":
+		return storeDir(o, path, sess, cfg, env)
 	case "file":
 		f, err := os.Open(o.src.value)
 		if err != nil {
@@ -67,6 +71,14 @@ func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, e
 			return 1
 		}
 		defer f.Close()
+		src, err := capture.OpenFile(o.src.value)
+		if err != nil {
+			fmt.Fprintln(env.stderr, "loghorn:", err)
+			return 1
+		}
+		if !src.Empty() {
+			return storeTelemetry(src, o, path, sess, cfg, env)
+		}
 		data = f
 		joinQuiet = -1
 		if storedLogName(o.src.value) {

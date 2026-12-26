@@ -684,14 +684,7 @@ func storedSpanIDs(path string, ids []string, from, to time.Time) (map[string]bo
 // a line) to out; an error status is the error serve gave.
 func readSpanIDs(resp *http.Response, out map[string]bool) error {
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		var e struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			return errors.New(e.Error)
-		}
-		return fmt.Errorf("serve answered %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return sqlRefusal(resp)
 	}
 	sc := bufio.NewScanner(resp.Body)
 	header := true
@@ -705,4 +698,16 @@ func readSpanIDs(resp *http.Response, out map[string]bool) error {
 		}
 	}
 	return sc.Err()
+}
+
+// sqlRefusal is the error an /api/sql answer with an error status gives.
+func sqlRefusal(resp *http.Response) error {
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		return errors.New(e.Error)
+	}
+	return fmt.Errorf("serve answered %s: %s", resp.Status, strings.TrimSpace(string(b)))
 }

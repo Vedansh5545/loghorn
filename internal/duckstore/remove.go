@@ -28,12 +28,14 @@ const (
 	ArtifactResourceKey = "otel.resource." + ArtifactIDKey
 )
 
-// The importer's own log records around each artifact's: their scope
-// (capture.ImportScope) and event.name.
+// The importer's own log records around each source's: their scope
+// (capture.ImportScope) and event.name, and the attribute of a finish record
+// that lists the loghorn.run.ids it stored.
 const (
-	importScope    = "loghorn.import"
-	importStarted  = "loghorn.import.started"
-	importFinished = "loghorn.import.finished"
+	ImportScope    = "loghorn.import"
+	ImportStarted  = "loghorn.import.started"
+	ImportFinished = "loghorn.import.finished"
+	ImportRunIDs   = "loghorn.import.run_ids"
 )
 
 // The writer connection's temporary tables of one removal: the ids to
@@ -282,13 +284,13 @@ func (e *Engine) artifactRanges(r Replaced) ([][2]int64, error) {
 	if err := e.exec("CREATE OR REPLACE TEMP TABLE gone_marks (_id BIGINT, artifact VARCHAR, event VARCHAR)"); err != nil {
 		return nil, err
 	}
-	marks := "SELECT _id, attributes FROM " + recordsView(true) + ` WHERE _source = 'log' AND "otel.scope.name" = ` + lit(importScope) +
+	marks := "SELECT _id, attributes FROM " + recordsView(true) + ` WHERE _source = 'log' AND "otel.scope.name" = ` + lit(ImportScope) +
 		" AND _id < " + strconv.FormatInt(r.Before, 10)
 	if err := e.eachRange(marks, func(src string) error {
 		return e.exec("INSERT INTO " + goneMarks + " SELECT * FROM (SELECT _id, attributes ->> " + lit(jsonPointer(ArtifactResourceKey)) +
 			" AS artifact, attributes ->> " + lit(jsonPointer("event.name")) + " AS event FROM (" + src + ") WHERE NOT " + hasKey("gh.job_id") +
 			" AND NOT " + hasKey("otel.resource.gh.job_id") + ") WHERE artifact IN " + litList(r.ArtifactIDs) +
-			" AND event IN " + litList([]string{importStarted, importFinished}))
+			" AND event IN " + litList([]string{ImportStarted, ImportFinished}))
 	}); err != nil {
 		return nil, err
 	}
@@ -296,7 +298,7 @@ func (e *Engine) artifactRanges(r Replaced) ([][2]int64, error) {
 	rows, err := e.wc.QueryContext(bg, "SELECT CASE WHEN start THEN _id ELSE ((_id >> 32) - 1) * "+day+" END AS lo,"+
 		" CASE WHEN NOT start THEN _id WHEN NOT next_start THEN next_id ELSE ((_id >> 32) + 2) * "+day+" - 1 END AS hi"+
 		" FROM (SELECT _id, start, lag(start) OVER w AS prev_start, lead(start) OVER w AS next_start, lead(_id) OVER w AS next_id"+
-		" FROM (SELECT _id, artifact, event = "+lit(importStarted)+" AS start FROM "+goneMarks+") WINDOW w AS (PARTITION BY artifact ORDER BY _id))"+
+		" FROM (SELECT _id, artifact, event = "+lit(ImportStarted)+" AS start FROM "+goneMarks+") WINDOW w AS (PARTITION BY artifact ORDER BY _id))"+
 		" WHERE start OR prev_start IS NOT TRUE ORDER BY lo, hi")
 	if err != nil {
 		return nil, err
