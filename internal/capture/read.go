@@ -1,0 +1,340 @@
+package capture
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/otlp"
+	"github.com/jimbeveridge/loghorn/internal/record"
+	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	colmetricspb "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
+	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
+	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
+	metricspb "go.opentelemetry.io/proto/otlp/metrics/v1"
+	respb "go.opentelemetry.io/proto/otlp/resource/v1"
+	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+)
+
+// ImportScope names the scope of the records an import writes about itself.
+// Read drops any that a source holds.
+const ImportScope = "loghorn.import"
+
+const maxRuns = 1000 // run IDs listed in Stats
+
+// maxLine is the longest line read, without its newline.
+var maxLine = 128 << 20
+
+// Options says what Read changes and leaves out.
+type Options struct {
+	Clean    func(string) string // applied to each line of every text and key; nil leaves them alone
+	Set      []otlp.ResourceAttr // resource attributes that replace what the file says
+	Fill     []otlp.ResourceAttr // resource attributes added where absent
+	SkipRuns map[string]bool     // the loghorn.run.ids to leave out
+	Now      func() time.Time    // the time of a record that has none; nil is time.Now
+}
+
+// Sink takes each record as a line, as otlp.MapLogs and otlp.MapSpans make it.
+type Sink struct{ Log, Span func(line []byte) error }
+
+// Stats is what Read found.
+type Stats struct {
+	Logs, Spans  int      // given to the sink
+	Metrics      int      // data points, which are not stored
+	LinesSkipped int      // lines too long or not decodable, and forged import records
+	RunIDs       []string // of the records given to the sink; sorted, at most 1,000
+	RunsSkipped  []string // those in SkipRuns; sorted, at most 1,000
+}
+
+// Read gives every log record and span of the source to the sink. What is
+// wrong with a file's content is counted, not an error: an error is the
+// sink's or the disk's, and the Stats then say what was read before it.
+func (s *Source) Read(o Options, k Sink) (Stats, error) {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	r := reader{Options: o, sink: k, runs: map[string]bool{}, skipped: map[string]bool{}}
+	var err error
+	for _, f := range s.files {
+		if err = r.file(f); err != nil {
+			break
+		}
+	}
+	r.stats.RunIDs = slices.Sorted(maps.Keys(r.runs))
+	r.stats.RunsSkipped = slices.Sorted(maps.Keys(r.skipped))
+	return r.stats, err
+}
+
+type reader struct {
+	Options
+	sink          Sink
+	stats         Stats
+	runs, skipped map[string]bool
+}
+
+// file reads one file, up to its stated size. A last line without a newline
+// was cut off when its writer was killed, and is ignored.
+func (r *reader) file(f file) error {
+	rc, err := f.open()
+	if err != nil {
+		return r.badFile(f, err)
+	}
+	defer rc.Close()
+	stated := &io.LimitedReader{R: rc, N: f.size}
+	in := bufio.NewReaderSize(stated, 64<<10)
+	var line []byte
+	long := false // the line is over maxLine: counted, and not kept
+	for {
+		part, err := in.ReadSlice('\n')
+		text := bytes.TrimSuffix(part, []byte("\n"))
+		if !long && len(line)+len(text) > maxLine {
+			long, line = true, nil
+			r.stats.LinesSkipped++
+		}
+		if !long {
+			line = append(line, text...)
+		}
+		switch {
+		case err == nil:
+			if !long {
+				if err := r.line(line); err != nil {
+					return err
+				}
+			}
+			long, line = false, line[:0]
+			continue
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case err == io.EOF && stated.N == 0:
+			// Is that all? A zip entry's checksum is compared here too.
+			if _, err = io.ReadFull(rc, make([]byte, 1)); err == nil {
+				err = errors.New("holds more than it states")
+			}
+		}
+		if err == io.EOF || long && !isDisk(err) {
+			return nil
+		}
+		return r.badFile(f, err)
+	}
+}
+
+// badFile takes an error that ends a file: the disk's is returned, and one in
+// the file's content counts as a skipped line.
+func (r *reader) badFile(f file, err error) error {
+	if isDisk(err) {
+		return fmt.Errorf("%q: %w", f.name, err)
+	}
+	r.stats.LinesSkipped++
+	return nil
+}
+
+func isDisk(err error) bool {
+	var disk *fs.PathError
+	return errors.As(err, &disk)
+}
+
+// line reads one export request. The order matters: a name is compared only
+// after it was cleaned, and what the importer sets goes on last.
+func (r *reader) line(b []byte) error {
+	if b = bytes.TrimSpace(b); len(b) == 0 {
+		return nil
+	}
+	var req proto.Message
+	switch requestKey(b) {
+	case "resourceLogs":
+		req = &collogspb.ExportLogsServiceRequest{}
+	case "resourceSpans":
+		req = &coltracepb.ExportTraceServiceRequest{}
+	case "resourceMetrics":
+		req = &colmetricspb.ExportMetricsServiceRequest{}
+	}
+	// UnmarshalJSON ignores what follows the request; Valid doesn't.
+	if req == nil || !json.Valid(b) || otlp.UnmarshalJSON(b, req) != nil {
+		r.stats.LinesSkipped++
+		return nil
+	}
+	if r.Clean != nil {
+		cleanStrings(req.ProtoReflect(), r.Clean)
+	}
+	switch q := req.(type) {
+	case *collogspb.ExportLogsServiceRequest:
+		return r.logs(q)
+	case *coltracepb.ExportTraceServiceRequest:
+		return r.spans(q)
+	case *colmetricspb.ExportMetricsServiceRequest:
+		q.ResourceMetrics = slices.DeleteFunc(q.ResourceMetrics, func(rm *metricspb.ResourceMetrics) bool {
+			return r.skipRun(rm.Resource)
+		})
+		r.stats.Metrics += otlp.CountRecords(q)
+	}
+	return nil
+}
+
+func (r *reader) logs(q *collogspb.ExportLogsServiceRequest) error {
+	q.ResourceLogs = slices.DeleteFunc(q.ResourceLogs, func(rl *logspb.ResourceLogs) bool {
+		rl.ScopeLogs = slices.DeleteFunc(rl.ScopeLogs, func(sl *logspb.ScopeLogs) bool {
+			return r.forgedScope(sl.Scope, len(sl.LogRecords))
+		})
+		return r.skipRun(rl.Resource)
+	})
+	for _, rl := range q.ResourceLogs {
+		rl.Resource = setAttrs(rl.Resource, r.Set)
+	}
+	otlp.FillResource(q, r.Fill)
+	if err := r.send(otlp.MapLogs(q, r.Now()), r.sink.Log, &r.stats.Logs); err != nil {
+		return err
+	}
+	for _, rl := range q.ResourceLogs {
+		if slices.ContainsFunc(rl.ScopeLogs, func(sl *logspb.ScopeLogs) bool { return len(sl.LogRecords) > 0 }) {
+			note(r.runs, runID(rl.Resource))
+		}
+	}
+	return nil
+}
+
+func (r *reader) spans(q *coltracepb.ExportTraceServiceRequest) error {
+	q.ResourceSpans = slices.DeleteFunc(q.ResourceSpans, func(rs *tracepb.ResourceSpans) bool {
+		rs.ScopeSpans = slices.DeleteFunc(rs.ScopeSpans, func(ss *tracepb.ScopeSpans) bool {
+			return r.forgedScope(ss.Scope, len(ss.Spans))
+		})
+		return r.skipRun(rs.Resource)
+	})
+	for _, rs := range q.ResourceSpans {
+		rs.Resource = setAttrs(rs.Resource, r.Set)
+	}
+	otlp.FillResource(q, r.Fill)
+	if err := r.send(otlp.MapSpans(q), r.sink.Span, &r.stats.Spans); err != nil {
+		return err
+	}
+	for _, rs := range q.ResourceSpans {
+		if slices.ContainsFunc(rs.ScopeSpans, func(ss *tracepb.ScopeSpans) bool { return len(ss.Spans) > 0 }) {
+			note(r.runs, runID(rs.Resource))
+		}
+	}
+	return nil
+}
+
+// send gives lines to one of the sink's functions, counting them in n.
+func (r *reader) send(lines [][]byte, sink func([]byte) error, n *int) error {
+	for _, l := range lines {
+		if forgedLine(l) {
+			r.stats.LinesSkipped++
+			continue
+		}
+		if err := sink(l); err != nil {
+			return err
+		}
+		*n++
+	}
+	return nil
+}
+
+// forgedScope says whether a scope of n records claims to be an import's own,
+// and counts them.
+func (r *reader) forgedScope(scope *commonpb.InstrumentationScope, n int) bool {
+	if scope.GetName() != ImportScope {
+		return false
+	}
+	r.stats.LinesSkipped += n
+	return true
+}
+
+// forgedLine says whether a line would be stored with ImportScope though its
+// scope has no name: a span's attribute may be called otel.scope.name, and a
+// log record of a span's shape is stored as a span. Other log records can't
+// set that field (isReserved in package otlp).
+func forgedLine(line []byte) bool {
+	if !bytes.Contains(line, []byte(`"`+ImportScope+`"`)) {
+		return false
+	}
+	rec, ok := record.NormalizeSpan(line)
+	return ok && rec.Fields["otel.scope.name"] == ImportScope
+}
+
+func (r *reader) skipRun(res *respb.Resource) bool {
+	id := runID(res)
+	if !r.SkipRuns[id] {
+		return false
+	}
+	note(r.skipped, id)
+	return true
+}
+
+// runID is a resource's loghorn.run.id. Of two, the last is the one stored.
+func runID(res *respb.Resource) string {
+	id := ""
+	for _, kv := range res.GetAttributes() {
+		if kv.GetKey() == otlp.AttrRunID {
+			id = kv.GetValue().GetStringValue()
+		}
+	}
+	return id
+}
+
+// note adds a run ID to a set that is kept in memory, so both are bounded.
+func note(ids map[string]bool, id string) {
+	if id != "" && len(id) <= maxRunID && len(ids) < maxRuns {
+		ids[id] = true
+	}
+}
+
+// setAttrs replaces attributes of a resource, creating a missing one. It also
+// removes a key that is a dotted parent of a new one: a map there would be
+// stored under the same name.
+func setAttrs(res *respb.Resource, attrs []otlp.ResourceAttr) *respb.Resource {
+	if len(attrs) == 0 {
+		return res
+	}
+	if res == nil {
+		res = &respb.Resource{}
+	}
+	for _, a := range attrs {
+		res.Attributes = slices.DeleteFunc(res.Attributes, func(kv *commonpb.KeyValue) bool {
+			return kv.GetKey() == a.Key || strings.HasPrefix(a.Key, kv.GetKey()+".")
+		})
+		res.Attributes = append(res.Attributes, &commonpb.KeyValue{Key: a.Key,
+			Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: a.Value}}})
+	}
+	return res
+}
+
+// cleanStrings applies clean to every string in m, line by line, so that a
+// stack trace keeps its line breaks. Bytes are left alone.
+func cleanStrings(m protoreflect.Message, clean func(string) string) {
+	text := func(v protoreflect.Value) protoreflect.Value {
+		lines := strings.Split(v.String(), "\n")
+		for i, l := range lines {
+			lines[i] = clean(l)
+		}
+		return protoreflect.ValueOfString(strings.Join(lines, "\n"))
+	}
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		isString, isMessage := fd.Kind() == protoreflect.StringKind, fd.Message() != nil
+		switch {
+		case fd.IsList():
+			for i, l := 0, v.List(); i < l.Len(); i++ {
+				if isString {
+					l.Set(i, text(l.Get(i)))
+				} else if isMessage {
+					cleanStrings(l.Get(i).Message(), clean)
+				}
+			}
+		case isString:
+			m.Set(fd, text(v))
+		case isMessage: // OTLP has no map fields
+			cleanStrings(v.Message(), clean)
+		}
+		return true
+	})
+}

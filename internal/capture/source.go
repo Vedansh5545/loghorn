@@ -241,21 +241,24 @@ func sniff(open func() (io.ReadCloser, error)) (bool, error) {
 	return isTelemetry(b), nil
 }
 
-// isTelemetry says whether b begins a JSON object whose first key is one of an
-// OTLP export request.
-func isTelemetry(b []byte) bool {
+// isTelemetry says whether b begins an OTLP export request.
+func isTelemetry(b []byte) bool { return requestKey(b) != "" }
+
+// requestKey is the first key of the JSON object b begins, when it is one of
+// an OTLP export request, else "".
+func requestKey(b []byte) string {
 	const space = " \t\r\n"
 	b, ok := bytes.CutPrefix(bytes.TrimLeft(b, space), []byte("{"))
 	if !ok {
-		return false
+		return ""
 	}
 	b = bytes.TrimLeft(b, space)
-	for _, key := range []string{`"resourceLogs"`, `"resourceSpans"`, `"resourceMetrics"`} {
-		if rest, ok := bytes.CutPrefix(b, []byte(key)); ok {
-			return bytes.HasPrefix(bytes.TrimLeft(rest, space), []byte(":"))
+	for _, key := range []string{"resourceLogs", "resourceSpans", "resourceMetrics"} {
+		if rest, ok := bytes.CutPrefix(b, []byte(`"`+key+`"`)); ok && bytes.HasPrefix(bytes.TrimLeft(rest, space), []byte(":")) {
+			return key
 		}
 	}
-	return false
+	return ""
 }
 
 // Empty says whether the source has no telemetry file.
