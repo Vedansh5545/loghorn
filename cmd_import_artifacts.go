@@ -63,11 +63,14 @@ func artifactIndex(o importOpts, path string) (*importIndex, error) {
 	if o.gh.noArtifacts {
 		return nil, nil
 	}
-	ix, err := storedImports(path, true)
+	have, err := readCaptures(path)
+	if err == nil {
+		err = have.addSelfMarked() // artifacts are test data
+	}
 	if err != nil {
 		return nil, fmt.Errorf("can't check which artifacts are stored (%v); not importing, so as not to store them twice (-gh-no-artifacts imports the jobs alone)", err)
 	}
-	return &ix, nil
+	return &have.test, nil
 }
 
 // overLimit says an artifact doesn't fit in what is left of -gh-max-mb.

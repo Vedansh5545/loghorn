@@ -468,7 +468,7 @@ func TestImportGHCaptureInTwoArtifacts(t *testing.T) {
 	want("-replace")
 	dir := t.TempDir()
 	writeTel(t, dir, "logs.jsonl", telLogs(telRes("loghorn.run.id", "r1"), "lib", telLog("from r1")))
-	wantStderr(t, e.importRun(t, 0, "-tests", dir), " is already stored (1 capture)\n")
+	wantStderr(t, e.importRun(t, 0, "-tests", dir), " is already stored as test data (1 capture); ")
 }
 
 // A capture whose logs and spans are uploaded as two artifacts is stored

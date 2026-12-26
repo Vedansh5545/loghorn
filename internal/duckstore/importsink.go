@@ -242,8 +242,11 @@ func (k *ImportSink) warnf(msg string) {
 // record refused for its own data is skipped and counted in refused. When
 // the part itself fails (a probe after a refused record fails too), Write
 // returns the error: the file is at fault. It never touches the database
-// file or the in-memory tables, nor fails the live writer.
-func (k *ImportSink) Write(recs []record.Record) (refused int, err error) {
+// file or the in-memory tables, nor fails the live writer. from is the id of
+// the request's first record: a test mark in recs relabels its process's rows
+// from there on. An earlier import's rows keep their marks, whether they are
+// still in the part or already published (D-068).
+func (k *ImportSink) Write(recs []record.Record, from int64) (refused int, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.closed {
@@ -268,7 +271,7 @@ func (k *ImportSink) Write(recs []record.Record) (refused int, err error) {
 	}
 	ip := k.open
 	e := k.e
-	err = k.writeLocked(ip, recs, &refused)
+	err = k.writeLocked(ip, recs, from, &refused)
 	k.ownerOnly(ip)
 	ip.rawBytes += raw
 	e.version.Add(1)
@@ -284,16 +287,16 @@ func (k *ImportSink) Write(recs []record.Record) (refused int, err error) {
 // writeLocked writes recs to ip in one transaction, or else one record at a
 // time, holding schemaMu for reading so the views it reads (the indexer's
 // loads) and the part stay in place.
-func (k *ImportSink) writeLocked(ip *importPart, recs []record.Record, refused *int) error {
+func (k *ImportSink) writeLocked(ip *importPart, recs []record.Record, from int64, refused *int) error {
 	e := k.e
 	e.schemaMu.RLock()
 	defer e.schemaMu.RUnlock()
-	if e.writeTx(k.c, k.ix, ip.p, recs) == nil {
+	if e.writeTx(k.c, k.ix, ip.p, recs, from) == nil {
 		return nil
 	}
 	var first error
 	for i := range recs {
-		err := e.writeTx(k.c, k.ix, ip.p, recs[i:i+1])
+		err := e.writeTx(k.c, k.ix, ip.p, recs[i:i+1], from)
 		if err == nil {
 			continue
 		}

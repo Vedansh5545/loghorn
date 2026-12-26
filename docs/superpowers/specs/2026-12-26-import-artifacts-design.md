@@ -75,8 +75,9 @@ loghorn import DIR
   telemetry files. **A file** whose first line is OTLP/JSON is read the same
   way; today it is stored as one huge record per export request. Stdin is
   unchanged.
-- A folder or file is test data only with `-tests`, and `-replace` refuses
-  it, both as today. A folder is for what didn't come through GitHub's
+- A folder or file is test data with `-tests`. Without it, serve decides by
+  record, as for any record: a process that marks a test is test data (D-068).
+  `-replace` refuses it, as today. A folder is for what didn't come through GitHub's
   download: `loghorn collect` on another machine, in a container or under
   another CI system.
 - `-temp` reads the same sources into its temporary store.
@@ -215,13 +216,17 @@ no such columns. Then:
   zero counts. Otherwise every `-gh-since` would look inside it again.
 - **The same capture from two places** (a folder made by `gh run download`,
   then `-gh-run`): while an artifact is read, a capture whose run ID is in the
-  finish record of a folder or file import is skipped. The artifact's finish
+  finish record of a folder or file import, and which test data holds, is
+  skipped. The artifact's finish
   record is still written. A run ID that only another *artifact* stored
   skips nothing: a workflow may upload one capture as two artifacts.
 - **A folder** has no ID of its own. It is checked by run IDs alone, those of
-  every finish record of its own mode, app or test data: only a folder
-  imported with `-tests` is known to `-gh-run`. An app-mode copy must not
-  keep the run out of test data. Files with no run ID are stored again each
+  the finish records of both modes (D-068). A finish record has the mode the
+  import was given, not that of the records, so for each one in app data a
+  second query asks which of its captures test data holds. With `-tests`, and
+  for an artifact, a capture is stored when test data holds none of it: an
+  app-mode copy must not keep the run out of test data. Without `-tests` it is
+  stored when neither mode has it. Files with no run ID are stored again each
   time, as a plain file is, and a folder import cut off partway leaves its
   partial copy, as a file import does. The error says so.
 - **The records go away with the data.** They are in the same request, so the

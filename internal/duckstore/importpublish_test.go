@@ -333,14 +333,14 @@ func TestPublishAtBatchBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for seq := 1; seq <= 3; seq++ { // the third goes to a second part
-		if _, err := k.Write(rec(seq)); err != nil {
+		if _, err := k.Write(rec(seq), 0); err != nil {
 			t.Fatal(err)
 		}
 	}
 	waitFor(t, 10*time.Second, "the first part published", func() bool {
 		return scratchFiles(t, dir) == 1 && len(importFiles(t, dir)) == 1
 	})
-	if _, err := k.Write(rec(4)); err != nil {
+	if _, err := k.Write(rec(4), 0); err != nil {
 		t.Fatal(err)
 	}
 	k.Done()
@@ -378,7 +378,7 @@ func TestImportRequestAcrossRotationTalliesOnce(t *testing.T) {
 		}
 		r := withSeq(logRec(t, "s", "api", `,"n":1`), day<<32+i)
 		r.Raw = []byte(strings.Repeat("x", 400))
-		if _, err := k.Write([]record.Record{r}); err != nil {
+		if _, err := k.Write([]record.Record{r}, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -427,13 +427,13 @@ func TestPublishAtClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.Write(tagRows(t, archDay, 1, 5, false)); err != nil {
+	if _, err := k.Write(tagRows(t, archDay, 1, 5, false), 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.Write(tagRows(t, archDay, 10, 1, false)); err == nil || !strings.Contains(err.Error(), "serve is stopping") {
+	if _, err := k.Write(tagRows(t, archDay, 10, 1, false), 0); err == nil || !strings.Contains(err.Error(), "serve is stopping") {
 		t.Errorf("a write after Close: %v", err)
 	}
 	e = openFiles(t, dir, nil)

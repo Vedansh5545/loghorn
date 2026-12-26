@@ -3,6 +3,8 @@ package duckstore
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -112,6 +114,33 @@ func recordsView(tests bool) string {
 		return sessionSchema + "all_test_records"
 	}
 	return sessionSchema + "all_app_records"
+}
+
+// countRanges is how many id ranges CountModes puts in one query.
+const countRanges = 200
+
+// ModeCount is how many logs and spans one mode holds.
+type ModeCount struct{ Logs, Spans int }
+
+// CountModes counts the app and the test records whose id is in one of ids,
+// each a first and a last id. The caller holds ReadLock.
+func (e *Engine) CountModes(ids [][2]int64) (app, tests ModeCount, err error) {
+	for chunk := range slices.Chunk(ids, countRanges) {
+		cond := make([]string, len(chunk))
+		for i, r := range chunk {
+			cond[i] = fmt.Sprintf("_id BETWEEN %d AND %d", r[0], r[1])
+		}
+		for _, n := range []*ModeCount{&app, &tests} {
+			var all, spans int
+			if err := e.db.QueryRow("SELECT count(*), count(*) FILTER (WHERE _source = "+lit(record.SourceOtel)+") FROM "+recordsView(n == &tests)+
+				" WHERE "+strings.Join(cond, " OR ")).Scan(&all, &spans); err != nil {
+				return app, tests, err
+			}
+			n.Logs += all - spans
+			n.Spans += spans
+		}
+	}
+	return app, tests, nil
 }
 
 // RecordsView is the view holding one mode's records, with all_records'

@@ -31,14 +31,15 @@ GitHub). A folder is searched for telemetry, files of OTLP/JSON as 'loghorn
 collect' writes them, and its logs and spans are stored; such a file by itself
 is read the same way. A capture already stored is skipped.
 GitHub records are test data ('loghorn query -tests'), as are others with
--tests. A GitHub job already stored is skipped, or with -replace fetched and
-stored again, and its earlier copy deleted once the new one is in. A run
-imports its first failed job (or its first job), -gh-all-jobs every job, and
--gh-since every job of every completed run since TIME (3d, 12h, or RFC 3339)
-in the current repository or the one the URL names. A stored GitHub job comes
-with its trace: a span per job and step, with its error and warning lines as
-events. -gh-run and -gh-since also store the logs and spans in the run's
-artifacts, found by what the files hold; -gh-no-artifacts leaves them out.
+-tests or of a process that marks a test ('loghorn help tests'). A GitHub job
+already stored is skipped, or with -replace fetched and stored again, and its
+earlier copy deleted once the new one is in. A run imports its first failed
+job (or its first job), -gh-all-jobs every job, and -gh-since every job of
+every completed run since TIME (3d, 12h, or RFC 3339) in the current
+repository or the one the URL names. A stored GitHub job comes with its trace:
+a span per job and step, with its error and warning lines as events. -gh-run
+and -gh-since also store the logs and spans in the run's artifacts, found by
+what the files hold; -gh-no-artifacts leaves them out.
 
 With -temp nothing is stored and no serve is needed: the records go to a
 temporary store with its own socket. '-- <command>' runs the command with

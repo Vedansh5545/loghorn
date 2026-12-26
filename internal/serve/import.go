@@ -89,6 +89,13 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	}
 	res.Skipped += refused
 	res.FirstID = req.FirstID()
+	app, tests, err := req.Modes()
+	if err != nil {
+		http.Error(w, "import: stored, but can't count what is test data: "+firstLine(err), http.StatusInternalServerError)
+		return
+	}
+	res.App = sock.ModeCount{Records: app.Logs, Spans: app.Spans}
+	res.Tests = sock.ModeCount{Records: tests.Logs, Spans: tests.Spans}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(res)
 }

@@ -164,7 +164,7 @@ func TestImportDirTests(t *testing.T) {
 	if app, tests := e.telCounts(t, false), e.telCounts(t, true); app != "0 0 0" || tests != "2 1 2" {
 		t.Errorf("app mode %s, test mode %s; want 0 0 0 and 2 1 2", app, tests)
 	}
-	wantStderr(t, e.importRun(t, 0, "-tests", telDir(t)), "is already stored (1 capture)")
+	wantStderr(t, e.importRun(t, 0, "-tests", telDir(t)), "is already stored as test data (1 capture); query them with ")
 }
 
 func TestImportDirTwice(t *testing.T) {
@@ -173,7 +173,7 @@ func TestImportDirTwice(t *testing.T) {
 	dir := telDir(t)
 	e.importRun(t, 0, dir)
 	r := e.importRun(t, 0, dir)
-	if want := "loghorn: " + dir + " is already stored (1 capture)\n"; r.stderr != want {
+	if want := "loghorn: " + dir + " is already stored as app data (1 capture); web view at "; !strings.HasPrefix(r.stderr, want) {
 		t.Errorf("stderr %q, want %q", r.stderr, want)
 	}
 	if got := e.telCounts(t, false); got != "2 1 2" {

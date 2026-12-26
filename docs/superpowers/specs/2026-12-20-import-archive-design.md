@@ -441,8 +441,9 @@ its Parquet statistics); under it, the measurement is recorded.
   goal "a crash loses no row and counts none twice" holds for every request
   that was answered; a request cut off partway is this exception.
 
-- **A test mark relabels only within its import part.** `relabel` reaches
-  rows in the part being written, not rows already published or hot. The
+- **A test mark relabels only its own request's rows** (since D-068; before,
+  every row in its import part). `relabel` reaches rows in the part being
+  written, not rows already published or hot. The
   import tags GitHub records as tests up front, so this matters only for an
   imported process marked a test by a later batch.
 - A batch crossing midnight makes files for both arrival days, each

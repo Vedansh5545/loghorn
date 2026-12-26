@@ -177,6 +177,16 @@ type ImportResult struct {
 	// FirstID is the first record's id (0: none stored). Records stored
 	// before this import have lower ones.
 	FirstID int64 `json:"first_id"`
+	// App and Tests are what is stored as app and as test data. serve decides
+	// that by record: one that marks a test is test data, with its process.
+	App   ModeCount `json:"app"`
+	Tests ModeCount `json:"tests"`
+}
+
+// ModeCount is how many log records and spans of an import one mode holds.
+type ModeCount struct {
+	Records int `json:"records"`
+	Spans   int `json:"spans"`
 }
 
 // ReplacePath deletes the earlier copies of GitHub jobs and artifacts an

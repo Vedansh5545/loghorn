@@ -9,6 +9,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/store"
@@ -185,11 +186,12 @@ func TestLoadLine(t *testing.T) {
 	for _, c := range []struct {
 		got, want string
 	}{
-		{loadLine(220117, 61, "run 43954926722", "", true), "loghorn: loaded 220,117 records and 61 spans from run 43954926722, as test data (add -tests to query them)"},
-		{loadLine(18204, 0, "capture.json", "capture", false), "loghorn: loaded 18,204 records from capture.json, as app capture"},
-		{loadLine(18204, 0, "capture.json", "capture", true), "loghorn: loaded 18,204 records from capture.json, as test data in app capture (add -tests to query them)"},
-		{loadLine(1, 1, "job 5", "", true), "loghorn: loaded 1 record and 1 span from job 5, as test data (add -tests to query them)"},
-		{loadLine(0, 0, "stdin", "default", false), "loghorn: loaded 0 records from stdin, as app default"},
+		{loadLine(220117, 61, "run 43954926722", "", duckstore.ModeCount{Logs: 1 << 20}), "loghorn: loaded 220,117 records and 61 spans from run 43954926722, as test data (add -tests to query them)"},
+		{loadLine(18204, 0, "capture.json", "capture", duckstore.ModeCount{}), "loghorn: loaded 18,204 records from capture.json, as app capture"},
+		{loadLine(18204, 0, "capture.json", "capture", duckstore.ModeCount{Logs: 1 << 20}), "loghorn: loaded 18,204 records from capture.json, as test data in app capture (add -tests to query them)"},
+		{loadLine(1, 1, "job 5", "", duckstore.ModeCount{Logs: 1 << 20}), "loghorn: loaded 1 record and 1 span from job 5, as test data (add -tests to query them)"},
+		{loadLine(3, 2, "cap", "capture", duckstore.ModeCount{Logs: 1, Spans: 2}), "loghorn: loaded 3 records and 2 spans from cap, as app capture, but 1 record and 2 spans as test data (add -tests to query them)"},
+		{loadLine(0, 0, "stdin", "default", duckstore.ModeCount{}), "loghorn: loaded 0 records from stdin, as app default"},
 	} {
 		if c.got != c.want {
 			t.Errorf("got  %q\nwant %q", c.got, c.want)

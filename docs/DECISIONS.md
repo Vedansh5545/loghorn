@@ -1072,7 +1072,7 @@ or has not yet answered.
   stored, and not downloaded again without `-replace`; a start alone means
   cut off, so the artifact is stored again and the partial copy deleted. A
   folder or file import skips a capture whose `loghorn.run.id` any finish
-  record lists. An artifact skips only one that a folder or file import
+  record lists (D-068 says of which mode). An artifact skips only one that a folder or file import
   stored (its finish record has no `gh.artifact_id`), and none under
   `-replace`. A record of scope `loghorn.import` inside a source is dropped,
   and the check ignores records that carry `gh.job_id`.
@@ -1143,6 +1143,38 @@ or has not yet answered.
 - **Alternatives:** downloading everything; choosing by name (#45 decided
   against names, and the action lets a workflow choose its own).
 - **Would reopen it:** GitHub's artifact storage no longer answering ranges.
+
+## D-068 Where an import's records went is asked of serve, not of the command
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** Claude
+- **Decision:** This changes D-063's check for folders and files. serve's
+  import answer counts what it stored in each mode, after the last record, and
+  the messages and links follow those counts. The check reads the import
+  records of both modes. With `-tests`, and for an artifact, a capture is
+  skipped when test data holds any record of it: for a finish record in app
+  data, test data is asked for the run IDs between that import's start and
+  finish records. Without `-tests` it is skipped when either mode has it. A
+  test mark in an import relabels rows of its own request only, no longer an
+  earlier import's rows that still wait to be published.
+- **Why:** serve marks records by process, so an import without `-tests` can
+  store test data while its import records are app data. The command said "as
+  app", and a second import with `-tests` stored it all again. Checking each
+  mode apart can't work without `-tests` either: after an import with it, the
+  capture's processes are test processes, so a plain import stored a second
+  test copy, never an app one. The other way round, the app copy became test
+  data or not depending on whether it had been published (about 30 s).
+- **Consequences:** Without `-tests`, a capture that is test data can't be
+  stored as app data too. Of a mixed capture, the app part can't be made test
+  data by importing it again. After a second import with `-tests` the
+  capture's processes are test processes, so the app lists count them there,
+  though the app copy is still found by a query.
+- **Alternatives:** the marking rule in the client (a second copy of it, and
+  it depends on what serve holds); the modes in the finish record (it is sent
+  before serve has decided); a capture stored once whatever the mode (a run's
+  artifact, or a folder imported without `-tests` by mistake, would be kept
+  out of test data); comparing records one by one.
+- **Would reopen it:** a wish to move a stored capture from one mode to the
+  other, such as `-replace` for a folder.
 
 ---
 

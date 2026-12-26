@@ -23,6 +23,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/capture"
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
 	"github.com/jimbeveridge/loghorn/internal/record"
@@ -222,18 +223,21 @@ func withoutEnv(env []string, key string) []string {
 
 // loadLine is what -temp prints on stderr once the load ends: how much came
 // from where, and in which mode. A GitHub load passes app "" (its app is
-// the repository's name, and the mode is what matters); tests says the
-// records are test data, which a client must ask for.
-func loadLine(n, spans int, from string, app string, tests bool) string {
+// the repository's name, and the mode is what matters); tests is how many of
+// the records are test data, which a client must ask for.
+func loadLine(n, spans int, from string, app string, tests duckstore.ModeCount) string {
 	what := count(n, "record")
 	if spans > 0 {
 		what += " and " + count(spans, "span")
 	}
+	nTests := tests.Logs + tests.Spans
 	var mode string
 	switch {
-	case tests && app == "":
+	case app == "":
 		mode = "as test data (add -tests to query them)"
-	case tests:
+	case nTests > 0 && nTests < n+spans:
+		mode = "as app " + app + ", but " + modePart(tests.Logs, tests.Spans, "record") + " as test data (add -tests to query them)"
+	case nTests > 0:
 		mode = "as test data in app " + app + " (add -tests to query them)"
 	default:
 		mode = "as app " + app
@@ -299,9 +303,15 @@ func importTemp(o importOpts, cfg config.Config, cwd string, env cliEnv) int {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return 1
 	}
-	fmt.Fprintln(env.stderr, loadLine(n, load.spans, load.from, app, load.github || o.tests))
+	inApp, tests, err := st.CountModes()
+	if err != nil {
+		t.cleanup()
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return 1
+	}
+	fmt.Fprintln(env.stderr, loadLine(n, load.spans, load.from, app, tests))
 	if o.serve {
-		return serveTemp(t, load.github || o.tests, env)
+		return serveTemp(t, inApp, tests, env)
 	}
 	status := runTempCommand(t, o.command, env)
 	t.cleanup()
@@ -313,15 +323,18 @@ func importTemp(o importOpts, cfg config.Config, cwd string, env cliEnv) int {
 // stderr, then it keeps the store up until SIGINT, SIGTERM, SIGHUP or an
 // accepted POST /api/stop, cleans up and returns 0. It serves whether or not
 // stdin is a terminal, and makes no agent check: it only reads.
-func serveTemp(t *tempStore, tests bool, env cliEnv) int {
+func serveTemp(t *tempStore, app, tests duckstore.ModeCount, env cliEnv) int {
 	fmt.Fprintln(env.stdout, t.sockPath)
 	if f, ok := env.stdout.(interface{ Sync() error }); ok {
 		_ = f.Sync()
 	}
 	url, flag := t.ws.url, ""
-	if tests {
-		url += "?mode=tests"
-		flag = " -tests"
+	switch {
+	case tests == duckstore.ModeCount{}:
+	case app == duckstore.ModeCount{}:
+		url, flag = testsURL(url), " -tests"
+	default:
+		url += " (test data: " + testsURL(url) + ")"
 	}
 	fmt.Fprintf(env.stderr, "loghorn: web view at %s\n", url)
 	fmt.Fprintln(env.stderr, "loghorn: query it with")
@@ -495,7 +508,7 @@ func loadCaptures(st *store.Store, src *capture.Source, load *tempLoad, o import
 	}
 	load.spans = s.Spans
 	if s.Logs+s.Spans == 0 {
-		return nothingStored(t.label, s, stderr)
+		return nothingStored(t.label, "", "", s, stderr)
 	}
 	if leftOut(s, noMetrics) != "" {
 		fmt.Fprintln(stderr, "loghorn:", telemetryLine(t.label, 0, s))

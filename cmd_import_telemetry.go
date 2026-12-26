@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -32,45 +34,96 @@ type importIndex struct {
 	empty             map[string]bool // those in finished that held no telemetry
 	runs              map[string]bool // the loghorn.run.ids in finish records
 	local             map[string]bool // those in runs that a folder or file import stored
+	// at is, for each run ID in local, the first and last seq of the imports
+	// that stored it.
+	at map[string][][2]int64
 }
 
-// storedImports reads the import records of the serve at path, in the mode an
-// import writes to. An answer that could be cut is an error: a missing ID
-// would be stored twice.
-func storedImports(path string, tests bool) (importIndex, error) {
-	x := importIndex{finished: map[string]bool{}, started: map[string]bool{}, empty: map[string]bool{}, runs: map[string]bool{}, local: map[string]bool{}}
-	zero := 0
-	body, err := json.Marshal(struct {
-		SQL      string `json:"sql"`
-		Format   string `json:"format"`
-		Limit    int    `json:"limit"`
-		MaxCell  *int   `json:"max_cell"`
-		MaxBytes *int   `json:"max_bytes"`
-		Timeout  int64  `json:"timeout_ms"`
-		Tests    bool   `json:"tests"`
-	}{store.StoredImportsSQL, "jsonl", web.MaxSQLLimit, &zero, &zero, store.MaxSQLTimeout.Milliseconds(), tests})
-	if err != nil {
-		return x, err
+// storedCaptures is what a serve holds of earlier imports. An import record is
+// in the mode the import was given, but serve decides the mode of each record:
+// a capture whose records mark a test is test data without -tests, or part of
+// it is. So neither mode's import records alone say what a mode holds.
+type storedCaptures struct {
+	path      string
+	app, test importIndex
+}
+
+// readCaptures reads the import records of the serve at path, in both modes.
+func readCaptures(path string) (c storedCaptures, err error) {
+	c.path = path
+	if c.test, err = storedImports(path, true); err == nil {
+		c.app, err = storedImports(path, false)
 	}
-	client := sock.ClientWait(path, store.MaxSQLTimeout+15*time.Second) // serve answers only once the query ends
-	resp, err := client.Post("http://loghorn/api/sql", "application/json", strings.NewReader(string(body)))
-	if err != nil {
-		return x, err
+	return c, err
+}
+
+// addSelfMarked adds to c.test the captures that an app-mode import stored
+// and that test data holds records of.
+func (c *storedCaptures) addSelfMarked() error {
+	held, err := c.held(true, slices.Collect(maps.Keys(c.app.at)))
+	for id := range held {
+		c.test.runs[id], c.test.local[id] = true, true
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return x, sqlRefusal(resp)
+	return err
+}
+
+// held is which of the captures ids the app-mode imports stored records of in
+// a mode.
+func (c *storedCaptures) held(tests bool, ids []string) (map[string]bool, error) {
+	var at [][2]int64
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+		at = append(at, c.app.at[id]...)
 	}
-	d := json.NewDecoder(resp.Body)
-	for n := 0; ; n++ {
-		var row struct{ Kind, ID string }
-		if err := d.Decode(&row); err == io.EOF {
-			return x, nil
-		} else if err != nil {
-			return x, err
+	slices.SortFunc(at, func(a, b [2]int64) int { return cmp.Compare(a[0], b[0]) })
+	at = slices.Compact(at) // one import may hold many captures
+	out := map[string]bool{}
+	for chunk := range slices.Chunk(at, heldChunk) {
+		err := importSQL(c.path, store.HeldRunsSQL(chunk), tests, func(d *json.Decoder) error {
+			var row struct{ ID string }
+			if err := d.Decode(&row); err != nil {
+				return err
+			}
+			if want[row.ID] {
+				out[row.ID] = true
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		if n+1 >= web.MaxSQLLimit {
-			return x, fmt.Errorf("serve holds the records of more than %d imports", n)
+	}
+	return out, nil
+}
+
+// heldChunk is how many earlier imports one query looks into.
+const heldChunk = 200
+
+// modes says which modes hold records of any of the captures ids, all stored.
+func (c *storedCaptures) modes(ids []string) (app, tests bool, err error) {
+	inApp, err := c.held(false, ids)
+	if err != nil {
+		return false, false, err
+	}
+	inTests, err := c.held(true, ids)
+	if err != nil {
+		return false, false, err
+	}
+	tests = len(inTests) > 0 || slices.ContainsFunc(ids, func(id string) bool { return c.test.runs[id] })
+	return len(inApp) > 0, tests, nil
+}
+
+// storedImports reads the import records of the serve at path in one mode.
+func storedImports(path string, tests bool) (importIndex, error) {
+	x := importIndex{finished: map[string]bool{}, started: map[string]bool{}, empty: map[string]bool{}, runs: map[string]bool{}, local: map[string]bool{}, at: map[string][][2]int64{}}
+	err := importSQL(path, store.StoredImportsSQL, tests, func(d *json.Decoder) error {
+		var row struct {
+			Kind, ID    string
+			First, Last int64
+		}
+		if err := d.Decode(&row); err != nil {
+			return err
 		}
 		switch row.Kind {
 		case "finished":
@@ -83,6 +136,48 @@ func storedImports(path string, tests bool) (importIndex, error) {
 			x.runs[row.ID] = true
 		case "local":
 			x.runs[row.ID], x.local[row.ID] = true, true
+			x.at[row.ID] = append(x.at[row.ID], [2]int64{row.First, row.Last})
+		}
+		return nil
+	})
+	return x, err
+}
+
+// importSQL runs sql over one mode of the serve at path, and calls row to
+// decode each row of the answer, until it returns io.EOF. An answer that could
+// be cut is an error: a missing ID would be stored twice.
+func importSQL(path, sql string, tests bool, row func(*json.Decoder) error) error {
+	zero := 0
+	body, err := json.Marshal(struct {
+		SQL      string `json:"sql"`
+		Format   string `json:"format"`
+		Limit    int    `json:"limit"`
+		MaxCell  *int   `json:"max_cell"`
+		MaxBytes *int   `json:"max_bytes"`
+		Timeout  int64  `json:"timeout_ms"`
+		Tests    bool   `json:"tests"`
+	}{sql, "jsonl", web.MaxSQLLimit, &zero, &zero, store.MaxSQLTimeout.Milliseconds(), tests})
+	if err != nil {
+		return err
+	}
+	client := sock.ClientWait(path, store.MaxSQLTimeout+15*time.Second) // serve answers only once the query ends
+	resp, err := client.Post("http://loghorn/api/sql", "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return sqlRefusal(resp)
+	}
+	d := json.NewDecoder(resp.Body)
+	for n := 0; ; n++ {
+		if err := row(d); err == io.EOF {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		if n+1 >= web.MaxSQLLimit {
+			return fmt.Errorf("serve holds the records of more than %d imports", n)
 		}
 	}
 }
@@ -102,9 +197,10 @@ type telemetry struct {
 // telemetryStored is what sendTelemetry read and stored.
 type telemetryStored struct {
 	capture.Stats
-	FirstID    int64  // 0 when nothing was sent
-	Refused    int    // records serve could not store
-	Incomplete string // which of the captures stored are not whole, and why; "" for none
+	FirstID    int64          // 0 when nothing was sent
+	Refused    int            // records serve could not store
+	App, Tests sock.ModeCount // what serve holds of it in each mode, import records included
+	Incomplete string         // which of the captures stored are not whole, and why; "" for none
 }
 
 // sendTelemetry stores one source in the serve at path as one request: a
@@ -164,6 +260,7 @@ func sendTelemetry(path string, t telemetry, cfg config.Config) (telemetryStored
 	}
 	res, err := stream.Close()
 	out.FirstID, out.Refused = res.FirstID, res.Skipped
+	out.App, out.Tests = res.App, res.Tests
 	return out, err
 }
 
@@ -326,15 +423,23 @@ func localTelemetry(src *capture.Source, o importOpts) telemetry {
 }
 
 // storeTelemetry stores the telemetry found in a folder or file in the serve
-// at path, but for the captures serve has.
+// at path, but for the captures serve has. With -tests those are the ones test
+// data holds, even in part. Without it they are the ones either mode holds:
+// serve would store a second copy of a test process's records as test data.
 func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) int {
-	index, err := storedImports(path, o.tests)
+	have, err := readCaptures(path)
+	if err == nil && o.tests {
+		err = have.addSelfMarked()
+	}
 	if err != nil {
 		fmt.Fprintf(env.stderr, "loghorn: can't check which captures are stored (%v); not importing, so as not to store them twice\n", err)
 		return 1
 	}
 	t := localTelemetry(src, o)
-	t.skip = index.runs
+	t.skip = maps.Clone(have.test.runs)
+	if !o.tests {
+		maps.Copy(t.skip, have.app.runs)
+	}
 	s, err := sendTelemetry(path, t, cfg)
 	if err != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", ghjob.CleanText(err.Error()))
@@ -344,14 +449,20 @@ func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Se
 		return 1
 	}
 	if s.Logs+s.Spans == 0 {
-		return nothingStored(t.label, s.Stats, env.stderr)
+		mode, see := "", ""
+		if len(s.RunsSkipped) > 0 {
+			// Where they are is a help, so failing to learn it is no error.
+			if app, tests, err := have.modes(s.RunsSkipped); err == nil {
+				mode, see = heldIn(app, tests, sess.WebURL())
+			}
+		}
+		return nothingStored(t.label, mode, see, s.Stats, env.stderr)
 	}
-	mode, url := "as app "+t.app, sess.WebURL()
-	if o.tests {
-		mode, url = "as test data in app "+t.app, url+"?mode=tests"
+	if !o.tests {
+		s.App.Records = max(s.App.Records-2, 0) // the import records
 	}
-	fmt.Fprintf(env.stderr, "loghorn: stored %s and %s from %s %s (import %s)%s; web view at %s\n",
-		count(s.Logs, "log"), count(s.Spans, "span"), t.label, mode, attrValue(t.fill, otlp.AttrRunID), leftOut(s.Stats, noMetrics), url)
+	fmt.Fprint(env.stderr, storedLines(count(s.Logs, "log")+" and "+count(s.Spans, "span")+" from "+t.label, t.app,
+		"(import "+attrValue(t.fill, otlp.AttrRunID)+")"+leftOut(s.Stats, noMetrics), "log", s.App, s.Tests, sess.WebURL()))
 	if s.Incomplete != "" {
 		fmt.Fprintln(env.stderr, "loghorn: warning:", s.Incomplete)
 	}
@@ -361,13 +472,14 @@ func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Se
 	return 0
 }
 
-// nothingStored says why a folder or file of telemetry gave no record. It is
-// an error unless there was nothing left to store.
-func nothingStored(label string, s capture.Stats, stderr io.Writer) int {
+// nothingStored says why a folder or file of telemetry gave no record. mode
+// and see are heldIn's, or "". It is an error unless there was nothing left to
+// store.
+func nothingStored(label, mode, see string, s capture.Stats, stderr io.Writer) int {
 	switch n := len(s.RunsSkipped); {
 	case n > 0:
 		s.RunsSkipped = nil
-		fmt.Fprintf(stderr, "loghorn: %s is already stored (%s)%s\n", label, count(n, "capture"), leftOut(s, noMetrics))
+		fmt.Fprintf(stderr, "loghorn: %s is already stored%s (%s)%s%s\n", label, mode, count(n, "capture"), leftOut(s, noMetrics), see)
 		return 0
 	case s.Metrics > 0 && s.LinesSkipped == 0:
 		fmt.Fprintf(stderr, "loghorn: no logs or spans in %s%s\n", label, leftOut(s, noMetrics))
