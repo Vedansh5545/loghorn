@@ -89,7 +89,7 @@ export function normalizeFav(favQuery, onShow) {
 }
 
 // stable stringifies with sorted keys so equal objects compare equal.
-function stable(v) {
+export function stable(v) {
   if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
   if (v && typeof v === "object") {
     return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + stable(v[k])).join(",") + "}";
