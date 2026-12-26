@@ -1150,12 +1150,12 @@ or has not yet answered.
 - **Decision:** This changes D-063's check for folders and files. serve's
   import answer counts what it stored in each mode, after the last record, and
   the messages and links follow those counts. The check reads the import
-  records of both modes. With `-tests`, and for an artifact, a capture is
-  skipped when test data holds any record of it: for a finish record in app
-  data, test data is asked for the run IDs between that import's start and
-  finish records. Without `-tests` it is skipped when either mode has it. A
-  test mark in an import relabels rows of its own request only, no longer an
-  earlier import's rows that still wait to be published.
+  records of both modes. With `-tests` a capture is skipped when test data
+  holds any record of it: for a finish record in app data, test data is asked
+  for the run IDs between that import's start and finish records. An artifact
+  skips a folder's capture only when app data holds none of it. Without `-tests` it is skipped when either mode has it. A
+  test mark in an import relabels rows from its own request's first on, no
+  longer an earlier import's rows that still wait to be published.
 - **Why:** serve marks records by process, so an import without `-tests` can
   store test data while its import records are app data. The command said "as
   app", and a second import with `-tests` stored it all again. Checking each
@@ -1165,7 +1165,8 @@ or has not yet answered.
   data or not depending on whether it had been published (about 30 s).
 - **Consequences:** Without `-tests`, a capture that is test data can't be
   stored as app data too. Of a mixed capture, the app part can't be made test
-  data by importing it again. After a second import with `-tests` the
+  data by importing the folder again; the run's artifact stores all of it, the
+  test part a second time (D-063: a duplicate over a loss). After a second import with `-tests` the
   capture's processes are test processes, so the app lists count them there,
   though the app copy is still found by a query.
 - **Alternatives:** the marking rule in the client (a second copy of it, and

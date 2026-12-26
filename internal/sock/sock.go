@@ -179,6 +179,7 @@ type ImportResult struct {
 	FirstID int64 `json:"first_id"`
 	// App and Tests are what is stored as app and as test data. serve decides
 	// that by record: one that marks a test is test data, with its process.
+	// Both are zero when serve could not count them.
 	App   ModeCount `json:"app"`
 	Tests ModeCount `json:"tests"`
 }

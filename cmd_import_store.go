@@ -135,7 +135,7 @@ func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, e
 		return 1
 	}
 	fmt.Fprint(env.stderr, storedLines(count(res.Records, "record")+" from "+importName(o.src, ghjob.Ref{}), app,
-		"(import "+runID+")", "record", res.App, res.Tests, sess.WebURL()))
+		"(import "+runID+")", "record", res.App, res.Tests, o.tests, sess.WebURL()))
 	if res.Skipped > 0 {
 		fmt.Fprintf(env.stderr, "loghorn: %s skipped\n", count(res.Skipped, "line"))
 	}
@@ -148,15 +148,15 @@ const testsQuery = "query them with 'loghorn query -tests'"
 // storedLines says what an import stored, in which mode, and where to see it.
 // what names it and its source, after is the import's ID and what was left
 // out, and app and tests are what serve holds of it in each mode, whose
-// records are called word.
-func storedLines(what, appName, after, word string, app, tests sock.ModeCount, url string) string {
+// records are called word. asTests is -tests, the mode when both are zero.
+func storedLines(what, appName, after, word string, app, tests sock.ModeCount, asTests bool, url string) string {
 	inApp, inTests := app.Records+app.Spans > 0, tests.Records+tests.Spans > 0
 	switch {
 	case inApp && inTests:
 		return fmt.Sprintf("loghorn: stored %s in app %s, part of it as test data %s\n", what, appName, after) +
 			fmt.Sprintf("loghorn: app data: %s; web view at %s\n", modePart(app.Records, app.Spans, word), url) +
 			fmt.Sprintf("loghorn: test data: %s; %s; web view at %s\n", modePart(tests.Records, tests.Spans, word), testsQuery, testsURL(url))
-	case inTests:
+	case inTests || !inApp && asTests:
 		return fmt.Sprintf("loghorn: stored %s as test data in app %s %s; %s; web view at %s\n", what, appName, after, testsQuery, testsURL(url))
 	}
 	return fmt.Sprintf("loghorn: stored %s as app %s %s; web view at %s\n", what, appName, after, url)

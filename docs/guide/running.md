@@ -294,7 +294,7 @@ still stores the records of a process that marks a test itself (a `test.*` attri
 see `loghorn help tests`) as test data, and the rest as app data. The message says where
 they went. `-replace` refuses a folder or file.
 
-Text from an artifact, folder or file is cleaned before it is stored: in every attribute
+Telemetry from an artifact, folder or file is cleaned before it is stored: in every attribute
 name and text value, escape sequences, control characters and bidi marks are removed, and
 a tab becomes a space. Line breaks stay.
 
@@ -314,10 +314,10 @@ it.
 - In a folder or file, a capture (a `loghorn.run.id`) already stored is skipped, whether it
   came from a folder or from an artifact. In an artifact, a capture is skipped only when a
   folder or file import stored it, and never with `-replace`.
-- With `-tests`, and for an artifact, only a capture that test data holds is skipped, or
-  holds a part of: one stored as app data alone is stored again, as test data. So import a
-  folder with `-tests` if you will also import the run it came from. Of a capture that is
-  part app, part test data, the app part stays app data.
+- With `-tests`, a capture is skipped when test data holds any of it: one stored as app
+  data alone is stored again, as test data, and one that is part app, part test data stays
+  as it is. An artifact skips only a capture that is all test data. So import a folder with
+  `-tests` if you will also import the run it came from.
 - Without `-tests`, a capture that either mode holds is skipped. A process with test
   records is a test process, so a second copy would be test data too.
 
@@ -331,7 +331,8 @@ What can still be stored twice:
 - A job log stored before its run's artifacts, or by a later command than theirs (`-gh-run`,
   then `-gh-all-jobs`), keeps its duplicate lines. `-replace` stores both again.
 - A folder or file cut off partway leaves its partial copy, and importing it again stores
-  it again. So do files with no run ID, each time they are imported.
+  it again. So do files with no run ID, each time they are imported, and captures past the
+  first 1,000 of one import.
 - An artifact cut off after its new copy was stored, but before the old partial copy was
   deleted, keeps both until `-replace`.
 - A capture held by two artifacts is stored once for each.

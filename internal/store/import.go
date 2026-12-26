@@ -113,7 +113,8 @@ func (q *ImportRequest) FirstID() int64 { return q.first }
 
 // Modes is how many of the request's records are stored as app and as test
 // data, after Flush. Only then is that settled: a later record can make its
-// whole process a test. No later import changes it (ImportSink.Write).
+// whole process a test. After that only another import under way at the same
+// time, of the same process, can change it (ImportSink.Write).
 func (q *ImportRequest) Modes() (app, tests duckstore.ModeCount, err error) {
 	defer q.s.e.ReadLock()()
 	return q.s.e.CountModes(q.ids)

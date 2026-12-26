@@ -172,6 +172,13 @@ func TestImportDirSaysMode(t *testing.T) {
 		t.Errorf("a plain file:\n%s\nwant\n%s", got, want)
 	}
 
+	// Nothing stored follows the flag.
+	empty := filepath.Join(t.TempDir(), "empty.log")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantStderr(t, e.importRun(t, 0, "-tests", empty), "stored 0 records from empty.log as test data in app empty ", "/?mode=tests\n")
+
 	// And -temp's load line.
 	const n = "SELECT count(*) AS n FROM logs"
 	wantStderr(t, importQuery(t, t.TempDir(), nil, true, n, dirs["marked"]), "loaded 1 record and 1 span from myapp, as test data in app myapp (add -tests to query them)\n")
@@ -223,11 +230,12 @@ func TestImportDirAfterCutOff(t *testing.T) {
 }
 
 // An artifact's capture that a folder import stored is skipped when test data
-// holds it, though the import had no -tests, and stored when only app data does.
+// alone holds it, though the import had no -tests. When app data holds any of
+// it, the whole is stored, so that test data has all of the run.
 func TestArtifactAfterAppImport(t *testing.T) {
 	e := newServeEnv(t)
 	e.startServe(t)
-	for kind, want := range map[string]string{"marked": "0 0, 1 1", "mixed": "1 1, 1 1", "plain": "1 1, 1 1"} {
+	for kind, want := range map[string]string{"marked": "0 0, 1 1", "mixed": "1 1, 3 3", "plain": "1 1, 1 1"} {
 		dir := modeDir(t, kind, kind)
 		e.importRun(t, 0, dir)
 		ix, err := artifactIndex(importOpts{}, e.socket)
@@ -250,5 +258,28 @@ func TestArtifactAfterAppImport(t *testing.T) {
 		if got := e.runCounts(t, kind); got != want {
 			t.Errorf("%s: %s; want %s", kind, got, want)
 		}
+	}
+}
+
+// A capture whose test data was deleted to keep the archive's size limit is
+// not said to be somewhere, and -tests stores it again.
+func TestImportDirRecordsGone(t *testing.T) {
+	e := newServeEnv(t)
+	cmd, _ := e.startServe(t)
+	dir := modeDir(t, "marked", "r1")
+	e.importRun(t, 0, dir)
+	stopServe(t, cmd)
+	files, err := filepath.Glob(filepath.Join(e.data, "duckdb-archive", "*.test.i*.parquet"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("test files %v, %v; want one", files, err)
+	}
+	if err := os.Remove(files[0]); err != nil {
+		t.Fatal(err)
+	}
+	e.startServe(t)
+	wantStderr(t, e.importRun(t, 0, dir), dir+" is already stored (1 capture); its records have since been deleted, and 'loghorn import -tests' stores them again\n")
+	e.importRun(t, 0, "-tests", dir)
+	if got := e.runCounts(t, "r1"); got != "0 0, 1 1" {
+		t.Errorf("after -tests: %s; want 0 0, 1 1", got)
 	}
 }

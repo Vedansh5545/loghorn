@@ -245,7 +245,8 @@ func (k *ImportSink) warnf(msg string) {
 // file or the in-memory tables, nor fails the live writer. from is the id of
 // the request's first record: a test mark in recs relabels its process's rows
 // from there on. An earlier import's rows keep their marks, whether they are
-// still in the part or already published (D-068).
+// still in the part or already published (D-068); those of one under way at the
+// same time may not.
 func (k *ImportSink) Write(recs []record.Record, from int64) (refused int, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()

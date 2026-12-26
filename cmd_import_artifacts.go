@@ -65,7 +65,7 @@ func artifactIndex(o importOpts, path string) (*importIndex, error) {
 	}
 	have, err := readCaptures(path)
 	if err == nil {
-		err = have.addSelfMarked() // artifacts are test data
+		err = have.addAllTests() // artifacts are test data
 	}
 	if err != nil {
 		return nil, fmt.Errorf("can't check which artifacts are stored (%v); not importing, so as not to store them twice (-gh-no-artifacts imports the jobs alone)", err)

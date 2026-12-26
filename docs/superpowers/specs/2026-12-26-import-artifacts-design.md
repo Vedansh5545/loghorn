@@ -216,16 +216,17 @@ no such columns. Then:
   zero counts. Otherwise every `-gh-since` would look inside it again.
 - **The same capture from two places** (a folder made by `gh run download`,
   then `-gh-run`): while an artifact is read, a capture whose run ID is in the
-  finish record of a folder or file import, and which test data holds, is
+  finish record of a folder or file import, and which is all test data, is
   skipped. The artifact's finish
   record is still written. A run ID that only another *artifact* stored
   skips nothing: a workflow may upload one capture as two artifacts.
 - **A folder** has no ID of its own. It is checked by run IDs alone, those of
   the finish records of both modes (D-068). A finish record has the mode the
   import was given, not that of the records, so for each one in app data a
-  second query asks which of its captures test data holds. With `-tests`, and
-  for an artifact, a capture is stored when test data holds none of it: an
-  app-mode copy must not keep the run out of test data. Without `-tests` it is
+  second query asks which of its captures test data holds. With `-tests` a
+  capture is stored when test data holds none of it, and an artifact's also
+  when app data holds a part: an app-mode copy must not keep the run out of
+  test data. Without `-tests` it is
   stored when neither mode has it. Files with no run ID are stored again each
   time, as a plain file is, and a folder import cut off partway leaves its
   partial copy, as a file import does. The error says so.
@@ -328,7 +329,7 @@ files, one export request per line, as 'loghorn collect' writes them".
   only when a folder or file import does. So a hostile artifact could name
   another capture's ID and have a *folder* with that one skipped, which says
   "already stored". Fetched by `-gh-run` or `-gh-since`, it can't hide another
-  artifact. Imported as a folder or file with `-tests`, it can, and so can a
+  artifact. Imported as a folder or file that is stored as test data, it can, and so can a
   folder that holds only part of a capture: the artifact is then marked
   finished, a partial copy of it is deleted, and only `-replace` stores it,
   while GitHub still has it.

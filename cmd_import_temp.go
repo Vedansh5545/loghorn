@@ -224,8 +224,9 @@ func withoutEnv(env []string, key string) []string {
 // loadLine is what -temp prints on stderr once the load ends: how much came
 // from where, and in which mode. A GitHub load passes app "" (its app is
 // the repository's name, and the mode is what matters); tests is how many of
-// the records are test data, which a client must ask for.
-func loadLine(n, spans int, from string, app string, tests duckstore.ModeCount) string {
+// the records are test data, which a client must ask for, and asTests is -tests,
+// the mode when there are none.
+func loadLine(n, spans int, from string, app string, asTests bool, tests duckstore.ModeCount) string {
 	what := count(n, "record")
 	if spans > 0 {
 		what += " and " + count(spans, "span")
@@ -237,7 +238,7 @@ func loadLine(n, spans int, from string, app string, tests duckstore.ModeCount) 
 		mode = "as test data (add -tests to query them)"
 	case nTests > 0 && nTests < n+spans:
 		mode = "as app " + app + ", but " + modePart(tests.Logs, tests.Spans, "record") + " as test data (add -tests to query them)"
-	case nTests > 0:
+	case nTests > 0 || asTests:
 		mode = "as test data in app " + app + " (add -tests to query them)"
 	default:
 		mode = "as app " + app
@@ -309,7 +310,7 @@ func importTemp(o importOpts, cfg config.Config, cwd string, env cliEnv) int {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return 1
 	}
-	fmt.Fprintln(env.stderr, loadLine(n, load.spans, load.from, app, tests))
+	fmt.Fprintln(env.stderr, loadLine(n, load.spans, load.from, app, o.tests, tests))
 	if o.serve {
 		return serveTemp(t, inApp, tests, env)
 	}

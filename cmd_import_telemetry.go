@@ -62,7 +62,24 @@ func readCaptures(path string) (c storedCaptures, err error) {
 func (c *storedCaptures) addSelfMarked() error {
 	held, err := c.held(true, slices.Collect(maps.Keys(c.app.at)))
 	for id := range held {
-		c.test.runs[id], c.test.local[id] = true, true
+		c.test.runs[id] = true
+	}
+	return err
+}
+
+// addAllTests adds to c.test the captures that an app-mode import stored and
+// that test data alone holds. An artifact skips no others: one that app data
+// holds a part of would keep that part of the run out of test data.
+func (c *storedCaptures) addAllTests() error {
+	held, err := c.held(true, slices.Collect(maps.Keys(c.app.at)))
+	if err != nil {
+		return err
+	}
+	inApp, err := c.held(false, slices.Collect(maps.Keys(held)))
+	for id := range held {
+		if !inApp[id] {
+			c.test.runs[id], c.test.local[id] = true, true
+		}
 	}
 	return err
 }
@@ -454,6 +471,10 @@ func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Se
 			// Where they are is a help, so failing to learn it is no error.
 			if app, tests, err := have.modes(s.RunsSkipped); err == nil {
 				mode, see = heldIn(app, tests, sess.WebURL())
+				if !app && !tests {
+					// The archive's size limit deletes test data first.
+					see = "; its records have since been deleted, and 'loghorn import -tests' stores them again"
+				}
 			}
 		}
 		return nothingStored(t.label, mode, see, s.Stats, env.stderr)
@@ -462,7 +483,7 @@ func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Se
 		s.App.Records = max(s.App.Records-2, 0) // the import records
 	}
 	fmt.Fprint(env.stderr, storedLines(count(s.Logs, "log")+" and "+count(s.Spans, "span")+" from "+t.label, t.app,
-		"(import "+attrValue(t.fill, otlp.AttrRunID)+")"+leftOut(s.Stats, noMetrics), "log", s.App, s.Tests, sess.WebURL()))
+		"(import "+attrValue(t.fill, otlp.AttrRunID)+")"+leftOut(s.Stats, noMetrics), "log", s.App, s.Tests, o.tests, sess.WebURL()))
 	if s.Incomplete != "" {
 		fmt.Fprintln(env.stderr, "loghorn: warning:", s.Incomplete)
 	}
