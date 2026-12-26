@@ -17,6 +17,7 @@ and every topic, and `loghorn docs` prints the same as Markdown, a heading per p
 | `ui` | `-tests`, `-print` |
 | `here` | `-tests`, `-json` |
 | `status` | `-env` |
+| `bug` | `-print`, `-data` |
 
 ## loghorn collect
 

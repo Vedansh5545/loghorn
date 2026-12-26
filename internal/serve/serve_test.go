@@ -30,6 +30,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/crash"
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
 	"github.com/jimbeveridge/loghorn/internal/incoming"
@@ -1070,5 +1071,32 @@ func TestOneShotRefusesAStop(t *testing.T) {
 	case <-s.StopRequested():
 		t.Fatal("a one-shot serve took a stop")
 	default:
+	}
+}
+
+func TestStartKeepsAnEarlierCrash(t *testing.T) {
+	o := testOpts(t)
+	dir := filepath.Join(o.DataDir, crash.Dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	raw := "panic: x\n\ngoroutine 1 [running]:\nmain.main()\n\t/x/main.go:1 +0x1\n"
+	if err := os.WriteFile(filepath.Join(dir, "running-1.out"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := start(t, o)
+	if log := o.Log.(*syncBuf).String(); !strings.Contains(log, "serve crashed at") || !strings.Contains(log, "'loghorn bug'") {
+		t.Errorf("log doesn't report the crash:\n%s", log)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	if len(names) != 1 || !strings.HasPrefix(names[0], "crash-") {
+		t.Errorf("crash folder after a clean stop: %v, want one kept report", names)
 	}
 }

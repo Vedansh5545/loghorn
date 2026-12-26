@@ -242,6 +242,9 @@ Read
   config           show the config file in effect
   docs             print all of the help as Markdown
 
+Report
+  bug              open a GitHub issue with your version and serve's last crash
+
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags. query's help also lists its
 topics (sql, views, favorites, incident: 'loghorn help query sql'). Topics several
