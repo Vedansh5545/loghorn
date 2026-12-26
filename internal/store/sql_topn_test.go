@@ -9,7 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
+	"github.com/jimbeveridge/loghorn/internal/query"
+	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
 // TestStoreSQLTopN: a query read in two steps (duckstore.TopN) gives what it
@@ -130,5 +133,46 @@ func TestCountColumns(t *testing.T) {
 		if got := s.countColumns(context.Background(), q); got != want {
 			t.Errorf("%s: %d columns, want %d", q, got, want)
 		}
+	}
+}
+
+// TestLogSpanIDFieldSQL: a page query on a log's own span_id field, exported
+// as SQL, is still read in two steps, and a favorite on that field selects
+// by it, not by the table's span_id, the log's span ID.
+func TestLogSpanIDFieldSQL(t *testing.T) {
+	failed := map[string]error{}
+	topNFailed = func(q string, err error) { failed[q] = err }
+	t.Cleanup(func() { topNFailed = func(string, error) {} })
+	s := New(ModeLive)
+	s.Add(logRecord(t, sqlLine(1, "api", `,"spanId":"00000000000000ab"`)), time.Time{})
+	s.Add(logRecord(t, sqlLine(2, "api", `,"jsonPayload":{"span_id":"00000000000000CD"}`)), time.Time{})
+	s.Flush()
+
+	q := query.Query{Range: query.Range{From: "all"}, Columns: []string{"message", "span_id"}, Sort: query.Sort{Field: "span_id"},
+		Filters: []query.Filter{{Field: "span_id", Op: "not-empty"}}, Limit: 5}
+	sch, err := s.Schema("*", record.SourceLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := query.ToSQL(q, sch, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := duckstore.FindTopN(context.Background(), s.e.DB(), trimSQL(text), 10); !ok {
+		t.Errorf("not split:\n%s", text)
+	}
+	if got := fmt.Sprint(sqlRows(t, s, text, 10).Rows); got != "[[m2 00000000000000CD]]" {
+		t.Errorf("rows %s\n%s", got, text)
+	}
+	if len(failed) != 0 {
+		t.Errorf("ran as written: %v", failed)
+	}
+
+	favs := []SQLFavorite{{ID: "f", Name: "f", Scope: "global", Query: query.Query{Columns: []string{"message"}, Filters: q.Filters}}}
+	if got := fmt.Sprint(favSQL(t, s, `SELECT message FROM favorites.f`, favs).Rows); got != "[[m2]]" {
+		t.Errorf("favorite view: %s", got)
+	}
+	if got := sqlIDs(t, s, `SELECT seq FROM logs WHERE `+whereOf(t, s, favs, "f"), favs); len(got) != 1 {
+		t.Errorf("where_sql selects %v", got)
 	}
 }
