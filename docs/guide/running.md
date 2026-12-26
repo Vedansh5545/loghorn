@@ -254,9 +254,9 @@ as it is downloaded, newest first. A stored `-gh-run` import also downloads ever
 job's log before it stores any. The downloaded logs wait in a temporary folder,
 which is removed when the import ends, on Ctrl-C or SIGTERM too. A stored GitHub job
 comes with its trace: a span per job and step, with the error and warning lines of its
-log as events on the step they came from. With `-temp`, `-gh-trace` shows a single run as a trace instead:
-only failed jobs' logs are downloaded, and the trace keeps only their error and warning
-lines.
+log as events on the step they came from. With `-temp`, `-gh-trace` shows a single run as
+a trace instead: only failed jobs' logs are downloaded, and the trace keeps only their
+error and warning lines.
 
 A `-gh-run` or `-gh-since` import stops downloading once it has 1 GB of job logs and
 artifacts together, with a warning that says what was left out; `-gh-max-mb N` changes

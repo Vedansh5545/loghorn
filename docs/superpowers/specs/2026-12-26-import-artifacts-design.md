@@ -322,7 +322,11 @@ files, one export request per line, as 'loghorn collect' writes them".
   skipped when any earlier import lists its run ID; an artifact is skipped
   only when a folder or file import does. So a hostile artifact could name
   another capture's ID and have a *folder* with that one skipped, which says
-  "already stored"; it can't hide another artifact.
+  "already stored". Fetched by `-gh-run` or `-gh-since`, it can't hide another
+  artifact. Imported as a folder or file with `-tests`, it can, and so can a
+  folder that holds only part of a capture: the artifact is then marked
+  finished, a partial copy of it is deleted, and only `-replace` stores it,
+  while GitHub still has it.
 - A capture held by two artifacts is stored once for each.
 
 ## Done when
