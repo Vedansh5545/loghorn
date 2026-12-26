@@ -23,8 +23,8 @@ and off until chosen.
   shows all branches.
 - Records without a branch are common: they show by default, can be
   picked, and an app that has only those sees no Branch row.
-- Picking an active branch takes two clicks, with hundreds of others
-  present.
+- Picking an active branch takes two clicks, then Apply, with hundreds of
+  others present.
 
 ## Non-goals
 
@@ -80,10 +80,15 @@ the `.sb-field` shape:
   time range.
 - A branch named in the URL but not in the list shows as
   `feature-x (nothing yet)`.
-- **A pick runs the query at once**, as the header box does now and as Mode
-  and View do. It is one complete choice, so it doesn't wait for Apply.
-  Like any run, it takes the other pending changes with it.
-- **Reset** (both of them) sets the row to `all`.
+- **A pick waits for Apply** (decided by the user): it turns Apply green, as
+  the other Query controls do, so a complex query can be built up without
+  running at each step. Enter in the row's box picks the highlighted
+  branch; it does not also run the query.
+- **Until it is applied, a pick changes nothing else.** The page holds the
+  picked branch apart from the applied one. Requests, the favorites'
+  counts, the URL and the empty note use the applied branch. The next run,
+  whatever starts it, applies the pick, as it does every pending change.
+- **Reset** (both of them) sets the row to `all` and runs, as it does today.
 
 The row is hidden when:
 
@@ -95,8 +100,8 @@ The row is hidden when:
 ### Setting it from the results
 
 In Samples and Table, a `vcs.ref.head.name` value is a link, as a trace ID
-is: clicking it sets the row. An `(empty)` group in a Table grouped by that
-field sets `(no branch)`.
+is: clicking it sets the row, and waits for Apply like a pick in the row. An
+`(empty)` group in a Table grouped by that field sets `(no branch)`.
 
 ### The three states
 
@@ -110,6 +115,8 @@ The URL and JSON forms are today's; only the meaning of a missing `branch`
 in the page's URL changes, from "pick one" to "all".
 
 ### What keeps the branch, and what clears it
+
+These hold for the applied branch and for a pick still waiting:
 
 - **Keeps it:** opening a favorite, changing the view, Spans/Logs, a
   reload, Back and Forward (each history entry has its own).
@@ -160,7 +167,7 @@ as today and no worktree.
   `all` and `(no branch)`.
 - With a branch set and nothing found, the empty note reads
   `Nothing from feature-x in local/dev`, and `Show all branches` sets the
-  row to `all`. For `(no branch)` it reads
+  row to `all` and runs, as `Clear the search` does. For `(no branch)` it reads
   `Nothing without a branch in local/dev`.
 - The banner saying that an app's records carry no repo or branch goes,
   with its `Not tied to a repo` button and `loghorn.norepo.*` keys. Having
@@ -184,12 +191,14 @@ as today and no worktree.
 8. `loghorn here` in a checkout with records gives a URL with its branch;
    in one with none, a URL without.
 9. `loghorn query` in a checkout reads the same records as before.
+10. Picking a branch, then adding a filter, runs nothing until Apply; Apply
+    runs one query with both. Before it, the results, the URL and the
+    favorites' counts still show the earlier branch.
 
 ## My calls, to check
 
 These weren't discussed; each is a proposal.
 
-- A pick runs at once instead of waiting for Apply.
 - Reset clears the branch.
 - The branch follows a change of app or mode when it exists there.
 - `query` keeps narrowing to the current checkout.
@@ -201,5 +210,4 @@ These weren't discussed; each is a proposal.
 - Whether the menu shares code with the field picker.
 - How the lists and the query are ordered to run one query.
 - `docs/DECISIONS.md` gets an entry (the next free number), and CLAUDE.md's
-  lines on the header's group, the default focus and the Apply rule are
-  updated.
+  lines on the header's group and the default focus are updated.
