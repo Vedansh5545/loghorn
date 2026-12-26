@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,7 +82,7 @@ func viewSocketOf(t *testing.T, lines []string) string {
 }
 
 // viewURL is a host-less page URL whose q is the JSON text.
-func viewURL(q string) string { return "/?q=" + url.QueryEscape(q) }
+func viewURL(q string) string { return pageQ(q) }
 
 // prefixes is the first 6 digits of traces 0..n-1.
 func prefixes(n int) []string {

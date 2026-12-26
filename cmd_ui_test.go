@@ -21,7 +21,7 @@ func TestUIPrintInRepo(t *testing.T) {
 	f := newFakeServe(t)
 	dir := namedRepo(t, "shop", "fix-bids")
 	code, out, errs := uiRun(t, f.path, dir)
-	want := "http://127.0.0.1:4380/?app=shop&branch=fix-bids\n"
+	want := "http://127.0.0.1:4380/app/shop?branch=fix-bids\n"
 	if code != 0 || out != want || errs != "" {
 		t.Errorf("exit %d, out %q, want %q; stderr %q", code, out, want, errs)
 	}
@@ -84,7 +84,7 @@ func TestUITests(t *testing.T) {
 	t.Setenv("LOGHORN_SOCKET", f.path)
 	var out, errb bytes.Buffer
 	code := runUI(true, true, cliEnv{stdout: &out, stderr: &errb}, dir)
-	want := "http://127.0.0.1:4380/?app=shop&branch=fix-bids&mode=tests\n"
+	want := "http://127.0.0.1:4380/tests/shop?branch=fix-bids\n"
 	if code != 0 || out.String() != want {
 		t.Errorf("exit %d, out %q, want %q; stderr %q", code, out.String(), want, errb.String())
 	}
@@ -93,7 +93,7 @@ func TestUITests(t *testing.T) {
 	}
 	out.Reset()
 	code = runUI(true, true, cliEnv{stdout: &out, stderr: &errb}, nonGitDir(t))
-	if code != 0 || out.String() != "http://127.0.0.1:4380/?mode=tests\n" {
+	if code != 0 || out.String() != "http://127.0.0.1:4380/tests\n" {
 		t.Errorf("outside git: exit %d, out %q", code, out.String())
 	}
 }

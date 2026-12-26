@@ -137,20 +137,20 @@ func TestImportDirSaysMode(t *testing.T) {
 		dirs[k] = modeDir(t, k, k)
 	}
 	const (
-		tests = "as test data (1 capture); query them with 'loghorn query -tests'; web view at URL/?mode=tests"
-		both  = "as app and test data (1 capture); web view at URL/ and URL/?mode=tests"
+		tests = "as test data (1 capture); query them with 'loghorn query -tests'; web view at URL/tests"
+		both  = "as app and test data (1 capture); web view at URL/ and URL/tests"
 	)
 	for _, c := range []struct{ kind, flag, want string }{
 		{"plain", "", "loghorn: stored 1 log and 1 span from DIR as app myapp (import); web view at URL/"},
 		{"plain", "", "loghorn: DIR is already stored as app data (1 capture); web view at URL/"},
-		{"plain", "-tests", "loghorn: stored 1 log and 1 span from DIR as test data in app myapp (import); query them with 'loghorn query -tests'; web view at URL/?mode=tests"},
+		{"plain", "-tests", "loghorn: stored 1 log and 1 span from DIR as test data in app myapp (import); query them with 'loghorn query -tests'; web view at URL/tests"},
 		{"plain", "", "loghorn: DIR is already stored " + both},
-		{"marked", "", "loghorn: stored 1 log and 1 span from DIR as test data in app myapp (import); query them with 'loghorn query -tests'; web view at URL/?mode=tests"},
+		{"marked", "", "loghorn: stored 1 log and 1 span from DIR as test data in app myapp (import); query them with 'loghorn query -tests'; web view at URL/tests"},
 		{"marked", "", "loghorn: DIR is already stored " + tests},
 		{"marked", "-tests", "loghorn: DIR is already stored " + tests},
 		{"mixed", "", "loghorn: stored 2 logs and 2 spans from DIR in app myapp, part of it as test data (import)\n" +
 			"loghorn: app data: 1 log and 1 span; web view at URL/\n" +
-			"loghorn: test data: 1 log and 1 span; query them with 'loghorn query -tests'; web view at URL/?mode=tests"},
+			"loghorn: test data: 1 log and 1 span; query them with 'loghorn query -tests'; web view at URL/tests"},
 		{"mixed", "-tests", "loghorn: DIR is already stored " + both},
 	} {
 		args := []string{dirs[c.kind]}
@@ -170,7 +170,7 @@ func TestImportDirSaysMode(t *testing.T) {
 	}
 	if got, want := cut(e.importRun(t, 0, p)), "loghorn: stored 2 records from cap.log in app cap, part of it as test data (import)\n"+
 		"loghorn: app data: 1 record; web view at URL/\n"+
-		"loghorn: test data: 1 record; query them with 'loghorn query -tests'; web view at URL/?mode=tests"; got != want {
+		"loghorn: test data: 1 record; query them with 'loghorn query -tests'; web view at URL/tests"; got != want {
 		t.Errorf("a plain file:\n%s\nwant\n%s", got, want)
 	}
 
@@ -179,7 +179,7 @@ func TestImportDirSaysMode(t *testing.T) {
 	if err := os.WriteFile(empty, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantStderr(t, e.importRun(t, 0, "-tests", empty), "stored 0 records from empty.log as test data in app empty ", "/?mode=tests\n")
+	wantStderr(t, e.importRun(t, 0, "-tests", empty), "stored 0 records from empty.log as test data in app empty ", "/tests\n")
 
 	// And -temp's load line.
 	const n = "SELECT count(*) AS n FROM logs"

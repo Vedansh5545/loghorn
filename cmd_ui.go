@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/jimbeveridge/loghorn/internal/browser"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -65,7 +64,7 @@ func runUI(printOnly, tests bool, env cliEnv, cwd string) int {
 		case err != nil:
 			fmt.Fprintf(env.stderr, "loghorn: can't place %s on its checkout (%v); opening the page without a focus\n", cwd, err)
 		case inGit:
-			u += strings.TrimPrefix(l.URL, "/")
+			u = pageLink(u, l.URL)
 			located = true
 			if l.Step == store.StepNone {
 				if sess.Temp {
@@ -78,7 +77,7 @@ func runUI(printOnly, tests bool, env cliEnv, cwd string) int {
 	}
 	// The located URL carries the mode; without one, only the mode.
 	if tests && !located {
-		u += "?mode=tests"
+		u = testsLink(u)
 	}
 	if printOnly {
 		fmt.Fprintln(env.stdout, u)

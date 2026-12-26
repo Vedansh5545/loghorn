@@ -222,7 +222,7 @@ func TestShortcuts(t *testing.T) {
 	if r.code != 1 || !strings.Contains(r.stderr, "Rerun with -spool") {
 		t.Fatalf("-- shortcut: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
-	r = runLoghorn(t, t.TempDir(), nil, "http://127.0.0.1:1/?q=%7B%7D")
+	r = runLoghorn(t, t.TempDir(), nil, "http://127.0.0.1:1/app/shop")
 	if r.code != 1 {
 		t.Fatalf("URL shortcut: code %d stderr %q; want 1 (connection refused)", r.code, r.stderr)
 	}

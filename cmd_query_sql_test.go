@@ -90,7 +90,7 @@ func TestQuerySQLErrors(t *testing.T) {
 		t.Fatalf("not running: exit %d; stderr %q", r.code, r.stderr)
 	}
 	for _, o := range []opts{
-		{sql: countDB, url: "/?q=x"},
+		{sql: countDB, url: "/app/shop"},
 		{sql: countDB, toSQL: true},
 		{sql: countDB, format: "yaml"},
 		{sql: countDB, limit: 0, limitSet: true},

@@ -49,7 +49,7 @@ func TestHereText(t *testing.T) {
 		"env      local/dev\n",
 		"match    repo + branch\n",
 		"others   main · shop (active 5m ago)\n",
-		"url      http://127.0.0.1:4380/?app=shop&env=local%2Fdev&branch=fix-bids\n",
+		"url      http://127.0.0.1:4380/app/shop?env=local/dev&branch=fix-bids\n",
 		"         branch fix-bids\n",
 	} {
 		if !strings.Contains(out, s) {
@@ -194,7 +194,7 @@ func TestHereUsageError(t *testing.T) {
 }
 
 // TestHereTests: here -tests shows the test-mode focus: the locate asks for
-// it, the app line says (tests), the URL carries mode=tests and -json has
+// it, the app line says (tests), the URL is under /tests and -json has
 // "tests": true.
 func TestHereTests(t *testing.T) {
 	f := newFakeServe(t)
@@ -205,7 +205,7 @@ func TestHereTests(t *testing.T) {
 	if code := runHere(false, true, cliEnv{stdout: &out, stderr: &errb}, dir); code != 0 {
 		t.Fatalf("exit %d, stderr %q", code, errb.String())
 	}
-	for _, s := range []string{"app      shop (tests)\n", "&mode=tests\n"} {
+	for _, s := range []string{"app      shop (tests)\n", "/tests/shop?env=local/dev&branch=fix-bids\n"} {
 		if !strings.Contains(out.String(), s) {
 			t.Errorf("missing %q in\n%s", s, out.String())
 		}
@@ -227,7 +227,7 @@ func TestHereTests(t *testing.T) {
 		t.Errorf("-json %v: %s", err, out.String())
 	}
 	out.Reset()
-	if code := runHere(false, true, cliEnv{stdout: &out, stderr: &errb}, nonGitDir(t)); code != 0 || !strings.Contains(out.String(), "?mode=tests\n") {
+	if code := runHere(false, true, cliEnv{stdout: &out, stderr: &errb}, nonGitDir(t)); code != 0 || !strings.Contains(out.String(), "url      http://127.0.0.1:4380/tests\n") {
 		t.Errorf("outside git: exit %d\n%s", code, out.String())
 	}
 }

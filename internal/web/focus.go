@@ -4,11 +4,11 @@ import (
 	"context"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
@@ -225,19 +225,11 @@ func pageFocus(step string, f query.Focus) query.Focus {
 	return f
 }
 
-// focusURL is the page's host-less URL for app and f: app, then f's facets
-// in query.Facets order (NULL empty), then mode=tests in test mode.
+// focusURL is the page's host-less URL for app and f, whose repo no URL
+// carries.
 func focusURL(app string, f query.Focus) string {
-	v := f.Values()
-	var b strings.Builder
-	b.WriteString("/?app=" + url.QueryEscape(app))
-	for _, fc := range query.Facets {
-		if k := string(fc); v.Has(k) {
-			b.WriteString("&" + k + "=" + url.QueryEscape(v.Get(k)))
-		}
-	}
-	if f.Tests {
-		b.WriteString("&mode=tests")
-	}
-	return b.String()
+	p := pageurl.New(app, f.Tests)
+	p.Env = f.Constraints[query.FacetEnv]
+	p.Branch, p.HasBranch = f.Constraints[query.FacetBranch]
+	return p.String()
 }

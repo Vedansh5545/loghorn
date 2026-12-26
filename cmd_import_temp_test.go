@@ -538,9 +538,9 @@ func TestImportTempServeModeTests(t *testing.T) {
 		"file":   {nil, []string{"-tests", captureFile(t)}},
 	} {
 		s := startTempServe(t, tc.env, tc.args...)
-		if !regexp.MustCompile(`web view at http://127\.0\.0\.1:\d+/\?mode=tests\n`).MatchString(s.stderr.String()) ||
+		if !regexp.MustCompile(`web view at http://127\.0\.0\.1:\d+/tests\n`).MatchString(s.stderr.String()) ||
 			!strings.Contains(s.stderr.String(), "loghorn query -sql -tests 'SELECT") {
-			t.Errorf("%s: stderr %q lacks mode=tests and -tests", name, s.stderr.String())
+			t.Errorf("%s: stderr %q lacks /tests and -tests", name, s.stderr.String())
 		}
 		_ = terminate(s.cmd)
 		s.wait(t)

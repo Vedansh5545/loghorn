@@ -2,7 +2,6 @@ package web
 
 import (
 	"encoding/json"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/favorites"
 	"github.com/jimbeveridge/loghorn/internal/query"
+	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
 func TestSQLListsFavorites(t *testing.T) {
@@ -51,58 +51,49 @@ func TestSQLListsFavorites(t *testing.T) {
 	}
 }
 
+// TestFavoriteURL: a favorite's link is its app's page, or the one of no app,
+// with its id and what its query changes; a this-run range reads as all, and
+// a focus, cell or offset is left out.
 func TestFavoriteURL(t *testing.T) {
-	l := favorites.Listed{
-		Favorite: favorites.Favorite{ID: "slow", Query: query.Query{
-			Range: query.Range{From: "this-run"},
-			Focus: &query.Focus{App: "shop-api"},
-			Cell:  &query.HeatCell{},
-		}},
-		Scope: favorites.ScopeApp, App: "shop-api",
-	}
-	u := favoriteURL(4380, l)
-	if !strings.HasPrefix(u, "http://127.0.0.1:4380/?") {
-		t.Fatal(u)
-	}
-	parsed, err := url.Parse(u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v := parsed.Query()
-	if v.Get("fav") != "app:shop-api:slow" {
-		t.Fatalf("fav = %q", v.Get("fav"))
-	}
-	for _, p := range []string{"host", "repo", "branch", "run", "commit", "at"} {
-		if _, ok := v[p]; ok {
-			t.Fatalf("parameter %s in %s", p, u)
+	builtin := func(id string) favorites.Listed {
+		for _, b := range favorites.Builtins() {
+			if b.ID == id {
+				return favorites.Listed{Favorite: b.Favorite, Scope: favorites.ScopeGlobal, Builtin: true}
+			}
 		}
+		t.Fatalf("no built-in %s", id)
+		return favorites.Listed{}
 	}
-	var q map[string]any
-	if err := json.Unmarshal([]byte(v.Get("q")), &q); err != nil {
-		t.Fatal(err)
+	q := query.Query{
+		Source: record.SourceOtel, Columns: []string{"name"}, Range: query.Range{From: "this-run"}, Offset: 5,
+		Focus: &query.Focus{App: "shop-api"}, Cell: &query.HeatCell{},
 	}
-	if q["app"] != "shop-api" || q["range"].(map[string]any)["from"] != "all" {
-		t.Fatalf("q = %v", q)
+	slow := func(scope favorites.Scope, app string) favorites.Listed {
+		return favorites.Listed{Favorite: favorites.Favorite{ID: "slow", Query: q}, Scope: scope, App: app}
 	}
-	for _, k := range []string{"focus", "cell", "offset"} {
-		if _, ok := q[k]; ok {
-			t.Fatalf("q has %s: %v", k, q)
+	const cols = "&q=%7B%22columns%22:%5B%22name%22%5D,%22fill%22:false%7D"
+	spans := builtin("all_spans")
+	ofApp := spans // an override of All spans that changes nothing
+	ofApp.Scope, ofApp.App = favorites.ScopeApp, "shop-api"
+	for _, c := range []struct {
+		name  string
+		port  int
+		l     favorites.Listed
+		tests bool
+		want  string
+	}{
+		{"app", 4380, slow(favorites.ScopeApp, "shop-api"), false, "http://127.0.0.1:4380/app/shop-api?fav=app:slow" + cols},
+		{"app, tests", 4380, slow(favorites.ScopeApp, "shop-api"), true, "http://127.0.0.1:4380/tests/shop-api?fav=app:slow" + cols},
+		{"global", 4380, slow(favorites.ScopeGlobal, ""), false, "http://127.0.0.1:4380/app?fav=global:slow" + cols},
+		{"global, tests", 0, slow(favorites.ScopeGlobal, ""), true, "/tests?fav=global:slow" + cols},
+		// /app alone would open the last query.
+		{"All spans", 0, spans, false, "/app?fav=global:all_spans"},
+		{"All logs", 0, builtin("all_logs"), false, "/app?q=%7B%22source%22:%22log%22%7D"},
+		{"an app's own", 0, ofApp, false, "/app/shop-api?fav=app:all_spans"},
+	} {
+		if got := favoriteURL(c.port, c.l, c.tests); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
 		}
-	}
-	if !strings.HasPrefix(favoriteURL(0, l), "/?") {
-		t.Fatal(favoriteURL(0, l))
-	}
-	l.Scope, l.App = favorites.ScopeGlobal, ""
-	gv, _ := url.Parse(favoriteURL(4380, l))
-	var gq map[string]any
-	if err := json.Unmarshal([]byte(gv.Query().Get("q")), &gq); err != nil {
-		t.Fatal(err)
-	}
-	if gv.Query().Get("fav") != "global:slow" {
-		t.Fatalf("fav = %q", gv.Query().Get("fav"))
-	}
-	if _, ok := gq["app"]; ok {
-		t.Fatalf("global q has app: %v", gq)
 	}
 }
 
@@ -162,7 +153,7 @@ func TestSQLFavoritesByMode(t *testing.T) {
 			t.Errorf("tests=%v: view %s exists: %s", m.tests, m.lack, body)
 		}
 		_, body = run("SELECT url FROM loghorn.favorites WHERE id = '" + m.has + "'")
-		if got := strings.Contains(body, "mode=tests"); got != m.tests {
+		if got := strings.Contains(body, "/tests?fav="); got != m.tests {
 			t.Errorf("tests=%v: url %q", m.tests, body)
 		}
 	}
