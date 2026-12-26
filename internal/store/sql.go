@@ -545,9 +545,10 @@ func StoredSpansSQL(ids []string, from, to time.Time) string {
 // StoredImportsSQL is the SQL an import asks /api/sql to learn what the import
 // records say is stored, as distinct rows of a kind and an id: "started" and
 // "finished" with an artifact's ID ("empty" for one finished with no telemetry
-// in it, whose record is a DEBUG one), and "run" with a loghorn.run.id a finished
-// import stored. A row that holds a job's ID, whatever its value, is a job's
-// log line that claims to be an import record, and doesn't count.
+// in it, whose record is a DEBUG one), and a loghorn.run.id a finished import
+// stored: "run" from an artifact, "local" from a folder or file. A row that
+// holds a job's ID, whatever its value, is a job's log line that claims to be
+// an import record, and doesn't count.
 const StoredImportsSQL = `WITH found AS MATERIALIZED (
 SELECT attributes, severity FROM logs WHERE "otel.scope.name" = '` + duckstore.ImportScope + `'),
 marks AS MATERIALIZED (
@@ -560,5 +561,5 @@ SELECT 'started' AS kind, artifact AS id FROM marks WHERE event = '` + duckstore
 UNION ALL
 SELECT CASE WHEN severity = 'DEBUG' THEN 'empty' ELSE 'finished' END, artifact FROM marks WHERE event = '` + duckstore.ImportFinished + `'
 UNION ALL
-SELECT 'run', unnest(json_extract_string(runs, '$[*]')) FROM marks WHERE event = '` + duckstore.ImportFinished + `' AND json_type(runs) = 'ARRAY')
+SELECT CASE WHEN artifact IS NULL THEN 'local' ELSE 'run' END, unnest(json_extract_string(runs, '$[*]')) FROM marks WHERE event = '` + duckstore.ImportFinished + `' AND json_type(runs) = 'ARRAY')
 WHERE id IS NOT NULL`

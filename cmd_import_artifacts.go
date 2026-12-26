@@ -221,7 +221,10 @@ func expiredLine(n int) string {
 type artifactSource struct {
 	app  string
 	fill map[string]string // the run's vcs.* attributes
-	skip map[string]bool   // run IDs of captures already stored, which grows as artifacts are; nil with -replace
+	// skip is the run IDs of the captures a folder or file import stored; nil
+	// with -replace and -temp. Those another artifact stored are not in it: the
+	// ID is that file's word, and one capture may be split over two artifacts.
+	skip map[string]bool
 }
 
 // sendArtifact stores one artifact of run in the serve at path, with its
@@ -250,7 +253,7 @@ func sendArtifact(path string, run ghjob.RunRef, f fetchedArtifact, from artifac
 		dup.merge(keys)
 	}
 	if t.src != nil {
-		noteArtifact(label, f.bytes, s.Stats, s.Incomplete, from, n, stderr)
+		noteArtifact(label, f.bytes, s.Stats, s.Incomplete, n, stderr)
 	}
 	return s, nil
 }
@@ -282,23 +285,17 @@ func artifactTelemetry(run ghjob.RunRef, f fetchedArtifact, from artifactSource)
 }
 
 // noteArtifact says what was read of an artifact that holds telemetry and was
-// stored, or loaded (-temp), and adds it to n. The captures it held join those
-// from skips.
-func noteArtifact(label string, bytes int64, s capture.Stats, incomplete string, from artifactSource, n *artifactCounts, stderr io.Writer) {
+// stored, or loaded (-temp), and adds it to n.
+func noteArtifact(label string, bytes int64, s capture.Stats, incomplete string, n *artifactCounts, stderr io.Writer) {
 	fmt.Fprintln(stderr, "loghorn:", telemetryLine(label, bytes, s))
 	if incomplete != "" {
 		fmt.Fprintf(stderr, "loghorn: warning: %s: %s\n", label, incomplete)
 	}
 	if s.Logs+s.Spans == 0 && len(s.RunsSkipped) > 0 {
-		n.skipped++ // from a folder, or another artifact
+		n.skipped++ // from a folder or file
 	} else {
 		n.stored++
 	}
 	n.logs += s.Logs
 	n.spans += s.Spans
-	if from.skip != nil {
-		for _, id := range s.RunIDs {
-			from.skip[id] = true // stored: with -temp loaded, else its finish record lists it
-		}
-	}
 }

@@ -31,13 +31,14 @@ type importIndex struct {
 	finished, started map[string]bool // artifact IDs
 	empty             map[string]bool // those in finished that held no telemetry
 	runs              map[string]bool // the loghorn.run.ids in finish records
+	local             map[string]bool // those in runs that a folder or file import stored
 }
 
 // storedImports reads the import records of the serve at path, in the mode an
 // import writes to. An answer that could be cut is an error: a missing ID
 // would be stored twice.
 func storedImports(path string, tests bool) (importIndex, error) {
-	x := importIndex{finished: map[string]bool{}, started: map[string]bool{}, empty: map[string]bool{}, runs: map[string]bool{}}
+	x := importIndex{finished: map[string]bool{}, started: map[string]bool{}, empty: map[string]bool{}, runs: map[string]bool{}, local: map[string]bool{}}
 	zero := 0
 	body, err := json.Marshal(struct {
 		SQL      string `json:"sql"`
@@ -80,6 +81,8 @@ func storedImports(path string, tests bool) (importIndex, error) {
 			x.started[row.ID] = true
 		case "run":
 			x.runs[row.ID] = true
+		case "local":
+			x.runs[row.ID], x.local[row.ID] = true, true
 		}
 	}
 }

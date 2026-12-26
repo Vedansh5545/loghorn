@@ -406,22 +406,52 @@ func TestImportArtifactAfterFolder(t *testing.T) {
 }
 
 // A capture in two artifacts, of one run or of two runs of a window, is stored
-// once by one command. -replace skips nothing, so that it can't delete a copy
-// it didn't store again.
+// once for each: the run ID is the file's word, so it can't have another
+// artifact's records left out. A folder with it is then known.
 func TestImportGHCaptureInTwoArtifacts(t *testing.T) {
 	e := newServeEnv(t)
 	e.startServe(t)
 	files := artFiles(t, nil, "900", stubArt{id: 501, name: "one", body: captureZip(t, "r1")}, stubArt{id: 502, name: "merged", body: captureZip(t, "r1")})
 	env, _ := withStubGH(t, artFiles(t, files, "901", stubArt{id: 503, name: "older", body: captureZip(t, "r1")}))
 	r := e.importGH(t, env, 0, "-gh-since", "3d", "https://github.com/o/r")
-	wantStderr(t, r, "loghorn: artifact older: 1 log, 1 span (", "loghorn: stored 4 jobs and 1 artifact of 2 runs since ", "; 2 artifacts already stored\n")
+	wantStderr(t, r, "loghorn: artifact one: 1 log, 1 span (", "loghorn: artifact merged: 1 log, 1 span (", "loghorn: artifact older: 1 log, 1 span (",
+		"loghorn: stored 4 jobs and 3 artifacts of 2 runs since ")
 	const copies = `SELECT count(*) AS n FROM logs WHERE "otel.scope.name" = 'lib'`
-	if got := e.sql(t, true, copies); got != "n\n1\n" {
-		t.Errorf("the capture's log is stored %q times, want once", got)
+	want := func(when string) {
+		t.Helper()
+		if got := e.sql(t, true, copies); got != "n\n3\n" {
+			t.Errorf("%s: %q, want the copies of 501, 502 and 503", when, got)
+		}
 	}
+	want("first import")
+	wantStderr(t, e.importGH(t, env, 0, "-gh-since", "3d", "https://github.com/o/r"), "; 3 artifacts already stored\n")
+	want("second import")
 	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
-	if got := e.sql(t, true, copies); got != "n\n3\n" {
-		t.Errorf("after -replace: %q, want the copies of 501, 502 and 503", got)
+	want("-replace")
+	dir := t.TempDir()
+	writeTel(t, dir, "logs.jsonl", telLogs(telRes("loghorn.run.id", "r1"), "lib", telLog("from r1")))
+	wantStderr(t, e.importRun(t, 0, "-tests", dir), " is already stored (1 capture)\n")
+}
+
+// A capture whose logs and spans are uploaded as two artifacts is stored
+// whole, by one command or by two, also when a run imported before it names
+// the same run ID.
+func TestImportGHCaptureSplitOverArtifacts(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	res := telRes("loghorn.run.id", "r1")
+	files := artFiles(t, nil, "901", stubArt{id: 500, name: "claims", body: zipOf(t, "x.jsonl", telLines(t, telLogs(res, "lib", telLog("not r1's"))))})
+	files = artFiles(t, files, "900", stubArt{id: 501, name: "logs", body: zipOf(t, "logs.jsonl", telLines(t, telLogs(res, "lib", telLog("r1's"))))},
+		stubArt{id: 502, name: "spans", body: zipOf(t, "spans.jsonl", telLines(t, telSpans(res, 1)))})
+	env, _ := withStubGH(t, files)
+	e.importGH(t, env, 0, "-gh-run", "https://github.com/o/r/actions/runs/901")
+	r := e.importGH(t, env, 0, "-gh-run", stubRunURL)
+	wantStderr(t, r, "loghorn: artifact logs: 1 log, 0 spans (", "loghorn: artifact spans: 0 logs, 1 span (", " and 2 artifacts (1 log, 1 span)\n")
+	if strings.Contains(r.stderr, "already stored") {
+		t.Errorf("a capture was skipped: %s", r.stderr)
+	}
+	if got := e.sql(t, true, `SELECT (SELECT count(*) FROM logs WHERE message = 'r1''s') AS l, (SELECT count(*) FROM spans WHERE name = 'op') AS s`); got != "l\ts\n1\t1\n" {
+		t.Errorf("stored %q, want the log and the span", got)
 	}
 }
 

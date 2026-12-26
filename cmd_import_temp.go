@@ -432,9 +432,7 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 		}
 		defer done()
 		from := artifactSource{app: app, fill: runAttrs(ref.Host, repo, []ghjob.Job{job})}
-		ix := importIndex{runs: map[string]bool{}}
-		from.skip = ix.runs
-		dup, n, err := loadArtifacts(st, run, o, ix, from, cfg, dir, env.stderr)
+		dup, n, err := loadArtifacts(st, run, o, from, cfg, dir, env.stderr)
 		done() // the downloads are gone before the command runs
 		if err != nil {
 			fmt.Fprintln(env.stderr, "loghorn:", err)
@@ -516,12 +514,11 @@ func loadCaptures(st *store.Store, src *capture.Source, load *tempLoad, o import
 
 // loadArtifacts loads into st the telemetry of run's artifacts, unless
 // -gh-no-artifacts, within what is left of -gh-max-mb. The artifacts are
-// downloaded to dir and removed once loaded. ix holds no import, only the
-// captures loaded so far (from.skip). It returns the keys of the log records,
-// which the run's job logs, loaded after, are filtered by. GitHub's rate limit
-// keeps what was fetched and stops the budget; an error is a download that
-// can't be read back.
-func loadArtifacts(st *store.Store, run ghjob.RunRef, o importOpts, ix importIndex, from artifactSource, cfg config.Config, dir string, stderr io.Writer) (dup dupKeys, n artifactCounts, err error) {
+// downloaded to dir and removed once loaded. It returns the keys of the log
+// records, which the run's job logs, loaded after, are filtered by. GitHub's
+// rate limit keeps what was fetched and stops the budget; an error is a
+// download that can't be read back.
+func loadArtifacts(st *store.Store, run ghjob.RunRef, o importOpts, from artifactSource, cfg config.Config, dir string, stderr io.Writer) (dup dupKeys, n artifactCounts, err error) {
 	if o.gh.noArtifacts {
 		return dup, n, nil
 	}
@@ -529,7 +526,7 @@ func loadArtifacts(st *store.Store, run ghjob.RunRef, o importOpts, ix importInd
 	limited := o.gh.budget.rateLimited()
 	if !limited {
 		var limit error // errRateLimit: fetchArtifacts returns no other
-		got, n, limit = fetchArtifacts(run, ix, o, dir, stderr)
+		got, n, limit = fetchArtifacts(run, importIndex{}, o, dir, stderr)
 		limited = limit != nil
 	}
 	if limited {
@@ -560,7 +557,7 @@ func loadArtifact(st *store.Store, run ghjob.RunRef, f fetchedArtifact, from art
 	if err != nil {
 		return fmt.Errorf("can't load %s: %s", t.label, ghjob.CleanText(err.Error()))
 	}
-	noteArtifact(t.label, f.bytes, s, t.incomplete(s.RunIDs), from, n, stderr)
+	noteArtifact(t.label, f.bytes, s, t.incomplete(s.RunIDs), n, stderr)
 	return nil
 }
 

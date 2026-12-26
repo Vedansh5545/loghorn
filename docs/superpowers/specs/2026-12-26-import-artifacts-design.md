@@ -207,12 +207,14 @@ no such columns. Then:
 - **An artifact with no telemetry** gets a finish record too, at DEBUG, with
   zero counts. Otherwise every `-gh-since` would look inside it again.
 - **The same capture from two places** (a folder made by `gh run download`,
-  then `-gh-run`): a capture whose run ID is in a finish record is skipped
-  while reading. The new source's finish record is still written.
-- **A folder** has no ID of its own. It is checked by run IDs alone. Files
-  with no run ID are stored again each time, as a plain file is, and a folder
-  import cut off partway leaves its partial copy, as a file import does. The
-  error says so.
+  then `-gh-run`): while an artifact is read, a capture whose run ID is in the
+  finish record of a folder or file import is skipped. The artifact's finish
+  record is still written. A run ID that only another *artifact* stored
+  skips nothing: a workflow may upload one capture as two artifacts.
+- **A folder** has no ID of its own. It is checked by run IDs alone, those of
+  every finish record. Files with no run ID are stored again each time, as a
+  plain file is, and a folder import cut off partway leaves its partial copy,
+  as a file import does. The error says so.
 - **The records go away with the data.** They are in the same request, so the
   same days expire them.
 - **They can't be forged.** A record *inside* a source with the scope
@@ -307,9 +309,12 @@ files, one export request per line, as 'loghorn collect' writes them".
 - A log line printed without a span ID stays beside its artifact copy.
 - Records that `loghorn run` sent to a `collect` are stored with the line as
   the message; the run's input settings are not applied.
-- A capture's `loghorn.run.id` is the file's word. A hostile artifact could
-  name another capture's and have that one skipped if it is imported later.
-  `-replace` stores it anyway.
+- A capture's `loghorn.run.id` is the file's word. A folder or file import is
+  skipped when any earlier import lists its run ID; an artifact is skipped
+  only when a folder or file import does. So a hostile artifact could name
+  another capture's ID and have a *folder* with that one skipped, which says
+  "already stored"; it can't hide another artifact.
+- A capture held by two artifacts is stored once for each.
 
 ## Done when
 

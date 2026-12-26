@@ -561,10 +561,10 @@ func TestImportTempArtifacts(t *testing.T) {
 		args      []string
 		want, say string
 	}{
-		{[]string{"-gh-run", "900"}, "1\t2\t1", "loghorn: loaded 3 records and 1 span from job 12, "},
-		{[]string{"-gh-run", "900", "-gh-all-jobs"}, "1\t3\t1", "loghorn: loaded 4 records and 1 span from run 900, "},
-		{[]string{"-gh-run", "900", "-gh-trace"}, "1\t0\t1", " from run 900, "},
-		{[]string{"-gh-since", "3d", "https://github.com/o/r"}, "1\t5\t1", "loghorn: loaded 6 records and 1 span from 2 runs since "},
+		{[]string{"-gh-run", "900"}, "2\t2\t2", "loghorn: loaded 4 records and 2 spans from job 12, "},
+		{[]string{"-gh-run", "900", "-gh-all-jobs"}, "2\t3\t2", "loghorn: loaded 5 records and 2 spans from run 900, "},
+		{[]string{"-gh-run", "900", "-gh-trace"}, "2\t0\t2", " from run 900, "},
+		{[]string{"-gh-since", "3d", "https://github.com/o/r"}, "2\t5\t2", "loghorn: loaded 7 records and 2 spans from 2 runs since "},
 	} {
 		tmp := t.TempDir()
 		r := runWithEnv(t, append([]string{"TMPDIR=" + tmp}, env...), append(append([]string{"import", "-temp"}, c.args...), "--",
@@ -572,7 +572,7 @@ func TestImportTempArtifacts(t *testing.T) {
 		if want := "0\nart\tjob\top\n" + c.want + "\n"; r.code != 0 || r.stdout != want {
 			t.Errorf("%q: code %d stdout %q, want %q; stderr %q", c.args, r.code, r.stdout, want, r.stderr)
 		}
-		wantStderr(t, r, c.say, "loghorn: artifact tel: 1 log, 1 span (", "; 1 capture already stored\n",
+		wantStderr(t, r, c.say, "loghorn: artifact tel: 1 log, 1 span (", "loghorn: artifact same: 1 log, 1 span (",
 			"loghorn: 1 artifact has expired and can't be imported\n")
 	}
 	resetCalls(t, dir)

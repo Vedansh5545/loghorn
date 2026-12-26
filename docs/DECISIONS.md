@@ -1069,13 +1069,20 @@ or has not yet answered.
   an artifact's records and a `loghorn.import.finished` one after them, in
   one request, and checks them by the resource key `gh.artifact_id`, which
   the importer sets over whatever the file says. A finish record means
-  stored; a start alone means cut off, so the artifact is stored again and
-  the partial copy deleted. A capture whose `loghorn.run.id` a finish record
-  lists is skipped. A record of scope `loghorn.import` inside a source is
-  dropped, and the check ignores records that carry `gh.job_id`.
+  stored, and not downloaded again without `-replace`; a start alone means
+  cut off, so the artifact is stored again and the partial copy deleted. A
+  folder or file import skips a capture whose `loghorn.run.id` any finish
+  record lists. An artifact skips only one that a folder or file import
+  stored (its finish record has no `gh.artifact_id`), and none under
+  `-replace`. A record of scope `loghorn.import` inside a source is dropped,
+  and the check ignores records that carry `gh.job_id`.
 - **Why:** Importing twice must store nothing twice, and an import cut off
   partway must be mended by running it again. Records need no schema, expire
-  with the data they describe, and a query can see them.
+  with the data they describe, and a query can see them. An artifact's run ID
+  is the file's word: skipping on one that another artifact stored would lose
+  half of a capture uploaded as two artifacts, and would let a pull request's
+  artifact hide another run's. So a capture that two artifacts hold is stored
+  once for each: a duplicate over a loss, as in D-065.
 - **Alternatives:** dedup on `loghorn.run.id` alone (a half-stored capture
   looks finished); comparing stored counts with the file's (needs the
   download each time); a database table of finished imports (a second place

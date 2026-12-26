@@ -113,7 +113,7 @@ func tempGHRun(o importOpts, sockPath string, cfg config.Config, cwd string, env
 	st := ws.store()
 	st.SetFallbackApp(app)
 	load := tempLoad{ws: ws, from: "run " + run.Run, github: true}
-	res, err := loadRun(o, run, jobs, importIndex{runs: map[string]bool{}}, st, app, cfg, dir, env.stderr)
+	res, err := loadRun(o, run, jobs, st, app, cfg, dir, env.stderr)
 	load.spans = res.spans + res.artifacts.spans
 	fmt.Fprint(env.stderr, expiredLine(res.artifacts.expired))
 	if err != nil {
@@ -150,11 +150,10 @@ func (e runSkip) Error() string { return e.msg }
 // is left out. Each waits its turn in a file in dir, so a large run never sits
 // in memory whole (only the failed jobs' logs the trace read ahead, up to
 // maxHeldLogBytes). Once the downloads reach -gh-max-mb, a log still to
-// download is left unread; one the trace kept costs nothing and is read. ix
-// holds the captures loaded so far, for a window. A run with no log to read is
-// still loaded for its trace and artifacts; it is a runSkip when they give
-// nothing either.
-func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, ix importIndex, st *store.Store, app string, cfg config.Config, dir string, stderr io.Writer) (runLoad, error) {
+// download is left unread; one the trace kept costs nothing and is read. A
+// run with no log to read is still loaded for its trace and artifacts; it is a
+// runSkip when they give nothing either.
+func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, st *store.Store, app string, cfg config.Config, dir string, stderr io.Writer) (runLoad, error) {
 	var res runLoad
 	budget := o.gh.budget
 	var logs []ghLog
@@ -196,8 +195,8 @@ func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, ix importIndex, s
 		}
 		files = append(files, path)
 	}
-	from := artifactSource{app: app, fill: runAttrs(run.Host, repoOf(run, jobs), jobs), skip: ix.runs}
-	dup, n, err := loadArtifacts(st, run, o, ix, from, cfg, dir, stderr)
+	from := artifactSource{app: app, fill: runAttrs(run.Host, repoOf(run, jobs), jobs)}
+	dup, n, err := loadArtifacts(st, run, o, from, cfg, dir, stderr)
 	res.artifacts = n
 	if err != nil {
 		return res, err
@@ -312,7 +311,6 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 	st := ws.store()
 	budget := o.gh.budget
 	load := tempLoad{ws: ws, github: true}
-	ix := importIndex{runs: map[string]bool{}}
 	var total runLoad
 	loaded, notReached := 0, 0
 	for i, r := range runs {
@@ -333,7 +331,7 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 		app := importApp(o.app, o.src, repoOf(run, jobs))
 		st.SetFallbackApp(app)
 		fmt.Fprintf(env.stderr, "loghorn: run %s: %s\n", run.Run, plural(len(jobs), "job"))
-		res, err := loadRun(o, run, jobs, ix, st, app, cfg, dir, env.stderr)
+		res, err := loadRun(o, run, jobs, st, app, cfg, dir, env.stderr)
 		total.spans += res.spans + res.artifacts.spans
 		total.artifacts.add(res.artifacts)
 		total.logs += res.logs

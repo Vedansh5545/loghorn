@@ -607,10 +607,10 @@ func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, i
 		f.root = &pendingJob{h: importHeader(app, otlp.NewRunID(time.Now()), cfg.Input, runAttrs(run.Host, repo, jobs)), spans: [][]byte{root}, spanID: rootID, again: stored[rootID]}
 	}
 	if ix != nil {
-		f.from = artifactSource{app: app, fill: runAttrs(run.Host, repo, jobs), skip: ix.runs}
+		f.from = artifactSource{app: app, fill: runAttrs(run.Host, repo, jobs), skip: ix.local}
 		if o.replace {
 			// Skip nothing: the earlier copy is deleted, so a capture left out
-			// because another artifact names its run ID would be lost.
+			// because a folder import names its run ID could be lost.
 			f.from.skip = nil
 		}
 		var err error

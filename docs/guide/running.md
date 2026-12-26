@@ -301,8 +301,9 @@ expire with the data:
 - An artifact with a finish record is not downloaded again.
 - An artifact with only a start record was cut off: it is stored again, and then the
   partial copy is deleted.
-- Except under `-replace`, a capture (a `loghorn.run.id`) already stored is skipped, whether it came from a folder
-  or from an artifact.
+- In a folder or file, a capture (a `loghorn.run.id`) already stored is skipped, whether it
+  came from a folder or from an artifact. In an artifact, a capture is skipped only when a
+  folder or file import stored it, and never with `-replace`.
 
 A record that an app both printed to the job log and exported is stored once, from the
 artifact. The job-log line is dropped only when it is a JSON object with a time of its
@@ -317,7 +318,7 @@ What can still be stored twice:
   it again. So do files with no run ID, each time they are imported.
 - An artifact cut off after its new copy was stored, but before the old partial copy was
   deleted, keeps both until `-replace`.
-- With `-replace`, a capture held by two artifacts is stored once for each.
+- A capture held by two artifacts is stored once for each.
 
 Records that are alike within one capture are all kept: an app that logs in a loop sends
 real events.
