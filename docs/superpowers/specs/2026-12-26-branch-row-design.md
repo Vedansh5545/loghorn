@@ -28,7 +28,7 @@ and off until chosen.
 
 ## Non-goals
 
-- The new page URLs (`/app/<name>/…`): a separate spec, after this one.
+- The new page URLs: `2026-12-26-page-urls-design.md`, built after this.
 - Choosing several branches at once: that is an ordinary filter on
   `vcs.ref.head.name`, or a GROUP BY on it.
 - Any change to stored data or to the index.
