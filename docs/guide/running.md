@@ -289,8 +289,14 @@ artifact carries `gh.artifact_id` and `gh.artifact_name` on its resource.
 
 `loghorn import DIR` searches a folder, subfolders included, for the same files: those
 `loghorn collect` wrote on another machine, in a container or under another CI system. A
-single such file is read the same way. They are test data only with `-tests` (or if the
-records mark a test themselves), and `-replace` refuses them.
+single such file is read the same way. `-tests` makes them test data. Without it, serve
+still stores the records of a process that marks a test itself (a `test.*` attribute, say;
+see `loghorn help tests`) as test data, and the rest as app data. The message says where
+they went. `-replace` refuses a folder or file.
+
+Text from an artifact, folder or file is cleaned before it is stored: in every attribute
+name and text value, escape sequences, control characters and bidi marks are removed, and
+a tab becomes a space. Line breaks stay.
 
 Metrics are counted and skipped. A line that can't be read is skipped and counted, and a
 last line with no newline, cut off by a kill, is ignored.
@@ -307,9 +313,13 @@ it.
   partial copy is deleted.
 - In a folder or file, a capture (a `loghorn.run.id`) already stored is skipped, whether it
   came from a folder or from an artifact. In an artifact, a capture is skipped only when a
-  folder or file import stored it, and never with `-replace`. App and test data are checked
-  apart: import a folder with `-tests` if you will also import the run it came from, or the
-  capture is stored twice.
+  folder or file import stored it, and never with `-replace`.
+- With `-tests`, and for an artifact, only a capture that test data holds is skipped, or
+  holds a part of: one stored as app data alone is stored again, as test data. So import a
+  folder with `-tests` if you will also import the run it came from. Of a capture that is
+  part app, part test data, the app part stays app data.
+- Without `-tests`, a capture that either mode holds is skipped. A process with test
+  records is a test process, so a second copy would be test data too.
 
 A record that an app both printed to the job log and exported is stored once, from the
 artifact. The job-log line is dropped only when it is a JSON object with a time of its
