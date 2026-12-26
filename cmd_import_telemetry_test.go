@@ -200,6 +200,29 @@ func TestImportDirTwiceWithTestRecords(t *testing.T) {
 	wantStderr(t, e.importRun(t, 0, dir), "stored 1 log and 0 spans", "; 1 capture already stored")
 }
 
+// A folder may be an unpacked artifact: its text, and its name where it is
+// printed, are cleaned, whether it is stored or read with -temp.
+func TestImportDirCleans(t *testing.T) {
+	unixOnly(t, "an escape sequence in a file name")
+	e := newServeEnv(t)
+	e.startServe(t)
+	dir := filepath.Join(t.TempDir(), "my\x1b[31mapp")
+	writeTel(t, dir, "logs.jsonl", telLogs(telRes("loghorn.run.id", "r1"), "lib", telLog("a\x1b[31mb\nc")))
+	const sql = `SELECT message, "service.name" AS s FROM logs WHERE "otel.scope.name" = 'lib'`
+	stored := e.importRun(t, 0, dir)
+	wantStderr(t, stored, " as app myapp (import ")
+	temp := importQuery(t, t.TempDir(), nil, false, sql, dir)
+	wantStderr(t, temp, " from myapp, as app myapp\n")
+	for name, out := range map[string]string{"stored": e.sql(t, false, sql), "-temp": temp.stdout, "stderr": stored.stderr + temp.stderr} {
+		if strings.Contains(out, "\x1b") || strings.Contains(out, "31m") {
+			t.Errorf("%s: the escape sequence is there: %q", name, out)
+		}
+		if name != "stderr" && !strings.Contains(out, "ab") {
+			t.Errorf("%s: %q lacks the log", name, out)
+		}
+	}
+}
+
 func TestImportDirNoTelemetry(t *testing.T) {
 	e := newServeEnv(t)
 	e.startServe(t)

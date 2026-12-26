@@ -130,7 +130,9 @@ an artifact is test data without another mark.
 On a public repository anyone who opens a pull request can write an
 artifact. Keys and string values from GitHub go through the cleaning job
 logs get (`ghjob.CleanText`, D-041), line by line, so that a stack trace
-keeps its line breaks. Artifact names are cleaned before they are printed.
+keeps its line breaks. So do those of a folder or file, stored or read with
+`-temp`: it may be an unpacked artifact. Names of artifacts, folders and
+files are cleaned before they are printed or used as an app's name.
 
 ## Finding and downloading
 
@@ -217,9 +219,11 @@ no such columns. Then:
   record is still written. A run ID that only another *artifact* stored
   skips nothing: a workflow may upload one capture as two artifacts.
 - **A folder** has no ID of its own. It is checked by run IDs alone, those of
-  every finish record. Files with no run ID are stored again each time, as a
-  plain file is, and a folder import cut off partway leaves its partial copy,
-  as a file import does. The error says so.
+  every finish record of its own mode, app or test data: only a folder
+  imported with `-tests` is known to `-gh-run`. An app-mode copy must not
+  keep the run out of test data. Files with no run ID are stored again each
+  time, as a plain file is, and a folder import cut off partway leaves its
+  partial copy, as a file import does. The error says so.
 - **The records go away with the data.** They are in the same request, so the
   same days expire them.
 - **They can't be forged.** A record *inside* a source with the scope

@@ -312,22 +312,29 @@ func noTelemetry(path string, stderr io.Writer) int {
 	return 1
 }
 
+// localTelemetry is the telemetry src found in the folder or file o names, for
+// a store or a temporary one. Its text and names are cleaned as an artifact's
+// are: a folder may be an unpacked artifact.
+func localTelemetry(src *capture.Source, o importOpts) telemetry {
+	app := importApp(o.app, o.src, "")
+	t := telemetry{src: src, label: ghjob.CleanText(o.src.value), app: app, clean: ghjob.CleanText, lazy: true,
+		fill: []otlp.ResourceAttr{{Key: otlp.AttrRunID, Value: otlp.NewRunID(time.Now())}, {Key: "service.name", Value: app}}}
+	if o.tests {
+		t.set = []otlp.ResourceAttr{{Key: "loghorn.test", Value: "true"}}
+	}
+	return t
+}
+
 // storeTelemetry stores the telemetry found in a folder or file in the serve
-// at path, but for the captures serve has. Names in it are untrusted: a
-// folder may be an unpacked artifact.
+// at path, but for the captures serve has.
 func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) int {
-	label := ghjob.CleanText(o.src.value)
 	index, err := storedImports(path, o.tests)
 	if err != nil {
 		fmt.Fprintf(env.stderr, "loghorn: can't check which captures are stored (%v); not importing, so as not to store them twice\n", err)
 		return 1
 	}
-	app, runID := ghjob.CleanText(importApp(o.app, o.src, "")), otlp.NewRunID(time.Now())
-	t := telemetry{src: src, label: label, app: app, skip: index.runs, lazy: true,
-		fill: []otlp.ResourceAttr{{Key: otlp.AttrRunID, Value: runID}, {Key: "service.name", Value: app}}}
-	if o.tests {
-		t.set = []otlp.ResourceAttr{{Key: "loghorn.test", Value: "true"}}
-	}
+	t := localTelemetry(src, o)
+	t.skip = index.runs
 	s, err := sendTelemetry(path, t, cfg)
 	if err != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", ghjob.CleanText(err.Error()))
@@ -337,14 +344,14 @@ func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Se
 		return 1
 	}
 	if s.Logs+s.Spans == 0 {
-		return nothingStored(label, s.Stats, env.stderr)
+		return nothingStored(t.label, s.Stats, env.stderr)
 	}
-	mode, url := "as app "+app, sess.WebURL()
+	mode, url := "as app "+t.app, sess.WebURL()
 	if o.tests {
-		mode, url = "as test data in app "+app, url+"?mode=tests"
+		mode, url = "as test data in app "+t.app, url+"?mode=tests"
 	}
 	fmt.Fprintf(env.stderr, "loghorn: stored %s and %s from %s %s (import %s)%s; web view at %s\n",
-		count(s.Logs, "log"), count(s.Spans, "span"), label, mode, runID, leftOut(s.Stats, noMetrics), url)
+		count(s.Logs, "log"), count(s.Spans, "span"), t.label, mode, attrValue(t.fill, otlp.AttrRunID), leftOut(s.Stats, noMetrics), url)
 	if s.Incomplete != "" {
 		fmt.Fprintln(env.stderr, "loghorn: warning:", s.Incomplete)
 	}

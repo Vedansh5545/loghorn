@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -579,6 +581,29 @@ func TestImportTempArtifacts(t *testing.T) {
 	r := ghTemp(t, env, tempCounts, "-gh-run", "900", "-gh-all-jobs", "-gh-no-artifacts")
 	if r.code != 0 || r.stdout != "art\tjob\top\n0\t3\t0\n" || stubCalled(t, dir, "/artifacts") {
 		t.Errorf("-gh-no-artifacts: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+// A web port in use ends -temp before it makes a folder for the downloads,
+// which nothing would remove.
+func TestImportTempPortInUse(t *testing.T) {
+	env, _ := withStubGH(t, nil)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	for _, args := range [][]string{{"-gh-run", "900", "-gh-all-jobs"}, {"-gh-since", "3d", "https://github.com/o/r"}} {
+		tmp := t.TempDir()
+		r := runWithEnv(t, append([]string{"TMPDIR=" + tmp}, env...), append(append([]string{"import", "-temp", "-web-port", port}, args...), "--", "true")...)
+		if r.code == 0 || !strings.Contains(r.stderr, port) {
+			t.Errorf("%q: code %d stderr %q; want the port in use", args, r.code, r.stderr)
+		}
+		left, err := filepath.Glob(filepath.Join(tmp, "loghorn-import-*"))
+		if err != nil || len(left) > 0 {
+			t.Errorf("%q: left %q, %v", args, left, err)
+		}
 	}
 }
 

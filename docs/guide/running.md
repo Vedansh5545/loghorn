@@ -303,7 +303,9 @@ expire with the data:
   partial copy is deleted.
 - In a folder or file, a capture (a `loghorn.run.id`) already stored is skipped, whether it
   came from a folder or from an artifact. In an artifact, a capture is skipped only when a
-  folder or file import stored it, and never with `-replace`.
+  folder or file import stored it, and never with `-replace`. App and test data are checked
+  apart: import a folder with `-tests` if you will also import the run it came from, or the
+  capture is stored in both.
 
 A record that an app both printed to the job log and exported is stored once, from the
 artifact. The job-log line is dropped only when it is a JSON object with a time of its

@@ -25,7 +25,6 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
-	"github.com/jimbeveridge/loghorn/internal/otlp"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/recorder"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -420,7 +419,7 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 	st := load.ws.store()
 	st.SetFallbackApp(app)
 	if src != nil {
-		return load, loadCaptures(st, src, &load, o, app, cfg, env.stderr)
+		return load, loadCaptures(st, src, &load, o, cfg, env.stderr)
 	}
 	if o.src.kind == "gh-run" {
 		// The run was parsed by fetchGHLog, which exits when it can't be.
@@ -487,13 +486,8 @@ func loadTelemetry(st *store.Store, t telemetry, cfg config.Config) (capture.Sta
 
 // loadCaptures loads the telemetry of a folder or file, src, and returns
 // import's status so far.
-func loadCaptures(st *store.Store, src *capture.Source, load *tempLoad, o importOpts, app string, cfg config.Config, stderr io.Writer) int {
-	app = ghjob.CleanText(app)
-	t := telemetry{src: src, label: ghjob.CleanText(o.src.value), app: app, clean: ghjob.CleanText,
-		fill: []otlp.ResourceAttr{{Key: otlp.AttrRunID, Value: otlp.NewRunID(time.Now())}, {Key: "service.name", Value: app}}}
-	if o.tests {
-		t.set = []otlp.ResourceAttr{{Key: "loghorn.test", Value: "true"}}
-	}
+func loadCaptures(st *store.Store, src *capture.Source, load *tempLoad, o importOpts, cfg config.Config, stderr io.Writer) int {
+	t := localTelemetry(src, o)
 	s, err := loadTelemetry(st, t, cfg)
 	if err != nil {
 		fmt.Fprintln(stderr, "loghorn:", ghjob.CleanText(err.Error()))

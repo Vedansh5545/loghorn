@@ -150,6 +150,15 @@ func TestDefaultApp(t *testing.T) {
 			t.Errorf("-app mine with %+v = %q", c.src, got)
 		}
 	}
+	// A folder may be named by whoever wrote the workflow.
+	for _, kind := range []string{"dir", "file"} {
+		if got := importApp("", importSrc{kind, "/tmp/te\x1b[31ml"}, ""); got != "tel" {
+			t.Errorf("app of a %s with an escape sequence in its name: %q", kind, got)
+		}
+		if got := importApp("", importSrc{kind, "/tmp/\x1b[31m"}, ""); got != record.DefaultApp {
+			t.Errorf("app of a %s with nothing else in its name: %q", kind, got)
+		}
+	}
 }
 
 // TestImportName: the view's title names a file by its base name, stdin as

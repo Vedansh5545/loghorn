@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -138,12 +139,10 @@ func defaultApp(src importSrc, repo string) string {
 	return record.DefaultApp
 }
 
-// importApp is -app when given, else defaultApp.
+// importApp is -app when given, else defaultApp, cleaned: 'gh run download'
+// names folders after artifacts, whose names the workflow chooses.
 func importApp(flagApp string, src importSrc, repo string) string {
-	if flagApp != "" {
-		return flagApp
-	}
-	return defaultApp(src, repo)
+	return cmp.Or(ghjob.CleanText(flagApp), ghjob.CleanText(defaultApp(src, repo)), record.DefaultApp)
 }
 
 // importOpts are import's parsed flags.
@@ -328,7 +327,7 @@ func fetchGHLog(src importSrc, stderr io.Writer) (ghjob.Ref, ghjob.Job, []byte) 
 func importName(src importSrc, ref ghjob.Ref) string {
 	switch src.kind {
 	case "file":
-		return filepath.Base(src.value)
+		return ghjob.CleanText(filepath.Base(src.value))
 	case "stdin":
 		return "stdin"
 	}

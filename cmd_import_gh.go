@@ -102,17 +102,18 @@ func tempGHRun(o importOpts, sockPath string, cfg config.Config, cwd string, env
 	}
 	repo := repoOf(run, jobs)
 	app := importApp(o.app, o.src, repo)
-	dir, done, err := importTempDir()
-	if err != nil {
-		fmt.Fprintln(env.stderr, "loghorn:", err)
-		return tempLoad{}, 1
-	}
-	defer done()
 	// Listen before downloading the logs, so a port in use fails first.
 	ws := startView(o.webPort, cwd, repo+" run "+run.Run, store.ModeGHRun, cfg.Input, sockPath, true)
 	st := ws.store()
 	st.SetFallbackApp(app)
 	load := tempLoad{ws: ws, from: "run " + run.Run, github: true}
+	// After startView, which exits on a port in use: that skips done.
+	dir, done, err := importTempDir()
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return load, 1
+	}
+	defer done()
 	res, err := loadRun(o, run, jobs, st, app, cfg, dir, env.stderr)
 	load.spans = res.spans + res.artifacts.spans
 	fmt.Fprint(env.stderr, expiredLine(res.artifacts.expired))
@@ -301,16 +302,17 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 	if repo != "" {
 		title = repo + " " + title
 	}
-	dir, done, err := importTempDir()
-	if err != nil {
-		fmt.Fprintln(env.stderr, "loghorn:", err)
-		return tempLoad{}, 1
-	}
-	defer done()
 	ws := startView(o.webPort, cwd, title, store.ModeGHRun, cfg.Input, sockPath, true)
 	st := ws.store()
 	budget := o.gh.budget
 	load := tempLoad{ws: ws, github: true}
+	// After startView, as in tempGHRun.
+	dir, done, err := importTempDir()
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return load, 1
+	}
+	defer done()
 	var total runLoad
 	loaded, notReached := 0, 0
 	for i, r := range runs {
