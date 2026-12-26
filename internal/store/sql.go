@@ -544,20 +544,21 @@ func StoredSpansSQL(ids []string, from, to time.Time) string {
 
 // StoredImportsSQL is the SQL an import asks /api/sql to learn what the import
 // records say is stored, as distinct rows of a kind and an id: "started" and
-// "finished" with an artifact's ID, and "run" with a loghorn.run.id a finished
+// "finished" with an artifact's ID ("empty" for one finished with no telemetry
+// in it, whose record is a DEBUG one), and "run" with a loghorn.run.id a finished
 // import stored. A row that holds a job's ID, whatever its value, is a job's
 // log line that claims to be an import record, and doesn't count.
 const StoredImportsSQL = `WITH found AS MATERIALIZED (
-SELECT attributes FROM logs WHERE "otel.scope.name" = '` + duckstore.ImportScope + `'),
+SELECT attributes, severity FROM logs WHERE "otel.scope.name" = '` + duckstore.ImportScope + `'),
 marks AS MATERIALIZED (
 SELECT attributes ->> '/event.name' AS event, attributes ->> '/` + duckstore.ArtifactResourceKey + `' AS artifact,
-  attributes -> '/` + duckstore.ImportRunIDs + `' AS runs
+  attributes -> '/` + duckstore.ImportRunIDs + `' AS runs, severity
 FROM found
 WHERE NOT ` + duckstore.HoldsJobSQL + `)
 SELECT DISTINCT kind, id FROM (
 SELECT 'started' AS kind, artifact AS id FROM marks WHERE event = '` + duckstore.ImportStarted + `'
 UNION ALL
-SELECT 'finished', artifact FROM marks WHERE event = '` + duckstore.ImportFinished + `'
+SELECT CASE WHEN severity = 'DEBUG' THEN 'empty' ELSE 'finished' END, artifact FROM marks WHERE event = '` + duckstore.ImportFinished + `'
 UNION ALL
 SELECT 'run', unnest(json_extract_string(runs, '$[*]')) FROM marks WHERE event = '` + duckstore.ImportFinished + `' AND json_type(runs) = 'ARRAY')
 WHERE id IS NOT NULL`

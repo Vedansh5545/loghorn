@@ -170,7 +170,7 @@ func TestLimitWarningContinueHint(t *testing.T) {
 		false: "; import again to continue\n",
 		true:  "; -replace starts over each time, so importing again needs a higher limit or fewer jobs\n",
 	} {
-		if got := limitWarning(1, 0, 1<<20, continueHint(replace)); !strings.HasSuffix(got, want) {
+		if got := limitWarning(1, 0, &ghBudget{used: 1 << 20}, continueHint(replace)); !strings.HasSuffix(got, want) {
 			t.Errorf("replace %v: %q, want it to end with %q", replace, got, want)
 		}
 	}

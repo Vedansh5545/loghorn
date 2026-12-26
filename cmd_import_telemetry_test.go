@@ -59,8 +59,8 @@ func telMetrics(points int) proto.Message {
 			Data: &metricspb.Metric_Gauge{Gauge: data}}}}}}}}
 }
 
-// writeTel writes requests to dir/name as a telemetry file.
-func writeTel(t *testing.T, dir, name string, reqs ...proto.Message) {
+// telLines is requests as a telemetry file holds them.
+func telLines(t *testing.T, reqs ...proto.Message) string {
 	t.Helper()
 	var b strings.Builder
 	for _, r := range reqs {
@@ -71,11 +71,17 @@ func writeTel(t *testing.T, dir, name string, reqs ...proto.Message) {
 		b.Write(line)
 		b.WriteByte('\n')
 	}
+	return b.String()
+}
+
+// writeTel writes requests to dir/name as a telemetry file.
+func writeTel(t *testing.T, dir, name string, reqs ...proto.Message) {
+	t.Helper()
 	p := filepath.Join(dir, name)
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+	if err := os.WriteFile(p, []byte(telLines(t, reqs...)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }

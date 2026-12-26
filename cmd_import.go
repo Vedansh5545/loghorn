@@ -18,7 +18,7 @@ import (
 
 const importUsage = `Usage: loghorn import [flags] <file | folder | - | GitHub Actions URL>
        loghorn import [flags] -gh-job ID
-       loghorn import [flags] -gh-run ID [-gh-all-jobs]
+       loghorn import [flags] -gh-run ID [-gh-all-jobs] [-gh-no-artifacts]
        loghorn import [flags] -gh-since TIME [-gh-workflow W] [-gh-branch B] [repo URL]
        loghorn import -temp [flags] <source> -- <command> [args]
        loghorn import -temp -serve [flags] <source>
@@ -36,7 +36,8 @@ imports its first failed job (or its first job), -gh-all-jobs every job, and
 -gh-since every job of every completed run since TIME (3d, 12h, or RFC 3339)
 in the current repository or the one the URL names. A stored GitHub job comes
 with its trace: a span per job and step, with its error and warning lines as
-events.
+events. -gh-run and -gh-since also store the logs and spans in the run's
+artifacts, found by what the files hold; -gh-no-artifacts leaves them out.
 
 With -temp nothing is stored and no serve is needed: the records go to a
 temporary store with its own socket. '-- <command>' runs the command with
@@ -177,13 +178,14 @@ func cmdImport(args []string, env cliEnv) int {
 	serveFlag := fs.Bool("serve", false, "with -temp, keep the temporary store up until Ctrl-C; its socket path is the one line on stdout")
 	app := fs.String("app", "", "app of records that name none (default: the file's or folder's base name, 'default' for stdin, the repository's name for GitHub)")
 	tests := fs.Bool("tests", false, "store a file's, folder's or stdin's records as test data (GitHub records always are)")
-	replace := fs.Bool("replace", false, "with a GitHub import, store jobs already stored again and delete their earlier copy (default: skip them)")
+	replace := fs.Bool("replace", false, "with a GitHub import, store jobs and artifacts already stored again and delete their earlier copy (default: skip them)")
 	webPort := fs.Int("web-port", 0, "with -temp, port for the web view (0 picks a free one)")
 	ghJob := fs.String("gh-job", "", "a GitHub Actions job's log, by job ID or job URL (needs gh)")
 	ghRun := fs.String("gh-run", "", "the first failed job of a GitHub Actions run, by run ID or run URL (needs gh)")
 	ghAllJobs := fs.Bool("gh-all-jobs", false, "with a run, every job's log, each record tagged with its job (gh.job, gh.job_id)")
 	ghTrace := fs.Bool("gh-trace", false, "with -temp and a run, a trace of its jobs and steps with their errors as events; reads only failed jobs' logs")
-	ghMaxMB := fs.Int("gh-max-mb", defaultGHMaxMB, "with -gh-all-jobs, -gh-trace or -gh-since, stop downloading job logs once this many MB are downloaded (0: no limit)")
+	ghMaxMB := fs.Int("gh-max-mb", defaultGHMaxMB, "with -gh-run or -gh-since, stop downloading job logs and artifacts once this many MB are downloaded (0: no limit)")
+	ghNoArtifacts := fs.Bool("gh-no-artifacts", false, "with -gh-run or -gh-since, don't look for telemetry in the runs' artifacts")
 	ghSince := fs.String("gh-since", "", "every job of every completed run created since this time (3d, 12h, or RFC 3339)")
 	ghWorkflow := fs.String("gh-workflow", "", "with -gh-since, only this workflow's runs: its name, file (ci.yml) or ID")
 	ghBranch := fs.String("gh-branch", "", "with -gh-since, only runs whose head branch is this")
@@ -230,8 +232,10 @@ func cmdImport(args []string, env cliEnv) int {
 		return usageError(env, "-gh-branch needs -gh-since")
 	case *ghMaxMB < 0 || *ghMaxMB > maxGHMaxMB:
 		return usageError(env, "-gh-max-mb wants 0 (no limit) to %d; got %d", maxGHMaxMB, *ghMaxMB)
-	case set["gh-max-mb"] && !*ghAllJobs && !*ghTrace && !since:
-		return usageError(env, "-gh-max-mb needs -gh-all-jobs, -gh-trace or -gh-since")
+	case set["gh-max-mb"] && src.kind != "gh-run" && !since:
+		return usageError(env, "-gh-max-mb needs -gh-run or -gh-since")
+	case *ghNoArtifacts && src.kind != "gh-run" && !since:
+		return usageError(env, "-gh-no-artifacts needs -gh-run or -gh-since: nothing else has artifacts")
 	}
 	if !since {
 		for _, f := range []struct {
@@ -247,7 +251,7 @@ func cmdImport(args []string, env cliEnv) int {
 		src: src, app: *app, tests: *tests, replace: *replace, temp: *temp, serve: *serveFlag, command: command,
 		webPort: *webPort, workflow: *ghWorkflow, branch: *ghBranch,
 		// One budget for the whole import, so a window of runs shares it.
-		gh: ghRunOpts{allJobs: *ghAllJobs || since, trace: *ghTrace, budget: &ghBudget{max: *ghMaxMB << 20}},
+		gh: ghRunOpts{allJobs: *ghAllJobs || since, trace: *ghTrace, noArtifacts: *ghNoArtifacts, budget: &ghBudget{max: *ghMaxMB << 20}},
 	}
 	if since {
 		if o.since, err = parseSince(*ghSince, time.Now()); err != nil {

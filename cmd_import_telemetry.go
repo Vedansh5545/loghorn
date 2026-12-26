@@ -29,6 +29,7 @@ import (
 // importIndex is what the import records of a serve say it holds.
 type importIndex struct {
 	finished, started map[string]bool // artifact IDs
+	empty             map[string]bool // those in finished that held no telemetry
 	runs              map[string]bool // the loghorn.run.ids in finish records
 }
 
@@ -36,7 +37,7 @@ type importIndex struct {
 // import writes to. An answer that could be cut is an error: a missing ID
 // would be stored twice.
 func storedImports(path string, tests bool) (importIndex, error) {
-	x := importIndex{finished: map[string]bool{}, started: map[string]bool{}, runs: map[string]bool{}}
+	x := importIndex{finished: map[string]bool{}, started: map[string]bool{}, empty: map[string]bool{}, runs: map[string]bool{}}
 	zero := 0
 	body, err := json.Marshal(struct {
 		SQL      string `json:"sql"`
@@ -73,6 +74,8 @@ func storedImports(path string, tests bool) (importIndex, error) {
 		switch row.Kind {
 		case "finished":
 			x.finished[row.ID] = true
+		case "empty":
+			x.finished[row.ID], x.empty[row.ID] = true, true
 		case "started":
 			x.started[row.ID] = true
 		case "run":
@@ -265,7 +268,7 @@ func telemetryLine(label string, bytes int64, s capture.Stats) string {
 func telemetryCounts(label string, bytes int64, s capture.Stats, whyMetrics string) string {
 	line := label + ": " + count(s.Logs, "log") + ", " + count(s.Spans, "span")
 	if bytes > 0 {
-		line += " (" + byteSize(int(bytes)) + ")"
+		line += " (" + byteSize64(bytes) + ")"
 	}
 	return line + leftOut(s, whyMetrics)
 }

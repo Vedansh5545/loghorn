@@ -22,9 +22,10 @@ import (
 
 // ghRunOpts are import's flags that read a whole GitHub Actions run.
 type ghRunOpts struct {
-	allJobs bool      // every job's log, each record tagged with its job
-	trace   bool      // the run as a trace of jobs and steps
-	budget  *ghBudget // job-log bytes downloaded, for -gh-max-mb; made once per import
+	allJobs     bool      // every job's log, each record tagged with its job
+	trace       bool      // the run as a trace of jobs and steps
+	noArtifacts bool      // don't read the run's artifacts
+	budget      *ghBudget // bytes downloaded, for -gh-max-mb; made once per import
 }
 
 // defaultGHMaxMB is -gh-max-mb's default: enough for a large run, and a stop
@@ -34,13 +35,16 @@ const defaultGHMaxMB = 1024
 // maxGHMaxMB is the largest -gh-max-mb whose bytes fit in an int.
 const maxGHMaxMB = math.MaxInt >> 20
 
-// ghBudget counts the job logs an import downloads, for -gh-max-mb:
-// the trace's and -gh-all-jobs' alike, a log fetched again included. It is
-// checked before each download, so the last one can take it past max.
+// ghBudget counts what an import downloads, for -gh-max-mb. Job logs, the
+// trace's and -gh-all-jobs' alike, a log fetched again included, are checked
+// before each download, so the last one can take it past max. An artifact is
+// taken only if it fits, and costs the larger of its download and its
+// unzipped telemetry.
 type ghBudget struct {
-	max     int  // 0 = no limit
-	used    int  // bytes downloaded
-	limited bool // GitHub's rate limit stopped a download; none is tried after it
+	max       int  // 0 = no limit
+	used      int  // bytes counted
+	artifacts bool // used counts an artifact
+	limited   bool // GitHub's rate limit stopped a download; none is tried after it
 }
 
 // stop records that GitHub's rate limit is used up.
@@ -60,6 +64,31 @@ func (b *ghBudget) add(n int) {
 	if b != nil {
 		b.used += n
 	}
+}
+
+// left is how many bytes may still be downloaded.
+func (b *ghBudget) left() int64 {
+	if b == nil || b.max == 0 {
+		return math.MaxInt64
+	}
+	return int64(max(b.max-b.used, 0))
+}
+
+// addArtifact counts n bytes of an artifact. Without a limit n can be any
+// size a zip states, so the sum stops at the largest int.
+func (b *ghBudget) addArtifact(n int64) {
+	if b != nil {
+		b.artifacts = true
+		b.used += int(min(n, int64(math.MaxInt-b.used)))
+	}
+}
+
+// what names what used counts.
+func (b *ghBudget) what() string {
+	if b.artifacts {
+		return "job logs and artifacts"
+	}
+	return "job logs"
 }
 
 // tempGHRun loads a run read with -gh-all-jobs or -gh-trace into the
@@ -83,10 +112,7 @@ func tempGHRun(o importOpts, sockPath string, cfg config.Config, cwd string, env
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return load, 1
 	}
-	if res.unread > 0 {
-		fmt.Fprintf(env.stderr, "loghorn: warning: %s not read: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)\n",
-			plural(res.unread, "job log"), byteSize(o.gh.budget.used))
-	}
+	fmt.Fprint(env.stderr, limitWarning(res.unread, 0, o.gh.budget, ""))
 	if res.logs > 0 {
 		fmt.Fprintf(env.stderr, "loghorn: read %s (%s)\n", plural(res.read, "job log"), byteSize(res.readBytes))
 	}
@@ -203,9 +229,9 @@ func windowJobs(run ghjob.RunRef, stderr io.Writer) ([]ghjob.Job, error) {
 	return jobs, nil
 }
 
-// limitWarning is the warning for logs and runs a window left out at the
+// limitWarning is the warning for logs and runs an import left out at the
 // -gh-max-mb limit; "" when it left none. again ends it (continueHint).
-func limitWarning(unread, runs, used int, again string) string {
+func limitWarning(unread, runs int, b *ghBudget, again string) string {
 	var left []string
 	if unread > 0 {
 		left = append(left, plural(unread, "job log"))
@@ -216,8 +242,8 @@ func limitWarning(unread, runs, used int, again string) string {
 	if len(left) == 0 {
 		return ""
 	}
-	s := fmt.Sprintf("loghorn: warning: %s not read: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)",
-		strings.Join(left, ", and "), byteSize(used))
+	s := fmt.Sprintf("loghorn: warning: %s not read: %s of %s were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)",
+		strings.Join(left, ", and "), byteSize(b.used), b.what())
 	return s + again + "\n"
 }
 
@@ -278,7 +304,7 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 	load.from = plural(loaded, "run") + " since " + since
 	if budget.rateLimited() {
 		fmt.Fprintf(env.stderr, "loghorn: GitHub's API rate limit is used up; the store holds %s of the window, not all of it\n", plural(loaded, "run"))
-	} else if w := limitWarning(total.unread, notReached, budget.used, ""); w != "" {
+	} else if w := limitWarning(total.unread, notReached, budget, ""); w != "" {
 		fmt.Fprint(env.stderr, w)
 	}
 	if total.logs > 0 {
@@ -530,7 +556,9 @@ func plural(n int, word string) string {
 }
 
 // byteSize formats a byte count for a person.
-func byteSize(n int) string {
+func byteSize(n int) string { return byteSize64(int64(n)) }
+
+func byteSize64(n int64) string {
 	switch {
 	case n >= 1<<20:
 		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
