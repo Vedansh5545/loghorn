@@ -128,7 +128,7 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 		},
 		"views":     {"-view trace", "-view aggregate", "-trace", "@-", "trace_id", "wait", "6 hex digits", "1000", "both modes", "-focus"},
 		"focus":     {"env_key", "loghorn.instances", "-focus env=", "env=*", `"vcs.ref.head.name" = 'main'`, `"service.instance.id"`, `"loghorn.run.id"`, "run=, at=, host=, service= or\ncommit="},
-		"tests":     {"-tests", "test", "loghorn.fields", "mode=tests", "test.case.name", "env=gcp/staging", "dev/test"},
+		"tests":     {"-tests", "test", "loghorn.fields", "/tests/shop", "test.case.name", "env=gcp/staging"},
 		"favorites": {"loghorn.favorites", "where_sql", `favorites."`, "loghorn.fields"},
 		"incident":  {"favorites.slow_cart", "baseline"},
 	} {

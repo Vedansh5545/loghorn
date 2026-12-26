@@ -30,9 +30,9 @@ var queryUsage = `Usage: loghorn query [flags] <url | @file | @->
 
 Print the data of the web view that a page URL names, as TSV (default), CSV,
 Markdown, JSON, JSON lines, YAML or TOON, or its DuckDB SQL with -to-sql. The
-URL is a loghorn page URL (http://127.0.0.1:PORT/?q=…), a host-less /?q=…
-for the running serve, or @file / @- to read it from a file or stdin. Inside
-a git checkout, a URL with no focus reads the checkout's worktree in its
+URL is a page URL (http://127.0.0.1:PORT/app/shop?from=1h), without the host
+(/app/shop/logs) for the running serve, or @file / @- to read it from a file
+or stdin. With no env or branch, a URL reads this checkout's worktree in its
 environment.
 
 With -sql, run one read-only DuckDB query over the running serve's records

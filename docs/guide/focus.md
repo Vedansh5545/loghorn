@@ -14,7 +14,7 @@ App data and test data are two **modes**, never mixed: a test process (one whose
 records carry a `test.*` key such as `test.case.name` or `otel.resource.test.*`, or
 `deployment.environment.name` `test`) has all its records in test data, everything else
 is app data. App data is the default; `-tests` on `query`, `ui` and `here` reads test
-data, and a page link in test mode carries `mode=tests`. A query that finds nothing
+data, and a page link in test mode starts `/tests/` (app data: `/app/`). A query that finds nothing
 says on stderr when the other mode has records. `loghorn help tests` has the details.
 
 ## The Branch row
@@ -38,11 +38,11 @@ branch's first record in the environment.
 ## The URL and the commands
 
 Narrow to one process or one `loghorn run` with a filter on `"service.instance.id"`
-or `"loghorn.run.id"`. The focus is in the URL (`env=local/dev&branch=main`; `branch=`
-alone is the records without a branch, and no `branch` is all of them) and in `-focus`
-for `query` (`-focus env=local/dev,branch=main`; `env=*` for every environment). The
-page remembers each app's environment and mode. Old links with `run`, `at`, `host`,
-`service`, `commit` or `repo` open without those keys.
+or `"loghorn.run.id"`. The [page URL](web-view.md#page-urls) names the mode and app in its
+path and the rest of the focus as parameters (`/app/shop?env=local/dev&branch=main`;
+`branch=` alone is the records without a branch, and no `branch` is all of them). `query`
+also takes `-focus` (`-focus env=local/dev,branch=main`; `env=*` for every environment).
+The page remembers the last app and mode, and each app's environment in each mode.
 
 `loghorn run` stamps the command's records with the checkout's repo URL, branch and
 commit. An app that exports OpenTelemetry on its own, without `run`, can send the same
@@ -56,7 +56,7 @@ Records that carry no branch are ordinary: they show under `all` and `(no branch
 
 `loghorn ui`, run inside a git checkout, opens the page on the checkout's app,
 environment and branch, or on all branches when nothing has arrived from the checkout
-yet or the app sends no branch. `loghorn query`, given a URL with no focus, reads the
+yet or the app sends no branch. `loghorn query`, given a URL with no `env` or `branch`, reads the
 checkout's worktree (repo and branch) in its environment and names it on stderr;
 `-focus env=*` reads every environment and branch of the URL's app instead. A URL
 copied from the page carries its environment, so `query` reads what the page showed.

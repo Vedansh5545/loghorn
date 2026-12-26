@@ -116,11 +116,13 @@
   that may hit the wrong port (or a closed one) needs a bounded context, or
   the test waits out the retries.
 - The web handler maps an empty query app to `default`, and records from
-  `run` carry the run's app, so a hand-written `/?q=` that should see them
-  needs `"app":"*"` (or the app). The old `"service"` key and `?service=`
-  are still read for one release.
-- The page's default mode is Spans: a `/?q=` with no `source` opens Spans,
-  so a hand-written log query needs `"source":"log"`.
+  `run` carry the run's app, so a hand-written page URL or request that
+  should see them names the app (`/app/<app>`, or `/app/*`; `"app":"*"` in
+  `/api/*`). The old `"service"` key and `?service=` are still read on
+  `/api/*` for one release.
+- The page's default mode is Spans: a page URL is Spans unless its path ends
+  `/logs` (with no app in the path, `q` holds `"source":"log"`), so a
+  hand-written log URL needs one of them.
 - A request's focus is `Focus.Bound` (records: `_env`,
   `"vcs.repository.url.full"`, `"vcs.ref.head.name"`, values bound) /
   `Focus.ModelCond` (generated SQL, literals over the model views). It
@@ -230,31 +232,34 @@
   write them for `state.app` only. Under All (`*`) the favorites list shows
   every app's favorites, but writes to app favorites (and field settings)
   stay refused; global favorites can be written under any app.
-- The page's focus is not in `q`: it is URL parameters (`app`, `env`,
-  `branch`; no `branch` = all, `branch=` = NULL; `mode=tests` in test
-  mode; `repo` is ignored), and sent with each record request
-  (`focus.js`). Only the mode and environment are remembered per app
-  (`loghorn.focus.<app>`), never the branch. A new request that selects
-  records must send `focusJSON()`. An older page's `run`, `at`, `tests`,
-  `host`, `commit` (and `service` beside `app`) are dropped as they are
-  read (`dropLegacyFocus` in `envs.js`, after `testsFromParams` reads
-  `tests` and `env`); `env=dev/app` and `env=dev/test` read as a mode. The
-  header's group is ordered, mode › app › environment: a pick keeps only
-  what still holds below it (`nextFocus` in `envs.js`), and the branch is
-  carried if the new place has it.
+- Page URLs (`/<app|tests>/<app>[/logs | /<span name>]?…`, D-062) are built
+  and read only by `pageurl.js` and `internal/pageurl`, which share
+  `internal/pageurl/testdata/cases.json`: add a case there with any change. A
+  changed default built-in (`all_spans`, `all_logs`) changes its `defaults`,
+  and both modules' defaults, too: a setting at its default is left out of `q`.
+- The page's focus is not in `q`: the mode and app are the URL's path, and
+  `env` and `branch` are parameters (no `branch` = all, `branch=` = NULL), and
+  it is sent with each record request (`focus.js`). A new request that
+  selects records must send `focusJSON()`. A URL with no `env` takes the
+  app's remembered environment in that mode, else the default; the branch is
+  never remembered. The header's group is ordered, mode › app › environment:
+  a pick keeps only what still holds below it (`nextFocus` in `envs.js`), and
+  the branch is carried if the new place has it.
 - The page never picks a branch, and the server's default focus
   (`Store.DefaultFocus`) is the default environment alone.
 - A branch pick waits in `focus.js` until `runQuery` applies it, so a new
   request reads `focusJSON()`, never the row. One sent outside
   `runResultsIn` must send nothing while `branchCarried()`.
-- The page state (query and open favorite) is remembered per app and mode
-  in `localStorage` under `loghorn.state.<app>.<app|test>.<source>` (`*`
-  for All; app mode reads the older `loghorn.state.<app>.<source>`),
-  written by `saveURL`. A load with no `q`, a mode switch
-  and an app switch restore it, or open the mode's default built-in
-  (`all_spans`, `all_logs`; `DEFAULT_FAV` in `columns.js`). Unreadable
-  state is ignored without a banner. `columns.js` holds the page's pure
-  column and favorite logic; its tests in `internal/web/jstest/` run under
+- The page remembers the place (`loghorn.last`: app, mode, source), each
+  app's environment per mode (`loghorn.env.<app>.<app|test>`) and its query
+  and open favorite (`loghorn.state.<app>.<app|test>.<source>`, `*` for All),
+  each in `sessionStorage` (the tab's, read first) and `localStorage`
+  (`lastused.js`); `rememberState` writes them with every `saveURL`. `/`,
+  `/app` and `/tests` with no parameter, a mode switch and an app switch
+  restore the query, or open the mode's default built-in (`DEFAULT_FAV` in
+  `columns.js`); a URL that names an app opens what it says. Unreadable state
+  is ignored without a banner. `columns.js` holds the page's pure column and
+  favorite logic; its tests in `internal/web/jstest/` run under
   `node --test` from `go test ./internal/web/` (`TestColumnsJS`).
 - Tests and demos must not touch the real `~/.config/loghorn`. Point `HOME`
   at a temp dir (`svcconf` puts config under `$HOME/.config/loghorn` when
@@ -284,14 +289,14 @@
   which pushes a history entry, so Back returns to the view and query
   before (a ∑ link replaces the filters with `name = <root name>`). Trace
   shows a fixed row in Filters (`drawViewFilters`) in place of the query's
-  filters: `state.trace` (`{ids, op}`), which `stateQ` writes into `q`
+  filters: `state.trace` (`{ids, op}`), which the page URL's `q` holds
   only while Trace is on show and which survives other views in memory.
   Aggregate's rows are the query's own `state.filters` (`#triples`, Apply,
   `filterRefused`), its GROUP BY a fixed `trace_id` (with a draft
-  `trace_id =` row, `syncAggDraft`, while no row names a field); an older page's
-  `q.agg` or `agg=` URL is read once into filters (`aggToFilters`). The Trace view's
-  span and focus stay URL parameters (`traceURLParams`); a focus on a span
-  is its own entry, marked `history.state.traceFocus`. There is no view
+  `trace_id =` row, `syncAggDraft`, while no row names a field). The Trace
+  view's span and focus are URL parameters (`traceParts`, `urlSpanFocus` in
+  `trace.js`); a focus on a span is its own entry, marked
+  `history.state.traceFocus`. There is no view
   stack, breadcrumb or sidebar lock: Back is the browser's.
 - The demo loads spans with `-spans FILE` (one span JSON per line, as
   `loghorn run`'s incoming spool writes them).

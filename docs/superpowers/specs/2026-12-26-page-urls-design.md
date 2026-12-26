@@ -83,7 +83,7 @@ the links of global favorites, which belong to no app.
 | `branch` | branch; empty is `(no branch)` | all branches |
 | `from`, `to` | the range, as in `q` today (`1h`, `all`, a time) | `all`, `now` |
 | `view` | `table`, `graph`, `heatmap`, `trace`, `aggregate` | `samples` |
-| `fav` | the open favorite, as today | none open |
+| `fav` | the open favorite; empty is none | the default favorite (All spans, All logs) |
 | `span`, `focus` | the Trace view's, as today | none |
 | `q` | JSON of every other setting that isn't at its default | all defaults |
 

@@ -162,7 +162,8 @@ can use loghorn the same way you do. No plugin or MCP server is needed. You and 
 agent see the same records: what you spot in the browser, the agent can query, and the
 other way round.
 
-- **Hand it a page.** Copy the URL of any view you're looking at into the chat, and
+- **Hand it a page.** Copy the URL of any view you're looking at into the chat (it
+  reads like `http://127.0.0.1:4380/app/shop/checkout.submit?from=1h`), and
   the agent runs `loghorn query '<url>'` to read the same rows as TSV, Markdown, JSON
   or [TOON](https://github.com/toon-format/toon), a compact format for model context.
   `-to-sql` shows it the SQL behind the view, as a starting point for its own query.
@@ -177,7 +178,7 @@ other way round.
   to 1,000 traces, named by ID or picked by `-sql`, into one breakdown of where the time
   goes. A Trace or Aggregate page URL works as it is (`loghorn help query views`).
 - **It sees its own branch.** Inside a git checkout, `loghorn query` on a URL with no
-  focus reads only that worktree's records in its environment, so an agent working on
+  `env` or `branch` reads only that worktree's records in its environment, so an agent working on
   `fix-checkout` isn't misled by what `main` logged an hour ago. `loghorn here` shows that focus, and
   `-sql` queries narrow to it with a filter on `env_key` and `"vcs.ref.head.name"`
   (`loghorn help focus`).
