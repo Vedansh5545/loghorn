@@ -179,20 +179,22 @@ type ImportResult struct {
 	FirstID int64 `json:"first_id"`
 }
 
-// ReplacePath deletes the earlier copies of GitHub jobs an import stored
-// again (import -replace), taken on the socket only (POST): the body is a
+// ReplacePath deletes the earlier copies of GitHub jobs and artifacts an
+// import stored again (import -replace, or an artifact cut off), taken on the socket only (POST): the body is a
 // ReplaceRequest, the answer a ReplaceResult once they are gone.
 const ReplacePath = "/api/import/replace"
 
-// ReplaceRequest names the jobs whose earlier copies go: their log records
-// by job ID, their spans and steps by the jobs' span IDs, and run root spans.
+// ReplaceRequest names the jobs and artifacts whose earlier copies go: a
+// job's log records by job ID, its spans and steps by the job's span ID, run
+// root spans, and an artifact's logs and spans by artifact ID.
 // Only records with an id below Before go, which is the newer import's
 // first (ImportResult.FirstID).
 type ReplaceRequest struct {
-	JobIDs   []string `json:"job_ids,omitempty"`
-	JobSpans []string `json:"job_spans,omitempty"`
-	Roots    []string `json:"roots,omitempty"`
-	Before   int64    `json:"before"`
+	JobIDs      []string `json:"job_ids,omitempty"`
+	JobSpans    []string `json:"job_spans,omitempty"`
+	Roots       []string `json:"roots,omitempty"`
+	ArtifactIDs []string `json:"artifact_ids,omitempty"`
+	Before      int64    `json:"before"`
 }
 
 // ReplaceResult is how many records a ReplaceRequest deleted.

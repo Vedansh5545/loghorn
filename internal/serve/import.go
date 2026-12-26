@@ -93,8 +93,8 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(res)
 }
 
-// handleReplace deletes the earlier copies of GitHub jobs an import stored
-// again. Only the socket mounts it.
+// handleReplace deletes the earlier copies of GitHub jobs and artifacts an
+// import stored again. Only the socket mounts it.
 func (s *Server) handleReplace(w http.ResponseWriter, r *http.Request) {
 	if s.memory {
 		http.Error(w, "serve's store is in memory only ("+s.memoryWhy+"); it holds no earlier import", http.StatusServiceUnavailable)
@@ -105,7 +105,7 @@ func (s *Server) handleReplace(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "replace: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	n, err := s.st.RemoveReplaced(duckstore.Replaced{JobIDs: q.JobIDs, JobSpans: q.JobSpans, Roots: q.Roots, Before: q.Before})
+	n, err := s.st.RemoveReplaced(duckstore.Replaced{JobIDs: q.JobIDs, JobSpans: q.JobSpans, Roots: q.Roots, ArtifactIDs: q.ArtifactIDs, Before: q.Before})
 	if err != nil {
 		s.logf("removing replaced records failed: %s", firstLine(err))
 		http.Error(w, "replace: "+firstLine(err), http.StatusInternalServerError)

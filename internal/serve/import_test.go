@@ -251,3 +251,47 @@ func TestImportMemoryServe503(t *testing.T) {
 		t.Errorf("%d records stored in a memory serve", n)
 	}
 }
+
+// TestReplaceArtifacts: over the socket, a request that names only artifacts
+// deletes their earlier copy.
+func TestReplaceArtifacts(t *testing.T) {
+	s := start(t, testOpts(t))
+	send := func(msg string) sock.ImportResult {
+		t.Helper()
+		line := func(extra string) string {
+			return lineOf(`{"message":"` + msg + `","otel.resource.gh.artifact_id":"21"` + extra + `}`)
+		}
+		mark := func(event string) string {
+			return line(`,"otel.scope.name":"loghorn.import","event.name":"loghorn.import.` + event + `"`)
+		}
+		code, body, res := postImport(t, s, sock.ImportHeader{App: "r", RunID: msg}, mark("started"), line(""), mark("finished"))
+		if code != 200 || res.Records != 3 {
+			t.Fatalf("got %d %q %+v", code, body, res)
+		}
+		return res
+	}
+	send("old")
+	res := send("new")
+	b, err := json.Marshal(sock.ReplaceRequest{ArtifactIDs: []string{"21"}, Before: res.FirstID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := sock.ClientWait(s.o.Socket, time.Minute).Post("http://loghorn"+sock.ReplacePath, "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got sock.ReplaceResult
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || resp.StatusCode != 200 || got.Removed != 3 {
+		t.Fatalf("status %d, %+v, %v; want 3 removed", resp.StatusCode, got, err)
+	}
+	left := records(s)
+	for _, r := range left {
+		if strings.Contains(string(r.Raw), `"old"`) {
+			t.Errorf("still stored: %s", r.Raw)
+		}
+	}
+	if len(left) != 3 {
+		t.Errorf("%d records left, want 3", len(left))
+	}
+}

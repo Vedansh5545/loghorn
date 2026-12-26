@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -173,4 +174,48 @@ func TestDedupQueryPrunesArchives(t *testing.T) {
 	}
 	// s.SQL left the test-mode model's views in place.
 	plantest.TimeFilters(t, e.DB(), q, nil, "_ts", duckstoretest.PushdownScans)
+}
+
+// TestStoredSpansIgnoreArtifacts: a span that holds an artifact's ID on its
+// resource never counts as a job's, whatever span ID it claims, and that key
+// is read only from the rows whose span ID matched.
+func TestStoredSpansIgnoreArtifacts(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	base := focusBase()
+	var recs []record.Record
+	for i, artifact := range []any{nil, "21", "absent"} {
+		r := modeSpan(t, "shop", fmt.Sprintf("a%d", i), fmt.Sprint(i+1), "", base, true)
+		r.Fields["span_id"] = fmt.Sprintf("a00000000000000%d", i+1)
+		if artifact != "absent" {
+			r.Fields["otel.resource.gh.artifact_id"] = artifact
+		}
+		recs = append(recs, r)
+	}
+	addAll(s, recs)
+	q := StoredSpansSQL([]string{"a000000000000001", "a000000000000002", "a000000000000003"}, base.Add(-time.Hour), base.Add(time.Hour))
+	res, err := s.SQL(context.Background(), q, 100000, nil, SQLOptions{Tests: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(res.Columns, res.Rows); got != "[span_id] [[a000000000000003]]" {
+		t.Errorf("got %s, want the job's span alone", got)
+	}
+	rows, err := s.e.DB().Query("EXPLAIN " + q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	plan := ""
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		plan += v
+	}
+	json, id := strings.LastIndex(plan, "json_exists"), strings.Index(plan, "a000000000000001")
+	if json < 0 || id < 0 || json > id {
+		t.Errorf("the key is not read above the span_id filter:\n%s", plan)
+	}
 }

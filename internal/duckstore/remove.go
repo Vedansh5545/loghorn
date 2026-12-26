@@ -9,26 +9,48 @@ import (
 	"time"
 )
 
-// Replaced names the earlier copies of GitHub jobs that a newer import
-// stored again (import -replace), for RemoveReplaced.
+// Replaced names the earlier copies of GitHub jobs and artifacts that a newer
+// import stored again (import -replace, or an artifact found cut off), for
+// RemoveReplaced.
 type Replaced struct {
-	JobIDs   []string // the jobs' IDs (gh.job_id), for their log records
-	JobSpans []string // the jobs' span IDs, for those spans and their steps
-	Roots    []string // run root span IDs; their other jobs' spans stay
-	Before   int64    // the newer copies' first _id: only rows below it go
+	JobIDs      []string // the jobs' IDs (gh.job_id), for their log records
+	JobSpans    []string // the jobs' span IDs, for those spans and their steps
+	Roots       []string // run root span IDs; their other jobs' spans stay
+	ArtifactIDs []string // the artifacts' IDs (ArtifactResourceKey), for their logs and spans
+	Before      int64    // the newer copies' first _id: only rows below it go
 }
 
+// ArtifactIDKey is a GitHub artifact's ID. The importer sets it on the
+// resource, over what the file says, so only ArtifactResourceKey, its stored
+// name there, can be trusted.
+const (
+	ArtifactIDKey       = "gh.artifact_id"
+	ArtifactResourceKey = "otel.resource." + ArtifactIDKey
+)
+
+// The importer's own log records around each artifact's: their scope
+// (capture.ImportScope) and event.name.
+const (
+	importScope    = "loghorn.import"
+	importStarted  = "loghorn.import.started"
+	importFinished = "loghorn.import.finished"
+)
+
 // The writer connection's temporary tables of one removal: the ids to
-// remove, and what those rows added to _fields and _instances.
+// remove, the import records of the artifacts to remove, and what the removed
+// rows added to _fields and _instances.
 const (
 	goneIDs    = "temp.main.gone_ids"
+	goneMarks  = "temp.main.gone_marks"
 	goneFields = "temp.main.gone_fields"
 	goneInst   = "temp.main.gone_instances"
 )
 
 // RemoveReplaced deletes the stored test records r names and returns how
 // many. The newer copy is stored first, so a crash or a failure anywhere
-// leaves a record stored twice, never not at all; calling it again finishes.
+// leaves a record stored twice, never not at all; calling it again finishes
+// (but what a crash leaves of a cut-off artifact copy that crossed midnight,
+// once its start record is gone, stays until its day expires).
 //
 //  1. Publishes the import sink's parts, so that every import row is in an
 //     archive (again when another import wrote meanwhile).
@@ -52,7 +74,7 @@ func (e *Engine) RemoveReplaced(r Replaced) (int64, error) {
 	if e.files == nil {
 		return 0, errors.New("duckdb: replacing needs the database file")
 	}
-	if r.Before <= 0 || len(r.JobIDs)+len(r.JobSpans)+len(r.Roots) == 0 {
+	if r.Before <= 0 || len(r.JobIDs)+len(r.JobSpans)+len(r.Roots)+len(r.ArtifactIDs) == 0 {
 		return 0, nil
 	}
 	if err := e.lockPublished(); err != nil {
@@ -63,7 +85,7 @@ func (e *Engine) RemoveReplaced(r Replaced) (int64, error) {
 		return 0, errors.New("duckdb: the database file failed this run; not replacing")
 	}
 	defer func() {
-		for _, t := range []string{goneIDs, goneFields, goneInst} {
+		for _, t := range []string{goneIDs, goneMarks, goneFields, goneInst} {
 			e.exec("DROP TABLE IF EXISTS " + t)
 		}
 	}()
@@ -137,25 +159,32 @@ func (e *Engine) publishPending() error {
 // the spans arrived on and their neighbours (a request can cross midnight),
 // and the newer copy's day (an import cut off before its spans), in bounded
 // _id ranges. Lines of an import cut off on any other day stay: finding them
-// would parse every day's attributes. With wmu held.
+// would parse every day's attributes. An artifact's spans are never a job's:
+// one can name a job's span as its parent, or hold its ID, and the artifact
+// may not be stored again. The artifacts' own rows are findArtifacts'. With
+// wmu held.
 func (e *Engine) findReplaced(r Replaced) (int64, error) {
 	tests := recordsView(true)
-	in := func(ids []string) string {
-		q := make([]string, len(ids))
-		for i, id := range ids {
-			q[i] = lit(id)
-		}
-		return "(" + strings.Join(append(q, "NULL"), ", ") + ")"
-	}
 	before := " AND _id < " + strconv.FormatInt(r.Before, 10)
 	for _, q := range []string{
 		"CREATE OR REPLACE TEMP TABLE gone_ids (_id BIGINT)",
 		"CREATE OR REPLACE TEMP TABLE gone_fields (day INTEGER, app_key VARCHAR, source VARCHAR, path VARCHAR, n BIGINT)",
 		"CREATE OR REPLACE TEMP TABLE gone_instances (kind VARCHAR, key VARCHAR, env_key VARCHAR, app VARCHAR, host VARCHAR, service VARCHAR, pid BIGINT, first_id BIGINT, last_id BIGINT, n BIGINT)",
 		"INSERT INTO " + goneIDs + " SELECT DISTINCT _id FROM " + tests + " WHERE _source = 'otel'" + before +
-			" AND (span_id IN " + in(slices.Concat(r.JobSpans, r.Roots)) + " OR parent_span_id IN " + in(r.JobSpans) + ")",
+			" AND (span_id IN " + litList(slices.Concat(r.JobSpans, r.Roots)) + " OR parent_span_id IN " + litList(r.JobSpans) + ")",
 	} {
 		if err := e.exec(q); err != nil {
+			return 0, err
+		}
+	}
+	rows, n, err := e.goneRows()
+	if err != nil {
+		return 0, err
+	}
+	if n > 0 {
+		if err := e.eachRange(rows, func(src string) error {
+			return e.exec("DELETE FROM " + goneIDs + " WHERE _id IN (SELECT _id FROM (" + src + ") WHERE " + hasKey(ArtifactResourceKey) + ")")
+		}); err != nil {
 			return 0, err
 		}
 	}
@@ -174,16 +203,17 @@ func (e *Engine) findReplaced(r Replaced) (int64, error) {
 	logs := "SELECT * FROM " + tests + " WHERE _source = 'log'" + before + " AND (" + strings.Join(ranges, " OR ") + ")"
 	if len(r.JobIDs) > 0 {
 		if err := e.eachRange(logs, func(src string) error {
-			return e.exec("INSERT INTO " + goneIDs + " SELECT DISTINCT _id FROM (" + src + ") WHERE attributes ->> " + lit(jsonPointer("gh.job_id")) + " IN " + in(r.JobIDs))
+			return e.exec("INSERT INTO " + goneIDs + " SELECT DISTINCT _id FROM (" + src + ") WHERE attributes ->> " + lit(jsonPointer("gh.job_id")) + " IN " + litList(r.JobIDs))
 		}); err != nil {
 			return 0, err
 		}
 	}
-	var n, lo, hi int64
-	if err := e.wc.QueryRowContext(bg, "SELECT count(*), coalesce(min(_id), 0), coalesce(max(_id), 0) FROM "+goneIDs).Scan(&n, &lo, &hi); err != nil || n == 0 {
+	if err := e.findArtifacts(r); err != nil {
 		return 0, err
 	}
-	rows := fmt.Sprintf("SELECT %s FROM %s WHERE _id BETWEEN %d AND %d AND _id IN (SELECT _id FROM %s)", columnList(), tests, lo, hi, goneIDs)
+	if rows, n, err = e.goneRows(); err != nil || n == 0 {
+		return 0, err
+	}
 	return n, e.eachRange(rows, func(src string) error {
 		if err := e.exec("INSERT INTO " + goneFields + " SELECT day, app_key, source, path, count(*) FROM (SELECT _id >> 32 AS day, coalesce(_app_key, '') AS app_key, _source AS source, unnest(json_keys(attributes)) AS path FROM (" +
 			src + ")) GROUP BY ALL"); err != nil {
@@ -191,6 +221,100 @@ func (e *Engine) findReplaced(r Replaced) (int64, error) {
 		}
 		return e.exec("INSERT INTO " + goneInst + " SELECT kind, key, env_key, app, host, service, pid, min(_id), max(_id), count(*) FROM (" + e.keyedSQL(src) + ") GROUP BY ALL")
 	})
+}
+
+// litList is ids as the right side of an IN; no ids match nothing.
+func litList(ids []string) string {
+	q := make([]string, len(ids))
+	for i, id := range ids {
+		q[i] = lit(id)
+	}
+	return "(" + strings.Join(append(q, "NULL"), ", ") + ")"
+}
+
+// hasKey is whether a row's attributes hold key, whatever its value.
+func hasKey(key string) string {
+	return "json_exists(attributes, " + lit(jsonPointer(key)) + ")"
+}
+
+// goneRows is the query of the test rows goneIDs names, and how many ids it
+// holds.
+func (e *Engine) goneRows() (string, int64, error) {
+	var n, lo, hi int64
+	if err := e.wc.QueryRowContext(bg, "SELECT count(*), coalesce(min(_id), 0), coalesce(max(_id), 0) FROM "+goneIDs).Scan(&n, &lo, &hi); err != nil {
+		return "", 0, err
+	}
+	return fmt.Sprintf("SELECT %s FROM %s WHERE _id BETWEEN %d AND %d AND _id IN (SELECT _id FROM %s)", columnList(), recordsView(true), lo, hi, goneIDs), n, nil
+}
+
+// findArtifacts adds the logs and spans of r's artifacts to goneIDs. Only
+// attributes holds an artifact's ID, so that read is kept to the _id ranges
+// of its copies, which the importer's own records tell (artifactRanges).
+func (e *Engine) findArtifacts(r Replaced) error {
+	if len(r.ArtifactIDs) == 0 {
+		return nil
+	}
+	ranges, err := e.artifactRanges(r)
+	if err != nil {
+		return err
+	}
+	for _, x := range ranges {
+		rows := fmt.Sprintf("SELECT _id, attributes FROM %s WHERE _id >= %d AND _id <= %d", recordsView(true), x[0], min(x[1], r.Before-1))
+		if err := e.eachRange(rows, func(src string) error {
+			return e.exec("INSERT INTO " + goneIDs + " SELECT _id FROM (" + src + ") WHERE attributes ->> " + lit(jsonPointer(ArtifactResourceKey)) +
+				" IN " + litList(r.ArtifactIDs) + " AND _id NOT IN (SELECT _id FROM " + goneIDs + ")")
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// artifactRanges are the _id ranges (both ends included, in order, none
+// overlapping) of the stored copies of r's artifacts below Before. A copy
+// runs from its start record to its finish record, when that is the
+// artifact's next import record; a copy cut off runs to the end of the day
+// after its start (a request can cross midnight). A finish record without a
+// start is what a removal that crashed left of a copy: it runs from the start
+// of the day before. A record that holds a job's ID, whatever its value, is a
+// job's log line, not the importer's, and counts for nothing.
+func (e *Engine) artifactRanges(r Replaced) ([][2]int64, error) {
+	if err := e.exec("CREATE OR REPLACE TEMP TABLE gone_marks (_id BIGINT, artifact VARCHAR, event VARCHAR)"); err != nil {
+		return nil, err
+	}
+	marks := "SELECT _id, attributes FROM " + recordsView(true) + ` WHERE _source = 'log' AND "otel.scope.name" = ` + lit(importScope) +
+		" AND _id < " + strconv.FormatInt(r.Before, 10)
+	if err := e.eachRange(marks, func(src string) error {
+		return e.exec("INSERT INTO " + goneMarks + " SELECT * FROM (SELECT _id, attributes ->> " + lit(jsonPointer(ArtifactResourceKey)) +
+			" AS artifact, attributes ->> " + lit(jsonPointer("event.name")) + " AS event FROM (" + src + ") WHERE NOT " + hasKey("gh.job_id") +
+			" AND NOT " + hasKey("otel.resource.gh.job_id") + ") WHERE artifact IN " + litList(r.ArtifactIDs) +
+			" AND event IN " + litList([]string{importStarted, importFinished}))
+	}); err != nil {
+		return nil, err
+	}
+	const day = "4294967296" // _id is day<<32 + n
+	rows, err := e.wc.QueryContext(bg, "SELECT CASE WHEN start THEN _id ELSE ((_id >> 32) - 1) * "+day+" END AS lo,"+
+		" CASE WHEN NOT start THEN _id WHEN NOT next_start THEN next_id ELSE ((_id >> 32) + 2) * "+day+" - 1 END AS hi"+
+		" FROM (SELECT _id, start, lag(start) OVER w AS prev_start, lead(start) OVER w AS next_start, lead(_id) OVER w AS next_id"+
+		" FROM (SELECT _id, artifact, event = "+lit(importStarted)+" AS start FROM "+goneMarks+") WINDOW w AS (PARTITION BY artifact ORDER BY _id))"+
+		" WHERE start OR prev_start IS NOT TRUE ORDER BY lo, hi")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out [][2]int64
+	for rows.Next() {
+		var x [2]int64
+		if err := rows.Scan(&x[0], &x[1]); err != nil {
+			return nil, err
+		}
+		if n := len(out); n > 0 && x[0] <= out[n-1][1] {
+			out[n-1][1] = max(out[n-1][1], x[1])
+			continue
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
 }
 
 // eachRange runs f over src in _id ranges small enough to parse attributes

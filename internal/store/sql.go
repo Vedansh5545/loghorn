@@ -526,15 +526,18 @@ func keepReadOnly(ctx context.Context, db *sql.DB, bodies map[string]string, war
 
 // StoredSpansSQL is the SQL a stored GitHub import asks /api/sql (in test
 // mode) to learn which of ids, span IDs of spans that started in [from, to),
-// are stored. It reads span_id and the time column only, and the time bound
-// prunes archives (TestDedupQueryPrunesArchives).
+// are stored. A span an artifact holds doesn't count: job span IDs can be
+// worked out from the job's number, so a file could name one. That read of
+// attributes comes after the materialized rows, so it parses only those whose
+// ID matched; the time bound prunes archives (TestDedupQueryPrunesArchives).
 func StoredSpansSQL(ids []string, from, to time.Time) string {
 	quoted := make([]string, len(ids))
 	for i, id := range ids {
 		quoted[i] = "'" + strings.ReplaceAll(id, "'", "''") + "'"
 	}
 	const ts = "2006-01-02 15:04:05.999999-07:00"
-	return "SELECT span_id FROM spans\nWHERE span_id IN (" + strings.Join(quoted, ", ") + ")\n" +
+	return "WITH found AS MATERIALIZED (\nSELECT span_id, attributes FROM spans\nWHERE span_id IN (" + strings.Join(quoted, ", ") + ")\n" +
 		"  AND time >= TIMESTAMPTZ '" + from.UTC().Format(ts) + "'\n" +
-		"  AND time <  TIMESTAMPTZ '" + to.UTC().Format(ts) + "'"
+		"  AND time <  TIMESTAMPTZ '" + to.UTC().Format(ts) + "')\n" +
+		"SELECT span_id FROM found WHERE json_exists(attributes, '/" + duckstore.ArtifactResourceKey + "') IS NOT TRUE"
 }

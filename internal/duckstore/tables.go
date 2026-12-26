@@ -38,7 +38,7 @@ var columns = []struct{ name, typ string }{
 
 // testKeysSQL is isTestRecord over the attributes column: the one SQL form
 // (its key list is testMarkKeys).
-const testKeysSQL = `coalesce(len(list_filter(json_keys(attributes), lambda k: starts_with(k, 'test.') OR starts_with(k, 'otel.resource.test.') OR k IN ('gh.job_id', 'otel.resource.gh.job_id', 'gh.run_attempt', 'otel.resource.gh.run_attempt', 'loghorn.test', 'otel.resource.loghorn.test'))) > 0, false)`
+const testKeysSQL = `coalesce(len(list_filter(json_keys(attributes), lambda k: starts_with(k, 'test.') OR starts_with(k, 'otel.resource.test.') OR k IN ('gh.job_id', 'otel.resource.gh.job_id', 'gh.run_attempt', 'otel.resource.gh.run_attempt', 'gh.artifact_id', 'otel.resource.gh.artifact_id', 'loghorn.test', 'otel.resource.loghorn.test'))) > 0, false)`
 
 // envSQL is _env as SQL computes it (envOf is the Go form):
 // "<cloud.provider or local>/<deployment.environment.name or dev>". The
