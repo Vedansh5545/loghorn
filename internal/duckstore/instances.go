@@ -366,8 +366,8 @@ func (x *indexer) session(k pidKey, t time.Time, seq int, open map[pidKey]pidSes
 }
 
 // testMarkKeys are the keys that mark a test by being present, whatever their
-// value: a GitHub import's job, attempt and artifact, and loghorn.test. A record or a
-// resource attribute (otel.resource.<key>) holding one is a test.
+// value: a GitHub import's job, attempt and artifact, and loghorn.test. A
+// record or a resource attribute (otel.resource.<key>) holding one is a test.
 var testMarkKeys = []string{"gh.job_id", "gh.run_attempt", ArtifactIDKey, "loghorn.test"}
 
 // isTestRecord reports whether a record's flat fields hold a key in OTel's

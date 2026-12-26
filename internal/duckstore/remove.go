@@ -256,7 +256,9 @@ func (e *Engine) goneRows() (string, int64, error) {
 
 // findArtifacts adds the logs and spans of r's artifacts to goneIDs. Only
 // attributes holds an artifact's ID, so that read is kept to the _id ranges
-// of its copies, which the importer's own records tell (artifactRanges).
+// of its copies, which the importer's own records tell (artifactRanges). A
+// job's log line in such a range that claims the artifact's ID goes too: it can
+// name no record but itself.
 func (e *Engine) findArtifacts(r Replaced) error {
 	if len(r.ArtifactIDs) == 0 {
 		return nil

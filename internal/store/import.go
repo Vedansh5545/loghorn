@@ -105,7 +105,8 @@ func (q *ImportRequest) Flush() (refused int, err error) {
 func (q *ImportRequest) FirstID() int64 { return q.first }
 
 // RemoveReplaced deletes the earlier copies of GitHub jobs and artifacts an
-// import stored again, and returns how many records went (duckstore.Engine.RemoveReplaced).
+// import stored again, and returns how many records went
+// (duckstore.Engine.RemoveReplaced).
 func (s *Store) RemoveReplaced(r duckstore.Replaced) (int64, error) { return s.e.RemoveReplaced(r) }
 
 // End ends the request (its block is dropped with it). Records not Flushed

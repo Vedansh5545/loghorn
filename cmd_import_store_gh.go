@@ -84,8 +84,8 @@ type pendingJob struct {
 }
 
 // replacing collects the earlier copies an import has stored again (with
-// -replace, or an artifact that was cut off), so that one request deletes them all: each request rewrites the
-// archives that hold them.
+// -replace, or an artifact that was cut off), so that one request deletes them
+// all: each request rewrites the archives that hold them.
 type replacing struct{ q sock.ReplaceRequest }
 
 // before keeps the earlier copies to delete below first, the id of a new
@@ -443,9 +443,10 @@ func importableJobs(jobs []ghjob.Job) (in []ghjob.Job, running []ghjob.Job) {
 
 // storeGHRun stores the jobs of run (jobs is its whole listing; only, when
 // not 0, the one job to store) and, unless ix is nil, its artifacts in the
-// serve at path: fetchGHRun, then sendGHRun. The error is a failed dedup check, GitHub's rate limit
-// (errRateLimit, with left set; the jobs downloaded before it are stored), a
-// log that can't be fetched or kept, or a broken request.
+// serve at path: fetchGHRun, then sendGHRun. The error is a failed dedup
+// check, GitHub's rate limit (errRateLimit, with left set; the jobs downloaded
+// before it are stored), a log that can't be fetched or kept, or a broken
+// request.
 func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, ix *importIndex, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) (runStored, error) {
 	dir, done, err := importTempDir()
 	if err != nil {
@@ -501,8 +502,8 @@ func importTempDir() (dir string, done func(), err error) {
 // GitHub no longer has leaves the stored copy alone). The run's root span is
 // a request of its own, once every job of the run has completed and when
 // serve lacks it or -replace is given. The artifacts come last, after every
-// job log, unless ix (what serve has of them) is nil. The
-// run returned holds what was downloaded before an error.
+// job log, unless ix (what serve has of them) is nil. The run returned holds
+// what was downloaded before an error.
 func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, ix *importIndex, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv, dir string) (fetchedRun, error) {
 	f := fetchedRun{run: run}
 	res := &f.res
@@ -623,8 +624,8 @@ func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, i
 }
 
 // sendGHRun stores a fetched run in the serve at path, its artifacts, its jobs
-// in order and then its root, and returns f.res with what was stored added. rep notes what
-// was stored, for the caller to finish.
+// in order and then its root, and returns f.res with what was stored added.
+// rep notes what was stored, for the caller to finish.
 func sendGHRun(f fetchedRun, path string, cfg config.Config, rep *replacing, stderr io.Writer) (runStored, error) {
 	res := f.res
 	var dup dupKeys // what the run's stored artifacts hold

@@ -1097,8 +1097,9 @@ or has not yet answered.
 - **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** Claude
 - **Decision:** This reopens D-060. `Engine.RemoveReplaced` also takes
   artifact IDs: it deletes the logs and spans whose resource holds that
-  `gh.artifact_id`, below the new copy's first `_id`, reading only the days
-  between the earlier copy's start and finish records. It is used for an
+  `gh.artifact_id`, below the new copy's first `_id`, reading only the `_id`s
+  from the earlier copy's start record to its finish record, or, for a copy
+  cut off, to the end of the day after its start. It is used for an
   artifact found cut off, and for a run's artifacts under `-replace`. New
   first, old second, as for jobs; an expired artifact's copy stays. Removing
   a job leaves rows that hold an artifact's ID.

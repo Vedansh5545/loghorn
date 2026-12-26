@@ -21,8 +21,9 @@ Use a release's own tag (`@v0.1.0`) to stay on one version, or `@nightly` for th
 build of `main`, which changes often. The action installs the `loghorn-ci` of the release
 it is used at.
 
-`loghorn import` reads the artifacts back. With a run ID it fetches the run's job log and
-the telemetry in its artifacts; with a folder, the files `loghorn collect` wrote:
+`loghorn import` reads the artifacts back. With a run ID it fetches one job's log (the
+first failed job's, or every job's with `-gh-all-jobs`) and the telemetry in the run's
+artifacts; with a folder, the files `loghorn collect` wrote:
 
 ```sh
 loghorn import -gh-run ID

@@ -180,8 +180,9 @@ type ImportResult struct {
 }
 
 // ReplacePath deletes the earlier copies of GitHub jobs and artifacts an
-// import stored again (import -replace, or an artifact cut off), taken on the socket only (POST): the body is a
-// ReplaceRequest, the answer a ReplaceResult once they are gone.
+// import stored again (import -replace, or an artifact cut off), taken on the
+// socket only (POST): the body is a ReplaceRequest, the answer a ReplaceResult
+// once they are gone.
 const ReplacePath = "/api/import/replace"
 
 // ReplaceRequest names the jobs and artifacts whose earlier copies go: a
