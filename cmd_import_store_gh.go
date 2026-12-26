@@ -597,6 +597,8 @@ func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, i
 	if ix != nil {
 		f.from = artifactSource{app: app, fill: runAttrs(run.Host, repo, jobs), skip: ix.runs}
 		if o.replace {
+			// Skip nothing: the earlier copy is deleted, so a capture left out
+			// because another artifact names its run ID would be lost.
 			f.from.skip = nil
 		}
 		var err error

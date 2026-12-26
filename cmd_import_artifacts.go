@@ -216,7 +216,7 @@ func expiredLine(n int) string {
 type artifactSource struct {
 	app  string
 	fill map[string]string // the run's vcs.* attributes
-	skip map[string]bool   // run IDs of captures already stored
+	skip map[string]bool   // run IDs of captures already stored, which grows as artifacts are; nil with -replace
 }
 
 // sendArtifact stores one artifact of run in the serve at path, with its
@@ -264,5 +264,10 @@ func sendArtifact(path string, run ghjob.RunRef, f fetchedArtifact, from artifac
 	}
 	n.logs += s.Logs
 	n.spans += s.Spans
+	if from.skip != nil {
+		for _, id := range s.RunIDs {
+			from.skip[id] = true // the finish record that lists it is stored
+		}
+	}
 	return s, nil
 }

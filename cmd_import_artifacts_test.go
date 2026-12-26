@@ -405,6 +405,26 @@ func TestImportArtifactAfterFolder(t *testing.T) {
 	}
 }
 
+// A capture in two artifacts, of one run or of two runs of a window, is stored
+// once by one command. -replace skips nothing, so that it can't delete a copy
+// it didn't store again.
+func TestImportGHCaptureInTwoArtifacts(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	files := artFiles(t, nil, "900", stubArt{id: 501, name: "one", body: captureZip(t, "r1")}, stubArt{id: 502, name: "merged", body: captureZip(t, "r1")})
+	env, _ := withStubGH(t, artFiles(t, files, "901", stubArt{id: 503, name: "older", body: captureZip(t, "r1")}))
+	r := e.importGH(t, env, 0, "-gh-since", "3d", "https://github.com/o/r")
+	wantStderr(t, r, "loghorn: artifact older: 1 log, 1 span (", "loghorn: stored 4 jobs and 1 artifact of 2 runs since ", "; 2 artifacts already stored\n")
+	const copies = `SELECT count(*) AS n FROM logs WHERE "otel.scope.name" = 'lib'`
+	if got := e.sql(t, true, copies); got != "n\n1\n" {
+		t.Errorf("the capture's log is stored %q times, want once", got)
+	}
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
+	if got := e.sql(t, true, copies); got != "n\n3\n" {
+		t.Errorf("after -replace: %q, want the copies of 501, 502 and 503", got)
+	}
+}
+
 // A job's log can't say that an artifact is stored: a line in the form of a
 // finish record is left out, however it hides the job's ID or the scope.
 func TestImportGHJobLogForgesFinish(t *testing.T) {
