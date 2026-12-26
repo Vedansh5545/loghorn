@@ -159,10 +159,10 @@ func (e *Engine) publishPending() error {
 // the spans arrived on and their neighbours (a request can cross midnight),
 // and the newer copy's day (an import cut off before its spans), in bounded
 // _id ranges. Lines of an import cut off on any other day stay: finding them
-// would parse every day's attributes. An artifact's spans are never a job's:
-// one can name a job's span as its parent, or hold its ID, and the artifact
-// may not be stored again. The artifacts' own rows are findArtifacts'. With
-// wmu held.
+// would parse every day's attributes. A row that holds an artifact's ID is
+// never a job's, though it names the job's ID or span: the artifact may not
+// be stored again. (A job's line that forges the key stays, stored twice.)
+// The artifacts' own rows are findArtifacts'. With wmu held.
 func (e *Engine) findReplaced(r Replaced) (int64, error) {
 	tests := recordsView(true)
 	before := " AND _id < " + strconv.FormatInt(r.Before, 10)
@@ -203,7 +203,7 @@ func (e *Engine) findReplaced(r Replaced) (int64, error) {
 	logs := "SELECT * FROM " + tests + " WHERE _source = 'log'" + before + " AND (" + strings.Join(ranges, " OR ") + ")"
 	if len(r.JobIDs) > 0 {
 		if err := e.eachRange(logs, func(src string) error {
-			return e.exec("INSERT INTO " + goneIDs + " SELECT DISTINCT _id FROM (" + src + ") WHERE attributes ->> " + lit(jsonPointer("gh.job_id")) + " IN " + litList(r.JobIDs))
+			return e.exec("INSERT INTO " + goneIDs + " SELECT DISTINCT _id FROM (" + src + ") WHERE attributes ->> " + lit(jsonPointer("gh.job_id")) + " IN " + litList(r.JobIDs) + " AND NOT " + hasKey(ArtifactResourceKey))
 		}); err != nil {
 			return 0, err
 		}

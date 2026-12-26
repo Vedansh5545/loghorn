@@ -518,17 +518,19 @@ func TestRemoveReplacedArtifactForged(t *testing.T) {
 }
 
 // Replacing a job leaves an artifact's spans that name the job's span as
-// their parent, or claim its ID: the artifact may not be stored again.
-func TestRemoveReplacedJobKeepsArtifactSpans(t *testing.T) {
+// their parent, or claim its ID, and its logs that hold the job's ID: the
+// artifact may not be stored again.
+func TestRemoveReplacedJobKeepsArtifact(t *testing.T) {
 	e := openFiles(t, t.TempDir(), nil)
 	defer e.Close()
 	mustImport(t, e, append(ghJob(t, "11", archDay, 100, "old"),
 		artSpan(t, "21", "d000000000000021", "a000000000000011", archDay<<32+200),
-		artSpan(t, "21", "a000000000000011", "", archDay<<32+201)))
+		artSpan(t, "21", "a000000000000011", "", archDay<<32+201),
+		artLog(t, "21", "x", `"gh.job_id":"11"`, archDay<<32+202)))
 	if n, err := e.RemoveReplaced(replaced11(archDay, 5000)); err != nil || n != 5 {
 		t.Fatalf("removed %d, %v; want 5", n, err)
 	}
-	rowsOnce(t, e, 2)
+	rowsOnce(t, e, 3)
 }
 
 // TestArtifactMarksTest: a log or a span that holds an artifact's ID, as a
