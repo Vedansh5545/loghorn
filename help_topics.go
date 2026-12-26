@@ -319,7 +319,8 @@ const focusHelp = `loghorn help focus: the focus: app, environment, branch; one 
 
 A focus narrows a query to one app's records in one environment and,
 optionally, one branch or one worktree (a repo and a branch). A page URL
-with no branch= reads every branch, and the records with none.
+that names a focus but no branch= reads every branch, and the records with
+none.
 
 In a git checkout, query reads the checkout's worktree when the URL has no
 focus: the app whose records came from that checkout, its most recently

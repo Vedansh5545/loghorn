@@ -535,7 +535,7 @@ func better(a, b locRow, host string) bool {
 // candidates is the worktrees of app (every app's for "") in env (every
 // env's for "") other than skip's, on any host, latest arrival first, at most
 // maxCandidates. A row naming neither repo nor branch is no worktree, as on
-// the page (isWorktree), and is left out.
+// a candidate, and is left out.
 func candidates(all []locRow, app, env string, skip *locRow, now time.Time) []Candidate {
 	type wsKey struct{ app, repo, branch string }
 	k := func(l locRow) wsKey {

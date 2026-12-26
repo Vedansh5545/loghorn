@@ -63,7 +63,7 @@ func nonGitDir(t *testing.T) string {
 	return socktest.Dir(t, "nogit")
 }
 
-// TestUIHelp: ui's help names the app, the environment and the worktree, and
+// TestUIHelp: ui's help names the app, the environment and the branch, and
 // no machine or runs.
 func TestUIHelp(t *testing.T) {
 	if !strings.Contains(uiUsage, "its app, its environment\nand its branch.") {

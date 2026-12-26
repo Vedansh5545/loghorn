@@ -17,8 +17,8 @@ left out of comparisons. `serve` loads the stored days when it starts.
 
 The header reads `<app> › <environment>`. The first row under *Filters* is **Branch**:
 `all` (the default), `(no branch)` or one branch, chosen from a searchable menu. Like
-the other query controls a pick waits for **Apply**, and with a branch chosen the From
-box offers "since this branch began". See
+the other query controls a pick waits for **Apply**, and with a named branch applied the
+From box offers "since this branch began". See
 [Environments and branches](focus.md#the-branch-row).
 
 The sidebar's Query tab holds the rest of the query: the mode, the view tabs, the time
