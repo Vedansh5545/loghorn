@@ -332,12 +332,12 @@ export function applyBranchPick() {
   return true;
 }
 
-// clearBranch goes back to all branches, dropping a waiting pick. The caller
-// runs the query.
+// clearBranch goes back to all branches, as a pick does: the caller runs the
+// query, which applies it. A Reset loads its lists first; were the focus
+// changed before its run, a query still in flight would rerun for the new
+// focus and write it into the history entry being left.
 export function clearBranch() {
-  waiting = null;
-  if (appliedBranch() === undefined) redrawRow();
-  else setBranch(undefined);
+  pickBranch(undefined);
 }
 
 // loadBranches fetches the branches of app in the focus's mode and

@@ -2038,9 +2038,9 @@ function switchMode(src, q) {
 
 // followURL follows Back or Forward to an entry in another mode, or to an
 // entry of this mode with another query, favorite or branch (a favorite
-// opened, a Reset, a view opened from a link): the URL's query, favorite and focus replace the
-// page's. Between entries of one trace (a focus on one of its spans) only
-// the span and focus follow.
+// opened, a Reset, a view opened from a link): the URL's query, favorite and
+// focus replace the page's. Between entries of one trace (a focus on one of
+// its spans) only the span and focus follow.
 async function followURL() {
   const p = new URLSearchParams(location.search);
   let q = {};
