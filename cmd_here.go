@@ -155,9 +155,9 @@ func hereText(env cliEnv, g identity.Git, inGit, tests bool, l located, cands []
 	}
 	if !inGit {
 		if tests {
-			line("focus", "default: most recently active test environment and worktree (tests)")
+			line("focus", "default: most recently active test environment, all branches (tests)")
 		} else {
-			line("focus", "default: most recently active environment and worktree")
+			line("focus", "default: most recently active environment, all branches")
 		}
 		line("url", "%s", u)
 		return

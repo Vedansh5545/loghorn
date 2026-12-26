@@ -70,7 +70,7 @@ func runUI(printOnly, tests bool, env cliEnv, cwd string) int {
 				if sess.Temp {
 					fmt.Fprintf(env.stderr, "loghorn: this checkout isn't in the import; opening %s\n", l.App)
 				} else {
-					fmt.Fprintf(env.stderr, "loghorn: nothing from this checkout yet; opening %s (run ui again if its records arrive under another app)\n", l.App)
+					fmt.Fprintf(env.stderr, "loghorn: nothing from this checkout yet; opening %s on all branches (run ui again if its records arrive under another app)\n", l.App)
 				}
 			}
 		}

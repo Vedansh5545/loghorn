@@ -27,7 +27,7 @@ func TestUIPrintInRepo(t *testing.T) {
 	}
 	// Nothing from the checkout yet: a note names the app opened.
 	f.step = "none"
-	if code, _, errs := uiRun(t, f.path, dir); code != 0 || !strings.Contains(errs, "nothing from this checkout yet; opening shop") {
+	if code, _, errs := uiRun(t, f.path, dir); code != 0 || !strings.Contains(errs, "nothing from this checkout yet; opening shop on all branches") {
 		t.Errorf("step none: exit %d, stderr %q", code, errs)
 	}
 }

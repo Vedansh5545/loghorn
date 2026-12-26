@@ -1306,8 +1306,8 @@ func TestQueryEndpointFocus(t *testing.T) {
 		}
 		return res
 	}
-	// No focus: the default, main's worktree.
-	if r := run(""); r.Matched != 2 {
+	// No focus: the default, every branch.
+	if r := run(""); r.Matched != 4 {
 		t.Errorf("no focus: %+v", r)
 	}
 	if r := run(`,"focus":{}`); r.Matched != 4 {
@@ -1515,8 +1515,8 @@ func TestAggregateFocusParam(t *testing.T) {
 		f.postJSON(t, "/api/aggregate", aggBody(append([]string{`"app":"shop-api"`, aSpans}, extra...)...), &got)
 		return got.Traces
 	}
-	if n := traces(); n != 2 { // the default focus: main
-		t.Errorf("no focus: %d traces; want 2", n)
+	if n := traces(); n != 3 { // the default focus: every branch
+		t.Errorf("no focus: %d traces; want 3", n)
 	}
 	if n := traces(`"focus":{}`); n != 3 {
 		t.Errorf("empty focus: %d traces; want 3", n)

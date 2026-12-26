@@ -131,8 +131,8 @@ func TestDefaultFocusStore(t *testing.T) {
 	if err != nil || f == nil {
 		t.Fatalf("%+v %v", f, err)
 	}
-	if got := f.Key(); got != devApp(query.WorktreeFocus("shop", nil, sp(shopRepo), sp("main"))).Key() {
-		t.Errorf("default = %s; want main's worktree", got)
+	if got := f.Key(); got != devApp(query.Focus{App: "shop"}).Key() || len(f.Constraints) != 1 {
+		t.Errorf("default = %s; want the environment alone", got)
 	}
 	f, err = s.DefaultFocus(context.Background(), "nope", false)
 	if f != nil || err != nil {
@@ -352,19 +352,24 @@ func envWorkspaces(now time.Time) []record.Record {
 	}
 }
 
+// envOnly reports whether f constrains the environment env and nothing else.
+func envOnly(f *query.Focus, env string) bool {
+	return f != nil && len(f.Constraints) == 1 && f.Env() == env
+}
+
 // TestDefaultFocusPrefersLocalDev: the default focus takes the newest local/dev
-// row's workspace and env over a newer gcp/staging row; an app with only
+// row's env over a newer gcp/staging row; an app with only
 // gcp/staging rows gets gcp/staging.
 func TestDefaultFocusPrefersLocalDev(t *testing.T) {
 	s := New(ModeHistorical)
 	defer s.Close()
 	addAll(s, envWorkspaces(time.Now().UTC().Truncate(time.Second)))
 	f, err := s.DefaultFocus(context.Background(), "shop", false)
-	if err != nil || f == nil || f.Env() != record.EnvDefault || strOf(f.Constraints[query.FacetBranch]) != "main" {
-		t.Errorf("shop default %+v, %v; want main, local/dev", f, err)
+	if err != nil || !envOnly(f, record.EnvDefault) {
+		t.Errorf("shop default %+v, %v; want local/dev alone", f, err)
 	}
 	f, err = s.DefaultFocus(context.Background(), "cart", false)
-	if err != nil || f == nil || f.Env() != envGCP {
+	if err != nil || !envOnly(f, envGCP) {
 		t.Errorf("cart default %+v, %v; want gcp/staging", f, err)
 	}
 }
@@ -468,16 +473,16 @@ func TestDefaultFocusByMode(t *testing.T) {
 	addAll(s, modeWorkspaces(time.Now().UTC().Truncate(time.Second)))
 	ctx := context.Background()
 	f, err := s.DefaultFocus(ctx, "shop", false)
-	if err != nil || f == nil || f.Tests || f.Env() != record.EnvDefault || strOf(f.Constraints[query.FacetBranch]) != "main" {
-		t.Errorf("shop app default %+v, %v; want main, local/dev", f, err)
+	if err != nil || !envOnly(f, record.EnvDefault) || f.Tests {
+		t.Errorf("shop app default %+v, %v; want local/dev alone", f, err)
 	}
 	f, err = s.DefaultFocus(ctx, "cart", false)
-	if err != nil || f == nil || f.Env() != envGCP {
+	if err != nil || !envOnly(f, envGCP) {
 		t.Errorf("cart app default %+v, %v; want gcp/staging", f, err)
 	}
 	f, err = s.DefaultFocus(ctx, "shop", true)
-	if err != nil || f == nil || !f.Tests || f.Env() != "local/test" || strOf(f.Constraints[query.FacetBranch]) != "fix-bids" {
-		t.Errorf("shop test default %+v, %v; want fix-bids, local/test, tests", f, err)
+	if err != nil || !envOnly(f, "local/test") || !f.Tests {
+		t.Errorf("shop test default %+v, %v; want local/test alone, tests", f, err)
 	}
 	// No test rows: the bare test mode, never app mode.
 	f, err = s.DefaultFocus(ctx, "cart", true)
@@ -580,7 +585,7 @@ func TestDefaultsRankByArrival(t *testing.T) {
 	})
 	ctx := context.Background()
 	f, err := s.DefaultFocus(ctx, "shop", false)
-	if err != nil || f == nil || f.Env() != record.EnvDefault {
+	if err != nil || !envOnly(f, record.EnvDefault) {
 		t.Errorf("default focus %+v, %v; want %s", f, err, record.EnvDefault)
 	}
 	res, err := s.Locate(ctx, LocateRequest{Repo: shopRepo, Branch: "main", Host: "laptop", App: "shop"})
@@ -618,7 +623,7 @@ func TestDefaultFocusFollowsArrival(t *testing.T) {
 	want := func(env string) {
 		t.Helper()
 		f, err := s.DefaultFocus(ctx, "shop", true)
-		if err != nil || f == nil || f.Env() != "local/"+env {
+		if err != nil || !envOnly(f, "local/"+env) {
 			t.Fatalf("default focus %+v, %v; want local/%s", f, err, env)
 		}
 	}
