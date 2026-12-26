@@ -1,6 +1,6 @@
 # Page URLs: app and dataset in the path — design
 
-Date: 2026-12-26. Status: draft, for the user's review.
+Date: 2026-12-26. Status: approved by the user 2026-12-26.
 
 Built after `2026-12-26-branch-row-design.md`, which takes the worktree out
 of the page's focus. This spec assumes it.

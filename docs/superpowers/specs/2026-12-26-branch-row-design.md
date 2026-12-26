@@ -1,6 +1,6 @@
 # Branch row: the worktree leaves the header — design
 
-Date: 2026-12-26. Status: draft, for the user's review.
+Date: 2026-12-26. Status: approved by the user 2026-12-26.
 
 Amends `2026-12-08-focus-env-design.md`: the page's focus becomes mode,
 app and environment. The worktree is no longer a level of it.
