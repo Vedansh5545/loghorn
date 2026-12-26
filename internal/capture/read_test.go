@@ -241,9 +241,11 @@ func TestReadLongLine(t *testing.T) {
 // A line that zips to a few KB must not decode to gigabytes.
 func TestReadManyValues(t *testing.T) {
 	one := line(t, logsReq(nil, "", logRec("one")))
+	nested := strings.Repeat("[", 9000) + strings.Repeat("]", 9000) // json allows 10,000
 	for name, bad := range map[string]string{
-		"records": `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{}` + strings.Repeat(",{}", maxObjects) + "]}]}]}\n",
-		"numbers": `{"resourceMetrics":[],"x":[0` + strings.Repeat(",0", maxValues+1) + "]}\n",
+		"nested lists": `{"resourceMetrics":[],"x":[` + nested + strings.Repeat(","+nested, maxValues/9000) + "]}\n",
+		"records":      `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{}` + strings.Repeat(",{}", maxObjects) + "]}]}]}\n",
+		"numbers":      `{"resourceMetrics":[],"x":[0` + strings.Repeat(",0", maxValues+1) + "]}\n",
 	} {
 		got, st := readBody(t, bad+one, Options{})
 		if m := messages(t, got.logs); !slices.Equal(m, []string{"one"}) || st.LinesSkipped != 1 {

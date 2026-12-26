@@ -44,9 +44,10 @@ var maxLine = 128 << 20
 
 // A decoded line takes memory for each value in it, however short: an empty
 // log record is 3 bytes of a line and about 400 once decoded. So a line may
-// hold maxObjects objects and maxValues values in lists and objects, which
-// bounds it near 1 GB. Both are counted by their punctuation, also where a
+// hold maxObjects objects, and maxValues lists and further values in them,
+// which bounds it near 1 GB. All are counted by their punctuation, also where a
 // string holds it, and are far more than the receiver's 16 MiB requests need.
+// Lists count by themselves: nested ones need no comma.
 const (
 	maxObjects = 2_000_000
 	maxValues  = 8_000_000
@@ -54,7 +55,7 @@ const (
 
 // tooMany says whether a line holds more than maxObjects or maxValues.
 func tooMany(b []byte) bool {
-	return bytes.Count(b, []byte("{")) > maxObjects || bytes.Count(b, []byte(",")) > maxValues
+	return bytes.Count(b, []byte("{")) > maxObjects || bytes.Count(b, []byte(","))+bytes.Count(b, []byte("[")) > maxValues
 }
 
 // Options says what Read changes and leaves out.

@@ -102,7 +102,7 @@ folder it reads regular files only and follows no links.
 - **A last line with no newline** was cut off by a kill: it is ignored.
 - **A line that doesn't decode, or is longer than 128 MiB** (the receiver
   takes 16 MiB bodies, and JSON is larger than protobuf), is skipped and
-  counted. So is one with over 2 million objects or 8 million values, which
+  counted. So is one with over 2 million objects or 8 million lists and values, which
   could zip to a few KB and take gigabytes of memory to decode. The rest of
   the file is read.
 - **Metrics** are counted with `otlp.CountRecords` and dropped.
