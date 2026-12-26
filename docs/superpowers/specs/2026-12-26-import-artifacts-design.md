@@ -160,7 +160,8 @@ rate limit stops the fetching, and what was fetched is stored, as today.
 `ghBudget` counts artifacts and job logs together.
 
 - An artifact costs the larger of its download and its telemetry unzipped.
-  Job logs are counted unzipped too, so the limit means one thing.
+  Job logs are counted unzipped too, so the limit means one thing. The
+  ranges read to look inside a large one are added, telemetry or not.
 - Within a run, job logs are fetched first, then artifacts, smallest first.
 - An artifact is taken whole or not at all. One whose download is over what
   is left isn't downloaded. After the download, the sizes the zip states

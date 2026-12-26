@@ -41,7 +41,6 @@ type artifactCounts struct {
 	stored   int
 	skipped  int // already stored
 	expired  int
-	unread   int  // left out at the -gh-max-mb limit
 	left     int  // not reached because of GitHub's rate limit
 	unlisted bool // the rate limit stopped the listing, so how many are left isn't known
 	logs     int
@@ -52,7 +51,6 @@ func (n *artifactCounts) add(o artifactCounts) {
 	n.stored += o.stored
 	n.skipped += o.skipped
 	n.expired += o.expired
-	n.unread += o.unread
 	n.left += o.left
 	n.unlisted = n.unlisted || o.unlisted
 	n.logs += o.logs
@@ -75,7 +73,8 @@ func artifactIndex(o importOpts, path string) (*importIndex, error) {
 // overLimit says an artifact doesn't fit in what is left of -gh-max-mb.
 type overLimit struct {
 	cost     int64
-	unzipped bool // cost is its telemetry's size, not the download's
+	unzipped bool  // cost is its telemetry's size, not the download's
+	probed   int64 // what looking into it downloads besides
 }
 
 func (overLimit) Error() string { return "over the -gh-max-mb limit" }
@@ -126,7 +125,6 @@ func fetchArtifacts(run ghjob.RunRef, ix importIndex, o importOpts, dir string, 
 			n.left = len(todo) - i
 			return got, n, errRateLimit
 		case errors.As(err, &over):
-			n.unread++
 			again := ""
 			if !o.temp {
 				again = continueHint(o.replace) // -temp stores nothing to continue from
@@ -150,14 +148,22 @@ func fetchArtifact(run ghjob.RunRef, a ghjob.Artifact, dir string, budget *ghBud
 	if a.Size > budget.left() {
 		return f, overLimit{cost: a.Size}
 	}
+	var probed int64
 	if a.Size > probeOver {
-		found, sure, err := capture.Probe(ghjob.ArtifactReader(run, a), a.Size, probeEntries)
+		r := ghjob.ArtifactReader(run, a)
+		found, sure, err := capture.Probe(r, a.Size, probeEntries)
+		if probed = r.Fetched(); probed > 0 {
+			budget.addArtifact(probed)
+		}
 		switch {
 		case errors.Is(err, ghjob.ErrRange): // ranges aren't answered: download it
 		case err != nil:
 			return f, err
 		case sure && !found:
 			return f, nil
+		}
+		if a.Size > budget.left() {
+			return f, overLimit{cost: a.Size, probed: probed}
 		}
 	}
 	path := filepath.Join(dir, "artifact-"+strconv.FormatInt(a.ID, 10)+".zip")
@@ -183,7 +189,7 @@ func fetchArtifact(run ghjob.RunRef, a ghjob.Artifact, dir string, budget *ghBud
 	}
 	switch {
 	case !fits:
-		return f, overLimit{cost: size, unzipped: true}
+		return f, overLimit{cost: size, unzipped: true, probed: probed}
 	case !empty:
 		f.path, f.bytes = path, size
 	}
@@ -199,7 +205,7 @@ func artifactLimitWarning(name string, over overLimit, b *ghBudget, again string
 		size += " unzipped"
 	}
 	s := fmt.Sprintf("loghorn: warning: artifact %s (%s) not read: ", name, size)
-	if over.cost > int64(b.max) {
+	if over.cost+over.probed > int64(b.max) {
 		return s + fmt.Sprintf("it is larger than the whole -gh-max-mb limit of %d MB; raise it, or 0 for no limit\n", b.max>>20)
 	}
 	return s + fmt.Sprintf("%s of %s were downloaded, and it would pass the -gh-max-mb limit (raise it, or 0 for no limit)%s\n",

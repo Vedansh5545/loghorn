@@ -166,25 +166,34 @@ const rangeChunk = 64 << 10
 // ArtifactReader reads a's zip by range requests, so its list of files can be
 // seen without downloading it. It fetches chunks of 64 KiB counted from the
 // end, where a zip keeps that list, and keeps every chunk it fetched.
-func ArtifactReader(r RunRef, a Artifact) io.ReaderAt {
-	return &artifactReader{run: r, id: a.ID, size: a.Size, chunks: map[int64][]byte{}}
+func ArtifactReader(r RunRef, a Artifact) *RangeReader {
+	return &RangeReader{run: r, id: a.ID, size: a.Size, chunks: map[int64][]byte{}}
 }
 
-type artifactReader struct {
+// RangeReader is an artifact's zip read by range requests (ArtifactReader).
+type RangeReader struct {
 	run      RunRef
 	id, size int64
 
-	mu     sync.Mutex // ReadAt may be called concurrently
-	chunks map[int64][]byte
+	mu      sync.Mutex // ReadAt may be called concurrently
+	chunks  map[int64][]byte
+	fetched int64
+}
+
+// Fetched is how many bytes were downloaded, those of a wrong answer included.
+func (z *RangeReader) Fetched() int64 {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.fetched
 }
 
 // start is where chunk k begins; chunk 0 ends the file, and the last one may
 // be short.
-func (z *artifactReader) start(k int64) int64 {
+func (z *RangeReader) start(k int64) int64 {
 	return max(z.size-(k+1)*rangeChunk, 0)
 }
 
-func (z *artifactReader) ReadAt(p []byte, off int64) (int, error) {
+func (z *RangeReader) ReadAt(p []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, fmt.Errorf("artifact %d: negative offset", z.id)
 	}
@@ -227,11 +236,12 @@ func (z *artifactReader) ReadAt(p []byte, off int64) (int, error) {
 }
 
 // fetch reads the adjoining chunks high down to low in one request.
-func (z *artifactReader) fetch(high, low int64) error {
+func (z *RangeReader) fetch(high, low int64) error {
 	from, to := z.start(high), z.size-low*rangeChunk // [from, to)
 	var buf bytes.Buffer
 	w := &capWriter{w: &buf, left: to - from + 1} // one byte over shows a longer answer
 	err := streamArtifact(w, z.run, z.id, "-H", fmt.Sprintf("Range: bytes=%d-%d", from, to-1))
+	z.fetched += w.n
 	switch {
 	case w.over || w.n > to-from:
 		return fmt.Errorf("artifact %d: %w", z.id, ErrRange)

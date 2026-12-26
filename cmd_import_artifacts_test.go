@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -257,6 +258,43 @@ func TestImportGHArtifactLimit(t *testing.T) {
 		}
 		wantStderr(t, e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-max-mb", "0"), "loghorn: artifact bomb: 1 log")
 	})
+}
+
+// What looking into an artifact downloads counts too.
+func TestImportGHArtifactProbeCounts(t *testing.T) {
+	plain := zipOf(t, "app.bin", noise(3<<19))
+	tel := zipOf(t, "app.bin", noise(3<<19), "l.jsonl", telLines(t, telLogs(nil, "lib", telLog("one"))))
+	env, dir := withStubGH(t, artFiles(t, nil, "900", stubArt{id: 501, name: "plain", body: plain}, stubArt{id: 502, name: "tel", body: tel}))
+	t.Setenv("PATH", strings.TrimPrefix(env[0], "PATH="))
+	run := ghjob.RunRef{Host: "github.com", Repo: "o/r", Run: "900"}
+	b := &ghBudget{max: 100 << 20}
+	f, err := fetchArtifact(run, ghjob.Artifact{ID: 501, Name: "plain", Size: int64(len(plain))}, t.TempDir(), b)
+	if err != nil || f.path != "" {
+		t.Fatalf("without telemetry: %+v, %v", f, err)
+	}
+	probe := b.used
+	if probe < 64<<10 || probe > 256<<10 || b.what() != "job logs and artifacts" {
+		t.Errorf("%d bytes of %s counted for the look inside", probe, b.what())
+	}
+	// It fits before the look inside and not after it, now or ever.
+	a := ghjob.Artifact{ID: 502, Name: "tel", Size: int64(len(tel))}
+	b = &ghBudget{max: len(tel) + 1000}
+	resetCalls(t, dir)
+	_, err = fetchArtifact(run, a, t.TempDir(), b)
+	var over overLimit
+	if !errors.As(err, &over) || b.used > b.max {
+		t.Fatalf("err %v, %d bytes used of %d; want an overLimit", err, b.used, b.max)
+	}
+	if n, ranges := stubCalls(t, dir, "/zip"), strings.Count(readFile(t, filepath.Join(dir, "calls")), "range "); n != ranges {
+		t.Errorf("downloaded past the limit: %d requests, %d for a range", n, ranges)
+	}
+	if w := artifactLimitWarning(a.Name, over, b, continueHint(false)); !strings.Contains(w, "it is larger than the whole -gh-max-mb limit") {
+		t.Errorf("warning %q; importing again would not help", w)
+	}
+	b = &ghBudget{max: 100 << 20}
+	if f, err = fetchArtifact(run, a, t.TempDir(), b); err != nil || f.path == "" || b.used <= len(tel) {
+		t.Errorf("with room: %+v, %v, %d bytes counted", f, err, b.used)
+	}
 }
 
 // GitHub's rate limit at an artifact keeps what was fetched and says what is

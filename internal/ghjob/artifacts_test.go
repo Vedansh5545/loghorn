@@ -204,6 +204,9 @@ func TestArtifactReaderRanges(t *testing.T) {
 	if len(*calls) != 2 {
 		t.Fatalf("a kept chunk was fetched again: %q", *calls)
 	}
+	if r.Fetched() != int64(len(data)) {
+		t.Errorf("fetched %d bytes of %d", r.Fetched(), len(data))
+	}
 	if n, err := r.ReadAt(make([]byte, 1), int64(len(data))); n != 0 || err != io.EOF {
 		t.Errorf("past the end: %d, %v", n, err)
 	}
@@ -232,6 +235,9 @@ func TestArtifactReaderWholeFile(t *testing.T) {
 	}
 	if accepted > 65_537 {
 		t.Errorf("accepted %d bytes", accepted)
+	}
+	if r.Fetched() != int64(accepted) {
+		t.Errorf("fetched %d bytes, want the %d of the wrong answer", r.Fetched(), accepted)
 	}
 }
 

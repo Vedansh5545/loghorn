@@ -262,8 +262,8 @@ artifacts together, with a warning that says what was left out; `-gh-max-mb N` c
 the limit (0 removes it). One limit covers the whole import. A run's job logs come first,
 then its artifacts, smallest first. The limit is checked before each job log, so the last
 one can take it past. An artifact costs the larger of its download and its telemetry
-unzipped, and is read whole or not at all; one larger than the whole limit is left out
-every time until you raise the limit.
+unzipped, plus what was read to look into it (below), and is read whole or not at all; one
+larger than the whole limit is left out every time until you raise the limit.
 
 A GitHub log's lines are records of the `github-actions` stream: GitHub's
 `##[error]`, `##[warning]`, `##[notice]` and `##[debug]` markers become their severity,

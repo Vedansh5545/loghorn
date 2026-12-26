@@ -40,7 +40,7 @@ const maxGHMaxMB = math.MaxInt >> 20
 // trace's and -gh-all-jobs' alike, a log fetched again included, are checked
 // before each download, so the last one can take it past max. An artifact is
 // taken only if it fits, and costs the larger of its download and its
-// unzipped telemetry.
+// unzipped telemetry, plus what was read to look into it.
 type ghBudget struct {
 	max       int  // 0 = no limit
 	used      int  // bytes counted
