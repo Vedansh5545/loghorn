@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ALL_ENVS, DEV_APP, DEV_TEST, ENV_FILTER_MIN, FOCUS_FACETS, envList, filterEnvs, defaultEnv, pickEnv, envFromParams, testsFromParams, namesMode, dropLegacyFocus, isWorktree, nextFocus, worktreeLabels } from "../static/envs.js";
+import { ALL_ENVS, DEV_APP, DEV_TEST, ENV_FILTER_MIN, FOCUS_FACETS, envList, filterEnvs, defaultEnv, pickEnv, envFromParams, testsFromParams, namesMode, dropLegacyFocus, nextFocus } from "../static/envs.js";
 
 test("constants", () => {
   assert.equal(ALL_ENVS, "*");
@@ -89,45 +89,16 @@ test("dropLegacyFocus drops host, commit, and service beside app", () => {
   assert.equal(dropLegacyFocus(q), false);
   assert.equal(q.toString(), "service=shop");
 });
-test("FOCUS_FACETS are env, repo, branch", () => {
-  assert.deepEqual(FOCUS_FACETS, ["env", "repo", "branch"]);
+test("FOCUS_FACETS are env, branch", () => {
+  assert.deepEqual(FOCUS_FACETS, ["env", "branch"]);
 });
-const wt = { env: "local/dev", repo: "r", branch: "main" };
 const at = (constraints, tests = false) => ({ tests, constraints });
-test("picking a mode clears env and worktree, keeps the app", () => {
-  const f = nextFocus({ tests: false, constraints: { env: "local/dev", repo: "r", branch: "b" } }, "tests", true, []);
-  assert.equal(f.tests, true);
-  assert.deepEqual(f.constraints, {});
-  assert.deepEqual(nextFocus(at(wt, true), "tests", false, []), at({}));
+test("nextFocus: a mode clears the environment and the branch", () => {
+  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: "main" }), "tests", true), at({}, true));
+  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: null }, true), "tests", false), at({}));
 });
-test("nextFocus: All environments clears the worktree", () => {
-  assert.deepEqual(nextFocus(at(wt), "env", ALL_ENVS, []), at({ env: "*" }));
-});
-test("nextFocus: env and worktree picks keep the mode", () => {
-  assert.deepEqual(nextFocus(at(wt, true), "env", ALL_ENVS, []), at({ env: "*" }, true));
-  assert.deepEqual(nextFocus(at(wt, true), "worktree", null, []), at({ env: "local/dev" }, true));
-});
-test("nextFocus: a new env keeps a worktree it lists, drops one it lacks", () => {
-  assert.deepEqual(nextFocus(at(wt), "env", "gcp/staging", [{ values: { repo: "r", branch: "main" } }]), at({ env: "gcp/staging", repo: "r", branch: "main" }));
-  assert.deepEqual(nextFocus(at(wt), "env", "gcp/staging", []), at({ env: "gcp/staging" }));
-  assert.deepEqual(nextFocus(at(wt), "env", "gcp/staging", [{ values: { repo: "r2", branch: "main" } }]), at({ env: "gcp/staging" }));
-  assert.deepEqual(nextFocus(at({ env: "local/dev", repo: null, branch: "x" }), "env", "gcp/staging", [{ values: { repo: null, branch: "x" } }]), at({ env: "gcp/staging", repo: null, branch: "x" }));
-  assert.deepEqual(nextFocus(at({ env: "*" }), "env", "gcp/staging", [{ values: { repo: "r", branch: "main" } }]), at({ env: "gcp/staging" }));
-});
-test("nextFocus: a worktree sets repo and branch, All worktrees clears them", () => {
-  assert.deepEqual(nextFocus(at(wt), "worktree", { repo: null, branch: "x" }, []), at({ env: "local/dev", repo: null, branch: "x" }));
-  assert.deepEqual(nextFocus(at(wt), "worktree", { branch: "x" }, []), at({ env: "local/dev", repo: null, branch: "x" }));
-  assert.deepEqual(nextFocus(at(wt), "worktree", null, []), at({ env: "local/dev" }));
-});
-test("worktreeLabels adds the repo where branches repeat", () => {
-  const pairs = [{ values: { repo: "https://h/x/r1.git", branch: "main" } }, { values: { repo: "git@h:x/r2", branch: "main" } }, { values: { repo: "r1", branch: null } }];
-  assert.deepEqual(worktreeLabels(pairs), ["main · r1", "main · r2", "(no branch)"]);
-  assert.deepEqual(worktreeLabels([{ values: { repo: "r1", branch: "main" } }]), ["main"]);
-});
-test("isWorktree needs a repo or a branch", () => {
-  assert.equal(isWorktree({ repo: null, branch: null }), false);
-  assert.equal(isWorktree({}), false);
-  assert.equal(isWorktree({ repo: "r", branch: null }), true);
-  assert.equal(isWorktree({ repo: null, branch: "b" }), true);
-  assert.equal(isWorktree(null), false);
+test("nextFocus: an environment keeps the mode and clears the branch", () => {
+  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: "main" }), "env", "gcp/staging"), at({ env: "gcp/staging" }));
+  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: null }, true), "env", ALL_ENVS), at({ env: "*" }, true));
+  assert.deepEqual(nextFocus(null, "env", "local/dev"), at({ env: "local/dev" }));
 });

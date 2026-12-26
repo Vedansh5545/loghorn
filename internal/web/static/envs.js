@@ -73,8 +73,8 @@ export function namesMode(p) {
 
 // LEGACY_KEYS are the focus parameters an older page wrote, read for one
 // release and dropped: run and at (runs are gone), tests (testsFromParams
-// reads it as a mode first), and host and commit (the focus is env, repo
-// and branch now).
+// reads it as a mode first), and host and commit (the focus is env and
+// branch now; repo is ignored where it is read, focusFromParams).
 const LEGACY_KEYS = ["run", "at", "tests", "host", "commit"];
 
 // dropLegacyFocus deletes the legacy focus keys from p (URL parameters or a
@@ -97,76 +97,18 @@ export function dropLegacyFocus(p) {
   return dropped;
 }
 
-// ---- the worktree box ----
+// ---- the focus ----
 
-// FOCUS_FACETS are the facets a focus constrains, in the order the URL
-// writes them: the environment, then the worktree (repo and branch).
-export const FOCUS_FACETS = ["env", "repo", "branch"];
+// FOCUS_FACETS are the facets the page's focus constrains, in the order the
+// URL writes them.
+export const FOCUS_FACETS = ["env", "branch"];
 
-const val = (v) => (v === undefined ? null : v);
-const hasKey = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
-
-// isWorktree reports whether a pair's values name a worktree: a repo or a
-// branch. Records with neither are no worktree and are never listed.
-export function isWorktree(values) {
-  return !!values && (val(values.repo) !== null || val(values.branch) !== null);
-}
-
-// sameWorktree reports whether focus f names exactly values' repo and
-// branch (NULL equal to NULL).
-function sameWorktree(f, values) {
-  return hasKey(f, "repo") && hasKey(f, "branch") && f.repo === val(values.repo) && f.branch === val(values.branch);
-}
-
-// nextFocus is the focus ({tests, constraints}) after a pick in the ordered
-// group: mode, (app,) environment, worktree. part is "tests" (value: true
-// for Tests, false for App), "env" (value: an env, or ALL_ENVS) or
-// "worktree" (value: a pair's values {repo, branch}, or null for All
-// worktrees). worktrees are the new env's listed pairs ({values}). A mode
-// clears the environment (the new mode's default applies) and the
-// worktree; All environments clears the worktree; a new env keeps it only
-// when worktrees list it; a worktree sets both repo and branch, a missing
-// one as NULL. Every pick but a mode keeps the mode.
-export function nextFocus(focus, part, value, worktrees) {
-  const tests = !!(focus && focus.tests);
-  const f = (focus && focus.constraints) || {};
-  const out = {};
-  if (part === "tests") return { tests: !!value, constraints: out };
-  const result = { tests, constraints: out };
-  if (part === "env") {
-    out.env = value;
-    if (value === ALL_ENVS) return result;
-    if ((hasKey(f, "repo") || hasKey(f, "branch")) && (worktrees || []).some((p) => p && sameWorktree(f, p.values || {}))) {
-      out.repo = f.repo;
-      out.branch = f.branch;
-    }
-    return result;
-  }
-  if (hasKey(f, "env")) out.env = f.env;
-  if (value) {
-    out.repo = val(value.repo);
-    out.branch = val(value.branch);
-  }
-  return result;
-}
-
-// repoName is a repo URL's last path element without .git.
-export function repoName(repo) {
-  if (repo === null || repo === undefined) return "(no repo)";
-  const parts = String(repo).replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/);
-  return parts[parts.length - 1] || String(repo);
-}
-
-// worktreeLabels labels each of pairs (worktrees only: see isWorktree): its
-// branch, or "(no branch)"; where two listed pairs share a branch, " · " and
-// the repo's name follow.
-export function worktreeLabels(pairs) {
-  const branch = (p) => val(p.values.branch);
-  const n = new Map();
-  for (const p of pairs) n.set(branch(p), (n.get(branch(p)) || 0) + 1);
-  return pairs.map((p) => {
-    const b = branch(p);
-    const s = b === null ? "(no branch)" : String(b);
-    return n.get(b) > 1 ? s + " · " + repoName(p.values.repo) : s;
-  });
+// nextFocus is the focus ({tests, constraints}) after a pick in the header's
+// ordered group: mode, (app,) environment. part is "tests" (value: true for
+// Tests, false for App) or "env" (value: an env, or ALL_ENVS). A mode clears
+// the environment (the new mode's default applies); an environment keeps the
+// mode; both clear the branch.
+export function nextFocus(focus, part, value) {
+  if (part === "tests") return { tests: !!value, constraints: {} };
+  return { tests: !!(focus && focus.tests), constraints: { env: value } };
 }

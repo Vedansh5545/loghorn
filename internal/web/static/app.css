@@ -162,14 +162,6 @@ select, input, button { font: inherit; color: var(--fg); background: var(--input
 button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
 .banner { margin: 8px 0; padding: 8px 10px; border-radius: 4px; color: var(--err-fg); background: var(--err-bg); white-space: pre-wrap; overflow-wrap: anywhere; }
-.focus-banner { margin: 8px 0; padding: 6px 10px; border-radius: 4px; color: var(--bad-fg); background: var(--bad-bg); font-size: 12.5px; }
-.focus-banner code { font-size: 12px; word-break: break-all; }
-/* Text, the recipe folded away, and the dismiss link at the right. */
-.focus-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.fb-how { flex: 1 1 auto; }
-.fb-how summary { cursor: pointer; }
-.fb-how[open] { flex-basis: 100%; order: 3; }
-.fb-hide { margin-left: auto; font-size: 12px; }
 .empty { color: var(--fg); font-weight: bold; padding: 24px 0; }
 /* Only the app name is bold in the empty result's note, when it has one. */
 #no-records:has(strong) { font-weight: normal; }
@@ -217,7 +209,7 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .ctx-msg { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ctx-detail { margin: 2px 0 6px 16px; }
 .ctx-more { display: block; margin: 2px 0; font-size: 11px; padding: 0 8px; color: var(--muted); }
-/* The header: the title and the focus path (app › environment › worktree,
+/* The header: the title and the focus path (mode › app › environment,
    boxed as one group), then the result's counts and its actions, the
    favorite heart last. The results part wraps under the path when the window is narrow. */
 .top { align-items: center; flex-wrap: wrap; column-gap: 16px; }
@@ -238,9 +230,6 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
    canvas, or under All apps) room for its longest fixed option, All
    environments. */
 .ctx-path #env { flex: none; width: 19ch; max-width: none; }
-/* The worktree box, likewise: fullTitle's measure of the chosen worktree
-   (capped by the path's max-width), else room for "All worktrees". */
-.ctx-path #worktree { flex: none; width: 15ch; }
 #env-filter { flex: none; width: 10ch; margin-left: 2px; padding: 1px 4px; font-size: 12px; }
 @media (max-width: 1100px) { .ctx-path select { max-width: 16ch; } }
 .summary { flex: 1 1 auto; min-width: 0; font-size: 13.5px; }
@@ -287,6 +276,9 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .field-opt:hover, .field-opt.active { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
 .fo-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 12.5px; }
 .fo-type { flex: none; color: var(--muted); font-size: 11.5px; }
+.field-sep { border-top: 1px solid var(--line); margin: 3px 0; }
+.field-more { padding: 1px 8px; color: var(--muted); font-size: 11.5px; }
+#branch { min-width: 0; font-family: var(--mono); font-size: 12.5px; text-overflow: ellipsis; }
 .inline-error { color: var(--err-fg); }
 .link { border: none; background: transparent; color: var(--accent); padding: 3px 4px; }
 .panel-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }

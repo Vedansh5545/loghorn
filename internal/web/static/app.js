@@ -9,8 +9,10 @@ import { MAX_IDS, aggToFilters, badPrefix, legacyView, normTrace, parseIds, seed
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { DEFAULT_FAV, appLabel, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
+import { branchFromParams } from "./branches.js";
+import { placeUnder } from "./branchrow.js";
 import { dropLegacyFocus, testsFromParams } from "./envs.js";
-import { adoptDefault, adoptEnv, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, hideBranchBanner, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
+import { adoptDefault, adoptEnv, applyBranchPick, appliedBranch, clearBranch, currentBranch, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, loadBranches, loadEnvs, renderBranches, renderEnvs, setFocusFromURL, shortLocal, shownBranch, syncBranchRow, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -698,28 +700,18 @@ function syncRangeControl(which, value, presets) {
 const FROM_PRESETS = ["15m", "1h", "24h", "all"];
 const TO_PRESETS = ["now"];
 
-// checkoutStart is the chosen worktree and the time of its first record
-// ({name, first}), or null under All worktrees or when it has no time.
-function checkoutStart() {
-  const w = currentWorktree();
-  const first = w && timeSet(w.first);
-  if (!first) return null;
-  const v = w.values || {};
-  return { first, name: v.branch || v.repo || "this worktree" };
-}
-
-// syncCheckout enables From's "since this checkout began" when a worktree
-// is chosen, and names the worktree and time in its title.
-function syncCheckout() {
-  const opt = document.querySelector('#from option[value="checkout"]');
-  if (!opt) return;
-  const t = checkoutStart();
-  opt.disabled = !t;
-  opt.title = t ? t.name + ", first record " + t.first : "choose a worktree first";
+// syncBranchStart enables From's "since this branch began" when the applied
+// branch has a first record, and names the branch and time in its title.
+function syncBranchStart() {
+  const opt = document.querySelector('#from option[value="branch"]');
+  const b = currentBranch();
+  const first = b ? timeSet(b.first) : "";
+  opt.disabled = !first;
+  opt.title = first ? b.value + ", first record " + first : "choose a branch first";
 }
 
 function syncBar() {
-  syncCheckout();
+  syncBranchStart();
   syncMode();
   renderApps();
   renderFavList();
@@ -741,11 +733,12 @@ function rangeChanged(which) {
     agoChanged(which);
     return;
   }
-  if (which === "from" && sel.value === "checkout") {
-    const t = checkoutStart();
-    if (t) {
-      state.range.from = t.first;
-      syncRangeControl("from", t.first, FROM_PRESETS);
+  if (which === "from" && sel.value === "branch") {
+    const b = currentBranch();
+    const first = b ? timeSet(b.first) : "";
+    if (first) {
+      state.range.from = first;
+      syncRangeControl("from", first, FROM_PRESETS);
       markPending(true);
     } else {
       syncRangeControl("from", state.range.from || DEFAULT_FROM, FROM_PRESETS);
@@ -811,15 +804,11 @@ function wireBar() {
     $("fav-filter").value = "";
     renderFavList();
   });
-  $("focus-banner-hide").addEventListener("click", hideBranchBanner);
   $("fav-hidden").addEventListener("click", () => {
     hiddenOpen = !hiddenOpen;
     renderFavList();
   });
   $("from").addEventListener("change", () => rangeChanged("from"));
-  $("from").addEventListener("mousedown", syncCheckout);
-  $("worktree").addEventListener("change", syncCheckout);
-  new MutationObserver(syncCheckout).observe($("worktree"), { childList: true });
   wireCopyLink();
   $("to").addEventListener("change", () => rangeChanged("to"));
   $("from-custom").addEventListener("change", () => customChanged("from"));
@@ -869,6 +858,7 @@ function syncView() {
   for (const s of document.querySelectorAll("[data-views]")) {
     s.hidden = !s.dataset.views.split(" ").includes(state.view);
   }
+  syncBranchRow(state.view);
   syncSortRow();
   $("table").hidden = state.view === "graph";
   $("graph").hidden = state.view !== "graph";
@@ -1465,8 +1455,8 @@ let listsSeq = 0;
 
 // loadLists fetches the app's environments first and adopts one (so the
 // rest load in it), then the apps of the mode and range, the favorites of
-// the mode, app and range (uncounted) and the worktrees, and redraws the
-// header and the favorites list; the favorites' counts follow once no
+// the mode, app and range (uncounted) and the branches, and redraws the
+// header, the Branch row and the favorites list; the favorites' counts follow once no
 // query is in flight (maybeFavCounts), so a query never waits for them nor
 // shares DuckDB with them. It returns false when
 // a newer call superseded this one (its answer is dropped).
@@ -1477,26 +1467,17 @@ async function loadLists() {
   const e = await loadEnvs(app, mine);
   if (mine !== listsSeq || e === null) return false;
   // The key a result drawn so far belongs to; with no focus yet, the
-  // server's default (its default env, the latest worktree) in app mode,
-  // the mode alone in test mode.
+  // server's default (its default env) in app mode, the mode alone in test
+  // mode.
   const before = resultKey();
   const envChanged = adoptEnv(app, e);
-  let w0 = null;
-  let adopted = false;
-  if (needsDefault(app)) {
-    // No focus yet, or only the env adoptEnv just made: name the latest
-    // worktree of that env before the favorites load, so they
-    // count the focus the page shows.
-    w0 = await loadWorktrees(app, mine);
-    if (mine !== listsSeq || w0 === null) return false;
-    adopted = adoptDefault(app, w0);
-  }
-  const [a, f, w] = await Promise.all([
+  adoptDefault(app); // before the favorites load, so they count the focus the page shows
+  const [a, f, b] = await Promise.all([
     api("GET", "/api/apps?" + rangeQuery() + testsParam()),
     api("GET", "/api/favorites?" + favQuery() + "&counts=0"),
-    w0 || loadWorktrees(app, mine),
+    loadBranches(app, mine),
   ]);
-  if (mine !== listsSeq || w === null) return false;
+  if (mine !== listsSeq || b === null) return false;
   apps = a && Array.isArray(a.apps) ? a.apps : [];
   favs = f && Array.isArray(f.favorites) ? f.favorites : [];
   // A remembered favorite since deleted closes; its query stays.
@@ -1507,9 +1488,9 @@ async function loadLists() {
     }
     restoredFav = null;
   }
-  // With no focus in app mode the server applied its default, its default
-  // env and the most recently active worktree; the page now names it, and a
-  // result already drawn for the default belongs to the adopted focus too.
+  // With no focus in app mode the server applied its default env; the page
+  // now names it, and a result already drawn for the default belongs to the
+  // adopted focus too.
   // An env the requests did not carry (an old or retired one, or test
   // mode's default, which requests carry only once adopted) means a result
   // drawn so far is of another focus: run again.
@@ -1522,7 +1503,7 @@ async function loadLists() {
   const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey() && !(pendingDefault !== 0 && pendingDefault === defaultSeq);
   renderApps();
   renderEnvs(app, e);
-  renderWorktrees(app, w);
+  renderBranches(app, b);
   renderFavList();
   if (rerun) runQuery();
   favCountsFor = mine;
@@ -1600,7 +1581,7 @@ async function loadFavCounts(mine) {
 
 // syncFocusApp gives the focus to the selected app when it belongs to
 // another: the URL's focus for the first app, else the app's remembered one,
-// else none (the server's default, adopted when the worktrees load).
+// else none (the server's default, adopted when the environments load).
 function syncFocusApp() {
   if (!state.app) return;
   useFocusFor(state.app, urlFocus);
@@ -2056,8 +2037,8 @@ function switchMode(src, q) {
 }
 
 // followURL follows Back or Forward to an entry in another mode, or to an
-// entry of this mode with another query or favorite (a favorite opened, a
-// view opened from a link): the URL's query, favorite and focus replace the
+// entry of this mode with another query, favorite or branch (a favorite
+// opened, a Reset, a view opened from a link): the URL's query, favorite and focus replace the
 // page's. Between entries of one trace (a focus on one of its spans) only
 // the span and focus follow.
 async function followURL() {
@@ -2072,7 +2053,9 @@ async function followURL() {
   const src = SOURCES.includes(q.source) ? q.source : "otel";
   if (src === state.source) {
     const tests = !!focusFromParams(p)?.tests;
-    if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue() && tests === focus.tests) {
+    const b = branchFromParams(p);
+    const sameBranch = b === appliedBranch() && b === shownBranch(); // a pick still waiting goes with the entry left
+    if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue() && tests === focus.tests && sameBranch) {
       if (state.view === "trace") followTraceURL();
       return;
     }
@@ -2966,7 +2949,8 @@ let shownRequest = ""; // the request (JSON) of the results on screen
 // Apply commits it) and turns Apply green (markPending). Apply, Enter in a
 // text box, or any other run of the query takes every pending change.
 // pendingRange: From or To changed, so the lists and an open aggregate
-// must follow too.
+// must follow too. A branch picked in the Branch row waits in focus.js
+// (applyBranchPick).
 let pendingRange = false;
 
 function markPending(ranged = false) {
@@ -2975,10 +2959,10 @@ function markPending(ranged = false) {
 }
 
 // runQuery runs the query (or the Trace or Aggregate view) with the state
-// as it is, which takes any pending change. After a new range the lists
-// follow it.
+// as it is, which takes any pending change. After a new range or branch
+// the lists follow it.
 export async function runQuery() {
-  const ranged = pendingRange;
+  const ranged = applyBranchPick() || pendingRange;
   pendingRange = false;
   $("run-query").classList.remove("pending");
   if (ranged) reloadLists();
@@ -3293,12 +3277,7 @@ function drawFieldMenu() {
     row.addEventListener("click", () => pickFromFieldMenu(f.path));
     return row;
   }));
-  const r = input.getBoundingClientRect();
-  m.style.left = r.left + "px";
-  m.style.top = r.bottom + 2 + "px";
-  m.style.minWidth = r.width + "px";
-  m.style.maxHeight = Math.max(120, Math.min(320, window.innerHeight - r.bottom - 8)) + "px";
-  m.hidden = false;
+  placeUnder(m, input);
   const on = m.children[fieldMenu.active];
   if (on) on.scrollIntoView({ block: "nearest" });
 }
@@ -3600,7 +3579,7 @@ async function submitQuery(e) {
   runQuery();
 }
 
-// resetQuery is the Query pane's Reset: no filters and no search, From and
+// resetQuery is the Query pane's Reset: no filters, search or branch, From and
 // To, LIMIT and ORDER back to their defaults, the newest records in Samples.
 // Spans and Logs open the mode's default built-in (All spans, All logs),
 // which takes the range and view set here when it names none.
@@ -3608,6 +3587,7 @@ async function resetQuery() {
   state.range = { from: DEFAULT_FROM, to: "now" };
   state.search = "";
   state.view = "samples";
+  clearBranch();
   await openDefault(state.source, { push: true });
 }
 
@@ -4953,6 +4933,7 @@ function wireFavHead() {
     if (f) openFavorite(f, { push: false }).catch((err) => showError(err.message));
   });
   $("fav-reset").addEventListener("click", () => {
+    clearBranch();
     openDefault(state.source, { push: true }).catch((err) => showError(err.message));
   });
 }
@@ -5274,6 +5255,14 @@ async function init() {
   wireSidebarToggle();
   watchInstance();
   loadURL();
+  initFocus({
+    api,
+    onChange: focusChanged,
+    beforeMode: rememberState,
+    onMode: () => modeChanged().catch((err) => showError(err.message)),
+    onPick: () => markPending(),
+    onRow: syncBranchStart,
+  });
   wireBar();
   syncView();
   initHeatSplit();
@@ -5292,12 +5281,6 @@ async function init() {
   initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL, getSource: () => state.source });
   if (state.view !== "trace") hideTraces(); // a stale span= or focus= goes with the next saveURL
   initAggregate({ api, el, showError, clearError, formatDuration, openView });
-  initFocus({
-    api,
-    onChange: focusChanged,
-    beforeMode: rememberState,
-    onMode: () => modeChanged().catch((err) => showError(err.message)),
-  });
   try {
     await start();
   } finally {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NO_BRANCH, MENU_MAX, branchList, branchFromParams, branchParam, branchText, listed, rowText, branchMenu, rowShown, isBranchPath } from "../static/branches.js";
+import { NO_BRANCH, MENU_MAX, branchList, branchFromParams, branchParam, branchText, listed, rowText, branchMenu, rowShown, isBranchPath, ageText } from "../static/branches.js";
 
 const L = branchList([
   { value: "main", seq: 5 }, { value: null, seq: 9 }, { value: "feature-x", seq: 7 }, { value: 3, seq: 1 }, null,
@@ -72,4 +72,16 @@ test("rowShown", () => {
 test("isBranchPath", () => {
   assert.equal(isBranchPath("vcs.ref.head.name") && isBranchPath("otel.resource.vcs.ref.head.name"), true);
   assert.equal(isBranchPath("branch"), false);
+});
+test("ageText is a past time's age, none for a future or unset one", () => {
+  const now = Date.parse("2026-12-26T12:00:00Z");
+  const at = (s) => ageText(new Date(now - s * 1000).toISOString(), now);
+  assert.equal(at(20), "just now");
+  assert.equal(at(120), "2 min ago");
+  assert.equal(at(3599), "59 min ago");
+  assert.equal(at(3600), "1 h ago");
+  assert.equal(at(47 * 3600), "47 h ago");
+  assert.equal(at(48 * 3600), "2 d ago");
+  assert.equal(at(-1), "");
+  for (const v of ["0001-01-01T00:00:00Z", "", null, undefined, "junk"]) assert.equal(ageText(v, now), "");
 });

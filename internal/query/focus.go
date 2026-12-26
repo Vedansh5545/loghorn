@@ -107,8 +107,8 @@ func knownFacet(s string) (Facet, bool) {
 //
 // A new field must be threaded through MarshalJSON, UnmarshalJSON,
 // Validate, FocusFromValues, Values, ParseFocusFlag, Key and String, the
-// web's focusURL keys, and every setFocus call in focus.js (pickEnvBox,
-// pickWorktree, adoptDefault), or it is silently dropped.
+// web's focusURL keys, and what builds a focus in focus.js (nextFocus,
+// setBranch, adoptDefault), or it is silently dropped.
 type Focus struct {
 	App string
 	// Tests is the mode: test records (those of a process marked a test,

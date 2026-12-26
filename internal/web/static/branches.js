@@ -3,6 +3,7 @@
 // null (records without a branch) or a branch name. Absent and null are
 // different states everywhere: in the URL, no branch= against branch=.
 
+import { timeSet } from "./columns.js";
 import { arrival } from "./envs.js";
 
 export const NO_BRANCH = "(no branch)";
@@ -63,6 +64,17 @@ export function branchMenu(list, text) {
   const named = list.filter((b) => b.value !== null).map((b) => item(b.value, b.last)).filter(matches);
   const shown = t ? named : named.slice(0, MENU_MAX);
   return { items: head.filter(matches).concat(shown), more: named.length - shown.length };
+}
+
+// ageText is how long before now (ms) the time last is, for the menu; "" for
+// no time or one in the future (a record's own time can lie).
+export function ageText(last, now) {
+  const min = Math.floor((now - Date.parse(timeSet(last))) / 60000);
+  if (!(min >= 0)) return "";
+  if (min < 1) return "just now";
+  if (min < 60) return min + " min ago";
+  const h = Math.floor(min / 60);
+  return h < 48 ? h + " h ago" : Math.floor(h / 24) + " d ago";
 }
 
 // rowShown reports whether the row shows: not under All apps, not in the
