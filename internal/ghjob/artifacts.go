@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // Artifact is one artifact attached to a workflow run.
@@ -79,8 +80,12 @@ var streamGH = func(w io.Writer, args ...string) error {
 		return ghError(args, err, nil)
 	}
 	if _, err := io.Copy(w, out); err != nil {
-		// gh may still be writing: stop it, or Wait could block.
+		// gh may still be writing: stop it, or Wait could block. Kill does
+		// not reach the children of a gh that is a wrapper, so close the pipe
+		// they write to, and don't wait long for them to let go of stderr.
 		cmd.Process.Kill()
+		out.Close()
+		cmd.WaitDelay = 5 * time.Second
 		cmd.Wait()
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // stubStream stands in for streamGH and records each call's arguments.
@@ -280,6 +281,19 @@ func TestStreamGH(t *testing.T) {
 	script(`exec yes`)
 	if err := streamGH(failWriter{}, "api", "x"); !errors.Is(err, errFull) {
 		t.Errorf("err = %v, want the writer's", err)
+	}
+	// A gh that is a wrapper: the program writing is its child, which Kill
+	// leaves running.
+	script("yes\n:")
+	done := make(chan error, 1)
+	go func() { done <- streamGH(failWriter{}, "api", "x") }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errFull) {
+			t.Errorf("err = %v, want the writer's", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("streamGH did not return")
 	}
 }
 
