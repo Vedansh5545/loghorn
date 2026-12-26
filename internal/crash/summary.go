@@ -47,10 +47,14 @@ func Summarize(raw []byte) Summary {
 		if !indented(l) {
 			if s.Headline, s.Withheld = headline(l); s.Headline != "" {
 				i++
+			} else if l == "runtime stack:" || strings.HasPrefix(l, "goroutine ") {
+				// A throw (concurrent map writes, a deadlock, a stack
+				// overflow) prints its "fatal error: …" before the runtime
+				// copies output to the crash file, so the file starts here.
+				s.Headline = fatalNoMessage
 			}
 		}
-		// Otherwise l may be the goroutine header (the runtime wrote the
-		// headline to stderr alone): the next loop reads it.
+		// Otherwise l may be the goroutine header: the next loop reads it.
 		break
 	}
 	// A signal line, and the start of the first goroutine.
@@ -83,6 +87,10 @@ func Summarize(raw []byte) Summary {
 }
 
 func indented(l string) bool { return l != "" && (l[0] == ' ' || l[0] == '\t') }
+
+// fatalNoMessage is the headline of a fatal error whose message the runtime
+// wrote to serve's stderr alone.
+const fatalNoMessage = "fatal error (its message is on serve's stderr, not in the crash file)"
 
 // maxHeadline bounds a headline: it goes into an issue's title and URL.
 const maxHeadline = 160

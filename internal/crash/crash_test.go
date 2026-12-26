@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -36,6 +37,10 @@ func crashNow(how, dir string) {
 		println(*m["x"]) // nil pointer dereference: a runtime error
 	case "printing":
 		panic(panickyErr{})
+	case "deadlock":
+		var mu sync.Mutex
+		mu.Lock()
+		mu.Lock() // fatal error: all goroutines are asleep - deadlock!
 	case "clean":
 		w, _, _ := Watch(dir) // a second Watch replaces the first's file
 		w.Stop()
@@ -346,5 +351,18 @@ func TestPanicWhilePrintingHidesTheValue(t *testing.T) {
 		if strings.Contains(s.String(), leak) {
 			t.Errorf("summary leaks %q:\n%s", leak, s)
 		}
+	}
+}
+
+func TestFatalErrorGetsAHeadline(t *testing.T) {
+	dir := crashChild(t, "deadlock")
+	r, ok, err := Latest(dir)
+	if err != nil || !ok {
+		t.Fatalf("Latest: %v %v", ok, err)
+	}
+	raw, _ := os.ReadFile(r.Path)
+	s := Summarize(raw)
+	if !strings.HasPrefix(s.Headline, "fatal error") || len(s.Frames) == 0 {
+		t.Errorf("headline %q frames %+v from:\n%s", s.Headline, s.Frames, raw)
 	}
 }

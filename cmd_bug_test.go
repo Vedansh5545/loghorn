@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/crash"
+	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
 // writeCrash leaves a crashed serve's output in dataDir, as the runtime
@@ -56,6 +59,7 @@ func issueBody(t *testing.T, u string) (title, body string) {
 
 func TestBugWithoutACrash(t *testing.T) {
 	t.Setenv("LOGHORN_DATA_DIR", t.TempDir())
+	t.Setenv("LOGHORN_SOCKET", filepath.Join(t.TempDir(), "none.sock")) // never the real serve
 	opened := stubBrowser(t, nil)
 	var out, errb bytes.Buffer
 	if code := cmdBug(nil, cliEnv{stdout: &out, stderr: &errb}); code != 0 {
@@ -114,6 +118,7 @@ func TestBugPrint(t *testing.T) {
 
 func TestBugBrowserFails(t *testing.T) {
 	t.Setenv("LOGHORN_DATA_DIR", t.TempDir())
+	t.Setenv("LOGHORN_SOCKET", filepath.Join(t.TempDir(), "none.sock")) // never the real serve
 	stubBrowser(t, errors.New("no display"))
 	var out, errb bytes.Buffer
 	if code := cmdBug(nil, cliEnv{stdout: &out, stderr: &errb}); code != 1 {
@@ -154,5 +159,35 @@ func TestStatusCrashLine(t *testing.T) {
 	}
 	if got := crashSummary(data, now.Add(8*24*time.Hour)); got != "" {
 		t.Errorf("old crash: %q", got)
+	}
+}
+
+// TestBugReadsServesDataFolder: with no -data, bug reads the folder the
+// running serve reports, not $LOGHORN_DATA_DIR (a service may use another).
+func TestBugReadsServesDataFolder(t *testing.T) {
+	e := newServeEnv(t)
+	served := t.TempDir()
+	writeCrash(t, served, time.Now().Add(-time.Hour))
+	t.Setenv("LOGHORN_DATA_DIR", e.data) // holds no crash
+	t.Setenv("LOGHORN_SOCKET", e.socket)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(sock.Session{PID: 7, Started: time.Now(), Version: "test",
+			DataDir: served, Socket: e.socket, Port: 1, OTLPPort: 2})
+	})
+	l, err := sock.Listen(e.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: mux}
+	go srv.Serve(l)
+	t.Cleanup(func() { srv.Close() })
+
+	var out, errb bytes.Buffer
+	if code := cmdBug([]string{"-print"}, cliEnv{stdout: &out, stderr: &errb}); code != 0 {
+		t.Fatalf("code %d: %s", code, errb.String())
+	}
+	if !strings.Contains(out.String(), "### Crash (") {
+		t.Errorf("no crash from serve's folder:\n%s", out.String())
 	}
 }

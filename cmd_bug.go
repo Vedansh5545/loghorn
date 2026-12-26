@@ -10,6 +10,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/crash"
 	"github.com/jimbeveridge/loghorn/internal/datadir"
+	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
 const bugUsage = `Usage: loghorn bug [-print] [-data dir]
@@ -31,7 +32,7 @@ const maxIssueURL = 7000
 func cmdBug(args []string, env cliEnv) int {
 	fs := newFlagSet("bug", bugUsage, env)
 	printOnly := fs.Bool("print", false, "print the issue's text and its URL; open nothing")
-	data := fs.String("data", "", "data folder whose crashes to read (default $"+datadir.EnvVar+", else the per-user folder)")
+	data := fs.String("data", "", "data folder whose crashes to read (default: running serve's, else $"+datadir.EnvVar+", else the per-user folder)")
 	pos, code, ok := parseCmd(fs, args, true)
 	if !ok {
 		return code
@@ -40,6 +41,13 @@ func cmdBug(args []string, env cliEnv) int {
 		return usageError(env, "bug takes no arguments")
 	}
 	dir := *data
+	if dir == "" {
+		// serve's own folder when it runs (a service may have been
+		// installed with another -data), as 'loghorn status' reports it.
+		if sess, err := sock.Probe(sock.DefaultPath()); err == nil && !sess.Temp && sess.DataDir != "" {
+			dir = sess.DataDir
+		}
+	}
 	if dir == "" {
 		var err error
 		if dir, err = datadir.Dir(); err != nil {

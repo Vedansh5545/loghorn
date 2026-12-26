@@ -166,7 +166,9 @@ GitHub issue in your browser, filled in with loghorn's version, your OS and the
 newest crash's stack. Nothing is sent until you submit it, and the stack carries only
 function names and `file:line`: a panic's own message, argument values and folder
 names, any of which can hold your data, are left out. The full output stays in
-`crash/` on your machine. `loghorn bug -print` shows the issue's text and URL instead.
+`crash/` on your machine. `loghorn bug -print` shows the issue's text and URL instead. It reads
+the running serve's data folder (or `-data`). A fatal error (a deadlock, concurrent map
+writes) writes its message only to serve's log, so the stack is all `crash/` keeps of it.
 
 ## One shot, without a standing serve
 
