@@ -66,8 +66,9 @@ export function appLabel(app) {
   return app === "*" ? "All apps" : app;
 }
 
-// liveFrom maps a retired From to what it now reads as (mirrors app.js).
-function liveFrom(from) {
+// liveFrom maps a retired From to what it now reads as: this-run (gone with
+// the run macros) is all, so a favorite saved with it still opens.
+export function liveFrom(from) {
   return from === "this-run" ? "all" : from;
 }
 
@@ -97,18 +98,49 @@ export function stable(v) {
   return JSON.stringify(v);
 }
 
+// nameRow is the filter row a page URL's path can hold (pageurl.js): the only
+// name = X row with one value and no alternatives, unless a segment X would
+// read as something else; null for none.
+export function nameRow(filters) {
+  const rows = filters.filter((f) => f.field === "name" && f.op === "=" && f.values && f.values.length === 1 && !(f.or && f.or.length));
+  if (rows.length !== 1) return null;
+  const name = rows[0].values[0];
+  return name === "" || name === "logs" || name === "." || name === ".." ? null : rows[0];
+}
+
+// canonFilter, canonFilters and canonMetric give one form to what Go leaves
+// out or writes as null and a page URL writes out. The row a URL's path takes
+// comes first, where reading the URL puts it.
+function canonFilter(f) {
+  const out = { field: f.field, op: f.op, values: f.values || [] };
+  if (f.or && f.or.length) out.or = f.or.map(canonFilter);
+  return out;
+}
+
+function canonFilters(filters) {
+  const row = nameRow(filters);
+  return (row ? [row, ...filters.filter((f) => f !== row)] : filters).map(canonFilter);
+}
+
+function canonMetric(m) {
+  const out = { op: m.op };
+  if (m.field) out.field = m.field;
+  if (m.asc) out.asc = true;
+  return out;
+}
+
 // canon reduces a query to the modified keys with applyQuery's defaults.
 function canon(q, d) {
   const arr = (v) => (Array.isArray(v) ? v : []);
-  const op = (v) => (v && typeof v === "object" && v.op ? v : { op: "count" });
+  const op = (v) => (v && typeof v === "object" && v.op ? canonMetric(v) : { op: "count" });
   const sort = q.sort && typeof q.sort === "object" && q.sort.field ? { field: q.sort.field, desc: !!q.sort.desc } : { field: "" };
   return {
-    filters: arr(q.filters),
+    filters: canonFilters(arr(q.filters)),
     search: typeof q.search === "string" ? q.search : "",
     sort,
     view: q.view || d.view,
     groupBy: arr(q.groupBy),
-    aggregates: arr(q.aggregates),
+    aggregates: arr(q.aggregates).map(canonMetric),
     bucket: typeof q.bucket === "string" && q.bucket ? q.bucket : "auto",
     plot: op(q.plot),
     order: op(q.order),
@@ -137,19 +169,6 @@ export function stateKey(app, source, tests) {
   return "loghorn.state." + (app || "default") + "." + (tests ? "test" : "app") + "." + source;
 }
 
-// legacyStateKey is stateKey as it was before there were modes.
-export function legacyStateKey(app, source) {
-  return "loghorn.state." + (app || "default") + "." + source;
-}
-
-// storedState is the remembered entry get (localStorage's getItem) holds, or
-// null. With none under stateKey, app mode reads the old key.
-export function storedState(get, app, source, tests) {
-  const v = get(stateKey(app, source, tests));
-  if (v !== null || tests) return v;
-  return get(legacyStateKey(app, source));
-}
-
 // timeSet is a result's resolved bound: "" for none or a 0001- (unresolved)
 // time.
 export const timeSet = (v) => (typeof v === "string" && v && !v.startsWith("0001-") ? v : "");
@@ -163,19 +182,4 @@ export function exactRange(range, result, nowISO) {
     from: range && range.from === "all" ? "" : timeSet(r.from),
     to: timeSet(r.to) || nowISO,
   };
-}
-
-// linkWithRange is href with the range of its q replaced, every other
-// parameter kept.
-export function linkWithRange(href, range) {
-  const u = new URL(href);
-  let q = {};
-  try {
-    q = JSON.parse(u.searchParams.get("q") || "{}") || {};
-  } catch {
-    q = {};
-  }
-  q.range = { from: range.from, to: range.to };
-  u.searchParams.set("q", JSON.stringify(q));
-  return u.toString();
 }

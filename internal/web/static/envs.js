@@ -2,12 +2,9 @@
 // environment box (no DOM, no localStorage). An environment is a record's
 // env_key, "<provider>/<name>" (local/dev, gcp/staging); All environments
 // (ALL_ENVS) is no env condition. The mode (App or Tests) is not an
-// environment: it is the focus's tests flag. The old dev/app and dev/test
-// were modes as environments; they are read for one release as a mode.
+// environment: it is the focus's tests flag.
 
 export const ALL_ENVS = "*";
-export const DEV_APP = "dev/app"; // read for one release: app mode
-export const DEV_TEST = "dev/test"; // read for one release: test mode
 // ENV_FILTER_MIN is the list length from which the box shows its filter.
 export const ENV_FILTER_MIN = 6;
 
@@ -44,57 +41,6 @@ export function defaultEnv(list) {
 export function pickEnv(current, list) {
   if (current === ALL_ENVS || (current && list.includes(current))) return current;
   return defaultEnv(list);
-}
-
-// isLegacyEnv reports whether v is an old mode-as-environment value.
-const isLegacyEnv = (v) => v === DEV_APP || v === DEV_TEST;
-
-// envFromParams reads the env of URL parameters: env= when set, else null
-// (not chosen). The old dev/app and dev/test are null too: they name a mode
-// (testsFromParams), and the mode's default env applies.
-export function envFromParams(p) {
-  const v = p.get("env");
-  if (v === null || v === "" || isLegacyEnv(v)) return null;
-  return v;
-}
-
-// testsFromParams reads the mode of URL parameters: true (Tests) for
-// mode=tests, and for an older page's tests=only or env=dev/test; else
-// false (App).
-export function testsFromParams(p) {
-  return p.get("mode") === "tests" || p.get("tests") === "only" || p.get("env") === DEV_TEST;
-}
-
-// namesMode reports whether URL parameters name a mode: mode=, or an older
-// page's tests= or env=dev/app or dev/test.
-export function namesMode(p) {
-  return p.has("mode") || p.has("tests") || isLegacyEnv(p.get("env"));
-}
-
-// LEGACY_KEYS are the focus parameters an older page wrote, read for one
-// release and dropped: run and at (runs are gone), tests (testsFromParams
-// reads it as a mode first), and host and commit (the focus is env and
-// branch now; repo is ignored where it is read, focusFromParams).
-const LEGACY_KEYS = ["run", "at", "tests", "host", "commit"];
-
-// dropLegacyFocus deletes the legacy focus keys from p (URL parameters or a
-// remembered focus) and reports whether it deleted any. service goes too
-// when app is present; alone it is the page's alias of app and stays. env
-// goes when it is dev/app or dev/test (a mode). Call it after
-// testsFromParams, which reads tests and env.
-export function dropLegacyFocus(p) {
-  let dropped = false;
-  if (isLegacyEnv(p.get("env"))) {
-    p.delete("env");
-    dropped = true;
-  }
-  const keys = p.has("app") ? LEGACY_KEYS.concat("service") : LEGACY_KEYS;
-  for (const k of keys) {
-    if (!p.has(k)) continue;
-    p.delete(k);
-    dropped = true;
-  }
-  return dropped;
 }
 
 // ---- the focus ----

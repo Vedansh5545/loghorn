@@ -22,19 +22,6 @@ export function branchList(values) {
   return vs;
 }
 
-// branchFromParams reads the choice of URL parameters.
-export function branchFromParams(p) {
-  const v = p.get("branch");
-  if (v === null) return undefined;
-  return v === "" ? null : v;
-}
-
-// branchParam is the choice's part of a query string.
-export function branchParam(choice) {
-  if (choice === undefined) return "";
-  return "&branch=" + (choice === null ? "" : encodeURIComponent(choice));
-}
-
 export function branchText(choice) {
   if (choice === undefined) return "all";
   return choice === null ? NO_BRANCH : choice;

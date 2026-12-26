@@ -544,6 +544,54 @@ func TestIndexServed(t *testing.T) {
 	}
 }
 
+// TestPageRoutes: every page URL's path answers with the page itself, not a
+// redirect (which would lose an escaped slash), and nothing else does.
+func TestPageRoutes(t *testing.T) {
+	f := newFixture(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	get := func(path, host string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, f.srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if host != "" {
+			req.Host = host
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, b
+	}
+	page := []byte("<title>loghorn</title>")
+	for _, p := range []string{
+		"/", "/app", "/tests", "/app/shop", "/tests/shop/checkout.submit", "/app/*", "/app/shop/logs",
+		"/app/shop/GET%20%2Fusers%2F%7Bid%7D", "/app/a%2F%2Fb/x", "/app/shop/a%2F%2Fb", "/app/shop/50%25",
+		"/app/shop/a%3Fb%23c", "/app/shop/it%27s", "/app/shop/a+b", "/app/gr%C3%B6%C3%9Fe/x", "/app?app=..",
+		"/app/shop?env=local/dev&q=nonsense",
+	} {
+		if code, b := get(p, ""); code != 200 || !bytes.Contains(b, page) {
+			t.Errorf("GET %s = %d %.200s; want the page", p, code, b)
+		}
+	}
+	for _, p := range []string{"/app/shop/logs/x", "/other", "/app/shop/", "/other/shop", "/tests/"} {
+		if code, b := get(p, ""); code != 404 || bytes.Contains(b, page) {
+			t.Errorf("GET %s = %d %.200s; want 404", p, code, b)
+		}
+	}
+	for _, p := range []string{"/app", "/app/shop", "/tests/shop/x"} {
+		if code, b := get(p, "evil.example"); code != 403 {
+			t.Errorf("GET %s for a foreign Host = %d %.200s; want 403", p, code, b)
+		}
+	}
+}
+
 func TestListenLoopback(t *testing.T) {
 	l, err := Listen(0)
 	if err != nil {

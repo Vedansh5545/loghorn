@@ -15,12 +15,12 @@
 // built-in is open; "" is none); branch: undefined, null or a name, as in
 // branches.js; span and focus: the Trace view's; bare: no parameters at all.
 
-import { DEFAULT_FAV, fillOn, stable } from "./columns.js";
+import { DEFAULT_FAV, fillOn, nameRow, stable } from "./columns.js";
 import { normTrace } from "./viewstate.js";
 
 const COLUMNS = { otel: ["timestamp", "name", "duration_ms", "service.name"], log: ["timestamp", "severity", "message"] };
-const BUCKETS = ["auto", "1s", "5s", "10s", "30s", "1m", "5m", "15m", "1h", "6h", "1d"];
-const CHARTS = ["line", "stacked"];
+export const BUCKETS = ["auto", "1s", "5s", "10s", "30s", "1m", "5m", "15m", "1h", "6h", "1d"];
+export const CHARTS = ["line", "stacked"];
 const MAX_COUNT = 10000; // the server's MaxLimit, for limit and top
 const DEFAULT_TOP = 10;
 
@@ -179,8 +179,10 @@ const AGO_PART = "(\\d+\\.?\\d*|\\.\\d+)(ms|s|m|h|d|w)";
 const AGO = new RegExp("^(?:" + AGO_PART + ")+$", "i");
 
 // isAgo: a relative time such as 24m, 3.7h or 1d12h, as the server's
-// query.ParseAgo reads it, its bound (int64 nanoseconds) included.
-function isAgo(s) {
+// query.ParseAgo reads it, its bound (int64 nanoseconds) and the space it
+// allows around it included.
+export function isAgo(v) {
+  const s = trim(v);
   if (!AGO.test(s)) return false;
   let total = 0;
   for (const [, n, unit] of s.matchAll(new RegExp(AGO_PART, "gi"))) total += Number(n) * AGO_UNITS[unit.toLowerCase()];
@@ -346,7 +348,7 @@ export function formatPageURL(page) {
     if (source === "log") {
       path += "/logs";
     } else {
-      const row = pathRow(query.filters);
+      const row = nameRow(query.filters);
       if (row) {
         path += "/" + escape(row.values[0]);
         query.filters = query.filters.filter((f) => f !== row);
@@ -375,15 +377,6 @@ export function formatPageURL(page) {
   if (Object.keys(q).length) add("q", stable(q));
   if (!params.length && !app && !page.bare) add("fav", defaultFav(source));
   return path + (params.length ? "?" + params.join("&") : "");
-}
-
-// pathRow is the filter row the path can hold: the only name = X row with one
-// value and no alternatives, unless a segment X would read as something else.
-function pathRow(filters) {
-  const rows = filters.filter((f) => f.field === "name" && f.op === "=" && f.values.length === 1 && !f.or);
-  if (rows.length !== 1) return null;
-  const name = rows[0].values[0];
-  return name === "" || name === "logs" || isDots(name) ? null : rows[0];
 }
 
 // escape percent-encodes s for a path segment: all but A-Z a-z 0-9 - _ . ~ *.

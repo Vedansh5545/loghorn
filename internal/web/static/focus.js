@@ -1,16 +1,14 @@
 // loghorn page focus: the mode (App or Tests), the environment and the branch
-// of one app the page looks at. The focus is not part of the query (q): it
-// lives in the URL as the parameters env and branch beside app, then
-// mode=tests in test mode (env=* is All environments; branch= is the records
-// without a branch; an older page's run, at, tests, host, commit and service
-// are dropped as they are read: dropLegacyFocus, its repo is ignored, and its
-// env dev/app or dev/test reads as a mode). The mode and environment are
-// remembered per app in localStorage, the branch never. Every request that
-// selects records sends the focus (focusJSON, which leaves All environments
-// out: no env condition). The mode is known first; the environment is adopted
-// next among the mode's (adoptEnv: the chosen one when the app has it, else
-// the newest local one, else the newest), so old state never lands on an
-// empty view. The page never picks a branch: with none named it shows all.
+// of one app the page looks at. The focus is not part of the query: a page URL
+// holds the mode in its path and env and branch as parameters (pageurl.js;
+// env=* is All environments, branch= the records without a branch). The mode
+// and environment are remembered per app in localStorage, the branch never.
+// Every request that selects records sends the focus (focusJSON, which leaves
+// All environments out: no env condition). The mode is known first; the
+// environment is adopted next among the mode's (adoptEnv: the chosen one when
+// the app has it, else the newest local one, else the newest), so old state
+// never lands on an empty view. The page never picks a branch: with none named
+// it shows all.
 //
 // The header's group is mode › app › environment, ordered: a pick keeps only
 // what still holds below it (nextFocus). The branch is the Filters pane's row
@@ -22,16 +20,16 @@
 // is among them, else all branches show. Every value reaches the DOM through
 // textContent or attributes.
 
-import { branchFromParams, branchList, branchText, listed } from "./branches.js";
+import { branchList, branchText, listed } from "./branches.js";
 import { drawBranchRow, initBranchRow } from "./branchrow.js";
-import { ALL_ENVS, ENV_FILTER_MIN, FOCUS_FACETS, dropLegacyFocus, envFromParams, envList, filterEnvs, namesMode, nextFocus, pickEnv, testsFromParams } from "./envs.js";
+import { ALL_ENVS, ENV_FILTER_MIN, FOCUS_FACETS, envList, filterEnvs, nextFocus, pickEnv } from "./envs.js";
 
 const $ = (id) => document.getElementById(id);
 const enc = encodeURIComponent;
 
 const ALL_APPS = "*";
 const FACETS = FOCUS_FACETS;
-const KEY = "loghorn.focus."; // localStorage: loghorn.focus.<app> = the focus's URL parameters but the branch
+const KEY = "loghorn.focus."; // localStorage: loghorn.focus.<app> = env=<env>, then &mode=tests in test mode
 
 // focus is the page's focus: tests is the mode (true: Tests); constraints
 // maps a facet to a string, or null for NULL; a facet absent from it is
@@ -135,37 +133,27 @@ function sent(constraints) {
   return o;
 }
 
-// focusFromParams reads a focus ({tests, constraints}) from URL parameters
-// (p is left as it is); null when they name neither a facet nor a mode. An
-// older page's keys (dropLegacyFocus) are dropped; its tests=only and
-// env=dev/test read as test mode, env=dev/app as app mode, each with no
-// env (the mode's default applies). Its repo is ignored.
-export function focusFromParams(p) {
-  p = new URLSearchParams(p);
-  const tests = testsFromParams(p);
-  const mode = namesMode(p);
-  const env = envFromParams(p);
-  dropLegacyFocus(p);
-  if (env === null && !mode && !FACETS.some((fc) => p.has(fc))) return null;
+// focusFromPage is the focus ({tests, constraints}) a page (parsePageURL's)
+// names: always a mode, and the env and branch it gives.
+export function focusFromPage(page) {
   const constraints = {};
-  if (env !== null) constraints.env = env;
-  const branch = branchFromParams(p);
-  if (branch !== undefined) constraints.branch = branch;
-  return { tests, constraints };
+  if (page.env !== undefined) constraints.env = page.env;
+  if (page.branch !== undefined) constraints.branch = page.branch;
+  return { tests: page.tests, constraints };
 }
 
-// focusParams is the focus as URL parameters, "&env=…&branch=…", then
-// "&mode=tests" in test mode: facets in a fixed order, NULL as an empty
-// value; "" with no focus in app mode. A pick still waiting isn't in it.
-export function focusParams() {
-  let s = "";
-  for (const fc of present ? FACETS : []) {
-    if (!has(focus.constraints, fc)) continue;
-    const v = focus.constraints[fc];
-    s += "&" + fc + "=" + (v === null ? "" : enc(v));
-  }
-  if (focus.tests) s += "&mode=tests";
-  return s;
+// focusParts is the focus as a page (formatPageURL's) has it; env and branch
+// are undefined when the focus has none. A pick still waiting isn't in it.
+export function focusParts() {
+  const c = present ? focus.constraints : {};
+  return { tests: focus.tests, env: c.env, branch: c.branch };
+}
+
+// focusKey names the focus, to tell the results of one from another's; NULL
+// and an absent facet differ.
+export function focusKey() {
+  const c = present ? focus.constraints : {};
+  return JSON.stringify([focus.tests, ...FACETS.filter((fc) => has(c, fc)).map((fc) => [fc, c[fc]])]);
 }
 
 // focusJSON is the focus as the server reads it (q.focus, ?focus=), with
@@ -182,38 +170,43 @@ export function focusJSON() {
   return o;
 }
 
-// rememberFocus stores the mode and environment as app's, for the next
-// visit; neither forgets app's. Never the branch, and never for All apps.
+// rememberFocus stores the mode and environment as app's, for the next visit;
+// with no environment yet it leaves what is there. Never the branch, and never
+// for All apps.
 export function rememberFocus(app) {
-  if (!remembers(app)) return;
-  const p = new URLSearchParams(focusParams());
-  p.delete("branch");
+  if (!remembers(app) || !present || !focus.constraints.env) return;
+  const p = new URLSearchParams({ env: focus.constraints.env });
+  if (focus.tests) p.set("mode", "tests");
   try {
-    if (p.size === 0) localStorage.removeItem(KEY + app);
-    else localStorage.setItem(KEY + app, p.toString());
+    localStorage.setItem(KEY + app, p.toString());
   } catch {
     // the remembered focus is a per-browser convenience only
   }
 }
 
-// recalledFocus is app's remembered focus, or null. An older page's keys in
-// it are dropped as it is read (focusFromParams), and so is the branch it
-// stored; one holding only those (run=all) is none.
+// recalledFocus is app's remembered focus, a mode and an environment, or null.
 export function recalledFocus(app) {
   if (!remembers(app)) return null;
   try {
-    const s = localStorage.getItem(KEY + app);
-    if (!s) return null;
-    const p = new URLSearchParams(s);
-    p.delete("branch");
-    return focusFromParams(p);
+    const p = new URLSearchParams(localStorage.getItem(KEY + app) || "");
+    const env = p.get("env");
+    return env ? { tests: p.get("mode") === "tests", constraints: { env } } : null;
   } catch {
     return null;
   }
 }
 
+// completed is f, the focus a URL names for app, with the environment it
+// leaves out: app's remembered one when that is of f's mode, else none yet
+// (adoptEnv picks the default). Under All apps only the mode holds.
+function completed(app, f) {
+  if (!remembers(app)) return { tests: f.tests, constraints: {} };
+  const r = has(f.constraints, "env") ? null : recalledFocus(app);
+  return r && r.tests === f.tests ? { tests: f.tests, constraints: { ...r.constraints, ...f.constraints } } : f;
+}
+
 // useFocusFor gives the focus to app, unless it is app's already: fromURL
-// (which becomes app's remembered focus) when given; else under All apps
+// (completed, and remembered as app's) when given; else under All apps
 // only the mode; else on the first app the remembered one (its mode
 // included); else the remembered one when it is of the page's mode (a new
 // app keeps the mode: nextFocus's order), else no focus in the mode, so
@@ -229,7 +222,7 @@ export function useFocusFor(app, fromURL) {
   envs = [];
   pendingEnv = "";
   if (fromURL) {
-    setFocus(remembers(app) ? fromURL : { tests: fromURL.tests, constraints: {} });
+    setFocus(completed(app, fromURL));
     rememberFocus(app);
     return true;
   }
@@ -500,18 +493,12 @@ export function fullTitle(sel) {
 
 let measure = null; // fullTitle's canvas context
 
-// setFocusFromURL gives app the focus a page URL names (Back or Forward to
-// another entry), or when it names none, app mode: the remembered focus
-// when it is app mode's, else no focus. Under All apps only the mode. Each
-// entry has its own branch, so a pick still waiting goes.
+// setFocusFromURL gives app, which has the focus, the one f a page URL names
+// (Back or Forward to another entry), completed. Each entry has its own
+// branch, so a pick still waiting goes.
 export function setFocusFromURL(app, f) {
   if (owner !== app) return;
-  if (!remembers(app)) {
-    setFocus({ tests: !!(f && f.tests), constraints: {} });
-    return;
-  }
-  const r = f ? null : recalledFocus(app);
-  setFocus(f || (r && !r.tests ? r : null));
+  setFocus(completed(app, f));
   rememberFocus(app);
 }
 

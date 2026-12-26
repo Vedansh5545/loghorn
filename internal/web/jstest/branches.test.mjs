@@ -1,11 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { NO_BRANCH, MENU_MAX, branchList, branchFromParams, branchParam, branchText, listed, rowText, branchMenu, rowShown, isBranchPath, ageText } from "../static/branches.js";
+import { NO_BRANCH, MENU_MAX, branchList, branchText, listed, rowText, branchMenu, rowShown, isBranchPath, ageText } from "../static/branches.js";
 
 const L = branchList([
   { value: "main", seq: 5 }, { value: null, seq: 9 }, { value: "feature-x", seq: 7 }, { value: 3, seq: 1 }, null,
 ]);
-const P = (s) => branchFromParams(new URLSearchParams(s));
 
 test("branchList ranks named branches by arrival, keeps null, drops junk", () => {
   assert.deepEqual(L.filter((b) => b.value !== null).map((b) => b.value), ["feature-x", "main"]);
@@ -17,14 +16,6 @@ test("branchList ranks named branches by arrival, keeps null, drops junk", () =>
 test("branchList ranks by arrival, not by a future record time", () => {
   const l = branchList([{ value: "old", last: "2027-01-04T00:00:00Z", seq: 1 }, { value: "new", last: "2026-12-12T00:00:00Z", seq: 2 }]);
   assert.deepEqual(l.map((b) => b.value), ["new", "old"]);
-});
-test("the three states survive the URL, and no parameter is not the null branch", () => {
-  assert.equal(P(""), undefined);
-  assert.equal(P("branch="), null);
-  assert.equal(P("branch=a%2Fb%23c"), "a/b#c");
-  for (const c of [undefined, null, "all", "a/b#c&d=e", '<b>"x"</b>', "a+b c", NO_BRANCH]) {
-    assert.equal(P(branchParam(c).slice(1)), c);
-  }
 });
 test("branchText and listed", () => {
   assert.equal(branchText(undefined), "all");
