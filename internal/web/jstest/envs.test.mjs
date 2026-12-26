@@ -93,12 +93,17 @@ test("FOCUS_FACETS are env, branch", () => {
   assert.deepEqual(FOCUS_FACETS, ["env", "branch"]);
 });
 const at = (constraints, tests = false) => ({ tests, constraints });
-test("nextFocus: a mode clears the environment and the branch", () => {
-  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: "main" }), "tests", true), at({}, true));
-  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: null }, true), "tests", false), at({}));
+test("nextFocus: a mode clears the environment and keeps the branch", () => {
+  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: "main" }), "tests", true), at({ branch: "main" }, true));
+  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: null }, true), "tests", false), at({ branch: null }));
 });
-test("nextFocus: an environment keeps the mode and clears the branch", () => {
-  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: "main" }), "env", "gcp/staging"), at({ env: "gcp/staging" }));
-  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: null }, true), "env", ALL_ENVS), at({ env: "*" }, true));
+test("nextFocus: an environment keeps the mode and the branch", () => {
+  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: "main" }), "env", "gcp/staging"), at({ env: "gcp/staging", branch: "main" }));
+  assert.deepEqual(nextFocus(at({ env: "local/dev", branch: null }, true), "env", ALL_ENVS), at({ env: "*", branch: null }, true));
+});
+test("nextFocus: with no branch there is no branch key", () => {
+  assert.deepEqual(nextFocus(at({ env: "local/dev" }), "tests", true), at({}, true));
+  assert.deepEqual(nextFocus(at({ env: "local/dev" }), "env", "gcp/staging"), at({ env: "gcp/staging" }));
   assert.deepEqual(nextFocus(null, "env", "local/dev"), at({ env: "local/dev" }));
+  assert.deepEqual(nextFocus(null, "tests", true), at({}, true));
 });

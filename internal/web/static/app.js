@@ -9,10 +9,10 @@ import { MAX_IDS, aggToFilters, badPrefix, legacyView, normTrace, parseIds, seed
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { DEFAULT_FAV, appLabel, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
-import { branchFromParams } from "./branches.js";
+import { branchFromParams, isBranchPath } from "./branches.js";
 import { placeUnder } from "./branchrow.js";
 import { dropLegacyFocus, testsFromParams } from "./envs.js";
-import { adoptDefault, adoptEnv, applyBranchPick, appliedBranch, clearBranch, currentBranch, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, loadBranches, loadEnvs, renderBranches, renderEnvs, setFocusFromURL, shortLocal, shownBranch, syncBranchRow, useFocusFor } from "./focus.js";
+import { adoptDefault, adoptEnv, applyBranchPick, appliedBranch, branchCarried, branchSettled, clearBranch, currentBranch, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, initFocus, loadBranches, loadEnvs, pickBranch, renderBranches, renderEnvs, setFocusFromURL, shortLocal, shownBranch, syncBranchRow, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -470,10 +470,13 @@ function pageURL() {
   return "?q=" + encodeURIComponent(stateQ()) + focusParams() + favParam() + traceURLParams();
 }
 
+// saveURL writes the state into the URL and remembers it. A branch carried to
+// another place is not written until it is known to exist there; the run that
+// waits for that (runResultsIn) writes the URL then.
 function saveURL() {
   const q = pageURL();
   // history.state marks an entry the Trace view pushed (a focus); keep it.
-  if (location.search !== q) history.replaceState(history.state, "", q);
+  if (!branchCarried() && location.search !== q) history.replaceState(history.state, "", q);
   rememberState();
 }
 
@@ -511,6 +514,9 @@ function readState(app, source) {
   }
 }
 
+// restoring counts the restoreState calls whose query has yet to run.
+let restoring = 0;
+
 // restoreState applies the state remembered for app (the selected one) and
 // source through switchMode, so a newer selection drops its loads. It
 // resolves false when nothing readable is remembered (nothing changed), else
@@ -519,7 +525,8 @@ async function restoreState(app, source) {
   if (!app) return false;
   const e = readState(app, source);
   if (!e) return false;
-  const loaded = switchMode(source, Object.assign({}, e.q, { source }));
+  restoring++;
+  const loaded = switchMode(source, Object.assign({}, e.q, { source })).finally(() => restoring--);
   openFav = withView(parseFav(e.fav));
   restoredFav = openFav;
   renderFavList();
@@ -1253,6 +1260,7 @@ function listQuery() {
 // loadHeatList runs the active tab's list query. A newer list load (another
 // cell, tab or heatmap) or a newer query drops its answer.
 async function loadHeatList() {
+  if (branchCarried()) return; // the run that waits for the branch lists again
   const mine = ++listSeq;
   moreSeq++; // a Load next on its way belongs to the old list
   const q0 = querySeq;
@@ -1472,6 +1480,7 @@ async function loadLists() {
   const before = resultKey();
   const envChanged = adoptEnv(app, e);
   adoptDefault(app); // before the favorites load, so they count the focus the page shows
+  const adopted = resultKey(); // a carried branch may still go, once the branches are in
   const [a, f, b] = await Promise.all([
     api("GET", "/api/apps?" + rangeQuery() + testsParam()),
     api("GET", "/api/favorites?" + favQuery() + "&counts=0"),
@@ -1494,13 +1503,16 @@ async function loadLists() {
   // An env the requests did not carry (an old or retired one, or test
   // mode's default, which requests carry only once adopted) means a result
   // drawn so far is of another focus: run again.
-  if (before !== resultKey()) {
-    if (!envChanged && lastResultKey === before) lastResultKey = resultKey();
+  if (before !== adopted) {
+    if (!envChanged && lastResultKey === before) lastResultKey = adopted;
     saveURL();
   }
-  // A query still on its way reruns itself (runResults); an openDefault in
-  // progress runs its own.
-  const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey() && !(pendingDefault !== 0 && pendingDefault === defaultSeq);
+  // A query still on its way reruns itself (runResults); an openDefault or a
+  // restoreState in progress runs its own; and a run that waited for the
+  // branch, or already asks for this focus, is the rerun.
+  const runs = restoring > 0 || (pendingDefault !== 0 && pendingDefault === defaultSeq) ||
+    (liveRun !== null && (liveRun.key === "" || liveRun.key === resultKey()));
+  const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey() && !runs;
   renderApps();
   renderEnvs(app, e);
   renderBranches(app, b);
@@ -1607,33 +1619,47 @@ async function modeChanged() {
   });
 }
 
-// syncNoRecords shows, when a result is empty, a note: when the focus has
-// no records at all (result.streamTotal 0), what it looks at (emptyText);
-// else the selected app, in bold, and one way out: clear the
-// search when there is one, else switch to the other mode.
+// syncNoRecords shows, when a result is empty, a note: with a branch applied,
+// what it looks at (emptyText) and the ways out, all branches and, when there
+// is a search, clearing it; when the focus has no records at all
+// (result.streamTotal 0), what it looks at; else the selected app, in bold,
+// and one way out: clear the search when there is one, else switch to the
+// other mode.
 function syncNoRecords(empty, result) {
   const note = $("no-records");
   note.hidden = !empty;
   if (!empty) return;
+  const way = (text, go) => {
+    const b = el("button", "link inline-link", text);
+    b.type = "button";
+    b.addEventListener("click", go);
+    return b;
+  };
+  const clear = () => {
+    const b = way("Clear the search", clearSearch);
+    b.title = "search: " + state.search;
+    return b;
+  };
+  if (appliedBranch() !== undefined) {
+    const all = way("Show all branches", () => {
+      clearBranch();
+      runQuery();
+    });
+    note.replaceChildren(emptyText(), " · ", all, ...(state.search ? [" · ", clear()] : []));
+    return;
+  }
   if (hasFocus() && result && result.streamTotal === 0) {
     note.replaceChildren(emptyText());
     return;
   }
   const label = appLabel(state.app);
   const found = ["No records found", ...(label ? [" in ", el("strong", "", label)] : []), "."];
-  const link = el("button", "link inline-link");
-  link.type = "button";
   if (state.search) {
-    link.textContent = "Clear the search";
-    link.title = "search: " + state.search;
-    link.addEventListener("click", clearSearch);
-    note.replaceChildren(...found, " ", link, "?");
+    note.replaceChildren(...found, " ", clear(), "?");
     return;
   }
   const other = state.source === "otel" ? "log" : "otel";
-  link.textContent = other === "log" ? "Logs" : "Spans";
-  link.addEventListener("click", () => setMode(other));
-  note.replaceChildren(...found, " Switch to ", link, "?");
+  note.replaceChildren(...found, " Switch to ", way(other === "log" ? "Logs" : "Spans", () => setMode(other)), "?");
 }
 
 // clearSearch empties the search box and runs the query without it.
@@ -2068,6 +2094,7 @@ async function followURL() {
     syncReadOnly();
     syncFocusApp();
   }
+  dropRuns(); // before the focus changes: a run waiting for a carried branch would write this entry's URL
   setFocusFromURL(state.app, focusFromParams(p));
   if (!(await switchMode(src, Object.assign({}, q, { source: src })))) return;
   openFav = withView(parseFav(p.get("fav")));
@@ -2082,6 +2109,7 @@ async function followURL() {
 async function setApp(app) {
   if (app === state.app) return;
   rememberState();
+  dropRuns();
   state.app = app;
   storeApp(app);
   syncReadOnly();
@@ -2137,21 +2165,44 @@ function aggLinked(node, cell) {
 // selects its span there); else it returns node as it is.
 function traceLinked(node, cell, path, row) {
   if (path === "name" && state.source === "otel" && row && row.spanRoot) return aggLinked(node, cell);
+  if (isBranchPath(path)) return branchLinked(node, cell);
   const isTrace = TRACE_PATHS.has(path);
   if (!isTrace && !SPAN_PATHS.has(path)) return node;
   const v = cell && !cell.bad ? cell.v : undefined;
   if (typeof v !== "string" || !v.trim()) return node;
+  return cellLink(node, isTrace ? "open this trace" : "open this span in its trace", () => {
+    if (isTrace) openView("trace", { ids: [v], op: "=" });
+    else openView("trace", { ids: [], op: "=" }, { span: v });
+  });
+}
+
+// cellLink wraps node, a rendered cell, in a link that does go.
+function cellLink(node, title, go) {
   const a = el("a", "trace-link");
   a.href = "#";
-  a.title = isTrace ? "open this trace" : "open this span in its trace";
+  a.title = title;
   a.append(node);
   a.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation(); // not the row's detail toggle
-    if (isTrace) openView("trace", { ids: [v], op: "=" });
-    else openView("trace", { ids: [], op: "=" }, { span: v });
+    go();
   });
   return a;
+}
+
+// branchLinked wraps node, the rendered branch cell, in a link that picks its
+// branch in the Branch row (none: the records without one), as a pick there:
+// it waits for Apply, so the row is brought into view. An unset cell of a
+// record (not a group) and any cell under All apps, which has no Branch row,
+// stay as they are.
+function branchLinked(node, cell, none = false) {
+  const v = cell && !cell.bad ? cell.v : undefined;
+  if (state.app === ALL_APPS || !(none || (typeof v === "string" && v))) return node;
+  return cellLink(node, none ? "show only records without a branch" : "show only this branch", () => {
+    pickBranch(none ? null : v);
+    setSidebar(true);
+    setRail("query");
+  });
 }
 
 function cellNode(row, cell, col) {
@@ -2282,7 +2333,8 @@ function renderTable(result) {
       const td = el("td", NUMERIC.has(c.type) ? "num" : "");
       const cell = row.cells[i];
       if (c.group && (!cell || cell.v === null || cell.v === undefined) && !(cell && cell.bad)) {
-        td.append(el("span", "muted", "(empty)"));
+        const none = el("span", "muted", "(empty)");
+        td.append(isBranchPath(c.path) ? branchLinked(none, cell, true) : none);
       } else {
         // The error-rate metric is a fraction shown as a percentage; a group-by
         // column that happens to be named error_rate is the user's data.
@@ -2443,7 +2495,7 @@ let moreSeq = 0;
 
 async function loadBatch(next) {
   const base = lastResult;
-  if (!base || (base.view && base.view !== "samples") || groupedList()) return;
+  if (!base || (base.view && base.view !== "samples") || groupedList() || branchCarried()) return;
   const offset = next ? (base.offset || 0) + base.rows.length : 0;
   const q0 = querySeq;
   const l0 = listSeq;
@@ -2973,18 +3025,33 @@ export async function runQuery() {
 // favorites' counts wait for none (maybeFavCounts), so their scans never
 // slow the rows the user is waiting for.
 let resultsInFlight = 0;
+// liveRun is the newest runResults call not yet settled, null for none: key
+// is the focus (resultKey) it asks for, "" until a carried branch is settled.
+let liveRun = null;
 
 async function runResults() {
   resultsInFlight++;
+  const run = { key: "" };
+  liveRun = run;
   try {
-    return await runResultsIn();
+    return await runResultsIn(run);
   } finally {
     resultsInFlight--;
+    if (liveRun === run) liveRun = null;
     maybeFavCounts();
   }
 }
 
-let resolveSeq = 0; // the newest runResultsIn; an older prefix resolution is dropped
+let resolveSeq = 0; // the newest runResultsIn; an older one still waiting (a carried branch, prefixes) is dropped
+
+// dropRuns drops the runs still out before the app, the mode or the history
+// entry changes: the change runs its own query, and an older run would run
+// the old query for the new focus.
+function dropRuns() {
+  resolveSeq++;
+  querySeq++;
+  liveRun = null;
+}
 
 // resolvedTrace is the Trace row v ({ ids, op }) ready to load: with op
 // "starts" its prefixes resolved to trace IDs, through /api/traces/resolve.
@@ -3009,10 +3076,16 @@ async function resolvedTrace(v, mine) {
   return { ids, op: ids.length > 1 ? "in" : "=" };
 }
 
-async function runResultsIn() {
+async function runResultsIn(run) {
   dropClearedFav();
   syncFavHead();
   const mineResolve = ++resolveSeq;
+  if (branchCarried()) {
+    ++querySeq; // a query still out belongs to the place left
+    await branchSettled();
+    if (mineResolve !== resolveSeq) return; // a newer run superseded this one
+  }
+  run.key = resultKey();
   if (state.view === "trace") {
     ++querySeq; // a record query still out must not land
     const opts = traceOpts || urlSpanFocus();
@@ -5258,7 +5331,10 @@ async function init() {
   initFocus({
     api,
     onChange: focusChanged,
-    beforeMode: rememberState,
+    beforeMode: () => {
+      rememberState();
+      dropRuns();
+    },
     onMode: () => modeChanged().catch((err) => showError(err.message)),
     onPick: () => markPending(),
     onRow: syncBranchStart,

@@ -16,10 +16,13 @@
 // what still holds below it (nextFocus). The branch is the Filters pane's row
 // (branchrow.js). A branch choice is undefined (all), null (no branch) or a
 // name; a pick in the row waits, apart from the focus, until a run of the
-// query applies it (applyBranchPick). Every value reaches the DOM through
+// query applies it (applyBranchPick). A change of environment, mode or app
+// carries the branch along: until the new place's branches are in, no request
+// that selects records goes out (branchSettled); then the branch stays if it
+// is among them, else all branches show. Every value reaches the DOM through
 // textContent or attributes.
 
-import { branchFromParams, branchList, branchText } from "./branches.js";
+import { branchFromParams, branchList, branchText, listed } from "./branches.js";
 import { drawBranchRow, initBranchRow } from "./branchrow.js";
 import { ALL_ENVS, ENV_FILTER_MIN, FOCUS_FACETS, dropLegacyFocus, envFromParams, envList, filterEnvs, namesMode, nextFocus, pickEnv, testsFromParams } from "./envs.js";
 
@@ -47,6 +50,11 @@ let rowView = ""; // the view on show, for the row (syncBranchRow)
 // waiting is the branch picked in the row and not applied yet, {choice}, or
 // null for none: a choice of undefined is a pick of all.
 let waiting = null;
+// carried is set while the focus's branch came along from another
+// environment, mode or app and the new place's branches aren't in yet:
+// {settled, done}, a promise and what resolves it. Only a carried branch is
+// ever dropped for not being listed.
+let carried = null;
 let d = null; // deps from initFocus
 
 // remembers reports whether app keeps a focus of its own: a single app,
@@ -64,14 +72,58 @@ export function hasFocus() {
 // setFocus makes f ({tests, constraints}) the page's focus. One with no
 // constraint is no focus yet, in f's mode: the mode's default is adopted
 // (adoptEnv, adoptDefault). null is no focus in app mode. A branch pick
-// still waiting belonged to the focus before, and goes.
-function setFocus(f) {
+// still waiting belonged to the focus before, and goes. carry marks f's
+// branch, if it has one, as carried from the focus before.
+function setFocus(f, carry = false) {
   focus.tests = !!(f && f.tests);
   focus.constraints = f ? Object.assign({}, f.constraints) : {};
   present = Object.keys(focus.constraints).length > 0;
   pendingEnv = "";
   waiting = null;
+  if (carry && has(focus.constraints, "branch")) {
+    latestBranches = 0; // an answer on its way lists the place left
+    if (!carried) {
+      carried = {};
+      carried.settled = new Promise((done) => (carried.done = done));
+    }
+  } else {
+    endCarry();
+  }
   syncTestsSwitch();
+  redrawRow();
+}
+
+// endCarry lets go whoever waits for the carried branch (branchSettled).
+function endCarry() {
+  if (!carried) return;
+  const { done } = carried;
+  carried = null;
+  done();
+}
+
+// branchCarried reports whether the focus's branch still waits for the new
+// place's branches: until then nothing may read records with it, nor the URL
+// name it.
+export function branchCarried() {
+  return !!carried;
+}
+
+// branchSettled resolves once no carried branch waits: at once when none does.
+export function branchSettled() {
+  return carried ? carried.settled : Promise.resolve();
+}
+
+// settleBranch keeps the carried branch if list, the new place's branches,
+// has it, and else goes to all branches. A pick waiting in the row stays.
+function settleBranch(list) {
+  if (!carried) return;
+  shown = list;
+  if (!listed(list, focus.constraints.branch)) {
+    delete focus.constraints.branch;
+    present = Object.keys(focus.constraints).length > 0;
+    if (waiting && waiting.choice === undefined) waiting = null;
+  }
+  endCarry();
   redrawRow();
 }
 
@@ -165,13 +217,15 @@ export function recalledFocus(app) {
 // only the mode; else on the first app the remembered one (its mode
 // included); else the remembered one when it is of the page's mode (a new
 // app keeps the mode: nextFocus's order), else no focus in the mode, so
-// the mode's default applies until the environments load. It reports whether
-// the focus changed hands.
+// the mode's default applies until the environments load. Without fromURL the
+// branch of the app left is carried along, but not to All apps. It reports
+// whether the focus changed hands.
 export function useFocusFor(app, fromURL) {
   if (owner === app) return false;
   const first = owner === null;
+  const branch = fromURL || !remembers(app) ? undefined : shownBranch();
   owner = app;
-  shown = [];
+  if (branch === undefined) shown = []; // else they stay until app's are in, so the row doesn't blink
   envs = [];
   pendingEnv = "";
   if (fromURL) {
@@ -185,7 +239,8 @@ export function useFocusFor(app, fromURL) {
     return true;
   }
   const r = recalledFocus(app);
-  setFocus(r && (first || r.tests === focus.tests) ? r : mode);
+  const f = r && (first || r.tests === focus.tests) ? r : mode;
+  setFocus({ tests: f.tests, constraints: withBranch(f.constraints, branch) }, true);
   return true;
 }
 
@@ -274,12 +329,20 @@ export function renderEnvs(app, list) {
   fullTitle(sel); // sized to the chosen env; CSS's width covers no measure
 }
 
+// shownFocus is the focus with the branch the row shows: a change of
+// environment or mode runs the query, so it takes a waiting pick along.
+function shownFocus() {
+  return { tests: focus.tests, constraints: withBranch(focus.constraints, shownBranch()) };
+}
+
 // pickEnvBox applies the environment box's choice (nextFocus). The branches
 // listed stay until the new environment's are in, so the row doesn't blink.
+// All environments keeps the branch whatever it is, unless it was carried to
+// an app or mode that may not have it.
 function pickEnvBox() {
   const v = $("env").value;
   if (!remembers(owner) || !v || (present && focus.constraints.env === v)) return;
-  setFocus(nextFocus(focus, "env", v));
+  setFocus(nextFocus(shownFocus(), "env", v), v !== ALL_ENVS || branchCarried());
   rememberFocus(owner);
   renderEnvs(owner, envs);
   d.onChange();
@@ -307,12 +370,18 @@ export function shownBranch() {
   return waiting ? waiting.choice : appliedBranch();
 }
 
+// withBranch is constraints with choice as their branch (undefined: none).
+function withBranch(constraints, choice) {
+  const c = Object.assign({}, constraints);
+  delete c.branch;
+  if (choice !== undefined) c.branch = choice;
+  return c;
+}
+
 // setBranch makes choice the focus's branch, and drops a waiting pick.
 function setBranch(choice) {
-  const constraints = Object.assign({}, present ? focus.constraints : pendingEnv ? { env: pendingEnv } : {});
-  delete constraints.branch;
-  if (choice !== undefined) constraints.branch = choice;
-  setFocus({ tests: focus.tests, constraints });
+  const constraints = present ? focus.constraints : pendingEnv ? { env: pendingEnv } : {};
+  setFocus({ tests: focus.tests, constraints: withBranch(constraints, choice) });
 }
 
 // pickBranch holds choice until the next run of the query applies it: until
@@ -345,7 +414,8 @@ export function clearBranch() {
 // narrowed by the focus's own branch. mine is the caller's sequence number;
 // the answer is null when a newer call superseded this one. Under All apps
 // there are none; a failed fetch lists none, so the rest of the page still
-// loads.
+// loads. The answer settles a carried branch; a superseded one leaves that to
+// its successor.
 export async function loadBranches(app, mine) {
   latestBranches = mine;
   if (!remembers(app)) return [];
@@ -359,7 +429,9 @@ export async function loadBranches(app, mine) {
     data = null;
   }
   if (mine !== latestBranches) return null;
-  return branchList(data && data.facets ? data.facets.branch : null);
+  const list = branchList(data && data.facets ? data.facets.branch : null);
+  settleBranch(list);
+  return list;
 }
 
 // renderBranches draws the row with app's branches (loadBranches).
@@ -387,14 +459,16 @@ export function currentBranch() {
   return typeof b === "string" ? shown.find((x) => x.value === b) || null : null;
 }
 
-// emptyText is the empty result's note when the focus matches nothing yet:
-// "Nothing from <branch> in <env> yet", "Nothing in <env> yet" on all
-// branches, "Nothing in this focus yet" under All environments.
+// emptyText is the empty result's note. With a branch applied: "Nothing from
+// <branch> in <env>" or "Nothing without a branch in <env>", without the
+// environment under All environments. Else, for a focus that matches nothing
+// yet: "Nothing in <env> yet", or "Nothing in this focus yet" under All
+// environments.
 export function emptyText() {
   const c = present ? focus.constraints : {};
   const env = c.env && c.env !== ALL_ENVS ? c.env : "";
   const b = appliedBranch();
-  if (b !== undefined) return "Nothing from " + branchText(b) + (env ? " in " + env : "") + " yet";
+  if (b !== undefined) return "Nothing " + (b === null ? "without a branch" : "from " + branchText(b)) + (env ? " in " + env : "");
   return env ? "Nothing in " + env + " yet" : "Nothing in this focus yet";
 }
 
@@ -442,15 +516,16 @@ export function setFocusFromURL(app, f) {
 }
 
 // pickTests applies the mode switch's choice (on: Tests): nextFocus clears
-// the environment and the branch, so the new mode's default is adopted
-// as the lists reload. It keeps the app, All apps included. The page
+// the environment, so the new mode's default is adopted as the lists reload,
+// and the branch is carried along. It keeps the app, All apps included. The page
 // remembers the query of the mode left (beforeMode), then shows the new
 // mode's (onMode).
 function pickTests(on) {
   if (owner === null || on === focus.tests) return;
   d.beforeMode();
-  shown = [];
-  setFocus(nextFocus(focus, "tests", on));
+  const next = nextFocus(shownFocus(), "tests", on);
+  if (!has(next.constraints, "branch")) shown = [];
+  setFocus(next, true);
   rememberFocus(owner);
   d.onMode();
 }

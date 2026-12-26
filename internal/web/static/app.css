@@ -543,6 +543,7 @@ td .muted { color: var(--muted); }
 /* ---- trace waterfall ---- */
 .trace-link { color: var(--accent); text-decoration: none; }
 .trace-link:hover { text-decoration: underline; }
+.trace-link .muted { color: inherit; }
 .trace { padding: 8px 0 16px; }
 .trace-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .trace-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; min-width: 0; }

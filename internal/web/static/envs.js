@@ -107,8 +107,11 @@ export const FOCUS_FACETS = ["env", "branch"];
 // ordered group: mode, (app,) environment. part is "tests" (value: true for
 // Tests, false for App) or "env" (value: an env, or ALL_ENVS). A mode clears
 // the environment (the new mode's default applies); an environment keeps the
-// mode; both clear the branch.
+// mode. Both keep the branch, a null one too; whether the new place has it is
+// settled when its branches load (focus.js).
 export function nextFocus(focus, part, value) {
-  if (part === "tests") return { tests: !!value, constraints: {} };
-  return { tests: !!(focus && focus.tests), constraints: { env: value } };
+  const constraints = part === "env" ? { env: value } : {};
+  const c = (focus && focus.constraints) || {};
+  if (c.branch !== undefined) constraints.branch = c.branch;
+  return { tests: part === "tests" ? !!value : !!(focus && focus.tests), constraints };
 }
