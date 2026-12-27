@@ -1153,7 +1153,8 @@ or has not yet answered.
   records of both modes. With `-tests` a capture is skipped when test data
   holds any record of it: for a finish record in app data, test data is asked
   for the run IDs between that import's start and finish records. An artifact
-  skips a folder's capture only when app data holds none of it. Without `-tests` it is skipped when either mode has it. A
+  skips a folder's capture only when an import with `-tests` stored it, or one
+  without left all of it in test data. Without `-tests` it is skipped when either mode has it. A
   test mark in an import relabels rows from its own request's first on, no
   longer an earlier import's rows that still wait to be published.
 - **Why:** serve marks records by process, so an import without `-tests` can

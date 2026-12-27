@@ -117,18 +117,25 @@ func (c *storedCaptures) held(tests bool, ids []string) (map[string]bool, error)
 // heldChunk is how many earlier imports one query looks into.
 const heldChunk = 200
 
-// modes says which modes hold records of any of the captures ids, all stored.
-func (c *storedCaptures) modes(ids []string) (app, tests bool, err error) {
+// modes says which modes hold records of any of the captures ids, all stored,
+// and how many of them neither holds any more.
+func (c *storedCaptures) modes(ids []string) (app, tests bool, gone int, err error) {
 	inApp, err := c.held(false, ids)
 	if err != nil {
-		return false, false, err
+		return false, false, 0, err
 	}
 	inTests, err := c.held(true, ids)
 	if err != nil {
-		return false, false, err
+		return false, false, 0, err
 	}
-	tests = len(inTests) > 0 || slices.ContainsFunc(ids, func(id string) bool { return c.test.runs[id] })
-	return len(inApp) > 0, tests, nil
+	for _, id := range ids {
+		a, t := inApp[id], inTests[id] || c.test.runs[id]
+		app, tests = app || a, tests || t
+		if !a && !t {
+			gone++
+		}
+	}
+	return app, tests, gone, nil
 }
 
 // storedImports reads the import records of the serve at path in one mode.
@@ -217,6 +224,7 @@ type telemetryStored struct {
 	FirstID    int64          // 0 when nothing was sent
 	Refused    int            // records serve could not store
 	App, Tests sock.ModeCount // what serve holds of it in each mode, import records included
+	Uncounted  bool           // App and Tests are not known
 	Incomplete string         // which of the captures stored are not whole, and why; "" for none
 }
 
@@ -277,7 +285,7 @@ func sendTelemetry(path string, t telemetry, cfg config.Config) (telemetryStored
 	}
 	res, err := stream.Close()
 	out.FirstID, out.Refused = res.FirstID, res.Skipped
-	out.App, out.Tests = res.App, res.Tests
+	out.App, out.Tests, out.Uncounted = res.App, res.Tests, res.Uncounted
 	return out, err
 }
 
@@ -469,11 +477,11 @@ func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Se
 		mode, see := "", ""
 		if len(s.RunsSkipped) > 0 {
 			// Where they are is a help, so failing to learn it is no error.
-			if app, tests, err := have.modes(s.RunsSkipped); err == nil {
+			if app, tests, gone, err := have.modes(s.RunsSkipped); err == nil {
 				mode, see = heldIn(app, tests, sess.WebURL())
-				if !app && !tests {
+				if gone > 0 {
 					// The archive's size limit deletes test data first.
-					see = "; its records have since been deleted, and 'loghorn import -tests' stores them again"
+					see = "; the records of " + count(gone, "capture") + " have since been deleted, and 'loghorn import -tests' stores them again" + see
 				}
 			}
 		}
@@ -484,6 +492,9 @@ func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Se
 	}
 	fmt.Fprint(env.stderr, storedLines(count(s.Logs, "log")+" and "+count(s.Spans, "span")+" from "+t.label, t.app,
 		"(import "+attrValue(t.fill, otlp.AttrRunID)+")"+leftOut(s.Stats, noMetrics), "log", s.App, s.Tests, o.tests, sess.WebURL()))
+	if s.Uncounted && !o.tests {
+		fmt.Fprint(env.stderr, uncounted)
+	}
 	if s.Incomplete != "" {
 		fmt.Fprintln(env.stderr, "loghorn: warning:", s.Incomplete)
 	}

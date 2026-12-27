@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 )
 
@@ -277,9 +279,36 @@ func TestImportDirRecordsGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.startServe(t)
-	wantStderr(t, e.importRun(t, 0, dir), dir+" is already stored (1 capture); its records have since been deleted, and 'loghorn import -tests' stores them again\n")
+	wantStderr(t, e.importRun(t, 0, dir), dir+" is already stored (1 capture); the records of 1 capture have since been deleted, and 'loghorn import -tests' stores them again\n")
 	e.importRun(t, 0, "-tests", dir)
 	if got := e.runCounts(t, "r1"); got != "0 0, 1 1" {
 		t.Errorf("after -tests: %s; want 0 0, 1 1", got)
+	}
+}
+
+// When serve stored an import but could not count its modes, the command
+// warns rather than fails.
+func TestImportDirUncounted(t *testing.T) {
+	testenv.SetHome(t, t.TempDir())
+	t.Setenv("LOGHORN_DATA_DIR", t.TempDir())
+	path := sockPath(t)
+	t.Setenv("LOGHORN_SOCKET", path)
+	ln, err := sock.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"port":4380}`)) })
+	mux.HandleFunc("/api/sql", func(http.ResponseWriter, *http.Request) {})
+	mux.HandleFunc(sock.ImportPath, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = w.Write([]byte(`{"records":4,"spans":1,"first_id":1,"uncounted":true}`))
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+	code, stderr := runImport(telDir(t))
+	if code != 0 || !strings.Contains(stderr, "loghorn: stored 2 logs and 1 span") || !strings.HasSuffix(stderr, uncounted) {
+		t.Errorf("code %d stderr %q", code, stderr)
 	}
 }

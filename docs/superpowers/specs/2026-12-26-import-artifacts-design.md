@@ -216,20 +216,20 @@ no such columns. Then:
   zero counts. Otherwise every `-gh-since` would look inside it again.
 - **The same capture from two places** (a folder made by `gh run download`,
   then `-gh-run`): while an artifact is read, a capture whose run ID is in the
-  finish record of a folder or file import, and which is all test data, is
-  skipped. The artifact's finish
-  record is still written. A run ID that only another *artifact* stored
-  skips nothing: a workflow may upload one capture as two artifacts.
+  finish record of a folder or file import, and which test data holds all of,
+  is skipped. The artifact's finish record is still written. A run ID that
+  only another *artifact* stored skips nothing: a workflow may upload one
+  capture as two artifacts.
 - **A folder** has no ID of its own. It is checked by run IDs alone, those of
   the finish records of both modes (D-068). A finish record has the mode the
   import was given, not that of the records, so for each one in app data a
   second query asks which of its captures test data holds. With `-tests` a
   capture is stored when test data holds none of it, and an artifact's also
   when app data holds a part: an app-mode copy must not keep the run out of
-  test data. Without `-tests` it is
-  stored when neither mode has it. Files with no run ID are stored again each
-  time, as a plain file is, and a folder import cut off partway leaves its
-  partial copy, as a file import does. The error says so.
+  test data. Without `-tests` it is stored when neither mode has it. Files
+  with no run ID are stored again each time, as a plain file is, and a folder
+  import cut off partway leaves its partial copy, as a file import does. The
+  error says so.
 - **The records go away with the data.** They are in the same request, so the
   same days expire them.
 - **They can't be forged.** A record *inside* a source with the scope

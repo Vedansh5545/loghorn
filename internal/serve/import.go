@@ -93,6 +93,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Everything is stored, so the answer is still a 200.
 		s.logf("import of run %s: counting its test data failed: %s", h.RunID, firstLine(err))
+		res.Uncounted = true
 	}
 	res.App = sock.ModeCount{Records: app.Logs, Spans: app.Spans}
 	res.Tests = sock.ModeCount{Records: tests.Logs, Spans: tests.Spans}

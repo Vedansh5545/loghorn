@@ -136,6 +136,9 @@ func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, e
 	}
 	fmt.Fprint(env.stderr, storedLines(count(res.Records, "record")+" from "+importName(o.src, ghjob.Ref{}), app,
 		"(import "+runID+")", "record", res.App, res.Tests, o.tests, sess.WebURL()))
+	if res.Uncounted && !o.tests {
+		fmt.Fprint(env.stderr, uncounted)
+	}
 	if res.Skipped > 0 {
 		fmt.Fprintf(env.stderr, "loghorn: %s skipped\n", count(res.Skipped, "line"))
 	}
@@ -144,6 +147,9 @@ func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, e
 
 // testsQuery is how to query test data, for messages.
 const testsQuery = "query them with 'loghorn query -tests'"
+
+// uncounted is the warning when serve stored an import but not its counts.
+const uncounted = "loghorn: warning: serve could not tell which of it is test data; if app data lacks it, " + testsQuery + "\n"
 
 // storedLines says what an import stored, in which mode, and where to see it.
 // what names it and its source, after is the import's ID and what was left

@@ -316,7 +316,7 @@ it.
   folder or file import stored it, and never with `-replace`.
 - With `-tests`, a capture is skipped when test data holds any of it: one stored as app
   data alone is stored again, as test data, and one that is part app, part test data stays
-  as it is. An artifact skips only a capture that is all test data. So import a folder with
+  as it is. An artifact skips only a capture that test data holds all of. So import a folder with
   `-tests` if you will also import the run it came from.
 - Without `-tests`, a capture that either mode holds is skipped. A process with test
   records is a test process, so a second copy would be test data too.
@@ -335,6 +335,8 @@ What can still be stored twice:
   first 1,000 of one import.
 - An artifact cut off after its new copy was stored, but before the old partial copy was
   deleted, keeps both until `-replace`.
+- The test part of a folder's capture that is part app, part test data, when the run's
+  artifact with that capture is imported after it.
 - A capture held by two artifacts is stored once for each.
 - The JSON lines of a job log whose artifact records were skipped because a folder import
   stored them.

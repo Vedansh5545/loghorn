@@ -312,7 +312,7 @@ func importTemp(o importOpts, cfg config.Config, cwd string, env cliEnv) int {
 	}
 	fmt.Fprintln(env.stderr, loadLine(n, load.spans, load.from, app, o.tests, tests))
 	if o.serve {
-		return serveTemp(t, inApp, tests, env)
+		return serveTemp(t, inApp, tests, o.tests, env)
 	}
 	status := runTempCommand(t, o.command, env)
 	t.cleanup()
@@ -324,15 +324,16 @@ func importTemp(o importOpts, cfg config.Config, cwd string, env cliEnv) int {
 // stderr, then it keeps the store up until SIGINT, SIGTERM, SIGHUP or an
 // accepted POST /api/stop, cleans up and returns 0. It serves whether or not
 // stdin is a terminal, and makes no agent check: it only reads.
-func serveTemp(t *tempStore, app, tests duckstore.ModeCount, env cliEnv) int {
+func serveTemp(t *tempStore, app, tests duckstore.ModeCount, asTests bool, env cliEnv) int {
 	fmt.Fprintln(env.stdout, t.sockPath)
 	if f, ok := env.stdout.(interface{ Sync() error }); ok {
 		_ = f.Sync()
 	}
 	url, flag := t.ws.url, ""
+	none := duckstore.ModeCount{}
 	switch {
-	case tests == duckstore.ModeCount{}:
-	case app == duckstore.ModeCount{}:
+	case tests == none && !asTests:
+	case app == none:
 		url, flag = testsURL(url), " -tests"
 	default:
 		url += " (test data: " + testsURL(url) + ")"

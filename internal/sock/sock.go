@@ -179,9 +179,10 @@ type ImportResult struct {
 	FirstID int64 `json:"first_id"`
 	// App and Tests are what is stored as app and as test data. serve decides
 	// that by record: one that marks a test is test data, with its process.
-	// Both are zero when serve could not count them.
 	App   ModeCount `json:"app"`
 	Tests ModeCount `json:"tests"`
+	// Uncounted: everything is stored, but serve could not count App and Tests.
+	Uncounted bool `json:"uncounted,omitempty"`
 }
 
 // ModeCount is how many log records and spans of an import one mode holds.
