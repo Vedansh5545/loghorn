@@ -138,6 +138,7 @@ func New(o Options) http.Handler {
 	mux.HandleFunc("GET /api/schema", s.getSchema)
 	mux.HandleFunc("PUT /api/schema", s.putSchema)
 	mux.HandleFunc("POST /api/query", s.query)
+	mux.HandleFunc("POST /api/live", s.live)
 	mux.HandleFunc("POST /api/sql", s.sql)
 	mux.HandleFunc("GET /api/record", s.record)
 	mux.HandleFunc("GET /api/context", s.context)

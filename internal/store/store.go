@@ -404,6 +404,28 @@ func (s *Store) LiveState() LiveState {
 	return LiveState{Written: s.e.Written(), Base: s.e.BaseID(), Skipped: s.e.Skipped()}
 }
 
+// Live answers r over the records q selects (query.Live), in one read-only
+// transaction. It asks for a reset when r's ids may name other records than
+// the page saw: ids past what was stored at open, taken from an earlier
+// serve, or a cursor past everything written.
+func (s *Store) Live(ctx context.Context, sch schema.Schema, q query.Query, r query.LiveRequest) (res query.LiveResult, err error) {
+	// Read before the transaction opens, so it holds every row up to
+	// Written. The lock is taken without catchUp: records still queued are
+	// past Written, and the page's next request finds them.
+	st := s.LiveState()
+	if r.Restarted && (r.After > st.Base || r.Upto > st.Base) || r.After > st.Written {
+		return query.LiveResult{Columns: []query.Column{}, Rows: []query.LiveRow{},
+			Written: st.Written, Skipped: st.Skipped, Reset: true}, nil
+	}
+	defer s.e.ReadLock()()
+	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
+		res, err = query.Live(ctx, queryBackend(onConn{s.e, conn}), sch, q, r, st.Written)
+		return err
+	})
+	res.Skipped = st.Skipped
+	return res, err
+}
+
 // Count is a name and how many records carry it.
 type Count struct {
 	Name  string
