@@ -13,8 +13,8 @@ default is the app's most recently active one, preferring a `local/` one.
 App data and test data are two **modes**, never mixed: a test process (one whose
 records carry a `test.*` key such as `test.case.name` or `otel.resource.test.*`, or
 `deployment.environment.name` `test`) has all its records in test data, everything else
-is app data. App data is the default; `-tests` on `query`, `ui` and `here` reads test
-data, and a page link in test mode starts `/tests/` (app data: `/app/`). A query that finds nothing
+is app data. App data is the default; `-tests` on `query -sql`, `ui` and `here` reads test
+data, and a page link names its mode: `/tests/` or `/app/`. A query that finds nothing
 says on stderr when the other mode has records. `loghorn help tests` has the details.
 
 ## The Branch row

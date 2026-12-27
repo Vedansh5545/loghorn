@@ -353,7 +353,7 @@ func ParseFocusFlag(s string) (Focus, error) {
 		case "run":
 			return f, fmt.Errorf("focus: run= was removed: filter on loghorn.run.id or service.instance.id, or set the range")
 		case "tests":
-			return f, fmt.Errorf("focus: tests= was removed: add -tests")
+			return f, fmt.Errorf("focus: tests= was removed: use a /tests/ link")
 		case "at":
 			return f, fmt.Errorf("focus: at= was removed: set the range")
 		case "host":
@@ -370,7 +370,7 @@ func ParseFocusFlag(s string) (Focus, error) {
 			if fc == FacetEnv {
 				switch val {
 				case record.EnvDevTest:
-					return f, fmt.Errorf("focus: env=%s was removed: test data is a mode now; add -tests", record.EnvDevTest)
+					return f, fmt.Errorf("focus: env=%s was removed: test data is a mode now; use a /tests/ link", record.EnvDevTest)
 				case record.EnvDevApp:
 					return f, fmt.Errorf("focus: env=%s was removed: app data is the default; drop env= or use env=%s", record.EnvDevApp, record.EnvDefault)
 				}

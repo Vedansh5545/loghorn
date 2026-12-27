@@ -46,7 +46,7 @@ value cut to 500 bytes (-max-cell), about 64 KiB in all (-max-bytes), and
 names (IDs, prefixes, @file, @-) or -sql picks (trace_id); see 'loghorn help query views'
   loghorn query -view aggregate -sql 'SELECT trace_id FROM spans WHERE duration_ms > 500'
 
--tests  test data instead of app data ('loghorn help tests')
+-tests  with -sql, test data instead of app data ('loghorn help tests')
 
 ` + topicList()
 
@@ -58,7 +58,7 @@ func cmdQuery(args []string, env cliEnv) int {
 	fs.IntVar(&o.limit, "limit", 0, "rows: overrides the URL's limit (samples) or top (table, graph)")
 	fs.BoolVar(&o.toSQL, "to-sql", false, "print the DuckDB SQL of the URL's query instead of its data")
 	fs.StringVar(&o.focus, "focus", "", "narrow the URL's query to a focus, e.g. env=local/dev,branch=main (wins over the URL's own focus)")
-	fs.BoolVar(&o.tests, "tests", false, "test data instead of app data: the URL's query, or -sql's tables (see 'loghorn help tests')")
+	fs.BoolVar(&o.tests, "tests", false, "test data instead of app data in -sql's tables; a URL names its own mode (see 'loghorn help tests')")
 	fs.StringVar(&o.sql, "sql", "", "run this read-only DuckDB query (or @file, @-) over serve's records instead of a URL")
 	fs.IntVar(&o.maxCell, "max-cell", web.DefaultSQLMaxCell, "-sql: cut each value to this many bytes (0: whole; default none with -o)")
 	fs.StringVar(&o.view, "view", "", "print this view of a set of traces: trace or aggregate (see 'loghorn help query views')")
@@ -184,14 +184,12 @@ func runQuery(o opts, env queryEnv) int {
 	case page.App == "" && page.Bare: // the page's last query, which only it knows
 		return usage("%s names no query: name an app, as in %s", page, pageurl.New("shop-api", page.Tests))
 	}
-	// A URL names its mode, and -tests must agree: a query never silently
-	// reads the other mode's records.
-	if page.Tests != o.tests {
-		if page.Tests {
-			return usage("this link is in test mode: add -tests")
-		}
+	// A URL names its mode, so -tests adds nothing to a test-mode one and
+	// contradicts an app-mode one.
+	if o.tests && !page.Tests {
 		return usage("this link is in app mode: drop -tests")
 	}
+	o.tests = page.Tests
 	q := pageQuery(page)
 	isAgg := q.View == "aggregate"
 	switch {

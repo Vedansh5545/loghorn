@@ -590,18 +590,18 @@ func TestQueryTestsFlag(t *testing.T) {
 	}
 }
 
-// TestQueryURLModeMismatch: a URL names its mode, and runs only with
-// the matching -tests; the other exits 2 naming the fix.
-func TestQueryURLModeMismatch(t *testing.T) {
+// TestQueryURLMode: a URL names its mode, so a test-mode one reads test
+// data with or without -tests; -tests on an app-mode one exits 2 naming the
+// fix.
+func TestQueryURLMode(t *testing.T) {
 	path := modeSocket(t)
 	for _, c := range []struct {
 		url   string
 		tests bool
 		want  string // "" runs
 	}{
-		{"/tests/shop", false, "this link is in test mode: add -tests"},
-		{"/tests/shop?env=local/dev", false, "this link is in test mode: add -tests"},
-		{"/tests/shop?view=trace", false, "this link is in test mode: add -tests"},
+		{"/tests/shop", false, ""},
+		{"/tests/shop?env=*", false, ""},
 		{"/tests/shop", true, ""},
 		{"/app/shop", true, "this link is in app mode: drop -tests"},
 		{"/app/shop?env=local/dev", true, "this link is in app mode: drop -tests"},
@@ -609,13 +609,58 @@ func TestQueryURLModeMismatch(t *testing.T) {
 	} {
 		r := runCLI(t, opts{url: c.url, tests: c.tests}, nil, path)
 		if c.want == "" {
-			if r.code != 0 {
-				t.Errorf("%s tests=%v: exit %d; stderr %q", c.url, c.tests, r.code, r.stderr)
+			has, not := "app-op", "test-op"
+			if strings.HasPrefix(c.url, "/tests/") {
+				has, not = not, has
+			}
+			if r.code != 0 || !strings.Contains(r.stdout, has) || strings.Contains(r.stdout, not) {
+				t.Errorf("%s tests=%v: exit %d; stdout %q; stderr %q", c.url, c.tests, r.code, r.stdout, r.stderr)
 			}
 			continue
 		}
 		if r.code != 2 || !strings.Contains(r.stderr, "loghorn: "+c.want) {
 			t.Errorf("%s tests=%v: exit %d; stderr %q", c.url, c.tests, r.code, r.stderr)
+		}
+	}
+}
+
+// TestQueryURLModeToSQL: -to-sql of a test-mode URL needs no -tests, with
+// -focus too, and its SQL selects test data and says how to run it.
+func TestQueryURLModeToSQL(t *testing.T) {
+	path := modeSocket(t)
+	for _, focus := range []string{"", "env=*"} {
+		r := runCLI(t, opts{url: "/tests/shop", toSQL: true, focus: focus}, nil, path)
+		if r.code != 0 || !strings.Contains(r.stdout, "test = true") || !strings.Contains(r.stdout, "loghorn query -tests -sql") {
+			t.Errorf("focus %q: exit %d; stdout %q; stderr %q", focus, r.code, r.stdout, r.stderr)
+		}
+	}
+	r := runCLI(t, opts{url: "/app/shop", toSQL: true}, nil, path)
+	if r.code != 0 || strings.Contains(r.stdout, "loghorn query -tests") {
+		t.Errorf("app mode: exit %d; stdout %q; stderr %q", r.code, r.stdout, r.stderr)
+	}
+}
+
+// TestQueryToSQLRoundTrip: the SQL that -to-sql prints for a URL gives, run
+// by -sql in the URL's mode, the record that the URL's own query gives.
+func TestQueryToSQLRoundTrip(t *testing.T) {
+	path := modeSocket(t)
+	for _, c := range []struct {
+		url, has, not string
+		tests         bool
+	}{
+		{"/app/shop", "app-op", "test-op", false},
+		{"/tests/shop", "test-op", "app-op", true},
+	} {
+		direct := runCLI(t, opts{url: c.url}, nil, path)
+		text := runCLI(t, opts{url: c.url, toSQL: true}, nil, path)
+		if direct.code != 0 || text.code != 0 {
+			t.Fatalf("%s: exits %d, %d; stderr %q, %q", c.url, direct.code, text.code, direct.stderr, text.stderr)
+		}
+		ran := runCLI(t, opts{sql: "@-", tests: c.tests}, strings.NewReader(text.stdout), path)
+		for what, r := range map[string]cliResult{"URL": direct, "SQL": ran} {
+			if r.code != 0 || tsvRows(r.stdout) != 1 || !strings.Contains(r.stdout, c.has) || strings.Contains(r.stdout, c.not) {
+				t.Errorf("%s by %s: exit %d; stdout %q; stderr %q", c.url, what, r.code, r.stdout, r.stderr)
+			}
 		}
 	}
 }

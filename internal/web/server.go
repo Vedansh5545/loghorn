@@ -661,7 +661,7 @@ func (s *server) runQuery(w http.ResponseWriter, r *http.Request, body []byte) {
 	// is not.
 	hint := ""
 	if format != export.SQL && res.Matched == 0 {
-		hint = s.modeHint(r.Context(), q.Focus.Mode())
+		hint = s.modeHint(r.Context(), q.Focus.Mode(), "use an /app/ link", "use a /tests/ link")
 	}
 	switch format {
 	case "":

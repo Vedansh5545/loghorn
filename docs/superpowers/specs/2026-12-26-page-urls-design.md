@@ -168,7 +168,8 @@ Go code that builds page URLs today and moves to it: the favorites' links
 - Reads the new URLs, with or without a host. A URL with no `q` is now
   complete, so this works:
   `loghorn query '/app/shop-api/checkout.submit?from=1h'`
-- The path carries the mode; `-tests` must still agree with it.
+- The path carries the mode, so a `/tests/` URL needs no `-tests`; `-tests` with an
+  `/app/` URL is refused (changed 2026-12-26: `-tests` first had to agree).
 - With no `env` or `branch`, a URL for the checkout's app still reads the
   checkout's worktree, and says so on stderr.
 - An old `/?q=…` URL is refused with a message showing the new form.

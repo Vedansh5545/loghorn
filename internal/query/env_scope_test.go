@@ -51,7 +51,7 @@ func TestFocusOldKeys(t *testing.T) {
 	if err := (Focus{Constraints: map[Facet]*string{FacetEnv: nil}}).Validate(); err == nil || !strings.Contains(err.Error(), "env: want an environment") {
 		t.Errorf("FacetEnv nil: Validate %v", err)
 	}
-	if _, err := ParseFocusFlag("tests=only"); err == nil || err.Error() != "focus: tests= was removed: add -tests" {
+	if _, err := ParseFocusFlag("tests=only"); err == nil || err.Error() != "focus: tests= was removed: use a /tests/ link" {
 		t.Errorf("-focus tests=only: %v", err)
 	}
 	if _, err := ParseFocusFlag("env=dev/app"); err == nil ||
@@ -100,7 +100,7 @@ func TestFocusLegacyEnvMode(t *testing.T) {
 			t.Errorf("%s: %+v, %v; want tests %v env %q", c.js, f, err, c.tests, c.env)
 		}
 	}
-	if _, err := ParseFocusFlag("env=dev/test"); err == nil || !strings.Contains(err.Error(), "add -tests") {
+	if _, err := ParseFocusFlag("env=dev/test"); err == nil || !strings.Contains(err.Error(), "use a /tests/ link") {
 		t.Errorf("-focus env=dev/test: %v", err)
 	}
 	if f, err := ParseFocusFlag("env=gcp/staging"); err != nil || f.Env() != "gcp/staging" || f.Tests {

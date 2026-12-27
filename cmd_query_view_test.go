@@ -171,6 +171,16 @@ func TestQueryViewURLMatchesFlags(t *testing.T) {
 			}
 		}
 	}
+	// A test-mode Trace URL needs no -tests, and reads the traces whole in
+	// both modes, so it prints what the app-mode one does.
+	testTrace := viewURL(`{"view":"trace","focus":{"tests":true},"trace":{"ids":` + idsJSON + `,"op":"in"}}`)
+	if !strings.Contains(testTrace, "/tests") {
+		t.Fatalf("not a test-mode URL: %s", testTrace)
+	}
+	appRun, testRun := runCLI(t, opts{url: traceURL}, nil, path), runCLI(t, opts{url: testTrace}, nil, path)
+	if testRun.code != 0 || testRun.stdout == "" || testRun.stdout != appRun.stdout {
+		t.Errorf("test-mode Trace URL: exit %d; stdout %q, want %q; stderr %q", testRun.code, testRun.stdout, appRun.stdout, testRun.stderr)
+	}
 	byName := runCLI(t, opts{url: viewURL(aggQ(`[{"field":"name","op":"=","values":["GET /cart"]}]`, ""))}, nil, path)
 	if byName.code != 0 || !strings.Contains(byName.stdout, "GET /cart") || !strings.Contains(byName.stdout, "SELECT cart") || strings.Contains(byName.stdout, "GET /shared") {
 		t.Errorf("by name: exit %d; stdout %q; stderr %q", byName.code, byName.stdout, byName.stderr)
@@ -190,10 +200,10 @@ func TestQueryViewURLMatchesFlags(t *testing.T) {
 	if r.code != 1 || strings.Contains(r.stdout, "SELECT cart") || !strings.Contains(r.stderr, "no traces match") {
 		t.Errorf("by name with -focus: exit %d; stdout %q; stderr %q", r.code, r.stdout, r.stderr)
 	}
-	// An Aggregate URL keeps its mode: a test-mode link needs -tests, and
-	// reads only test data (none here).
+	// An Aggregate URL keeps its mode: a test-mode link reads only
+	// test data (none here), with or without -tests.
 	testURL := viewURL(aggQ(`[{"field":"name","op":"=","values":["GET /cart"]}]`, `,"focus":{"tests":true}`))
-	if r := runCLI(t, opts{url: testURL}, nil, path); r.code != 2 || !strings.Contains(r.stderr, "add -tests") {
+	if r := runCLI(t, opts{url: testURL}, nil, path); r.code != 1 || !strings.Contains(r.stderr, "no traces match") {
 		t.Errorf("test-mode URL: exit %d; stderr %q", r.code, r.stderr)
 	}
 	if r := runCLI(t, opts{url: testURL, tests: true}, nil, path); r.code != 1 || !strings.Contains(r.stderr, "no traces match") {
