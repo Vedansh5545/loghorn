@@ -40,6 +40,12 @@ func (e *Engine) write(batch []record.Record) {
 	}
 	e.ownerOnly()
 	e.version.Add(1)
+	// Stored after the commits, so a reader of Written finds the rows.
+	high := e.written.Load()
+	for _, r := range batch {
+		high = max(high, int64(r.Seq))
+	}
+	e.written.Store(high)
 }
 
 // writeRows stores batch one record at a time, skipping the records p

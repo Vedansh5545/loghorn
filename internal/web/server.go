@@ -331,7 +331,8 @@ func (s *server) session(w http.ResponseWriter, r *http.Request) {
 
 // events answers GET /api/events with a Server-Sent Events stream: an
 // "instance" event at once, then nothing until the client leaves or serve
-// closes. The page holds it while visible; when serve restarts the stream
+// closes. With ?live=1 a "data" event, what the writer has stored, follows at
+// once and again whenever that changes, checked every liveTick. The page holds it while visible; when serve restarts the stream
 // drops, EventSource reconnects after retry, and the new instance arrives.
 // Callers stop the HTTP server with Close, which ends open streams;
 // Shutdown would wait for them.
@@ -342,10 +343,48 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	if _, err := fmt.Fprintf(w, "retry: 1000\nevent: instance\ndata: %s\n\n", s.instance); err != nil {
 		return
 	}
-	if err := http.NewResponseController(w).Flush(); err != nil {
+	rc := http.NewResponseController(w)
+	if err := rc.Flush(); err != nil {
 		return
 	}
-	<-r.Context().Done()
+	if r.URL.Query().Get("live") != "1" {
+		<-r.Context().Done()
+		return
+	}
+	tick := time.NewTicker(liveTick)
+	defer tick.Stop()
+	var last liveData
+	for first := true; ; first = false {
+		st := s.o.Store.LiveState()
+		if d := (liveData{st.Written, st.Skipped}); first || d != last {
+			last = d
+			b, err := json.Marshal(d)
+			if err != nil {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "event: data\ndata: %s\n\n", b); err != nil {
+				return
+			}
+			if err := rc.Flush(); err != nil {
+				return
+			}
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// liveTick is how often a live event stream looks for new data, and so bounds
+// its events to 4 a second.
+const liveTick = 250 * time.Millisecond
+
+// liveData is the "data" event of GET /api/events?live=1.
+type liveData struct {
+	Written int64 `json:"written"`
+	Skipped int   `json:"skipped"`
 }
 
 type appCountJSON struct {

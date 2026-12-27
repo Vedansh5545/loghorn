@@ -114,10 +114,7 @@ func (s *Store) SetFallbackApp(key string) {
 }
 
 // DayNumber is the local date of t as days since 1970-01-01.
-func DayNumber(t time.Time) int {
-	y, m, d := t.Date()
-	return int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
-}
+func DayNumber(t time.Time) int { return duckstore.DayNumber(t) }
 
 // Add numbers r and gives it its effective time. A zero r.Time takes
 // received when non-zero, else the previous record's Time; with neither it
@@ -393,6 +390,18 @@ func Preload(s *Store, paths []string, in config.Input) error {
 		}
 	}
 	return nil
+}
+
+// LiveState says how far the live writer has got (duckstore.Engine).
+type LiveState struct {
+	Written, Base int64 // the highest _id finished with, now and at open
+	Skipped       int   // records skipped this run
+}
+
+// LiveState reads it without the read lock and without waiting for the
+// writer, so a page's event stream never holds up, or waits for, either.
+func (s *Store) LiveState() LiveState {
+	return LiveState{Written: s.e.Written(), Base: s.e.BaseID(), Skipped: s.e.Skipped()}
 }
 
 // Count is a name and how many records carry it.

@@ -1630,3 +1630,62 @@ func TestResolveTracesAPI(t *testing.T) {
 		}
 	}
 }
+
+// TestEventsLive: with ?live=1 the event stream also says what the writer has
+// stored, at once and again when that changes.
+func TestEventsLive(t *testing.T) {
+	var st *store.Store
+	f := newFixtureWith(t, func(o *Options) { st = o.Store }, "../../testdata/web/aggregate.jsonl")
+	open := func(path string, wait time.Duration) (next func() (event, data string, ok bool)) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		t.Cleanup(cancel) // ends the stream before the fixture's server closes
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.srv.URL+path, nil)
+		resp, err := f.srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		sc := bufio.NewScanner(resp.Body)
+		return func() (string, string, bool) {
+			event := ""
+			for sc.Scan() {
+				if v, ok := strings.CutPrefix(sc.Text(), "event: "); ok {
+					event = v
+				}
+				if v, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+					return event, v, true
+				}
+			}
+			return "", "", false
+		}
+	}
+	type state struct{ Written, Skipped int64 }
+	next := open("/api/events?live=1", 10*time.Second)
+	data := func() state {
+		t.Helper()
+		event, d, ok := next()
+		var s state
+		if !ok || event != "data" || json.Unmarshal([]byte(d), &s) != nil {
+			t.Fatalf("event %q, data %q, ok %v: want a data event", event, d, ok)
+		}
+		return s
+	}
+	if event, _, ok := next(); !ok || event != "instance" {
+		t.Fatalf("first event %q, want instance", event)
+	}
+	first := data()
+	st.Add(record.Record{Time: time.Date(2026, 11, 17, 17, 0, 0, 0, time.UTC)}, time.Time{})
+	if got := data(); got.Written <= first.Written || got.Skipped != 0 {
+		t.Errorf("after a record: %+v, was %+v", got, first)
+	}
+
+	plain := open("/api/events", 600*time.Millisecond)
+	if event, _, ok := plain(); !ok || event != "instance" {
+		t.Fatalf("first event %q, want instance", event)
+	}
+	st.Add(record.Record{Time: time.Date(2026, 11, 17, 17, 0, 1, 0, time.UTC)}, time.Time{})
+	if event, d, ok := plain(); ok {
+		t.Errorf("without live=1: event %q %q", event, d)
+	}
+}
