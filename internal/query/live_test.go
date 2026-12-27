@@ -280,6 +280,28 @@ func TestLiveCells(t *testing.T) {
 	}
 }
 
+// TestLiveBadPromoted: a promoted field's bad value shows the text the field
+// has, the resource attribute's before the record's own.
+func TestLiveBadPromoted(t *testing.T) {
+	const own, resource = "service.instance.id", "otel.resource.service.instance.id"
+	b := newBackend(t, []record.Record{
+		liveRec(1, map[string]any{resource: "res"}),
+		liveRec(2, map[string]any{resource: "res", own: "own"}),
+		liveRec(3, map[string]any{own: "own"}),
+		liveRec(4, map[string]any{resource: "12"}),
+		liveRec(5, map[string]any{"message": "none"}),
+	})
+	s := schema.Schema{Source: "log", Fields: []schema.Field{{Path: own, Type: schema.TInt}}}
+	res := live(t, b, s, Query{Source: "log", App: "shop", Columns: []string{own}}, LiveRequest{})
+	var got []string
+	for _, r := range res.Rows {
+		got = append(got, fmt.Sprint(r.Cells[0], r.Bad))
+	}
+	if want := []string{"res[0]", "res[0]", "own[0]", "12 []", "<nil> []"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("cells %q, want %q", got, want)
+	}
+}
+
 // TestLiveIgnoresTheRest: what Live doesn't read neither narrows nor fails it.
 func TestLiveIgnoresTheRest(t *testing.T) {
 	b := newBackend(t, liveRecs(1, 5))

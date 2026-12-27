@@ -3,6 +3,7 @@ package query
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -213,8 +214,14 @@ func (x *liveRun) rows(fields []schema.Field, first, last int64, n int) ([]LiveR
 		if f.Type == schema.TString || f.Type == schema.TJSON {
 			val = cut(val)
 		}
-		// attributes is parsed again only for a value that doesn't fit.
-		raw := "CASE WHEN " + xb(i) + " THEN " + cut("json_extract_string(attributes, "+jsonPointer(f.Path)+")") + " END"
+		// attributes is parsed again only for a value that doesn't fit. A
+		// promoted field's value is its column, which may come from the
+		// resource attribute and not be at the field's own path.
+		text := "json_extract_string(attributes, " + jsonPointer(f.Path) + ")"
+		if slices.Contains(record.PromotedColumns, f.Path) {
+			text = v(x.need(schema.Field{Path: f.Path, Type: schema.TString}))
+		}
+		raw := "CASE WHEN " + xb(i) + " THEN " + cut(text) + " END"
 		sel = append(sel, val, xb(i), raw)
 	}
 	x.bound(first-1, last)
