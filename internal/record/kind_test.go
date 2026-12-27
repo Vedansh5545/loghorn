@@ -43,6 +43,7 @@ func TestAppKey(t *testing.T) {
 func TestIsSpanAttribute(t *testing.T) {
 	for p, want := range map[string]bool{
 		"db.query.text": true, "http.route": true, "attributes.name": true, "attributes.kind.x": true,
+		"_nested.attributes.name": true, "_nested.4.attributes.name": true,
 		"name": false, "kind": false, "span_id": false, "trace_id": false, "parent_span_id": false,
 		"start": false, "end": false, "duration_ms": false, "status": false, "status_message": false,
 		"events": false, "links": false, "service.name": false, "loghorn.run.id": false, "span.event_count": false,

@@ -116,6 +116,63 @@ func TestNormalizeSpanMapAttributeCollision(t *testing.T) {
 	}
 }
 
+// An attribute moved off one of the span's own fields never replaces another
+// own field that already has the moved name: both values stay.
+func TestNormalizeSpanMovedNameTaken(t *testing.T) {
+	type vals map[string]any
+	n := func(s string) json.Number { return json.Number(s) }
+	for name, c := range map[string]struct {
+		line string
+		want vals // every field but those of the span itself
+	}{
+		"moved name": {`"attributes.name":77,"attributes":{"name":78}`,
+			vals{"attributes.name": n("77"), "_nested.attributes.name": n("78")}},
+		"equal values": {`"attributes.name":77,"attributes":{"name":77}`,
+			vals{"attributes.name": n("77")}},
+		"nested in the attribute": {`"attributes.name.x.y":1,"name.x":0,"attributes":{"name":{"x":{"y":2,"z":3}}}`,
+			vals{"name.x": n("0"), "attributes.name.x.y": n("1"), "_nested.attributes.name.x.y": n("2"), "attributes.name.x.z": n("3")}},
+		"nested in the own field": {`"attributes.name":{"x":1},"attributes":{"name.x":2}`,
+			vals{"attributes.name.x": n("1"), "_nested.attributes.name.x": n("2")}},
+		"equal attributes": {`"attributes.name.x":1,"attributes":{"name":{"x":2},"name.x":2}`,
+			vals{"attributes.name.x": n("1"), "_nested.attributes.name.x": n("2")}},
+		"attributes that differ": {`"attributes.name.x":1,"attributes":{"name":{"x":2},"name.x":3}`,
+			vals{"attributes.name.x": n("1"), "_nested.attributes.name.x": n("2"), "_nested._nested.attributes.name.x": n("3")}},
+		"above an own field": {`"attributes.name.x":1,"attributes":{"name":2}`,
+			vals{"attributes.name.x": n("1"), "attributes.name": n("2")}},
+		"beneath an own field": {`"attributes.name":1,"attributes":{"name":{"x":2}}`,
+			vals{"attributes.name": n("1"), "attributes.name.x": n("2")}},
+		"new name is an attribute's": {`"attributes.name":1,"attributes":{"name":2,"_nested.attributes.name":3}`,
+			vals{"attributes.name": n("1"), "_nested.attributes.name": n("3"), "_nested._nested.attributes.name": n("2")}},
+		"new name is an own field's": {`"attributes.name":1,"_nested.attributes.name":2,"attributes":{"name":3}`,
+			vals{"attributes.name": n("1"), "_nested.attributes.name": n("2"), "_nested._nested.attributes.name": n("3")}},
+		"nested name is an own field's": {`"_nested.a.b":1,"attributes":{"a":{"b":2},"a.b":3}`,
+			vals{"_nested.a.b": n("1"), "a.b": n("3"), "_nested._nested.a.b": n("2")}},
+		// Members of one attribute that meet names already given out: the
+		// result must not follow the order of a map.
+		"order": {`"attributes":{"A":{"b":1},"A.b":2,"_nested":{"A":{"b":3},"_nested":{"A":{"b":4}}}}`,
+			vals{"A.b": n("2"), "_nested.A.b": n("1"), "_nested._nested.A.b": n("3"), "_nested._nested._nested.A.b": n("4")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, ok := NormalizeSpan([]byte(`{"span_id":"a1","start":"2026-12-01T00:00:00Z","name":"n",` + c.line + `}`))
+			if !ok {
+				t.Fatal("not a span")
+			}
+			got := vals{}
+			for k, v := range r.Fields {
+				if !spanOwnFields[k] {
+					got[k] = v
+				}
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got  %v\nwant %v", got, c.want)
+			}
+			if r.Fields["name"] != "n" {
+				t.Errorf("name = %v", r.Fields["name"])
+			}
+		})
+	}
+}
+
 func TestNormalizeRoutesSpans(t *testing.T) {
 	in := config.Default().Input
 	line := spanLines(t)[3]

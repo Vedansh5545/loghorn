@@ -3,6 +3,7 @@ package record
 import (
 	"bytes"
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -145,12 +146,26 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 			aw.flatten("attributes."+k, attrs[k], strings.Contains(k, "."))
 			continue
 		}
-		for sk, v := range scratch.fields {
-			aw.put(sk, v, scratch.literal[sk])
+		// Sorted: a member that loses its name may take another member's.
+		for _, sk := range sortedKeys(scratch.fields) {
+			aw.put(sk, scratch.fields[sk], scratch.literal[sk])
 		}
 	}
+	// An attribute's new name (attributes. or _nested.) can be one of the
+	// span's own fields too. That field keeps it, and the attribute gets a name
+	// that no field has, so the others are written first.
+	var met []string
 	for k, v := range aw.fields {
-		fields[k] = v
+		if _, own := fields[k]; own {
+			met = append(met, k)
+		} else {
+			fields[k] = v
+		}
+	}
+	sort.Strings(met)
+	fw := newPathWriter(fields, prefixes)
+	for _, k := range met {
+		fw.put(k, aw.fields[k], false)
 	}
 	normalizeSpanIDs(fields)
 	r := Record{Source: SourceOtel, AppKey: AppKey(fields), Fields: fields, Raw: append([]byte(nil), raw...)}
@@ -198,7 +213,8 @@ var spanOwnFields = map[string]bool{
 
 // IsSpanAttribute reports whether a span record field came from the span's
 // attributes. Attributes are flattened to top-level paths, or under
-// attributes. when they collide with a span field.
+// attributes. when they collide with a span field, or under _nested. when that
+// name is taken too.
 func IsSpanAttribute(path string) bool {
 	if strings.HasPrefix(path, "attributes.") {
 		return true

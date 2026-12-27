@@ -131,6 +131,42 @@ func TestCollisionsBounded(t *testing.T) {
 	}
 }
 
+// TestMovedNamesBounded: attributes that lose their moved name to the span's
+// own fields, and find the next names taken too, cost no more than the line.
+func TestMovedNamesBounded(t *testing.T) {
+	const n = 20_000
+	var own, attrs strings.Builder
+	for i := range n {
+		fmt.Fprintf(&own, `"attributes.name.k%d":1,`, i)
+		fmt.Fprintf(&own, `"_nested.%d.attributes.name.k0":3,`, i+4)
+		fmt.Fprintf(&attrs, `,"k%d":2`, i)
+	}
+	own.WriteString(`"_nested.attributes.name.k0":3,"_nested._nested.attributes.name.k0":3,"_nested._nested._nested.attributes.name.k0":3,`)
+	raw := `{"span_id":"00000000000000a1","start":"2026-12-01T00:00:00Z",` + own.String() +
+		`"name":"n","name.k0":0,"attributes":{"name":{` + attrs.String()[1:] + `}}}`
+	start := time.Now()
+	r := normalizeJSON(t, raw)
+	names, kept := 0, 0
+	for k, v := range r.Fields {
+		names += len(k)
+		if v == json.Number("2") {
+			kept++
+		}
+	}
+	if kept != n {
+		t.Errorf("%d of %d attributes kept", kept, n)
+	}
+	if want := fmt.Sprintf("_nested.%d.attributes.name.k0", n+4); r.Fields[want] != json.Number("2") {
+		t.Errorf("%s = %v", want, r.Fields[want])
+	}
+	if names > 40*len(raw) {
+		t.Errorf("%d bytes of field names from a line of %d", names, len(raw))
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %v", d)
+	}
+}
+
 // TestManyDots: a name of nothing but dots has as many parents as bytes.
 func TestManyDots(t *testing.T) {
 	key := strings.Repeat(".", 1<<20)
