@@ -457,7 +457,7 @@ func favoriteTextOK(f SQLFavorite) bool {
 		}
 	}
 	for _, t := range texts {
-		if !duckstore.FavoriteText(t) {
+		if !duckstore.SQLText(t) {
 			return false
 		}
 	}

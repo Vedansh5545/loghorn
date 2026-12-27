@@ -29,11 +29,20 @@ func norm(t schema.Type) schema.Type {
 	return t
 }
 
-// ident quotes an identifier.
+// ident quotes an identifier. s must pass SQLText: DuckDB ends the statement
+// at a NUL, and an identifier has no other way to hold one.
 func ident(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 
-// lit quotes a string literal.
-func lit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+// lit quotes a string literal. A NUL (a field name from a record may hold
+// one) is written as chr(0), which makes it an expression DuckDB folds:
+// DuckDB ends the statement at a NUL in its text.
+func lit(s string) string {
+	q := "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	if strings.IndexByte(s, 0) < 0 {
+		return q
+	}
+	return "(" + strings.ReplaceAll(q, "\x00", "' || chr(0) || '") + ")"
+}
 
 func nullOf(t schema.Type) string { return "CAST(NULL AS " + sqlType(t) + ")" }
 
