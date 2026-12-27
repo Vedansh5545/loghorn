@@ -171,6 +171,16 @@ func TestQueryViewURLMatchesFlags(t *testing.T) {
 			}
 		}
 	}
+	// A test-mode Trace URL needs no -tests, and reads the traces whole in
+	// both modes, so it prints what the app-mode one does.
+	testTrace := viewURL(`{"view":"trace","focus":{"tests":true},"trace":{"ids":` + idsJSON + `,"op":"in"}}`)
+	if !strings.Contains(testTrace, "/tests") {
+		t.Fatalf("not a test-mode URL: %s", testTrace)
+	}
+	appRun, testRun := runCLI(t, opts{url: traceURL}, nil, path), runCLI(t, opts{url: testTrace}, nil, path)
+	if testRun.code != 0 || testRun.stdout == "" || testRun.stdout != appRun.stdout {
+		t.Errorf("test-mode Trace URL: exit %d; stdout %q, want %q; stderr %q", testRun.code, testRun.stdout, appRun.stdout, testRun.stderr)
+	}
 	byName := runCLI(t, opts{url: viewURL(aggQ(`[{"field":"name","op":"=","values":["GET /cart"]}]`, ""))}, nil, path)
 	if byName.code != 0 || !strings.Contains(byName.stdout, "GET /cart") || !strings.Contains(byName.stdout, "SELECT cart") || strings.Contains(byName.stdout, "GET /shared") {
 		t.Errorf("by name: exit %d; stdout %q; stderr %q", byName.code, byName.stdout, byName.stderr)

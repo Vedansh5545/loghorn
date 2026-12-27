@@ -46,7 +46,7 @@ value cut to 500 bytes (-max-cell), about 64 KiB in all (-max-bytes), and
 names (IDs, prefixes, @file, @-) or -sql picks (trace_id); see 'loghorn help query views'
   loghorn query -view aggregate -sql 'SELECT trace_id FROM spans WHERE duration_ms > 500'
 
--tests  test data instead of app data ('loghorn help tests')
+-tests  with -sql, test data instead of app data ('loghorn help tests')
 
 ` + topicList()
 
