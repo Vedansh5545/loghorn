@@ -230,3 +230,21 @@ test("cellText cuts long text", () => {
   // The cut is decided before line breaks collapse, or the mark is lost.
   assert.equal(cellText("\r\n".repeat(1025)), "⏎".repeat(1024) + "…");
 });
+
+test("a notice added before any line takes the id of the lines that come", () => {
+  const b = new LineBuffer(["message"]);
+  b.notice("serve skipped 7 records");
+  b.notice("serve restarted");
+  b.append([line(10), line(11)]);
+  b.prepend(range(5, 9));
+  for (let id = 5; id <= 11; id++) assert.equal(b.at(b.indexOf(id))?.id, id);
+  assert.equal(b.at(5).id, 10);
+  assert.equal(b.at(6).id, 10);
+
+  const c = new LineBuffer(["message"]);
+  c.notice("serve restarted");
+  c.prepend(range(5, 9));
+  c.append(range(10, 11));
+  for (let id = 5; id <= 11; id++) assert.equal(c.at(c.indexOf(id))?.id, id);
+  assert.equal(c.at(5).id, 9);
+});

@@ -96,6 +96,12 @@ export class LineBuffer {
     this.#bytes += line.size;
   }
 
+  // #number gives the notices added before any line was held the id of the
+  // lines now coming next to them, so that ids keep ascending.
+  #number(id) {
+    for (let i = this.#head; i < this.#items.length && this.#items[i].id === 0; i++) this.#items[i].id = id;
+  }
+
   #dropFront() {
     this.#bytes -= this.#items[this.#head].size;
     this.#items[this.#head++] = null;
@@ -109,6 +115,7 @@ export class LineBuffer {
   // added counts the new lines still held, dropped the older ones that went.
   append(lines, { hold = false } = {}) {
     const before = this.length;
+    if (lines.length) this.#number(lines[0].id);
     for (const line of lines) {
       this.#measure(line);
       this.#items.push(line);
@@ -137,6 +144,7 @@ export class LineBuffer {
       from--;
     }
     const added = lines.length - from;
+    if (added) this.#number(lines[lines.length - 1].id);
     if (added <= this.#head) {
       this.#head -= added;
       for (let i = 0; i < added; i++) this.#items[this.#head + i] = lines[from + i];
