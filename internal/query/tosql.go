@@ -30,6 +30,11 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   stored object: attributes->>'a.b' reads the flat key a.b).
 --   "span.kind" is client, server, internal, producer or consumer (lower
 --   case) for spans.
+--   On logs, trace_id and span_id are the log's IDs, bare and lower-case,
+--   whichever string keys the line gives them with (such as trace and
+--   spanId). loghorn's own queries read the log's field of that name
+--   instead, so SQL made from one reads it from attributes: the column can
+--   select other rows.
 --   Field types: string VARCHAR, int BIGINT, float DOUBLE, duration DOUBLE
 --   (ms), bool BOOLEAN, time TIMESTAMPTZ, json JSON.
 --   A missing value, null or empty string is NULL. A value that does not fit
@@ -102,6 +107,7 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	s.Source = orSource(q.Source, s.Source) // for fieldSQL
 	where, err := b.where(q, s)
 	if err != nil {
 		return "", err
@@ -141,14 +147,21 @@ func samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string
 	}
 	cols := make([]string, len(paths))
 	for i, p := range paths {
-		if cols[i], err = fieldIdent(p); err != nil {
+		id, err := fieldIdent(p)
+		if err != nil {
 			return "", err
+		}
+		if cols[i], err = fieldSQL(p, s); err != nil {
+			return "", err
+		}
+		if cols[i] != id {
+			cols[i] += " AS " + id
 		}
 	}
 	if len(cols) == 0 {
 		cols = []string{"*"}
 	}
-	order, err := sqlOrder(q.Sort)
+	order, err := sqlOrder(q.Sort, s)
 	if err != nil {
 		return "", err
 	}
@@ -325,6 +338,9 @@ func (b *sqlBuilder) tableSQL(q Query, s schema.Schema, from string, where []str
 		}
 		cols = append(cols, b.aggSQL(a, id, t)+" AS "+name)
 	}
+	if from, err = fieldsFrom(q, s, from, q.Aggregates...); err != nil {
+		return "", err
+	}
 	var out strings.Builder
 	out.WriteString(selectList(cols))
 	out.WriteString("FROM " + from + "\n")
@@ -383,6 +399,9 @@ func (b *sqlBuilder) graphSQL(q Query, s schema.Schema, r *Result, from string, 
 	}
 	pid, pt, err := aggInput(plot, s)
 	if err != nil {
+		return "", err
+	}
+	if from, err = fieldsFrom(q, s, from, plot); err != nil {
 		return "", err
 	}
 	b.note(graphNote)
@@ -665,6 +684,7 @@ func WhereSQL(q Query, s schema.Schema) (string, error) {
 	if err := validateFilters(s, q.Filters); err != nil {
 		return "", err
 	}
+	s.Source = orSource(q.Source, s.Source) // for fieldSQL
 	var b sqlBuilder
 	conds, err := b.filterConds(q, s)
 	if err != nil {
@@ -773,7 +793,7 @@ func filterCond(f Filter, s schema.Schema) (string, error) {
 }
 
 func filterCondOne(f Filter, s schema.Schema) (string, error) {
-	id, err := fieldIdent(f.Field)
+	id, err := fieldSQL(f.Field, s)
 	if err != nil {
 		return "", err
 	}
@@ -899,7 +919,7 @@ func cellConds(c *HeatCell, s schema.Schema) ([]string, error) {
 // sqlOrder is the ORDER BY list of RunSQL's sort: the effective time, or a
 // field with missing values last in both directions (DuckDB's default
 // NULLS LAST), ties broken on seq in the same direction.
-func sqlOrder(so Sort) (string, error) {
+func sqlOrder(so Sort, s schema.Schema) (string, error) {
 	field, desc := so.Field, so.Desc
 	if field == "" {
 		field, desc = "timestamp", true
@@ -915,7 +935,7 @@ func sqlOrder(so Sort) (string, error) {
 		}
 		return `time ASC NULLS FIRST, seq ASC`, nil
 	}
-	id, err := fieldIdent(field)
+	id, err := fieldSQL(field, s)
 	if err != nil {
 		return "", err
 	}
@@ -946,6 +966,65 @@ func fieldIdent(path string) (string, error) {
 		}
 	}
 	return quoteIdent(path)
+}
+
+// logIDs are the fields of a log whose model columns hold the log's IDs, not
+// the fields' own values (duckstore's isLogID).
+var logIDs = []string{"trace_id", "span_id"}
+
+// fieldSQL is field path of s's source as RunSQL reads it: its column, but
+// for a log's IDs (logIDs). The model's trace_id and span_id are the log's
+// trace and span ID, normalized, whatever key the line gave them with (such
+// as trace and spanId), so a log's own field of that name, which can have
+// other values and another type, is read from attributes. Its value depends
+// on the row alone, so Store.SQL can still split a top-N that uses it.
+func fieldSQL(path string, s schema.Schema) (string, error) {
+	src, _ := record.ParseSource(s.Source)
+	if !slices.Contains(logIDs, path) || src == record.SourceOtel {
+		return fieldIdent(path)
+	}
+	x := "json_extract_string(attributes, '" + path + "')"
+	switch t := fieldType(s, path); t {
+	case schema.TString:
+		return "nullif(" + x + ", '')", nil
+	case schema.TInt:
+		// As schema.Convert: an integer literal, space around it trimmed
+		// (schema.Space as a pattern). DuckDB's cast alone rounds 5.5.
+		const space = `[\s\v\x{85}\p{Z}]*`
+		return "TRY_CAST(regexp_extract(" + x + ", '^" + space + "([+-]?[0-9]+)" + space + "$', 1) AS BIGINT)", nil
+	default:
+		return "", fmt.Errorf("sql: log field %q is %s: the table model's column of that name is the log's normalized ID, a string", path, t)
+	}
+}
+
+// fieldsFrom is table from for a statement of q's groups, order and aggs,
+// which name columns: when some of them are fields that aren't their columns
+// (fieldSQL), a subquery that puts the fields in the columns' places.
+func fieldsFrom(q Query, s schema.Schema, from string, aggs ...Aggregate) (string, error) {
+	paths := slices.Clone(q.GroupBy)
+	for _, a := range aggs {
+		paths = append(paths, a.Field)
+	}
+	if q.Order != nil {
+		paths = append(paths, q.Order.Field)
+	}
+	var put []string
+	for _, p := range logIDs {
+		if !slices.Contains(paths, p) {
+			continue
+		}
+		x, err := fieldSQL(p, s)
+		if err != nil {
+			return "", err
+		}
+		if x != `"`+p+`"` {
+			put = append(put, x+" AS "+p)
+		}
+	}
+	if len(put) == 0 {
+		return from, nil
+	}
+	return "(SELECT * REPLACE (" + strings.Join(put, ", ") + ") FROM " + from + ")", nil
 }
 
 // quoteIdent double-quotes an identifier, doubling any ".

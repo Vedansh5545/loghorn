@@ -303,12 +303,13 @@ FROM ` + sessionSchema + `all_fields f LEFT JOIN ` + cols + ` ON c.src = f.sourc
 // records of both modes its path is tallied (n). Fast columns come first,
 // then the most used. n is NULL for a column that isn't read from the one
 // key it is named after, whose tally would be some other count: the model's
-// own (seq, raw), and those read resource first (identity and promoted).
+// own (seq, raw), those read resource first (identity and promoted), and a
+// log's trace_id and span_id (isLogID).
 //
-// A fast column is read from a stored column of its own (storedRead); any
-// other parses each record's attributes, and naming one such column costs as
-// much as naming them all (relation extracts them together). raw is stored,
-// but holds the whole record, so it isn't fast.
+// A fast column is read from a stored column of its own (storedRead,
+// isLogID); any other parses each record's attributes, and naming one
+// such column costs as much as naming them all (relation extracts them
+// together). raw is stored, but holds the whole record, so it isn't fast.
 func columnsView(m Model) string {
 	var rows []string
 	seen := map[string]bool{}
@@ -335,6 +336,10 @@ func columnsView(m Model) string {
 			add(a, typ, slices.Contains(record.PromotedColumns, a), false)
 		}
 		for _, f := range modelColumnsOf(t) {
+			if isLogID(t.Source, f.Path) {
+				add(f.Path, modelSQLType(f.Type), true, false)
+				continue
+			}
 			_, form := storedRead(t.Source, f)
 			add(f.Path, modelSQLType(f.Type), form != readJSON && form != readColumnElseJSON, !promoted(t.Source, f.Path))
 		}
@@ -411,6 +416,8 @@ func sqlName(x string) string {
 
 // modelColumnsOf is the fields of t that get a column, in column order: the
 // fixed fields first, in FixedFields order, then the others as t lists them.
+// A log's trace_id and span_id are strings whatever type their fields have
+// (isLogID).
 func modelColumnsOf(t ModelTable) []schema.Field {
 	// DuckDB names are case-insensitive: of fields whose names differ only
 	// in case, the one with the most values gets the column.
@@ -447,6 +454,9 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 	var cols, rest []schema.Field
 	for _, fx := range FixedFields {
 		if b, ok := best[strings.ToLower(fx.Path)]; ok && b.Path == fx.Path {
+			if isLogID(t.Source, b.Path) {
+				b.Type = schema.TString
+			}
 			cols = append(cols, b)
 		}
 	}
@@ -469,11 +479,29 @@ func modelSelect(t ModelTable, tests bool) string {
 	for _, a := range record.IdentityColumns {
 		out = append(out, identityColumn(a)+" AS "+ident(a))
 	}
-	for i, f := range cols {
-		out = append(out, modelValue("v"+itoa(i), f.Type)+" AS "+ident(f.Path))
+	extra := append(promotedIdentity(), "_ts", "_env", "_test")
+	var read []schema.Field // the fields relation reads
+	for _, f := range cols {
+		if isLogID(t.Source, f.Path) {
+			extra = append(extra, ident(f.Path))
+			out = append(out, ident(f.Path))
+			continue
+		}
+		out = append(out, modelValue("v"+itoa(len(read)), f.Type)+" AS "+ident(f.Path))
+		read = append(read, f)
 	}
 	out = append(out, "attributes")
-	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", tests, cols, "_test = "+boolLit(tests), append(promotedIdentity(), "_ts", "_env", "_test"), lit) + ")"
+	return "SELECT " + strings.Join(out, ", ") + " FROM (" + relation(t.Source, "*", tests, read, "_test = "+boolLit(tests), extra, lit) + ")"
+}
+
+// isLogID reports whether path of source is a log's trace_id or span_id,
+// which the model reads from the column of that name (record.TraceRef) and
+// not from the field: a line may give its trace as trace, the normalizer
+// renames a line's span_id, OTLP's too, to spanId, and an ID may be in upper
+// case, so the field is missing from logs that have the ID, or differs from
+// their span's.
+func isLogID(source, path string) bool {
+	return source != record.SourceOtel && (path == "trace_id" || path == "span_id")
 }
 
 // modelValue is the model's value of v, Relation's value of a field of type

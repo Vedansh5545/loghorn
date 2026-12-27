@@ -138,7 +138,10 @@ That sets `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/proto
 `OTEL_LOGS_EXPORTER=otlp`, `OTEL_TRACES_EXPORTER=otlp` and `OTEL_METRICS_EXPORTER=none`
 (serve discards metrics). Set `OTEL_SERVICE_NAME` per app. Each OTLP log record is
 stored as a log record: the body, attributes, `event.name`, `otel.scope.name`, `service.name`, `trace_id`,
-`span_id` and the run id are stored as fields, and `loghorn.source` is `otlp`. Spans
+`span_id` and the run id are stored as fields, and `loghorn.source` is `otlp`. (The web
+view names a log's span ID field `spanId`. In SQL, `trace_id` and `span_id` are on both
+tables, whichever keys a log gives them with, such as `trace` and `spanId`; an ID that
+isn't a string is NULL there.) Spans
 are stored one JSON object per line (`trace_id`, `span_id`, `parent_span_id`, `name`,
 `kind`, `start`, `end`, `duration_ms`, `status`, `status_message`, `attributes`,
 `events`, `links`, `service.name`, the run id, `otel.resource` and the

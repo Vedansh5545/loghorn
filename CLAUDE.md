@@ -451,8 +451,14 @@ float64 math.
   not wrap the query in `count(*)`: that drops the wide columns, and it
   looks fast.
 - `loghorn.columns` (`columnsView`) marks a column `fast` when `storedRead`
-  reads it from a stored column; the help and the out-of-memory hint send
-  callers there, so never hand-write that list elsewhere.
+  or `isLogID` reads it from a stored column; the help and the out-of-memory
+  hint send callers there, so never hand-write that list elsewhere.
+- The SQL model's `logs.trace_id` and `logs.span_id` are the stored,
+  normalized columns (`isLogID` in `model.go`); a log's own field of that name
+  is read through `fieldSQL` in `tosql.go` (`logIDs`; keep the two lists
+  equal). If a model column stops matching the page's field of that name,
+  change `ToSQL` and `WhereSQL` too, and keep samples reading `FROM logs`
+  itself, or `FindTopN` silently stops splitting them.
 - `relation` reads a field from its own column where the writer (`row`)
   fills it with exactly what the JSON read gives (`storedRead`); a
   `TestStoredReadParity` case must cover any new one, and a writer change
