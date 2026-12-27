@@ -136,20 +136,25 @@ func TestCountColumns(t *testing.T) {
 	}
 }
 
-// TestLogSpanIDFieldSQL: a page query on a log's own span_id field, exported
-// as SQL, is still read in two steps, and a favorite on that field selects
-// by it, not by the table's span_id, the log's span ID.
-func TestLogSpanIDFieldSQL(t *testing.T) {
+// TestLogIDFieldSQL: a page query on a log's own span_id or trace_id field,
+// exported as SQL, is still read in two steps, and a favorite on that field
+// selects by it, not by the table's column, the log's span or trace ID.
+func TestLogIDFieldSQL(t *testing.T) {
+	t.Run("span_id", func(t *testing.T) { checkLogIDFieldSQL(t, "span_id", "spanId") })
+	t.Run("trace_id", func(t *testing.T) { checkLogIDFieldSQL(t, "trace_id", "trace") })
+}
+
+func checkLogIDFieldSQL(t *testing.T, path, key string) {
 	failed := map[string]error{}
 	topNFailed = func(q string, err error) { failed[q] = err }
 	t.Cleanup(func() { topNFailed = func(string, error) {} })
 	s := New(ModeLive)
-	s.Add(logRecord(t, sqlLine(1, "api", `,"spanId":"00000000000000ab"`)), time.Time{})
-	s.Add(logRecord(t, sqlLine(2, "api", `,"jsonPayload":{"span_id":"00000000000000CD"}`)), time.Time{})
+	s.Add(logRecord(t, sqlLine(1, "api", `,"`+key+`":"00000000000000ab"`)), time.Time{})
+	s.Add(logRecord(t, sqlLine(2, "api", `,"jsonPayload":{"`+path+`":"00000000000000CD"}`)), time.Time{})
 	s.Flush()
 
-	q := query.Query{Range: query.Range{From: "all"}, Columns: []string{"message", "span_id"}, Sort: query.Sort{Field: "span_id"},
-		Filters: []query.Filter{{Field: "span_id", Op: "not-empty"}}, Limit: 5}
+	q := query.Query{Range: query.Range{From: "all"}, Columns: []string{"message", path}, Sort: query.Sort{Field: path},
+		Filters: []query.Filter{{Field: path, Op: "not-empty"}}, Limit: 5}
 	sch, err := s.Schema("*", record.SourceLog)
 	if err != nil {
 		t.Fatal(err)

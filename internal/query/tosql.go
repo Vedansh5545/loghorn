@@ -963,18 +963,22 @@ func fieldIdent(path string) (string, error) {
 	return quoteIdent(path)
 }
 
+// logIDs are the fields of a log whose model columns hold the log's IDs, not
+// the fields' own values (duckstore's isLogID).
+var logIDs = []string{"trace_id", "span_id"}
+
 // fieldSQL is field path of s's source as RunSQL reads it: its column, but
-// for a log's span_id. The model's span_id is the log's span ID, whatever
-// key the line gave it with (usually it is the field spanId), so a log's own
-// field of that name, which can have other values and another type, is read
-// from attributes. Its value depends on the row alone, so Store.SQL can
-// still split a top-N that uses it.
+// for a log's IDs (logIDs). The model's trace_id and span_id are the log's
+// trace and span ID, normalized, whatever key the line gave them with (such
+// as trace and spanId), so a log's own field of that name, which can have
+// other values and another type, is read from attributes. Its value depends
+// on the row alone, so Store.SQL can still split a top-N that uses it.
 func fieldSQL(path string, s schema.Schema) (string, error) {
 	src, _ := record.ParseSource(s.Source)
-	if path != "span_id" || src == record.SourceOtel {
+	if !slices.Contains(logIDs, path) || src == record.SourceOtel {
 		return fieldIdent(path)
 	}
-	const x = "json_extract_string(attributes, 'span_id')"
+	x := "json_extract_string(attributes, '" + path + "')"
 	switch t := fieldType(s, path); t {
 	case schema.TString:
 		return "nullif(" + x + ", '')", nil
@@ -984,13 +988,13 @@ func fieldSQL(path string, s schema.Schema) (string, error) {
 		const space = `[\s\v\x{85}\p{Z}]*`
 		return "TRY_CAST(regexp_extract(" + x + ", '^" + space + "([+-]?[0-9]+)" + space + "$', 1) AS BIGINT)", nil
 	default:
-		return "", fmt.Errorf("sql: log field %q is %s: the table model's column of that name is the log's span ID, a string", path, t)
+		return "", fmt.Errorf("sql: log field %q is %s: the table model's column of that name is the log's normalized ID, a string", path, t)
 	}
 }
 
 // fieldsFrom is table from for a statement of q's groups, order and aggs,
-// which name columns: when one of them is a field that isn't its column
-// (fieldSQL), a subquery that puts the field in the column's place.
+// which name columns: when some of them are fields that aren't their columns
+// (fieldSQL), a subquery that puts the fields in the columns' places.
 func fieldsFrom(q Query, s schema.Schema, from string, aggs ...Aggregate) (string, error) {
 	paths := slices.Clone(q.GroupBy)
 	for _, a := range aggs {
@@ -999,14 +1003,23 @@ func fieldsFrom(q Query, s schema.Schema, from string, aggs ...Aggregate) (strin
 	if q.Order != nil {
 		paths = append(paths, q.Order.Field)
 	}
-	if !slices.Contains(paths, "span_id") {
+	var put []string
+	for _, p := range logIDs {
+		if !slices.Contains(paths, p) {
+			continue
+		}
+		x, err := fieldSQL(p, s)
+		if err != nil {
+			return "", err
+		}
+		if x != `"`+p+`"` {
+			put = append(put, x+" AS "+p)
+		}
+	}
+	if len(put) == 0 {
 		return from, nil
 	}
-	x, err := fieldSQL("span_id", s)
-	if err != nil || x == `"span_id"` {
-		return from, err
-	}
-	return "(SELECT * REPLACE (" + x + " AS span_id) FROM " + from + ")", nil
+	return "(SELECT * REPLACE (" + strings.Join(put, ", ") + ") FROM " + from + ")", nil
 }
 
 // quoteIdent double-quotes an identifier, doubling any ".
