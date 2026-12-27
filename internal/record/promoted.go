@@ -90,6 +90,7 @@ type pathWriter struct {
 	protected map[string]bool
 	parents   map[string]bool // when not nil, gets the ancestors of every path (addParents)
 	prefixes  *prefixBudget
+	losers    map[string]int // the next number freeNested tries for a path
 }
 
 func newPathWriter(fields map[string]any, b *prefixBudget) *pathWriter {
@@ -145,14 +146,27 @@ func (w *pathWriter) add(path string, v any) {
 	}
 }
 
-// freeNested returns NestedPrefix+path, or that with the prefix repeated until
-// the name is free, so no value is ever dropped.
+// freeNested returns a free name for a value that lost path, so no value is
+// ever dropped: NestedPrefix+path, or that with the prefix twice or three
+// times, then _nested.4.path and on. Not the prefix alone: a path of n
+// segments can be written in 2^(n-1) ways, and its losers' names would grow
+// with their number.
 func (w *pathWriter) freeNested(path string) string {
-	np := NestedPrefix + path
-	for {
+	np := path
+	for range 3 {
+		np = NestedPrefix + np
 		if _, taken := w.fields[np]; !taken {
 			return np
 		}
-		np = NestedPrefix + np
+	}
+	if w.losers == nil {
+		w.losers = map[string]int{}
+	}
+	for n := max(w.losers[path], 4); ; n++ {
+		np = NestedPrefix + strconv.Itoa(n) + "." + path
+		if _, taken := w.fields[np]; !taken {
+			w.losers[path] = n + 1
+			return np
+		}
 	}
 }

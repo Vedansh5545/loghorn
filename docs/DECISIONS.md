@@ -1249,7 +1249,9 @@ or has not yet answered.
   64 bytes repeat (`prefixBudget`, `internal/record/record.go`); an object past
   that is stored whole under its own name, as an array is. Shorter paths
   always flatten, so the names that mark a test, an artifact or an import
-  record can't be hidden this way.
+  record can't be hidden this way. Values that meet at one path are numbered
+  from the fourth loser on (`_nested.4.<path>`), not given one more `_nested.`
+  each.
 - **Why:** A 73 KB line with one 10 KB name over 5,000 numbers made 50 MB of
   field names, growing with the square of the line. Job logs and artifacts
   are written by whoever opens a pull request. The limit is in the normalizer,

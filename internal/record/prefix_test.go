@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
@@ -82,5 +83,63 @@ func TestFlattenShortPathsAlways(t *testing.T) {
 	}
 	if r.Fields["otel.resource.many.k19999"] != json.Number("19999") {
 		t.Error("a wide object under a short name is not flattened")
+	}
+}
+
+// spellings is an object in which every way to put dots or braces between n
+// segments gives the same path another value.
+func spellings(n int, next *int) string {
+	var b strings.Builder
+	for i := 1; i <= n; i++ {
+		key := strings.TrimSuffix(strings.Repeat("a.", i), ".")
+		if i == n {
+			*next++
+			fmt.Fprintf(&b, `,"%s":%d`, key, *next)
+		} else {
+			fmt.Fprintf(&b, `,"%s":%s`, key, spellings(n-i, next))
+		}
+	}
+	return "{" + b.String()[1:] + "}"
+}
+
+// TestCollisionsBounded: values that meet at one path each get a name of
+// their own, and the names don't grow with their number.
+func TestCollisionsBounded(t *testing.T) {
+	for name, head := range map[string]string{
+		"log":  `{"message":"m","x":`,
+		"span": `{"span_id":"00000000000000a1","start":"2026-12-01T00:00:00Z","name":"n","attributes":`,
+	} {
+		n := 0
+		raw := head + spellings(11, &n) + "}"
+		start := time.Now()
+		r := normalizeJSON(t, raw)
+		names, values := 0, map[any]bool{}
+		for k, v := range r.Fields {
+			if names += len(k); strings.HasSuffix(k, "a.a.a") {
+				values[v] = true
+			}
+		}
+		if len(values) != n {
+			t.Errorf("%s: %d of %d values kept", name, len(values), n)
+		}
+		if names > 40*len(raw) {
+			t.Errorf("%s: %d bytes of field names from a line of %d", name, names, len(raw))
+		}
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("%s: took %v", name, d)
+		}
+	}
+}
+
+// TestManyDots: a name of nothing but dots has as many parents as bytes.
+func TestManyDots(t *testing.T) {
+	key := strings.Repeat(".", 1<<20)
+	start := time.Now()
+	r := normalizeJSON(t, `{"span_id":"00000000000000a1","start":"2026-12-01T00:00:00Z","name":"n","attributes":{"`+key+`":1}}`)
+	if r.Fields[key] != json.Number("1") {
+		t.Error("the attribute is lost")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %v", d)
 	}
 }

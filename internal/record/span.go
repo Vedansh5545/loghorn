@@ -216,6 +216,7 @@ func IsSpanAttribute(path string) bool {
 
 // ancestorTaken reports whether an ancestor path of key is a field of m.
 func ancestorTaken(m map[string]any, key string) bool {
+	key = shallow(key)
 	for i := 0; i < len(key); i++ {
 		if key[i] == '.' {
 			if _, ok := m[key[:i]]; ok {
@@ -230,6 +231,7 @@ func ancestorTaken(m map[string]any, key string) bool {
 // path beneath another need not read every field: a span may have a hundred
 // thousand attributes.
 func addParents(parents map[string]bool, key string) {
+	key = shallow(key)
 	for i := len(key) - 1; i >= 0; i-- {
 		if key[i] == '.' {
 			if parents[key[:i]] {
@@ -238,4 +240,22 @@ func addParents(parents map[string]bool, key string) {
 			parents[key[:i]] = true
 		}
 	}
+}
+
+// maxParents is how many of a path's ancestors are looked at, from the root.
+// Each look reads the whole ancestor, so a name of 1 MB of dots took half a
+// minute. A clash deeper than that only leaves a field beneath another.
+const maxParents = 1000
+
+// shallow is key up to and including its dot number maxParents.
+func shallow(key string) string {
+	n := 0
+	for i := 0; i < len(key); i++ {
+		if key[i] == '.' {
+			if n++; n == maxParents {
+				return key[:i+1]
+			}
+		}
+	}
+	return key
 }
