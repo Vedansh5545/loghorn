@@ -2,6 +2,7 @@ package record
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -81,5 +82,51 @@ func TestYAMLWithoutAliasesKept(t *testing.T) {
 	r, ok := norm(t, "---\nb: ["+strings.Repeat("1,", 50_000)+"]", auto)
 	if b, _ := r.Fields["b"].([]any); !ok || len(b) != 50_000 {
 		t.Errorf("b has %d values", len(b))
+	}
+}
+
+// flowMap is a flow mapping of n keys that begin with prefix.
+func flowMap(prefix string, n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "%s%05d: ,", prefix, i)
+	}
+	return "{" + b.String() + "}"
+}
+
+// TestYAMLKeyPairsBounded: yaml.v3 compares every two keys of a mapping, so
+// 60,000 keys took seconds. A document with too many pairs is stored as text.
+func TestYAMLKeyPairsBounded(t *testing.T) {
+	for name, doc := range map[string]string{
+		"one map":    "m: " + flowMap("k", 10_000),
+		"root":       strings.NewReplacer("{", "", ",", "\n", "}", "").Replace(flowMap("k", 10_000)),
+		"many maps":  "m: [" + strings.Repeat(flowMap("k", 4000)+",", 5) + "]",
+		"aliases":    "a: &a " + flowMap("k", 6000) + "\nb: [*a, *a]",
+		"merges":     "a: &a " + flowMap("k", 6000) + "\nb: {<<: *a}\nc: {<<: [*a]}",
+		"long keys":  "m: " + flowMap(strings.Repeat("p", 900), 3000),
+		"equal keys": "m: {" + strings.Repeat("k: ,", 3000) + "}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := strings.TrimSpace("---\n" + doc)
+			r, ok := norm(t, raw, auto)
+			if !ok || r.Fields["message"] != raw {
+				t.Errorf("stored as %d fields, not as text", len(r.Fields))
+			}
+		})
+	}
+	// Thousands of keys are still fields.
+	if r, _ := norm(t, "---\nm: "+flowMap("k", 5000), auto); len(r.Fields) != 5000 {
+		t.Errorf("%d fields, want 5000", len(r.Fields))
+	}
+}
+
+// TestYAMLListAsKey: yaml.v3 refuses a list or an object as a key, but in a
+// merged mapping it panicked.
+func TestYAMLListAsKey(t *testing.T) {
+	for _, doc := range []string{"x: {1: 2, <<: {[a]: 1}}", "a: &a [b]\nx: {1: 2, <<: {*a : 1}}", "x: {{a: 1}: 1}"} {
+		raw := "---\n" + doc
+		if r, _ := norm(t, raw, auto); r.Fields["message"] != raw {
+			t.Errorf("%q: fields = %v", raw, r.Fields)
+		}
 	}
 }
