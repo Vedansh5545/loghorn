@@ -14,7 +14,6 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
-	"gopkg.in/yaml.v3"
 )
 
 // Record is one labelled log record in canonical form.
@@ -73,12 +72,11 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 	case e.JSON != nil:
 		// The adapter's map holds YAML integers as float64, which loses
 		// 64-bit IDs; decode the document again so ints stay exact.
-		var y map[string]any
-		if yaml.Unmarshal(raw, &y) == nil && y != nil {
-			obj = numberize(y).(map[string]any)
-		} else {
-			obj = numberize(e.JSON).(map[string]any)
+		y, err := adapter.DecodeYAML(raw)
+		if err != nil || y == nil {
+			return plainText(e, raw)
 		}
+		obj = numberize(y).(map[string]any)
 	default:
 		return plainText(e, raw)
 	}
