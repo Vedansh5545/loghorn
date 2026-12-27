@@ -472,10 +472,11 @@ func (x *sqlRun) constant(paths []string) (map[string]bool, error) {
 
 // jsonPointer is the SQL string literal of the JSON pointer to the top-level
 // key path: ~ and / escaped for the pointer, ' doubled for SQL (paths come
-// from record data).
+// from record data). A NUL is written as chr(0): DuckDB ends the statement
+// at one in its text.
 func jsonPointer(path string) string {
-	p := strings.NewReplacer("~", "~0", "/", "~1").Replace(path)
-	return "'/" + strings.ReplaceAll(p, "'", "''") + "'"
+	p := strings.NewReplacer("~", "~0", "/", "~1", "'", "''", "\x00", "' || chr(0) || '").Replace(path)
+	return "'/" + p + "'"
 }
 
 // tallyRows is how many of the newest matched records the column tally

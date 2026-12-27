@@ -1252,6 +1252,11 @@ or has not yet answered.
   record can't be hidden this way. Values that meet at one path are numbered
   from the fourth loser on (`_nested.4.<path>`), not given one more `_nested.`
   each.
+  A YAML document whose aliases and exponent floats would write more than 8 KB
+  plus 16 bytes for each of its own beyond its text is stored as plain text
+  (`DecodeYAML`, `internal/adapter/yamlentry.go`), as is one that needs
+  over 32 million key comparisons, or has a key twice (by its
+  text) or one that isn't a scalar.
 - **Why:** A 73 KB line with one 10 KB name over 5,000 numbers made 50 MB of
   field names, growing with the square of the line. Job logs and artifacts
   are written by whoever opens a pull request. The limit is in the normalizer,
