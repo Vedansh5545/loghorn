@@ -30,6 +30,11 @@ const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
 --   stored object: attributes->>'a.b' reads the flat key a.b).
 --   "span.kind" is client, server, internal, producer or consumer (lower
 --   case) for spans.
+--   On logs, trace_id and span_id are the log's IDs, bare and lower-case,
+--   whichever string keys the line gives them with (such as trace and
+--   spanId). loghorn's own queries read the log's field of that name
+--   instead, so SQL made from one reads it from attributes: the column can
+--   select other rows.
 --   Field types: string VARCHAR, int BIGINT, float DOUBLE, duration DOUBLE
 --   (ms), bool BOOLEAN, time TIMESTAMPTZ, json JSON.
 --   A missing value, null or empty string is NULL. A value that does not fit
