@@ -112,6 +112,25 @@ const maxColumns = schema.MaxColumns
 // check reads; past them, candidates are taken unchecked.
 const constantBatches = 3
 
+// droppedWhenAbsent are the pins left out while no matched record holds them:
+// those of the built-in favorites that not every record has. The built-ins pin
+// both names of an attribute OTel renamed, so that the one in use shows. Any
+// other absent pin is the user's own choice and stays, empty.
+var droppedWhenAbsent = map[string]bool{
+	"http.request.method": true, "http.method": true,
+	"http.response.status_code": true, "http.status_code": true,
+	"http.route": true, "server.address": true,
+	"url.full": true, "http.url": true,
+	"db.system.name": true, "db.system": true,
+	"db.query.text": true, "db.statement": true,
+	"exception.type": true, "status_message": true, "service.name": true,
+	"exception.message": true, "test.case.name": true, "test.suite.name": true,
+}
+
+// DroppedWhenAbsent reports whether a pin of path is left out of a result
+// whose records don't hold it.
+func DroppedWhenAbsent(path string) bool { return droppedWhenAbsent[path] }
+
 // pickedColumn is one samples column: a pinned path or one fill added.
 type pickedColumn struct {
 	path     string
@@ -132,27 +151,27 @@ func asPicked(paths []string, adaptive bool) []pickedColumn {
 
 // samplesColumns picks the samples view's columns from counts, how many of
 // the tallied records (tallied of the matched ones) hold each field path:
-// the pins (q.Columns) some tallied record holds, or every pin when the
-// tally left records out (one of those may hold it), in order and never cut
-// by the limit; then, when
-// q.FillOn() or no pin is held, fill's picks from schema.FillRanking until
-// maxColumns are shown. Fill skips pinned and hidden (q.Hide) paths, and a
+// the pins (q.Columns), in order and never cut by the limit, without those of
+// droppedWhenAbsent that no tallied record holds (unless the tally left
+// records out, one of which may hold it, or q.Keep has it); then, when
+// q.FillOn() or no pin is shown, the other q.Keep paths some matched record
+// holds (or may, past the tally), and fill's picks from schema.FillRanking until maxColumns are shown. Fill skips pinned and hidden (q.Hide) paths, and a
 // non-basic field every matched record holds with one value (constant),
 // unless that would leave no column at all.
-// When nothing matched, the pins as given, or the schema's own default
-// columns without any, so the table keeps its headings.
+// When nothing matched, the pins as given and q.Keep, or the schema's own
+// default columns without any, so the table keeps its headings.
 func samplesColumns(counts map[string]int, tallied, matched int, s schema.Schema, q Query, constant constantFunc) ([]pickedColumn, error) {
-	if matched == 0 || len(counts) == 0 {
-		if len(q.Columns) > 0 {
-			return asPicked(q.Columns, false), nil
-		}
-		return asPicked(s.Columns, false), nil
+	none := matched == 0 || len(counts) == 0
+	keep := map[string]bool{}
+	for _, p := range q.Keep {
+		keep[p] = true
 	}
 	var cols []pickedColumn
 	skip := map[string]bool{}
 	for _, p := range q.Columns {
 		skip[p] = true
-		if counts[p] > 0 || tallied < matched {
+		held := counts[p] > 0 || tallied < matched || none && len(keep) == 0
+		if held || keep[p] || !droppedWhenAbsent[p] {
 			cols = append(cols, pickedColumn{p, false})
 		}
 	}
@@ -161,6 +180,18 @@ func samplesColumns(counts map[string]int, tallied, matched int, s schema.Schema
 	}
 	for _, p := range q.Hide {
 		skip[p] = true
+	}
+	for _, p := range q.Keep {
+		if !skip[p] && (none || counts[p] > 0 || tallied < matched) {
+			skip[p] = true
+			cols = append(cols, pickedColumn{p, true})
+		}
+	}
+	if none {
+		if len(cols) == 0 {
+			return asPicked(s.Columns, false), nil
+		}
+		return cols, nil
 	}
 	var cands []schema.FillCandidate
 	for _, c := range schema.FillRanking(s.Source, intervalFields(counts, s), tallied) {

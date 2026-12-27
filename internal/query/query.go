@@ -70,8 +70,8 @@ type Query struct {
 	Filters []Filter `json:"filters" toml:"filters"`
 	Search  string   `json:"search" toml:"search"`
 	// Columns are the samples view's pinned columns, shown in this order
-	// when some matched record holds them (a pin no matched record holds is
-	// dropped).
+	// first. One that no matched record holds shows empty, except a pin of
+	// the built-in favorites (droppedWhenAbsent), which is left out.
 	Columns []string `json:"columns" toml:"columns"`
 	// Hide lists paths fill never adds; a pinned path in it is still shown.
 	Hide []string `json:"hide,omitempty" toml:"hide,omitempty"`
@@ -85,6 +85,12 @@ type Query struct {
 	// Offset skips that many sorted rows of a samples query, for the page's
 	// "load more". It is not saved with a favorite.
 	Offset int `json:"offset,omitempty" toml:"-"`
+	// Keep lists the columns the page has on show, so an edited query keeps
+	// them: a pin in it shows even when no matched record holds it, and any
+	// other path stays, as an adaptive column, while some matched record
+	// holds it, past the column limit too (past the tally of the newest
+	// matches nothing can tell, so it stays). It is not saved with a favorite.
+	Keep []string `json:"keep,omitempty" toml:"-"`
 
 	// Explore views. View is samples (default), table, graph or heatmap
 	// (spans only). GroupBy and

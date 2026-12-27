@@ -474,11 +474,14 @@ td .muted { color: var(--muted); }
 .col-menu > .menu-title { color: var(--fg); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 3px; padding: 4px 6px; margin-bottom: 2px; }
 .menu-row { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); align-items: center; gap: 6px; color: var(--muted); padding: 1px 4px; }
 .menu-row select, .menu-row input { min-width: 0; }
-.menu-icons { display: flex; align-items: center; gap: 2px; padding: 2px 0 4px; }
+.menu-icons { position: relative; display: flex; align-items: center; gap: 2px; padding: 2px 0 4px; }
 .menu-icons-gap { width: 10px; }
 .menu-icon { display: inline-flex; padding: 4px 6px; border-color: transparent; background: transparent; color: var(--fg); }
 .menu-icon:hover:not(:disabled) { background: var(--row-hover); color: var(--accent); }
-.menu-icon:disabled { color: var(--muted); opacity: 0.4; cursor: default; }
+.menu-icon:disabled { color: color-mix(in srgb, var(--muted) 40%, transparent); opacity: 1; cursor: default; }
+/* The icon's hint, under the row and placed by the row, so it stays inside the menu. */
+.menu-icon:hover::after, .menu-icon:focus-visible::after { content: attr(data-tip); position: absolute; left: 0; top: 100%; z-index: 1; max-width: 100%; box-sizing: border-box; padding: 3px 8px; border-radius: 4px; background: var(--fg); color: var(--bg); font: 12px/1.4 system-ui, sans-serif; white-space: normal; pointer-events: none; }
+.menu-icons:hover .menu-icon:focus-visible:not(:hover)::after { content: none; }
 .menu-icon.glyph { width: 27px; justify-content: center; padding: 3px 0; font-size: 14px; line-height: 17px; }
 .menu-item { text-align: left; border-color: transparent; background: transparent; padding: 3px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-item:hover:not(:disabled) { background: var(--row-hover); }

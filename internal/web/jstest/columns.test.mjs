@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, DEFAULT_FAV, exactRange, nameRow } from "../static/columns.js";
+import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, DEFAULT_FAV, exactRange, nameRow } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -150,4 +150,21 @@ test("exactRange takes the result's resolved times", () => {
   assert.equal(exactRange({ from: "all" }, res, "X").from, "");
   assert.equal(exactRange({ from: "1h" }, { from: "0001-01-01T00:00:00Z", to: "0001-01-01T00:00:00Z" }, "X").to, "X");
   assert.deepEqual(exactRange({ from: "1h" }, null, "X"), { from: "", to: "X" });
+});
+
+test("headings: short and two-part paths show whole", () => {
+  assert.deepEqual(headings(["run.id", "a.b.c", "duration_ms", "service.name", "httpRequest.latency"]), {
+    "run.id": "run.id", "a.b.c": "a.b.c", duration_ms: "duration_ms", "service.name": "service.name", "httpRequest.latency": "httpRequest.latency",
+  });
+});
+test("headings: a long path keeps its first part and an unambiguous end", () => {
+  const h = headings(["cicd.pipeline.run.id", "loghorn.run.id", "http.response.status_code", "db.query.text", "otel.resource.host.name"]);
+  assert.deepEqual(Object.values(h), ["cicd…run.id", "loghorn.run.id", "http…status_code", "db.query.text", "host.name"]);
+});
+test("headings: a heading doesn't depend on unrelated columns", () => {
+  assert.equal(headings(["cicd.pipeline.run.id"])["cicd.pipeline.run.id"], "cicd…run.id");
+});
+test("headings: equal headings show more", () => {
+  assert.deepEqual(Object.values(headings(["cicd.pipeline.run.id", "cicd.pipeline.task.run.id"])), ["cicd.pipeline.run.id", "cicd…task.run.id"]);
+  assert.deepEqual(Object.values(headings(["loghorn.run.id", "otel.resource.loghorn.run.id"])), ["loghorn.run.id", "otel.resource.loghorn.run.id"]);
 });

@@ -494,9 +494,9 @@ func TestIntervalColumns(t *testing.T) {
 	if len(res.Columns) != 1 || res.Columns[0].Path != "bar" {
 		t.Fatalf("explicit columns = %+v", res.Columns)
 	}
-	// A pin no matched record holds is dropped; with none left, fill shows
-	// the inferred columns.
-	q.Columns = []string{"foo"}
+	// A built-in's pin no matched record holds is dropped; with none left,
+	// fill shows the inferred columns.
+	q.Columns = []string{"http.method"}
 	res = run(t, recs, s, q)
 	if len(res.Columns) != 1 || res.Columns[0].Path != "bar" || !res.Columns[0].Adaptive {
 		t.Fatalf("absent pin columns = %+v", res.Columns)

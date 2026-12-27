@@ -59,6 +59,48 @@ export function unhide(hide, path) {
   return (hide || []).filter((p) => p !== path);
 }
 
+// headings maps each path to its column heading. A path is shown whole when it
+// has at most AS_IS characters or two parts; a longer one keeps its first part
+// and its last, with "…" for what is between, so cicd.pipeline.run.id shows as
+// cicd…run.id: the first part says whose field it is. A last part of up to
+// VAGUE characters (id, name, text) says too little and keeps the one before.
+// The prefixes otel.resource. and otel.attributes. are left out. Paths whose
+// headings would be equal each show more, up to the whole path.
+const AS_IS = 10;
+const VAGUE = 4;
+
+function headingForms(path) {
+  const bare = path.replace(/^otel\.(resource|attributes)\.(?=.)/, "");
+  const parts = bare.split(".");
+  const forms = [];
+  if (bare.length > AS_IS) {
+    for (let n = parts[parts.length - 1].length <= VAGUE ? 2 : 1; n <= parts.length - 2; n++) {
+      forms.push(parts[0] + "…" + parts.slice(-n).join("."));
+    }
+  }
+  forms.push(bare);
+  if (bare !== path) forms.push(path);
+  return forms;
+}
+
+export function headings(paths) {
+  const items = Array.from(new Set(paths), (path) => ({ path, forms: headingForms(path) }));
+  for (let clash = true; clash;) {
+    clash = false;
+    const by = new Map();
+    for (const it of items) by.set(it.forms[0], (by.get(it.forms[0]) || []).concat(it));
+    for (const same of by.values()) {
+      if (same.length < 2) continue;
+      for (const it of same) {
+        if (it.forms.length < 2) continue;
+        it.forms.shift();
+        clash = true;
+      }
+    }
+  }
+  return Object.fromEntries(items.map((it) => [it.path, it.forms[0]]));
+}
+
 // appLabel names the header's selected app in a sentence, so that an empty
 // result shows a query in the wrong app. "*" is All; "" (none chosen yet) has
 // no name: the server reads it as the app "default", not as All.

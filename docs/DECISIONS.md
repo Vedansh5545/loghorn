@@ -1224,6 +1224,22 @@ or has not yet answered.
 - **Would reopen it:** a wish to move a stored capture from one mode to the
   other, such as `-replace` for a folder.
 
+## D-069 An edited query keeps the columns on show
+
+- **Date:** 2026-12-26 · **Status:** Accepted · **Decided by:** Claude, on the
+  user's report that a filter edit "reset" the columns
+- **Decision:** The page sends the columns on show with each samples query
+  (`keep`, never saved). A pinned column stays even if no match holds it; an
+  adaptive one stays while some match does, or while there are more matches
+  than the 5,000 tallied, which leaves that unknown. A pin of the user's own always
+  shows; only the built-ins' pins (`droppedWhenAbsent`) are left out when
+  absent, because they name both the old and the new OTel attribute. Opening a
+  favorite, another app, mode, environment or branch, or a reload chooses the
+  adaptive columns anew.
+- **Why:** The favorite-columns spec (2026-12-08) dropped every absent pin and
+  chose the adaptive columns on each query, so a filter swapped columns, and
+  adding a field the matches lack did nothing visible.
+
 ---
 
 ## Open questions

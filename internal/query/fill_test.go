@@ -78,7 +78,7 @@ func TestSamplesPinsThenFill(t *testing.T) {
 	}
 }
 
-// A pin no matched record holds is dropped; the basic fields, which a real
+// A built-in's pin that no matched record holds is dropped; the basic fields, which a real
 // record carries outside its attributes too, are held and kept.
 func TestSamplesAbsentPinDropped(t *testing.T) {
 	var spans []record.Record
@@ -306,5 +306,56 @@ func TestSamplesTallyPinsAndOrder(t *testing.T) {
 	res = run(t, recs, s, Query{Range: allTime, Sort: Sort{Field: "timestamp"}, Limit: 2})
 	if res.FieldCountsOf != 3 || res.FieldCounts["old"] != 3 || !slices.Contains(colPaths(res), "old") {
 		t.Errorf("oldest first: tallied %d, counts %v, columns %v; want old from the oldest", res.FieldCountsOf, res.FieldCounts, colPaths(res))
+	}
+}
+
+// A pin of the user's own stays, empty, when the matched records don't hold
+// it; a built-in's pin does while it is on show (Keep).
+func TestSamplesAbsentPinKept(t *testing.T) {
+	recs := varied(4, "a")
+	s := inferred(t, recs, record.SourceLog)
+	res := run(t, recs, s, Query{Range: allTime, Columns: []string{"timestamp", "cicd.pipeline.run.id", "http.method", "http.route"}, Keep: []string{"http.route"}})
+	if got, want := colPaths(res), []string{"timestamp", "cicd.pipeline.run.id", "http.route"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("columns = %v, want %v", got, want)
+	}
+}
+
+// Adaptive columns on show stay while a matched record holds them: constant
+// or past the limit too. A hidden or absent one goes.
+func TestSamplesKeepAdaptive(t *testing.T) {
+	recs := varied(4, "a", "b", "c", "d", "e", "f", "g", "h", "i")
+	for i := range recs {
+		recs[i].Fields["same"] = "x"
+	}
+	s := inferred(t, recs, record.SourceLog)
+	q := Query{Range: allTime, Columns: []string{"timestamp", "i"}, Fill: on(), Hide: []string{"b"},
+		Keep: []string{"timestamp", "h", "same", "gone", "b", "a", "c", "d", "e", "f", "g"}}
+	want := []string{"timestamp", "i", "h", "same", "a", "c", "d", "e", "f", "g"}
+	res := run(t, recs, s, q)
+	if got := colPaths(res); !reflect.DeepEqual(got, want) {
+		t.Fatalf("columns = %v, want %v", got, want)
+	}
+	if got := adaptive(res); !reflect.DeepEqual(got, want[2:]) {
+		t.Errorf("adaptive = %v, want %v", got, want[2:])
+	}
+	// Nothing matched: the columns on show stay.
+	q.Search = "no such text"
+	res = run(t, recs, s, q)
+	want = []string{"timestamp", "i", "h", "same", "gone", "a", "c", "d", "e", "f", "g"}
+	if got := colPaths(res); res.Matched != 0 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("%d matched, columns = %v, want %v", res.Matched, got, want)
+	}
+}
+
+// Past the tally a kept column may be held by a record it left out: it stays.
+func TestSamplesKeepPastTally(t *testing.T) {
+	defer func(n int) { tallyRows = n }(tallyRows)
+	tallyRows = 3
+	recs := varied(6, "a")
+	recs[0].Fields["old"] = "x"
+	s := inferred(t, recs, record.SourceLog)
+	res := run(t, recs, s, Query{Range: allTime, Keep: []string{"old"}})
+	if got := colPaths(res); !slices.Contains(got, "old") {
+		t.Fatalf("columns = %v, want old kept", got)
 	}
 }

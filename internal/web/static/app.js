@@ -7,7 +7,7 @@ import { makeSplit } from "./split.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { DEFAULT_FAV, appLabel, exactRange, fillOn, isModified, liveFrom, normalizeFav, pinAt, removeColumn, stableAdaptive, timeSet, unhide } from "./columns.js";
+import { DEFAULT_FAV, appLabel, exactRange, fillOn, headings, isModified, liveFrom, normalizeFav, pinAt, removeColumn, stableAdaptive, timeSet, unhide } from "./columns.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
 import { KEYS, lastPlace, memory } from "./lastused.js";
@@ -553,6 +553,7 @@ async function restoreState(app, source) {
 // filling in defaults for anything missing.
 function applyQuery(q) {
   if (!q || typeof q !== "object") return;
+  onShow = null;
   // A q without trace (any other view's) keeps the Trace view's row in
   // memory.
   if (q.trace !== undefined) state.trace = normTrace(q.trace);
@@ -1211,7 +1212,7 @@ function focusQuery() {
 // tab longest first unless the user sorted. The Grouped tab's grouping and
 // metrics are its own and never enter state.
 function listQuery() {
-  if (state.view !== "heatmap") return request(Object.assign({}, state));
+  if (state.view !== "heatmap") return withKeep(request(Object.assign({}, state)));
   const cell = heatCell();
   if (heatTab === "grouped") {
     return withFocus(Object.assign({}, state, {
@@ -1224,7 +1225,7 @@ function listQuery() {
       cell,
     }));
   }
-  return request(Object.assign({}, state, { view: "samples", sort: listSort(), cell }));
+  return withKeep(request(Object.assign({}, state, { view: "samples", sort: listSort(), cell })));
 }
 
 // loadHeatList runs the active tab's list query. A newer list load (another
@@ -1461,7 +1462,10 @@ async function loadLists() {
   // mode's default, which requests carry only once adopted) means a result
   // drawn so far is of another focus: run again.
   if (before !== adopted) {
-    if (!envChanged && lastResultKey === before) lastResultKey = adopted;
+    if (!envChanged && lastResultKey === before) {
+      lastResultKey = adopted;
+      if (onShow && onShow.key === before) onShow.key = adopted;
+    }
     saveURL();
   }
   // A query still on its way reruns itself (runResults); an openDefault or a
@@ -2095,6 +2099,7 @@ async function setApp(app) {
 
 // resetQueryParts clears the parts of the query that belong to one kind.
 function resetQueryParts() {
+  onShow = null;
   state.columns = [];
   state.hide = [];
   delete state.fill;
@@ -2266,6 +2271,7 @@ function renderResult(result) {
   // A graph's answer is its series: it has no rows, even when records match.
   const shown = view === "graph" ? result.graph && result.graph.series : result.rows;
   syncNoRecords(!shown || shown.length === 0, result);
+  if (view !== "samples") closeColumnMenu(); // the menu is of a samples column
   if (view === "table") renderTable(result);
   else if (view === "graph") renderGraph(result);
   else render(result);
@@ -2296,7 +2302,7 @@ function tableHeaderCell(c, names) {
 // renderTable shows grouped results: one row per group, no expansion.
 function renderTable(result) {
   const head = $("head");
-  const names = shortNames(result.columns.map((c) => c.path));
+  const names = headings(result.columns.map((c) => c.path));
   head.replaceChildren(...result.columns.map((c) => tableHeaderCell(c, names)));
   const body = $("body");
   body.replaceChildren();
@@ -2368,6 +2374,19 @@ function renderGraph(result) {
 // ones last, so columns do not jump when the range changes.
 let lastAdaptive = [];
 
+// onShow is what the last Samples result with records showed: { key, paths },
+// key its resultKey. Each query sends the paths as keep, so an edited filter,
+// search or range doesn't swap the columns. applyQuery and resetQueryParts
+// (another favorite, app, mode or history entry) clear it, which lets the
+// server choose the columns anew.
+let onShow = null;
+
+// withKeep adds the columns on show to the samples request q.
+function withKeep(q) {
+  if (q.view !== "samples" || !onShow || onShow.key !== resultKey()) return q;
+  return Object.assign({}, q, { keep: onShow.paths });
+}
+
 // orderAdaptive reorders result's adaptive columns (and their cells) in the
 // slots they already occupy; the pinned columns stay where they are.
 function orderAdaptive(result) {
@@ -2400,9 +2419,20 @@ export function render(result) {
   orderAdaptive(result);
   lastResult = result;
   lastResultKey = resultKey();
+  // A result with no records may show every pin, absent ones too: keep the
+  // columns of the one before.
+  // Past the tally the server shows a built-in's absent pins too: those count
+  // as on show only once some record held them or the user added them.
+  if (result.matched > 0) {
+    const was = onShow && onShow.key === lastResultKey ? onShow.paths : [];
+    const counts = result.fieldCounts || {};
+    const partial = result.fieldCountsOf < result.matched;
+    onShow = { key: lastResultKey, paths: result.columns.map((c) => c.path).filter((p, i) =>
+      !partial || result.columns[i].adaptive || counts[p] > 0 || was.includes(p)) };
+  }
   const head = $("head");
   head.replaceChildren();
-  const names = shortNames(result.columns.map((c) => c.path));
+  const names = headings(result.columns.map((c) => c.path));
   for (const c of result.columns) head.append(headerCell(c, names));
   drawSort(); // the headers' arrows and the Order control show one order
   $("body").replaceChildren();
@@ -2411,6 +2441,7 @@ export function render(result) {
   renderColumnNames();
   renderRestore();
   applyWidths();
+  refreshColumnMenu();
 }
 
 // sourceNoun names the mode's records: spans or log records.
@@ -2512,44 +2543,20 @@ function wireLimit() {
   $("more-first").addEventListener("click", () => loadBatch(false));
 }
 
-// VAGUE_TAILS are last path parts too generic to show alone: the part before
-// is kept too, so db.query.text shows as query.text.
-const VAGUE_TAILS = new Set(["text"]);
-
-// shortNames maps each path to its shortest dot-separated tail that no other
-// path in paths shares as a tail, so otel.attributes.httpRequest.status shows
-// as status, and latency next to otel.attributes.httpRequest.latency shows as
-// httpRequest.latency. A vague last part (VAGUE_TAILS) keeps the part before.
-export function shortNames(paths) {
-  const out = {};
-  paths.forEach((p, i) => {
-    const parts = p.split(".");
-    const first = parts.length > 1 && VAGUE_TAILS.has(parts[parts.length - 1]) ? 2 : 1;
-    for (let n = first; n <= parts.length; n++) {
-      const tail = parts.slice(-n).join(".");
-      if (!paths.some((q, j) => j !== i && (q === tail || q.endsWith("." + tail)))) {
-        out[p] = tail;
-        return;
-      }
-    }
-    out[p] = p;
-  });
-  return out;
-}
-
-// colName is a column's shown name: its label, else its short name. The
+// colName is a column's shown name: its label, else its heading (headings). The
 // server sends the path as the label when none is set.
 function colName(c, names) {
   if (c.label && c.label !== c.path) return c.label;
   return names[c.path] || c.path;
 }
 
-// breakable renders text with a line-break opportunity after each period, so
+// breakable renders text with a line-break opportunity after each period or
+// "…", so
 // a long dotted path wraps instead of setting the column's minimum width.
 function breakable(text) {
   const s = el("span", "th-label");
-  text.split(".").forEach((part, i, all) => {
-    s.append(document.createTextNode(part + (i < all.length - 1 ? "." : "")));
+  text.split(/(?<=[.…])/).forEach((part, i, all) => {
+    s.append(document.createTextNode(part));
     if (i < all.length - 1) s.append(document.createElement("wbr"));
   });
   return s;
@@ -2559,6 +2566,7 @@ const SVG = "http://www.w3.org/2000/svg";
 
 // ICONS are 16×16 stroke paths for the column menu's icon row.
 const ICONS = {
+  show: ["M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z", "M8 6.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 1 0 0-3.4"],
   hide: ["M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z", "M8 6.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 1 0 0-3.4", "M2.5 13.5l11-11"],
   filter: ["M2 3h12L9.5 8.5V13l-3-1.5v-3z"],
   group: ["M2 3.5h12", "M5 6.5h9", "M5 9.5h9", "M2 12.5h12", "M2.5 6v4"],
@@ -3088,7 +3096,7 @@ async function runResultsIn(run) {
   try {
     const sent = JSON.stringify(request(state));
     const key = resultKey();
-    const result = await api("POST", "/api/query", request(state));
+    const result = await api("POST", "/api/query", withKeep(request(state)));
     if (mine !== querySeq) return; // a newer query superseded this one
     if (key !== resultKey()) return runResults(); // the focus changed meanwhile (loadLists adopted one)
     clearError();
@@ -3221,6 +3229,7 @@ function sharePercent(path, shown) {
 function fieldMark(path, cols) {
   const c = cols.find((x) => x.path === path);
   if (c) return c.adaptive ? ["auto", "adaptive: added automatically"] : ["pin", "pinned"];
+  if (state.columns.includes(path)) return ["pin", "pinned, but in none of these results"];
   if (state.hide.includes(path)) return ["hid", "hidden"];
   return ["", ""];
 }
@@ -3236,7 +3245,7 @@ function renderColumnNames() {
   const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
   const paths = new Set(cols.map((c) => c.path));
   for (const f of schemaFields()) paths.add(f.path);
-  for (const p of state.hide) paths.add(p);
+  for (const p of state.columns.concat(state.hide)) paths.add(p);
   const want = $("col-filter").value.trim().toLowerCase();
   const sorted = Array.from(paths).filter((p) => !want || p.toLowerCase().includes(want)).sort();
   const absent = (p) => sharePercent(p, cols.some((c) => c.path === p)) === "0%";
@@ -3256,7 +3265,8 @@ function columnName(path, cols) {
   const [mark, tip] = fieldMark(path, cols);
   const b = el("button", "colname" + (mark ? " col-" + mark : ""));
   b.type = "button";
-  b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to add as a column");
+  b.dataset.path = path;
+  b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to show it as a column");
   b.setAttribute("aria-label", path + (tip ? ", " + tip : "") + (sharePercent(path, !!c) ? ", " + sharePercent(path, !!c) + " of records" : ""));
   b.append(el("span", "col-mark", mark === "pin" ? "●" : mark === "auto" ? "○" : mark === "hid" ? "–" : ""));
   b.append(el("span", "col-path", path));
@@ -4238,6 +4248,7 @@ function drawMetrics() {
 let menuPath = "";
 let menuAnchor = null;
 let labelCommit = null; // saves the menu's label input if it changed
+let labelDraft = null; // the label input's text while it is unsaved, else null
 
 // colInfo is what the page knows of a column: its schema field, else its
 // result column, else a bare string field.
@@ -4253,7 +4264,6 @@ function colInfo(path) {
 // the query. fill is written explicitly: pinning would otherwise turn the
 // unset fill off and drop the adaptive columns the user is looking at.
 function setPins(columns, hide) {
-  closeColumnMenu();
   const fill = fillOn(state);
   state.columns = columns;
   if (hide) state.hide = hide;
@@ -4266,10 +4276,12 @@ function pinList() {
   return state.columns;
 }
 
-// shownPinned is the pinned paths the result shows, in display order.
+// shownPinned is the pinned paths the result shows, in the pins' order: a
+// move not yet drawn counts, so quick clicks on an arrow add up.
 function shownPinned() {
   const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
-  return cols.filter((c) => !c.adaptive && state.columns.includes(c.path)).map((c) => c.path);
+  const shown = new Set(cols.map((c) => c.path));
+  return state.columns.filter((p) => shown.has(p));
 }
 
 // hideColumn unpins path and hides it, so the interval does not bring it
@@ -4280,8 +4292,10 @@ function hideColumn(path) {
   setPins(r.columns, r.hide);
 }
 
-// addColumn pins path at the end of the pinned columns and unhides it.
+// addColumn pins path at the end of the pinned columns and unhides it. It
+// counts as on show, so it appears even when no matched record holds it.
 function addColumn(path) {
+  if (onShow) onShow.paths = onShow.paths.filter((p) => p !== path).concat(path);
   setPins(pinAt(pinList(), shownPinned(), path, Infinity), unhide(state.hide, path));
 }
 
@@ -4294,7 +4308,7 @@ function moveColumnAfter(path, afterPath) {
   setPins(pinAt(pinList(), shownPinned(), path, i + 1), unhide(state.hide, path));
 }
 
-// columnIcons is the column menu's icon row: hide; move to the start, left,
+// columnIcons is the column menu's icon row: hide (or show again); move to the start, left,
 // right and to the end; then filter, group by, fit width and crop/wrap.
 function columnIcons(path, shown) {
   const row = el("div", "menu-icons");
@@ -4307,7 +4321,7 @@ function columnIcons(path, shown) {
   const add = (content, tip, disabled, onClick) => {
     const b = el("button", "menu-icon");
     b.type = "button";
-    b.title = tip;
+    b.dataset.tip = tip; // shown under the row at once (app.css), unlike a title
     b.setAttribute("aria-label", tip + " (" + path + ")");
     b.disabled = disabled;
     if (typeof content === "string") {
@@ -4318,11 +4332,12 @@ function columnIcons(path, shown) {
     row.append(b);
   };
   const gap = () => row.append(el("span", "menu-icons-gap"));
-  add(icon("hide"), shown.length <= 1 ? "the last column cannot be hidden" : "hide column", i < 0 || shown.length <= 1, () => hideColumn(path));
+  if (i < 0) add(icon("show"), "show column", false, () => addColumn(path));
+  else add(icon("hide"), shown.length <= 1 ? "the last column cannot be hidden" : "hide column", shown.length <= 1, () => hideColumn(path));
   gap();
   add(VCR.first, "move to start", i <= 0, () => moveColumnTo(path, 0));
-  add(VCR.left, "move left", i <= 0, () => moveColumnTo(path, i - 1));
-  add(VCR.right, "move right", i < 0 || i === last, () => moveColumnTo(path, i + 1));
+  add(VCR.left, "move left", i <= 0, () => stepColumn(path, -1));
+  add(VCR.right, "move right", i < 0 || i === last, () => stepColumn(path, 1));
   add(VCR.last, "move to end", i < 0 || i === last, () => moveColumnTo(path, last));
   gap();
   // The Grouped list's grouping is fixed: no filter or group by from it.
@@ -4335,15 +4350,12 @@ function columnIcons(path, shown) {
   const temp = !!(th && th.dataset.temp);
   const sized = temp ? path in tempWidths : !!(f && f.width);
   add(icon("fit"), sized ? "fit width to content" : "width already fits its content", !sized, () => {
-    closeColumnMenu();
     fitColumn(path, temp);
+    refreshColumnMenu();
   });
   if (f) {
     const tip = ro ? noSaveWhy() : f.wrap ? "crop long text" : "wrap long text";
-    add(icon(f.wrap ? "crop" : "wrap"), tip, ro, () => {
-      closeColumnMenu();
-      saveFieldFormat(path, { wrap: !f.wrap });
-    });
+    add(icon(f.wrap ? "crop" : "wrap"), tip, ro, () => saveFieldFormat(path, { wrap: !f.wrap }));
   }
   return row;
 }
@@ -4399,25 +4411,33 @@ async function copyColumnValues(path, button) {
   try {
     await navigator.clipboard.writeText(vals.join("\n"));
     button.textContent = "✓ Copied " + vals.length.toLocaleString() + (vals.length === 1 ? " value" : " values");
-    setTimeout(closeColumnMenu, 700);
+    setTimeout(() => {
+      button.textContent = "Copy values";
+    }, 1200);
   } catch (err) {
     button.textContent = "Copy failed: " + err.message;
   }
 }
 
-// moveColumnTo puts shown column path at index to, then reopens the menu on
-// its new heading so the arrows can be clicked again.
-async function moveColumnTo(path, to) {
-  await setPins(pinAt(pinList(), shownPinned(), path, to), unhide(state.hide, path));
-  const label = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"] .th-menu');
-  if (label) openColumnMenu(path, label);
+// moveColumnTo puts shown column path at index to.
+function moveColumnTo(path, to) {
+  setPins(pinAt(pinList(), shownPinned(), path, to), unhide(state.hide, path));
 }
 
-// alphabetizeColumns orders the shown columns by their last path element,
-// ignoring case, then by full path. A shown timestamp column stays first.
+// stepColumn moves shown column path by one place, from where it is now.
+function stepColumn(path, by) {
+  const pins = shownPinned();
+  const at = pins.includes(path) ? pins.indexOf(path) : currentColumns().indexOf(path);
+  if (at + by >= 0) moveColumnTo(path, at + by);
+}
+
+// alphabetizeColumns orders the shown columns by the name on show, ignoring
+// case, then by full path. A shown timestamp column stays first.
 function alphabetizeColumns() {
-  const key = (p) => p.slice(p.lastIndexOf(".") + 1).toLowerCase();
-  const cols = currentColumns().sort((a, b) => {
+  const shown = currentColumns();
+  const names = headings(shown);
+  const key = (p) => colName(colInfo(p), names).toLowerCase();
+  const cols = shown.sort((a, b) => {
     if (a === "timestamp" || b === "timestamp") return a === "timestamp" ? -1 : b === "timestamp" ? 1 : 0;
     const ka = key(a);
     const kb = key(b);
@@ -4430,6 +4450,7 @@ function alphabetizeColumns() {
 function closeColumnMenu() {
   if (labelCommit) labelCommit();
   labelCommit = null;
+  labelDraft = null;
   $("col-menu").hidden = true;
   $("col-sub").hidden = true;
   $("col-menu").replaceChildren();
@@ -4475,7 +4496,56 @@ function openColumnMenu(path, anchorEl) {
   closeColumnMenu();
   menuPath = path;
   menuAnchor = anchorEl;
+  drawColumnMenu();
+  placeMenu($("col-menu"), anchorEl, false);
+}
+
+// refreshColumnMenu redraws the open column menu where it is, after a change
+// made in it (or a new result): only a click outside it or Esc closes it. The
+// focused control and a label being typed are kept.
+function refreshColumnMenu() {
+  if (!menuPath) return;
   const menu = $("col-menu");
+  const sub = $("col-sub");
+  // A redraw would close a drop-down that is open: redraw once it is done.
+  const open = CSS.supports("selector(:open)") ? menu.querySelector("select:open") : null;
+  if (open) {
+    open.addEventListener("blur", refreshColumnMenu, { once: true });
+    return;
+  }
+  const controls = (m) => Array.from(m.querySelectorAll("button, select, input"));
+  const at = document.activeElement;
+  const box = [menu, sub].find((m) => m.contains(at));
+  const i = box ? controls(box).indexOf(at) : -1;
+  const caret = i >= 0 && at.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
+  const draft = labelDraft ? labelDraft() : null;
+  const scrolls = Array.from(sub.querySelectorAll(".menu-list"), (l) => l.scrollTop);
+  labelCommit = null; // removing a focused input blurs it, which must not save
+  // The result redrew the headings and the Columns tab's list.
+  if (!menuAnchor.isConnected) {
+    const path = '[data-path="' + CSS.escape(menuPath) + '"]';
+    menuAnchor = (menuAnchor.classList.contains("th-menu")
+      ? $("head").querySelector("th" + path + " .th-menu") : $("colnames").querySelector(path)) || menuAnchor;
+  }
+  drawColumnMenu(draft);
+  if (!sub.hidden) {
+    openColumnSubmenu(menuPath, menu.querySelector("[aria-haspopup]"));
+    sub.querySelectorAll(".menu-list").forEach((l, k) => {
+      l.scrollTop = scrolls[k] || 0;
+    });
+  }
+  const again = i >= 0 ? controls(box)[i] : null;
+  if (!again) return;
+  again.focus({ preventScroll: true });
+  if (caret && again.type === "text") again.setSelectionRange(caret[0], caret[1]);
+}
+
+// drawColumnMenu fills the menu for menuPath; draft is the label's unsaved
+// text, if any.
+function drawColumnMenu(draft) {
+  const path = menuPath;
+  const menu = $("col-menu");
+  menu.replaceChildren();
   const f = colInfo(path);
   const shown = currentColumns();
   const title = el("div", "menu-title fpath");
@@ -4499,6 +4569,8 @@ function openColumnMenu(path, anchorEl) {
   label.placeholder = path;
   label.value = f.label || "";
   let saved = label.value;
+  if (typeof draft === "string") label.value = draft;
+  labelDraft = () => (label.value === saved ? null : label.value);
   labelCommit = () => {
     if (label.value === saved) return;
     saved = label.value;
@@ -4525,7 +4597,6 @@ function openColumnMenu(path, anchorEl) {
   sub.setAttribute("aria-haspopup", "true");
   menu.append(sub);
   menu.append(menuButton("Copy values", (e) => copyColumnValues(path, e.currentTarget), !shown.includes(path)));
-  placeMenu(menu, anchorEl, false);
 }
 
 // sortedBy reports whether the rows are in path's order, descending or not.
@@ -4559,7 +4630,6 @@ function sortArrows(path) {
 }
 
 function sortBy(path, desc) {
-  closeColumnMenu();
   state.sort = { field: path, desc };
   runQuery();
 }
@@ -4612,7 +4682,8 @@ function wireColumns() {
   }
   document.addEventListener("click", (e) => {
     if (!menuPath) return;
-    if (menus.some((m) => m.contains(e.target))) return;
+    // The path, not the target: a redraw may have taken the target out.
+    if (menus.some((m) => e.composedPath().includes(m))) return;
     if (menuAnchor && menuAnchor.contains(e.target)) return;
     closeColumnMenu();
   });
@@ -4621,6 +4692,7 @@ function wireColumns() {
   });
   $("col-restore").addEventListener("click", () => {
     closeColumnMenu();
+    onShow = null;
     state.columns = [];
     state.hide = [];
     state.fill = true;
