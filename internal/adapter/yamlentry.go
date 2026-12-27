@@ -2,9 +2,11 @@ package adapter
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
@@ -92,11 +94,12 @@ func (b *yamlBudget) afford(n *yaml.Node, repeated bool) bool {
 		defer delete(b.open, n.Alias)
 		return b.afford(n.Alias, true)
 	}
+	if n.Kind == yaml.ScalarNode {
+		scalarText(n)
+		b.growth -= floatGrowth(n)
+	}
 	if repeated {
 		b.growth -= yamlNodeCost + len(n.Value)
-	}
-	if n.Kind == yaml.ScalarNode {
-		b.growth -= floatGrowth(n)
 	}
 	if b.growth < 0 {
 		return false
@@ -128,12 +131,34 @@ func (b *yamlBudget) affordKeys(n *yaml.Node) bool {
 		if k.Kind == yaml.AliasNode {
 			k = k.Alias
 		}
-		if k.Kind != yaml.ScalarNode || seen[k.Value] {
+		if k.Kind != yaml.ScalarNode {
 			return false
 		}
-		seen[k.Value] = true
+		text := scalarText(k)
+		if seen[text] {
+			return false
+		}
+		seen[text] = true
 	}
 	return true
+}
+
+// scalarText returns the text of n, decoded when n is !!binary. Binary data
+// that isn't UTF-8 becomes text in n itself, with U+FFFD for each bad byte as
+// encoding/json does: DuckDB would refuse the whole record.
+func scalarText(n *yaml.Node) string {
+	if !strings.HasSuffix(n.Tag, "binary") || n.ShortTag() != "!!binary" {
+		return n.Value
+	}
+	data, err := base64.StdEncoding.DecodeString(n.Value)
+	if err != nil {
+		return n.Value // decoding the document reports it
+	}
+	if utf8.Valid(data) {
+		return string(data)
+	}
+	n.Tag, n.Value = "!!str", string([]rune(string(data)))
+	return n.Value
 }
 
 // floatGrowth is how much longer than its text a float with an exponent is
