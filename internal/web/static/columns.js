@@ -219,3 +219,14 @@ export function exactRange(range, result, nowISO) {
     to: timeSet(r.to) || nowISO,
   };
 }
+
+// shareText is v as a percentage of total, a grouped table column's sum over
+// every group; "" when the column has no total or the group no value.
+export function shareText(v, total) {
+  if (!total || v === null || v === undefined) return "";
+  const share = Number(v) / total;
+  const pct = (n) => n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%";
+  if (share > 0 && share < 0.0005) return "<" + pct(0.1);
+  if (share < 1 && share >= 0.9995) return ">" + pct(99.9);
+  return pct(share * 100);
+}

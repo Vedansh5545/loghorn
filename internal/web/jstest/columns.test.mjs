@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, DEFAULT_FAV, exactRange, nameRow } from "../static/columns.js";
+import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, DEFAULT_FAV, exactRange, nameRow, shareText } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -167,4 +167,17 @@ test("headings: a heading doesn't depend on unrelated columns", () => {
 test("headings: equal headings show more", () => {
   assert.deepEqual(Object.values(headings(["cicd.pipeline.run.id", "cicd.pipeline.task.run.id"])), ["cicd.pipeline.run.id", "cicd…task.run.id"]);
   assert.deepEqual(Object.values(headings(["loghorn.run.id", "otel.resource.loghorn.run.id"])), ["loghorn.run.id", "otel.resource.loghorn.run.id"]);
+});
+test("shareText: a group's value as a percentage of the column's total", () => {
+  assert.equal(shareText(1, 8), "12.5%");
+  assert.equal(shareText(8, 8), "100.0%");
+  assert.equal(shareText(0, 8), "0.0%");
+  assert.equal(shareText("9007199254740993", 18014398509481986), "50.0%"); // a sum past what JSON holds comes as text
+});
+test("shareText: a small share isn't shown as none, nor a large one as all", () => {
+  assert.equal(shareText(1, 1e6), "<0.1%");
+  assert.equal(shareText(999999, 1e6), ">99.9%");
+});
+test("shareText: nothing without a total or a value", () => {
+  for (const [v, total] of [[1, undefined], [1, null], [1, 0], [null, 8], [undefined, 8]]) assert.equal(shareText(v, total), "");
 });

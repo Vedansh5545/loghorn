@@ -761,6 +761,7 @@ func (x *sqlRun) table(res *Result) error {
 		x.rank(groups)
 	}
 	res.Groups = len(groups)
+	totals := x.totals(groups) // before Top cuts groups
 	limit := x.q.Top
 	if limit <= 0 {
 		limit = x.q.Limit
@@ -780,9 +781,10 @@ func (x *sqlRun) table(res *Result) error {
 		}
 		res.Columns = append(res.Columns, Column{Path: f.Path, Label: label, Type: f.Type, Unit: f.Unit, Visualizer: f.Visualizer, Group: true})
 	}
-	res.Columns = append(res.Columns, metricColumn(Aggregate{Op: "count"}, x.s))
-	for _, a := range x.q.Aggregates {
-		res.Columns = append(res.Columns, metricColumn(a, x.s))
+	for i, a := range append([]Aggregate{{Op: "count"}}, x.q.Aggregates...) {
+		c := metricColumn(a, x.s)
+		c.Total = totals[i]
+		res.Columns = append(res.Columns, c)
 	}
 	res.Rows = make([]Row, 0, len(groups))
 	for _, g := range groups {
@@ -802,6 +804,40 @@ func (x *sqlRun) table(res *Result) error {
 		res.Rows = append(res.Rows, Row{Cells: cells})
 	}
 	return nil
+}
+
+// totals are what count and then each aggregate add up to over groups. An
+// entry is nil where a group's share of it would mean nothing: a metric that
+// doesn't add up (all but count and sum), a sum with a negative group or one
+// that isn't above zero, and every metric of an ungrouped table.
+func (x *sqlRun) totals(groups []*scanned) []*float64 {
+	out := make([]*float64, 1+len(x.q.Aggregates))
+	if len(x.q.GroupBy) == 0 {
+		return out
+	}
+	set := func(i int, val func(*scanned) (float64, bool)) {
+		sum := 0.0
+		for _, g := range groups {
+			v, ok := val(g)
+			if !ok {
+				continue
+			}
+			if v < 0 {
+				return
+			}
+			sum += v
+		}
+		if sum > 0 && !math.IsInf(sum, 0) {
+			out[i] = &sum
+		}
+	}
+	set(0, func(g *scanned) (float64, bool) { return float64(g.n), true })
+	for i, a := range x.q.Aggregates {
+		if a.Op == "sum" {
+			set(i+1, func(g *scanned) (float64, bool) { return x.metric(a, g.mets[i]) })
+		}
+	}
+	return out
 }
 
 // timeBounds returns the earliest and latest _time of m's rows with cond.

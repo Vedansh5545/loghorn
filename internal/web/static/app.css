@@ -186,6 +186,8 @@ tbody tr.row { cursor: pointer; }
 tbody tr.row:hover { background: var(--row-hover); }
 tbody tr.row.open { background: var(--panel); }
 td.num { text-align: right; }
+.share { font-size: 12px; font-variant-numeric: tabular-nums; }
+.share > span { display: inline-block; min-width: 7ch; }
 .inherited { font-style: italic; color: var(--muted); }
 .bad { color: var(--bad-fg); background: var(--bad-bg); border-radius: 3px; padding: 0 3px; }
 .sev { display: inline-block; min-width: 4.5em; text-align: center; padding: 0 6px; border-radius: 9px; color: #fff; font-size: 11px; line-height: 17px; }

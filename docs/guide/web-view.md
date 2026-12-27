@@ -43,7 +43,11 @@ its own row and the other filters keep working). Three modes share it:
 - **Table** — one row per group. *Group by* takes one or more fields (records
   with an empty or bad value group as `(empty)`); *Metrics* always includes
   `count` and adds `sum`, `avg`, `min`, `max`, `p50`, `p95` or `p99` of a
-  number field (int, float or duration).
+  number field (int, float or duration). Beside each `count` and `sum` is its
+  percentage of the total over all groups, those *Top* leaves out included;
+  the other metrics don't add up to a total, so they have none. Nor does a
+  table with no *Group by*, or a `sum` that is negative for any
+  group or zero for all of them.
 - **Graph** — a line over time per group: the top 10 groups by count, the
   rest folded into `other`. *Plot* picks the metric drawn (`count` or one of
   the metrics); *Granularity* sets the time bucket (`1s` to `1d`), or `auto`,

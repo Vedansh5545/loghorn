@@ -22,6 +22,9 @@ type Column struct {
 	Group      bool        `json:"group,omitempty"` // a group-by column (table view)
 	// Adaptive marks a samples column fill added, not a pinned one.
 	Adaptive bool `json:"adaptive,omitempty"`
+	// Total is a grouped table's count or sum over every group, those Top
+	// cut included, for the page's percentages; nil for any other column.
+	Total *float64 `json:"total,omitempty"`
 }
 
 // Cell is one value; V is nil for empty, the raw string with Bad set when the

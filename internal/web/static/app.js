@@ -7,7 +7,7 @@ import { makeSplit } from "./split.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { DEFAULT_FAV, appLabel, exactRange, fillOn, headings, isModified, liveFrom, normalizeFav, pinAt, removeColumn, stableAdaptive, timeSet, unhide } from "./columns.js";
+import { DEFAULT_FAV, appLabel, exactRange, fillOn, headings, isModified, liveFrom, normalizeFav, pinAt, removeColumn, shareText, stableAdaptive, timeSet, unhide } from "./columns.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
 import { KEYS, lastPlace, memory } from "./lastused.js";
@@ -2209,7 +2209,7 @@ function cellCopyText(td) {
   const full = td.querySelector("[data-full]");
   if (full) return full.dataset.full;
   const c = td.cloneNode(true);
-  for (const x of c.querySelectorAll(".agg-link, .copy-btn")) x.remove(); // controls, not the value
+  for (const x of c.querySelectorAll(".agg-link, .copy-btn, .share")) x.remove(); // controls and a percentage, not the value
   return c.textContent;
 }
 
@@ -2289,7 +2289,7 @@ export function metricLabel(a) {
 function tableHeaderCell(c, names) {
   const th = el("th");
   th.dataset.path = c.path;
-  th.title = c.path + " : " + c.type;
+  th.title = c.path + " : " + c.type + (c.total ? "\n% is the share of the total over all groups, those not shown included" : "");
   const inner = el("div", "th-inner");
   inner.append(breakable(colName(c, names)));
   const grip = el("span", "col-resize");
@@ -2320,6 +2320,13 @@ function renderTable(result) {
         const rate = !c.group && c.path === "error_rate" && cell && typeof cell.v === "number";
         td.append(traceLinked(rate ? el("span", "", percent(cell.v)) : visualize(cell, c), cell, c.path, row));
         addSQLCopy(td, cell, c);
+        const share = shareText(cell && cell.v, c.total);
+        if (share) {
+          // The space is outside the box, so selected text reads "600 60.0%".
+          const s = el("span", "share muted", " ");
+          s.append(el("span", "", share));
+          td.append(s);
+        }
       }
       tr.append(td);
     });
