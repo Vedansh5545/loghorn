@@ -442,10 +442,11 @@ reads one mode, never both. App data is the default; -tests switches
 query, ui and here to test data:
   loghorn ui -tests
   loghorn here -tests
-  loghorn query -tests '/tests/shop?from=1h'
-A page link names its mode in the path (/app/… or /tests/…), and query refuses
-a link whose mode -tests contradicts, naming the fix. A query that finds
+  loghorn query -tests -sql 'SELECT count(*) FROM spans'
+A page link names its mode in the path (/app/… or /tests/…), so query needs no
+-tests with one, and refuses -tests with an /app/ link. A query that finds
 nothing says on stderr when the other mode has records.
+  loghorn query '/tests/shop?from=1h'
 
 What makes a test: a record marks one when it has a key starting test.
 (test.case.name, test.suite.name, or the resource's otel.resource.test.*),
@@ -458,12 +459,12 @@ else its loghorn run) marks a test, all of that process's records are test
 records, those that it sent before the mark included.
 
 The environment stays a facet in either mode ('loghorn help focus'):
-  loghorn query -tests -focus env=gcp/staging '…'
+  loghorn query -focus env=gcp/staging '/tests/shop'
 
 With -sql, logs, spans and loghorn.instances hold the mode's records and
 processes only, and the favorites' views follow them; loghorn.fields counts
 the fields of both modes. Traces opened by id show both. The SQL that
-query -tests -to-sql prints runs under -tests -sql.
+query -to-sql prints for a /tests/ link runs under -tests -sql.
   loghorn query -tests -sql 'SELECT app_key, env_key, count(*) AS n FROM spans GROUP BY ALL ORDER BY ALL'
   loghorn query -tests -sql 'SELECT app_key, kind, key, last_time FROM loghorn.instances ORDER BY last_time DESC LIMIT 10'
 
@@ -505,7 +506,7 @@ every app. An Aggregate URL is its query: the range, search, filters, app and
 focus select spans, and the traces holding one are merged, as on the page, in the focus's
 mode. -focus narrows it as it does the other views (and a URL with no env or
 branch reads this checkout's worktree). At most 1000 traces are merged, the
-newest; stderr says when more matched. A URL in test mode needs -tests.
+newest; stderr says when more matched.
 
 The set. -trace takes trace IDs separated by commas, spaces or newlines, or
 @file or @- to read them (a list pasted from a log or a ticket works, and so
@@ -563,7 +564,7 @@ Flags:
   -view       trace or aggregate
   -trace      the set: IDs or prefixes, @file, @-
   -sql        a query whose trace_id column picks the set
-  -tests      with -sql or a URL in test mode
+  -tests      with -sql: its tables hold test data
   -focus      an Aggregate URL's query only
   -format     tsv (default), csv, md, json or jsonl; -o picks it by extension
   -o          write the output to this file

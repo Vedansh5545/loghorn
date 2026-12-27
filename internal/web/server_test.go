@@ -1490,8 +1490,10 @@ func modeServer(t *testing.T, modes ...bool) *http.Client {
 // empty, never when the query's own mode has records (a filter that matched
 // nothing), and never when the query found rows.
 func TestNoResultsHint(t *testing.T) {
-	const addTests = "there are no app records; test records are separate: add -tests"
-	const dropTests = "there are no test records; app records are separate: drop -tests"
+	const addTests = "there are no app records; test records are separate: use a /tests/ link"
+	const addTestsSQL = "there are no app records; test records are separate: add -tests"
+	const dropTests = "there are no test records; app records are separate: use an /app/ link"
+	const dropTestsSQL = "there are no test records; app records are separate: drop -tests"
 	note := func(c *http.Client, path, body string) string {
 		t.Helper()
 		resp, b := postSQL(t, c, "http://loghorn"+path, body)
@@ -1519,7 +1521,7 @@ func TestNoResultsHint(t *testing.T) {
 			t.Errorf("tests only, test mode with rows, format %q: note %q", format, got)
 		}
 	}
-	if got := note(testsOnly, "/api/sql", sqlBody(false)); got != addTests {
+	if got := note(testsOnly, "/api/sql", sqlBody(false)); got != addTestsSQL {
 		t.Errorf("tests only, /api/sql app mode: note %q", got)
 	}
 	if got := note(testsOnly, "/api/sql", sqlBody(true)); got != "" {
@@ -1537,7 +1539,7 @@ func TestNoResultsHint(t *testing.T) {
 	if got := note(appsOnly, "/api/sql", `{"sql":"SELECT * FROM spans WHERE name = 'none'"}`); got != "" {
 		t.Errorf("apps only, /api/sql app mode no rows: note %q", got)
 	}
-	if got := note(appsOnly, "/api/sql", sqlBody(true)); got != dropTests {
+	if got := note(appsOnly, "/api/sql", sqlBody(true)); got != dropTestsSQL {
 		t.Errorf("apps only, /api/sql test mode: note %q", got)
 	}
 	both := modeServer(t, false, true)

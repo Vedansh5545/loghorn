@@ -1088,7 +1088,9 @@ func whereClause(conds []string) string {
 
 // focusNote is the comment line naming the focus (of app) a statement
 // selects within. The focus's values come from the request, so anything that
-// would end the comment is replaced.
+// would end the comment is replaced. In test mode a second line says how to
+// run the statement: -sql without -tests holds app data only, so it would
+// find nothing.
 func focusNote(app string, f Focus) string {
 	text := strings.Map(func(c rune) rune {
 		if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' {
@@ -1096,5 +1098,9 @@ func focusNote(app string, f Focus) string {
 		}
 		return c
 	}, strings.TrimSpace("app="+app+" "+f.String()))
-	return "-- focus: " + text + "\n"
+	note := "-- focus: " + text + "\n"
+	if f.Tests {
+		note += "-- Test data: run this with loghorn query -tests -sql.\n"
+	}
+	return note
 }

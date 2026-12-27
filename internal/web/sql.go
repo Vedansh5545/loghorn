@@ -163,7 +163,7 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 		notes = append(notes, favNote)
 	}
 	if len(res.Rows) == 0 {
-		if h := s.modeHint(r.Context(), req.Tests); h != "" {
+		if h := s.modeHint(r.Context(), req.Tests, "drop -tests", "add -tests"); h != "" {
 			notes = append(notes, h)
 		}
 	}
@@ -178,15 +178,17 @@ func (s *server) sql(w http.ResponseWriter, r *http.Request) {
 // mode holds no records at all and the other mode does ("" otherwise): app
 // and test records are kept apart, so a query in the empty mode finds
 // nothing. A mode that has records gets no hint: its empty answer is the
-// query's own (a filter that matched nothing), not the wrong mode.
-func (s *server) modeHint(ctx context.Context, tests bool) string {
+// query's own (a filter that matched nothing), not the wrong mode. toApp and
+// toTests are how the caller switches mode: -sql by its flag, a page query by
+// its link.
+func (s *server) modeHint(ctx context.Context, tests bool, toApp, toTests string) string {
 	if s.o.Store.HasMode(ctx, tests) || !s.o.Store.HasMode(ctx, !tests) {
 		return ""
 	}
 	if tests {
-		return "there are no test records; app records are separate: drop -tests"
+		return "there are no test records; app records are separate: " + toApp
 	}
-	return "there are no app records; test records are separate: add -tests"
+	return "there are no app records; test records are separate: " + toTests
 }
 
 // capCells cuts every text value of rows (a string, or JSON text) longer

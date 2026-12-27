@@ -190,10 +190,10 @@ func TestQueryViewURLMatchesFlags(t *testing.T) {
 	if r.code != 1 || strings.Contains(r.stdout, "SELECT cart") || !strings.Contains(r.stderr, "no traces match") {
 		t.Errorf("by name with -focus: exit %d; stdout %q; stderr %q", r.code, r.stdout, r.stderr)
 	}
-	// An Aggregate URL keeps its mode: a test-mode link needs -tests, and
-	// reads only test data (none here).
+	// An Aggregate URL keeps its mode: a test-mode link reads only
+	// test data (none here), with or without -tests.
 	testURL := viewURL(aggQ(`[{"field":"name","op":"=","values":["GET /cart"]}]`, `,"focus":{"tests":true}`))
-	if r := runCLI(t, opts{url: testURL}, nil, path); r.code != 2 || !strings.Contains(r.stderr, "add -tests") {
+	if r := runCLI(t, opts{url: testURL}, nil, path); r.code != 1 || !strings.Contains(r.stderr, "no traces match") {
 		t.Errorf("test-mode URL: exit %d; stderr %q", r.code, r.stderr)
 	}
 	if r := runCLI(t, opts{url: testURL, tests: true}, nil, path); r.code != 1 || !strings.Contains(r.stderr, "no traces match") {

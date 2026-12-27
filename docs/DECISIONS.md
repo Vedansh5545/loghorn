@@ -1093,6 +1093,8 @@ or has not yet answered.
   read. `internal/pageurl` and `pageurl.js` are the only code that builds or
   takes apart these URLs
   (spec: `docs/superpowers/specs/2026-12-26-page-urls-design.md`).
+  `loghorn query <url>` takes the mode from the URL: `-tests` is not needed
+  with a `/tests/` one, and is refused with an `/app/` one.
 - **Why:** The user works with one tab per service, so the mode and app must
   be visible in the URL and stay with the tab, and the URL must be readable
   and typable, which one JSON blob was not. A span created on purpose, with
