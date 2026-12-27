@@ -342,7 +342,7 @@ func readTo(s string) (string, bool) {
 // durations or root spans.
 func readView(v, source string) (string, bool) {
 	switch v {
-	case viewSamples, "table", "graph", viewTrace:
+	case viewSamples, "table", "graph", viewTrace, "live":
 		return v, true
 	case "heatmap", "aggregate":
 		return v, source == record.SourceOtel

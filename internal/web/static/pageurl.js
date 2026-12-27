@@ -206,7 +206,7 @@ function readTo(v) {
 // spans.
 function viewOf(v, source) {
   if (v === "heatmap" || v === "aggregate") return source !== "log";
-  return ["samples", "table", "graph", "trace"].includes(v);
+  return ["samples", "table", "graph", "trace", "live"].includes(v);
 }
 
 // The readers below give a value in the normal form, and throw what is wrong

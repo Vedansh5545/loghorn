@@ -101,6 +101,8 @@
     {"name": "view aggregate", "url": "/app/shop?view=aggregate", "page": {"app": "shop", "query": {"view": "aggregate"}}},
     {"name": "view trace", "url": "/app/shop?view=trace", "page": {"app": "shop", "query": {"view": "trace", "trace": {"ids": [], "op": "="}}}},
     {"name": "view table on logs", "url": "/app/shop/logs?view=table", "page": {"app": "shop", "query": {"source": "log", "view": "table"}}},
+    {"name": "view live on logs", "url": "/app/shop-api/logs?view=live", "page": {"app": "shop-api", "query": {"source": "log", "view": "live"}}},
+    {"name": "view live with columns", "url": "/app/shop-api?view=live&q=%7B%22columns%22:%5B%22name%22,%22http.route%22%5D%7D", "page": {"app": "shop-api", "query": {"view": "live", "columns": ["name", "http.route"]}}},
     {"name": "fav", "url": "/app/shop?fav=app:slow_ones", "page": {"app": "shop", "fav": "app:slow_ones"}},
     {"name": "no favorite", "url": "/app/shop?fav=", "page": {"app": "shop", "fav": ""}},
     {"name": "a global favorite's link", "url": "/tests?fav=global:span_errors", "page": {"tests": true, "fav": "global:span_errors"}},

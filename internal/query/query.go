@@ -353,13 +353,13 @@ func validateFilter(s schema.Schema, f Filter) error {
 
 func (q Query) validateExplore(s schema.Schema) error {
 	switch q.View {
-	case "", "samples", "table", "graph":
+	case "", "samples", "table", "graph", "live":
 	case "heatmap":
 		if src, _ := record.ParseSource(q.Source); src != record.SourceOtel {
 			return fmt.Errorf("view heatmap needs spans (source otel)")
 		}
 	default:
-		return fmt.Errorf("view %q: want samples, table, graph or heatmap", q.View)
+		return fmt.Errorf("view %q: want samples, table, graph, heatmap or live", q.View)
 	}
 	if q.Cell != nil {
 		if err := q.Cell.validate(); err != nil {
