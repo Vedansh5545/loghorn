@@ -149,9 +149,13 @@ func collect(dir string) ([]Report, error) {
 // of a crashed serve that hasn't been restarted since. ok is false when
 // there is none.
 func Latest(dataDir string) (r Report, ok bool, err error) {
-	reports, err := list(filepath.Join(dataDir, Dir), true)
+	dir := filepath.Join(dataDir, Dir)
+	reports, err := list(dir, true)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Report{}, false, nil
+		// Windows says this of a file in the folder's place too.
+		if _, serr := os.Lstat(dir); serr != nil {
+			return Report{}, false, nil
+		}
 	}
 	if err != nil {
 		return Report{}, false, err

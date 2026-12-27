@@ -15,7 +15,7 @@ import (
 type Summary struct {
 	Headline string  // e.g. "panic: runtime error: index out of range [3] with length 2"
 	Withheld bool    // the panic's own message was left out
-	Signal   string  // e.g. "SIGSEGV", for a crash on a signal
+	Signal   string  // e.g. "SIGSEGV", for a crash on a signal; "" on Windows, which has exception codes
 	Frames   []Frame // the crashing goroutine, innermost first
 	More     int     // frames left out past maxFrames
 }

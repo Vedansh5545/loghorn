@@ -1,9 +1,11 @@
 package crash
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -37,10 +39,11 @@ func crashNow(how, dir string) {
 		println(*m["x"]) // nil pointer dereference: a runtime error
 	case "printing":
 		panic(panickyErr{})
-	case "deadlock":
+	case "fatal":
+		// Not a deadlock: the runtime doesn't detect one on every platform,
+		// and the child would hang.
 		var mu sync.Mutex
-		mu.Lock()
-		mu.Lock() // fatal error: all goroutines are asleep - deadlock!
+		mu.Unlock() // fatal error: sync: unlock of unlocked mutex
 	case "clean":
 		w, _, _ := Watch(dir) // a second Watch replaces the first's file
 		w.Stop()
@@ -62,9 +65,14 @@ func (panickyErr) Error() string { panic(secret) }
 func crashChild(t *testing.T, how string) string {
 	t.Helper()
 	dir := t.TempDir()
-	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), helperEnv+"="+how, "LOGHORN_CRASH_DIR="+dir)
 	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("child %s still ran after a minute:\n%s", how, out)
+	}
 	if how == "clean" {
 		if err != nil {
 			t.Fatalf("clean child: %v\n%s", err, out)
@@ -133,8 +141,12 @@ func TestSummaryKeepsARuntimeError(t *testing.T) {
 	if s.Headline != "panic: runtime error: invalid memory address or nil pointer dereference" || s.Withheld {
 		t.Errorf("headline %q withheld %v", s.Headline, s.Withheld)
 	}
-	if s.Signal != "SIGSEGV" {
-		t.Errorf("signal %q, want SIGSEGV", s.Signal)
+	signal := "SIGSEGV"
+	if runtime.GOOS == "windows" {
+		signal = "" // it prints an exception code: [signal 0xc0000005 …]
+	}
+	if s.Signal != signal {
+		t.Errorf("signal %q, want %q", s.Signal, signal)
 	}
 	if len(s.Frames) == 0 || !strings.Contains(s.String(), "crash.crashNow") {
 		t.Errorf("frames:\n%s", s)
@@ -355,7 +367,7 @@ func TestPanicWhilePrintingHidesTheValue(t *testing.T) {
 }
 
 func TestFatalErrorGetsAHeadline(t *testing.T) {
-	dir := crashChild(t, "deadlock")
+	dir := crashChild(t, "fatal")
 	r, ok, err := Latest(dir)
 	if err != nil || !ok {
 		t.Fatalf("Latest: %v %v", ok, err)
