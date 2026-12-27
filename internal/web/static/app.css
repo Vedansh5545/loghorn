@@ -278,7 +278,10 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .fo-type { flex: none; color: var(--muted); font-size: 11.5px; }
 .field-sep { border-top: 1px solid var(--line); margin: 3px 0; }
 .field-more { padding: 1px 8px; color: var(--muted); font-size: 11.5px; }
-#branch { min-width: 0; font-family: var(--mono); font-size: 12.5px; text-overflow: ellipsis; }
+#branch { min-width: 0; padding-right: 20px; font-family: var(--mono); font-size: 12.5px; text-overflow: ellipsis; }
+/* the box opens a menu: the selects' arrow, drawn over it; clicks go through */
+#sb-branch .sb-body { position: relative; }
+#sb-branch .sb-body::after { content: "▼"; content: "▼" / ""; position: absolute; right: 1px; top: 1px; bottom: 1px; display: flex; align-items: center; padding: 0 6px 0 4px; color: var(--muted); font-size: 10px; pointer-events: none; }
 .inline-error { color: var(--err-fg); }
 .link { border: none; background: transparent; color: var(--accent); padding: 3px 4px; }
 .panel-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
