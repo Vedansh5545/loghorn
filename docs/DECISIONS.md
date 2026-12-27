@@ -1240,6 +1240,22 @@ or has not yet answered.
   chose the adaptive columns on each query, so a filter swapped columns, and
   adding a field the matches lack did nothing visible.
 
+## D-070 An object that would flatten to too much stays whole
+
+- **Date:** 2026-12-27 · **Status:** Accepted · **Decided by:** Claude, fixing
+  a security review's finding at the user's request
+- **Decision:** Flattening repeats an object's path before each of its members.
+  A line may write 8 KB, plus 16 bytes for each of its own, of what paths over
+  64 bytes repeat (`prefixBudget`, `internal/record/record.go`); an object past
+  that is stored whole under its own name, as an array is. Shorter paths
+  always flatten, so the names that mark a test, an artifact or an import
+  record can't be hidden this way.
+- **Why:** A 73 KB line with one 10 KB name over 5,000 numbers made 50 MB of
+  field names, growing with the square of the line. Job logs and artifacts
+  are written by whoever opens a pull request. The limit is in the normalizer,
+  not in the artifact reader, because every line passes there.
+- **Rejected:** skipping such a line (it loses a record that may be honest).
+
 ---
 
 ## Open questions

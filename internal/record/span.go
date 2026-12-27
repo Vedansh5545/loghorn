@@ -93,9 +93,10 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 		return Record{}, false
 	}
 	fields := map[string]any{}
+	prefixes := newPrefixBudget(raw)
 	for _, k := range sortedKeys(obj) {
 		if k != "attributes" {
-			flatten(fields, k, obj[k])
+			flatten(fields, k, obj[k], prefixes)
 		}
 	}
 	start, _ := obj["start"].(string)
@@ -118,7 +119,7 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 	// nested expansion of the same path (the loser moves to _nested.), while a
 	// path that meets one of the span's own fields, or sits above or beneath
 	// another attribute's path, is moved whole to attributes.<key>.
-	aw := newPathWriter(map[string]any{})
+	aw := newPathWriter(map[string]any{}, prefixes)
 	aw.parents = map[string]bool{}
 	fieldParents := map[string]bool{}
 	for k := range fields {
@@ -128,7 +129,7 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 		// Flatten into a scratch map first: a map-valued attribute expands to
 		// dotted keys that can collide with a span key even when k itself
 		// does not.
-		scratch := newPathWriter(map[string]any{})
+		scratch := newPathWriter(map[string]any{}, prefixes)
 		scratch.flatten(k, attrs[k], strings.Contains(k, "."))
 		collides := false
 		for sk := range scratch.fields {

@@ -85,9 +85,9 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 
 	sev := e.Severity
 
-	n := normalizer{obj: obj, naming: in.FieldNaming, fields: map[string]any{}, used: map[string]bool{}, top: map[string]bool{}}
+	n := normalizer{obj: obj, naming: in.FieldNaming, fields: map[string]any{}, prefixes: newPrefixBudget(raw), used: map[string]bool{}, top: map[string]bool{}}
 	n.promote(sev)
-	n.w = newPathWriter(n.fields)
+	n.w = newPathWriter(n.fields, n.prefixes)
 	n.w.protected = map[string]bool{}
 	for k := range n.fields {
 		n.w.protected[k] = true
@@ -142,6 +142,8 @@ type normalizer struct {
 	used   map[string]bool // root keys consumed by promotion
 	top    map[string]bool // first path segments written by promotion
 	w      *pathWriter     // payload and root keys; literal dotted keys beat nested ones
+
+	prefixes *prefixBudget
 }
 
 // lookup finds the LogEntry key camel under the configured spelling, as
@@ -176,7 +178,7 @@ func snakeCase(camel string) string {
 // set stores v under the canonical name, flattening maps.
 func (n *normalizer) set(name string, v any) {
 	n.top[strings.SplitN(name, ".", 2)[0]] = true
-	flatten(n.fields, name, v)
+	flatten(n.fields, name, v, n.prefixes)
 }
 
 func (n *normalizer) promote(sev entry.Severity) {
@@ -255,8 +257,9 @@ func sortedKeys(m map[string]any) []string {
 }
 
 // flatten writes v at path, recursing into maps; arrays stay whole. An empty
-// map is kept as a nil leaf so the field is not lost.
-func flatten(out map[string]any, path string, v any) {
+// map is kept as a nil leaf so the field is not lost, and one b can't afford
+// stays whole.
+func flatten(out map[string]any, path string, v any, b *prefixBudget) {
 	m, ok := v.(map[string]any)
 	if !ok {
 		out[path] = v
@@ -266,9 +269,49 @@ func flatten(out map[string]any, path string, v any) {
 		out[path] = nil
 		return
 	}
-	for _, k := range sortedKeys(m) {
-		flatten(out, path+"."+k, m[k])
+	if !b.afford(path, len(m)) {
+		out[path] = v
+		return
 	}
+	for _, k := range sortedKeys(m) {
+		flatten(out, path+"."+k, m[k], b)
+	}
+}
+
+// prefixBudget bounds what flattening one line may write. Each member of an
+// object repeats the path above it, so without a limit a line of 1 MB, from
+// a job's log say, could hold one long name over 100,000 numbers: 50 GB of
+// field names. Objects past the limit stay whole, as arrays do.
+type prefixBudget struct{ left int }
+
+const (
+	// Paths this short always flatten, whatever else a line holds: at most
+	// some 13 times its size, and what marks a test, an artifact or an import
+	// record has such a name.
+	freePrefix = 64
+	// What longer paths may write past that: prefixBase bytes and
+	// prefixRatio for each byte of the line. A nested record of ordinary
+	// names writes a few times its size.
+	prefixBase  = 8 << 10
+	prefixRatio = 16
+)
+
+func newPrefixBudget(raw []byte) *prefixBudget {
+	return &prefixBudget{left: prefixBase + prefixRatio*len(raw)}
+}
+
+// afford takes the paths of the n members of the object at path out of the
+// budget, or reports that it is to stay whole.
+func (b *prefixBudget) afford(path string, n int) bool {
+	cost := (len(path) + 1 - freePrefix) * n
+	if cost <= 0 {
+		return true
+	}
+	if cost > b.left {
+		return false
+	}
+	b.left -= cost
+	return true
 }
 
 // numberize converts decoded YAML/JSON values to the canonical leaf types:

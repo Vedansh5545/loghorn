@@ -89,14 +89,16 @@ type pathWriter struct {
 	literal   map[string]bool
 	protected map[string]bool
 	parents   map[string]bool // when not nil, gets the ancestors of every path (addParents)
+	prefixes  *prefixBudget
 }
 
-func newPathWriter(fields map[string]any) *pathWriter {
-	return &pathWriter{fields: fields, literal: map[string]bool{}}
+func newPathWriter(fields map[string]any, b *prefixBudget) *pathWriter {
+	return &pathWriter{fields: fields, literal: map[string]bool{}, prefixes: b}
 }
 
 // flatten writes v at path, recursing into maps; arrays stay whole and an empty
-// map is kept as a nil leaf. lit says the path so far went through a dotted key.
+// map is kept as a nil leaf, and one the budget can't afford whole. lit says the
+// path so far went through a dotted key.
 func (w *pathWriter) flatten(path string, v any, lit bool) {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -105,6 +107,10 @@ func (w *pathWriter) flatten(path string, v any, lit bool) {
 	}
 	if len(m) == 0 {
 		w.put(path, nil, lit)
+		return
+	}
+	if !w.prefixes.afford(path, len(m)) {
+		w.put(path, v, lit)
 		return
 	}
 	for _, k := range sortedKeys(m) {
