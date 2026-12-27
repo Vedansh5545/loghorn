@@ -366,9 +366,9 @@ func (x *indexer) session(k pidKey, t time.Time, seq int, open map[pidKey]pidSes
 }
 
 // testMarkKeys are the keys that mark a test by being present, whatever their
-// value: a GitHub import's job and attempt, and loghorn.test. A record or a
-// resource attribute (otel.resource.<key>) holding one is a test.
-var testMarkKeys = []string{"gh.job_id", "gh.run_attempt", "loghorn.test"}
+// value: a GitHub import's job, attempt and artifact, and loghorn.test. A
+// record or a resource attribute (otel.resource.<key>) holding one is a test.
+var testMarkKeys = []string{"gh.job_id", "gh.run_attempt", ArtifactIDKey, "loghorn.test"}
 
 // isTestRecord reports whether a record's flat fields hold a key in OTel's
 // test.* namespace (test.suite.name, test.case.name, …) or one of
@@ -471,8 +471,9 @@ func (e *Engine) loadTestOn(c *sql.Conn, warn func(string), k procKey) bool {
 // one its kind was assigned by, and no earlier kind's), get _test = true,
 // and every _instances row of it test = true. Only p: DuckDB refuses writes
 // to two catalogs in one transaction, so rows already archived, or in the
-// other part, keep their own marks.
-func (e *Engine) relabel(c *sql.Conn, p *part, m []markedProc) error {
+// other part, keep their own marks. So do rows with an id below from: those
+// of an earlier import (ImportSink.Write), which may be archived or not.
+func (e *Engine) relabel(c *sql.Conn, p *part, m []markedProc, from int64) error {
 	for _, pr := range m {
 		var lo, hi sql.NullInt64
 		if err := c.QueryRowContext(bg, "SELECT min(first_id), max(last_id) FROM "+p.instancesRef()+
@@ -481,7 +482,7 @@ func (e *Engine) relabel(c *sql.Conn, p *part, m []markedProc) error {
 		}
 		if lo.Valid {
 			var cond string
-			args := []any{lo.Int64, hi.Int64}
+			args := []any{max(lo.Int64, from), hi.Int64}
 			switch pr.kind {
 			case record.IndexInstance:
 				cond = `"service.instance.id" = ?`

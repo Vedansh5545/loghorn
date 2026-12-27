@@ -98,9 +98,17 @@ The OpenTelemetry Collector reads them with its
 [OTLP JSON File receiver](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/otlpjsonfilereceiver),
 which can pass them on to any backend it supports.
 
-loghorn can't import these files yet
-([#45](https://github.com/jimbeveridge/loghorn/issues/45)). `loghorn-ci` saves metrics even
-though loghorn itself has no metrics support: `loghorn serve` discards them.
+`loghorn import` stores their logs and spans in a running `loghorn serve`, from a
+GitHub run's artifacts or from a folder on disk
+([details](../docs/guide/running.md#import-a-finished-log)):
+
+```sh
+loghorn import -gh-run ID
+loghorn import DIR
+```
+
+`loghorn-ci` saves metrics even though loghorn itself has no metrics support:
+`loghorn import` counts and skips them, and `loghorn serve` discards them.
 
 ## The variables it sets
 

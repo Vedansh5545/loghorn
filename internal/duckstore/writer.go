@@ -27,9 +27,9 @@ import (
 func (e *Engine) write(batch []record.Record) {
 	defer e.archiveAtMidnight(batch)
 	p := e.dest
-	if err := e.writeTx(e.wc, e.ix, p, batch); err != nil {
+	if err := e.writeTx(e.wc, e.ix, p, batch, 0); err != nil {
 		if p.file {
-			if e.writeTx(e.wc, e.ix, e.mem, batch) == nil {
+			if e.writeTx(e.wc, e.ix, e.mem, batch, 0) == nil {
 				e.fileFailed(err)
 				err = nil
 			}
@@ -58,10 +58,10 @@ func (e *Engine) writeRows(p *part, batch []record.Record) {
 	var first error
 	for i := range batch {
 		rec := batch[i : i+1]
-		err := e.writeTx(e.wc, e.ix, p, rec)
+		err := e.writeTx(e.wc, e.ix, p, rec, 0)
 		if err != nil && p.file {
 			fileErr := err
-			if err = e.writeTx(e.wc, e.ix, e.mem, rec); err == nil {
+			if err = e.writeTx(e.wc, e.ix, e.mem, rec, 0); err == nil {
 				e.fileFailed(fileErr)
 				p = e.mem
 			}
@@ -114,7 +114,7 @@ func (e *Engine) probe(c *sql.Conn, p *part) error {
 // relabels the earlier rows of the processes the batch made a test, all or
 // nothing. ix's pid sessions and marks move only once the batch
 // commits.
-func (e *Engine) writeTx(c *sql.Conn, ix *indexer, p *part, recs []record.Record) error {
+func (e *Engine) writeTx(c *sql.Conn, ix *indexer, p *part, recs []record.Record, from int64) error {
 	b, commit := ix.assign(recs)
 	if p.file && e.failWrites {
 		return errors.New("write refused (test)")
@@ -140,7 +140,7 @@ func (e *Engine) writeTx(c *sql.Conn, ix *indexer, p *part, recs []record.Record
 		err = e.saveInstances(c, p, b.rows)
 	}
 	if err == nil {
-		err = e.relabel(c, p, b.marked)
+		err = e.relabel(c, p, b.marked, from)
 	}
 	if err == nil {
 		if err = execOn(c, "COMMIT"); err == nil {

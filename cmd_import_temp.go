@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -20,9 +21,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/capture"
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/recorder"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/store"
@@ -219,18 +223,22 @@ func withoutEnv(env []string, key string) []string {
 
 // loadLine is what -temp prints on stderr once the load ends: how much came
 // from where, and in which mode. A GitHub load passes app "" (its app is
-// the repository's name, and the mode is what matters); tests says the
-// records are test data, which a client must ask for.
-func loadLine(n, spans int, from string, app string, tests bool) string {
+// the repository's name, and the mode is what matters); tests is how many of
+// the records are test data, which a client must ask for, and asTests is -tests,
+// the mode when there are none.
+func loadLine(n, spans int, from string, app string, asTests bool, tests duckstore.ModeCount) string {
 	what := count(n, "record")
 	if spans > 0 {
 		what += " and " + count(spans, "span")
 	}
+	nTests := tests.Logs + tests.Spans
 	var mode string
 	switch {
-	case tests && app == "":
+	case app == "":
 		mode = "as test data (add -tests to query them)"
-	case tests:
+	case nTests > 0 && nTests < n+spans:
+		mode = "as app " + app + ", but " + modePart(tests.Logs, tests.Spans, "record") + " as test data (add -tests to query them)"
+	case nTests > 0 || asTests:
 		mode = "as test data in app " + app + " (add -tests to query them)"
 	default:
 		mode = "as app " + app
@@ -296,9 +304,15 @@ func importTemp(o importOpts, cfg config.Config, cwd string, env cliEnv) int {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return 1
 	}
-	fmt.Fprintln(env.stderr, loadLine(n, load.spans, load.from, app, load.github || o.tests))
+	inApp, tests, err := st.CountModes()
+	if err != nil {
+		t.cleanup()
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return 1
+	}
+	fmt.Fprintln(env.stderr, loadLine(n, load.spans, load.from, app, o.tests, tests))
 	if o.serve {
-		return serveTemp(t, load.github || o.tests, env)
+		return serveTemp(t, inApp, tests, o.tests, env)
 	}
 	status := runTempCommand(t, o.command, env)
 	t.cleanup()
@@ -310,15 +324,19 @@ func importTemp(o importOpts, cfg config.Config, cwd string, env cliEnv) int {
 // stderr, then it keeps the store up until SIGINT, SIGTERM, SIGHUP or an
 // accepted POST /api/stop, cleans up and returns 0. It serves whether or not
 // stdin is a terminal, and makes no agent check: it only reads.
-func serveTemp(t *tempStore, tests bool, env cliEnv) int {
+func serveTemp(t *tempStore, app, tests duckstore.ModeCount, asTests bool, env cliEnv) int {
 	fmt.Fprintln(env.stdout, t.sockPath)
 	if f, ok := env.stdout.(interface{ Sync() error }); ok {
 		_ = f.Sync()
 	}
 	url, flag := t.ws.url, ""
-	if tests {
-		url += "?mode=tests"
-		flag = " -tests"
+	none := duckstore.ModeCount{}
+	switch {
+	case tests == none && !asTests:
+	case app == none:
+		url, flag = testsURL(url), " -tests"
+	default:
+		url += " (test data: " + testsURL(url) + ")"
 	}
 	fmt.Fprintf(env.stderr, "loghorn: web view at %s\n", url)
 	fmt.Fprintln(env.stderr, "loghorn: query it with")
@@ -338,10 +356,14 @@ func serveTemp(t *tempStore, tests bool, env cliEnv) int {
 }
 
 // tempLog loads one finished log into the temporary store: a file, stdin,
-// or a GitHub job (a run's first failed job, for a run). A GitHub fetch
-// failure exits, before the web port is bound.
+// or a GitHub job (a run's first failed job, for a run, after the run's
+// artifacts), or the telemetry of a folder or file. A GitHub fetch failure
+// exits, before the web port is bound.
 func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env cliEnv) (tempLoad, int) {
 	var data io.Reader
+	var src *capture.Source // telemetry in a folder or file
+	var ref ghjob.Ref
+	var job ghjob.Job
 	frame := configuredFrame(cfg)
 	mode := store.ModeHistorical
 	// A file or a downloaded job log is complete, so a pending trace waits
@@ -352,6 +374,19 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 	name := importName(o.src, ghjob.Ref{})
 	load := tempLoad{from: name}
 	switch o.src.kind {
+	case "dir":
+		d, err := capture.OpenDir(o.src.value)
+		if err != nil {
+			fmt.Fprintln(env.stderr, "loghorn:", ghjob.CleanText(err.Error()))
+			return load, 1
+		}
+		defer d.Close()
+		if d.Empty() {
+			return load, noTelemetry(o.src.value, env.stderr)
+		}
+		src = d
+		name = ghjob.CleanText(cmp.Or(dirApp(o.src.value), o.src.value))
+		load.from = name
 	case "file":
 		f, err := os.Open(o.src.value)
 		if err != nil {
@@ -359,6 +394,15 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 			return load, 1
 		}
 		defer f.Close()
+		found, err := capture.OpenFile(o.src.value)
+		if err != nil {
+			fmt.Fprintln(env.stderr, "loghorn:", err)
+			return load, 1
+		}
+		defer found.Close()
+		if !found.Empty() {
+			src = found
+		}
 		data = f
 		joinQuiet = -1
 		if storedLogName(o.src.value) {
@@ -369,7 +413,8 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 	case "stdin":
 		data = env.stdin
 	case "gh-job", "gh-run":
-		ref, job, logBytes := fetchGHLog(o.src, env.stderr)
+		var logBytes []byte
+		ref, job, logBytes = fetchGHLog(o.src, env.stderr)
 		repo = job.Repo()
 		if repo == "" {
 			repo = ref.Repo
@@ -388,6 +433,32 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 	load.ws = startView(o.webPort, cwd, name, mode, cfg.Input, sockPath, true)
 	st := load.ws.store()
 	st.SetFallbackApp(app)
+	if src != nil {
+		return load, loadCaptures(st, src, &load, o, cfg, env.stderr)
+	}
+	if o.src.kind == "gh-run" {
+		// The run was parsed by fetchGHLog, which exits when it can't be.
+		run, _ := ghjob.ParseRun(o.src.value)
+		dir, done, err := importTempDir()
+		if err != nil {
+			fmt.Fprintln(env.stderr, "loghorn:", err)
+			return load, 1
+		}
+		defer done()
+		from := artifactSource{app: app, fill: runAttrs(ref.Host, repo, []ghjob.Job{job})}
+		dup, n, err := loadArtifacts(st, run, o, from, cfg, dir, env.stderr)
+		done() // the downloads are gone before the command runs
+		if err != nil {
+			fmt.Fprintln(env.stderr, "loghorn:", err)
+			return load, 1
+		}
+		load.spans = n.spans
+		fmt.Fprint(env.stderr, expiredLine(n.expired))
+		log, _ := io.ReadAll(data) // a bytes.Reader: it can't fail
+		log, dropped := dup.filter(log, cfg.Input)
+		loadDups(dropped, env.stderr)
+		data = bytes.NewReader(log)
+	}
 	rec := recorder.New(recorder.Options{Store: st, Input: cfg.Input, App: app, Wait: true})
 	if o.tests && !load.github {
 		// Every record of the file carries loghorn.test: a JSON record in
@@ -405,4 +476,103 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 		return load, 1
 	}
 	return load, 0
+}
+
+// loadTelemetry loads the telemetry of t into st, a temporary store: log
+// records through a recorder, spans as they are. There are no import records.
+func loadTelemetry(st *store.Store, t telemetry, cfg config.Config) (capture.Stats, error) {
+	rec := recorder.New(recorder.Options{Store: st, Input: cfg.Input, App: t.app, Wait: true})
+	return t.src.Read(capture.Options{Clean: t.clean, Set: t.set, Fill: t.fill, SkipRuns: t.skip}, capture.Sink{
+		Log: func(line []byte) error {
+			rec.Line(line)
+			if t.onLog != nil {
+				t.onLog(line)
+			}
+			return nil
+		},
+		Span: func(line []byte) error {
+			if r, ok := record.NormalizeSpan(line); ok {
+				st.AddWait(r, time.Now())
+			}
+			return nil
+		},
+	})
+}
+
+// loadCaptures loads the telemetry of a folder or file, src, and returns
+// import's status so far.
+func loadCaptures(st *store.Store, src *capture.Source, load *tempLoad, o importOpts, cfg config.Config, stderr io.Writer) int {
+	t := localTelemetry(src, o)
+	s, err := loadTelemetry(st, t, cfg)
+	if err != nil {
+		fmt.Fprintln(stderr, "loghorn:", ghjob.CleanText(err.Error()))
+		return 1
+	}
+	load.spans = s.Spans
+	if s.Logs+s.Spans == 0 {
+		return nothingStored(t.label, "", "", s, stderr)
+	}
+	if leftOut(s, noMetrics) != "" {
+		fmt.Fprintln(stderr, "loghorn:", telemetryLine(t.label, 0, s))
+	}
+	if w := t.incomplete(s.RunIDs); w != "" {
+		fmt.Fprintln(stderr, "loghorn: warning:", w)
+	}
+	return 0
+}
+
+// loadArtifacts loads into st the telemetry of run's artifacts, unless
+// -gh-no-artifacts, within what is left of -gh-max-mb. The artifacts are
+// downloaded to dir and removed once loaded. It returns the keys of the log
+// records, which the run's job logs, loaded after, are filtered by. GitHub's
+// rate limit keeps what was fetched and stops the budget; an error is a
+// download that can't be read back.
+func loadArtifacts(st *store.Store, run ghjob.RunRef, o importOpts, from artifactSource, cfg config.Config, dir string, stderr io.Writer) (dup dupKeys, n artifactCounts, err error) {
+	if o.gh.noArtifacts {
+		return dup, n, nil
+	}
+	var got []fetchedArtifact
+	limited := o.gh.budget.rateLimited()
+	if !limited {
+		var limit error // errRateLimit: fetchArtifacts returns no other
+		got, n, limit = fetchArtifacts(run, importIndex{}, o, dir, stderr)
+		limited = limit != nil
+	}
+	if limited {
+		o.gh.budget.stop()
+		fmt.Fprintf(stderr, "loghorn: warning: GitHub's API rate limit is used up; run %s's artifacts were not all read\n", run.Run)
+	}
+	for _, f := range got {
+		if f.path == "" {
+			continue // no telemetry
+		}
+		if err := loadArtifact(st, run, f, from, cfg, &n, &dup, stderr); err != nil {
+			return dup, n, err
+		}
+	}
+	return dup, n, nil
+}
+
+// loadArtifact is sendArtifact for a temporary store.
+func loadArtifact(st *store.Store, run ghjob.RunRef, f fetchedArtifact, from artifactSource, cfg config.Config, n *artifactCounts, dup *dupKeys, stderr io.Writer) error {
+	defer func() { _ = os.Remove(f.path) }()
+	t, err := artifactTelemetry(run, f, from)
+	if err != nil {
+		return err
+	}
+	defer t.src.Close()
+	t.onLog = dup.add
+	s, err := loadTelemetry(st, t, cfg)
+	if err != nil {
+		return fmt.Errorf("can't load %s: %s", t.label, ghjob.CleanText(err.Error()))
+	}
+	noteArtifact(t.label, f.bytes, s, t.incomplete(s.RunIDs), n, stderr)
+	return nil
+}
+
+// loadDups says how many job-log lines were left to an artifact's copy.
+func loadDups(n int, stderr io.Writer) {
+	if n > 0 {
+		fmt.Fprintf(stderr, "loghorn: %s also in an artifact, not loaded twice\n", count(n, "job-log line"))
+	}
 }

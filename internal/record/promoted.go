@@ -88,6 +88,7 @@ type pathWriter struct {
 	fields    map[string]any
 	literal   map[string]bool
 	protected map[string]bool
+	parents   map[string]bool // when not nil, gets the ancestors of every path (addParents)
 }
 
 func newPathWriter(fields map[string]any) *pathWriter {
@@ -114,7 +115,8 @@ func (w *pathWriter) flatten(path string, v any, lit bool) {
 func (w *pathWriter) put(path string, v any, lit bool) {
 	old, exists := w.fields[path]
 	if !exists {
-		w.fields[path], w.literal[path] = v, lit
+		w.add(path, v)
+		w.literal[path] = lit
 		return
 	}
 	if reflect.DeepEqual(old, v) {
@@ -122,11 +124,19 @@ func (w *pathWriter) put(path string, v any, lit bool) {
 		return
 	}
 	if lit && !w.literal[path] && !w.protected[path] {
-		w.fields[w.freeNested(path)] = old
+		w.add(w.freeNested(path), old)
 		w.fields[path], w.literal[path] = v, true
 		return
 	}
-	w.fields[w.freeNested(path)] = v
+	w.add(w.freeNested(path), v)
+}
+
+// add writes a path that is not a field yet.
+func (w *pathWriter) add(path string, v any) {
+	w.fields[path] = v
+	if w.parents != nil {
+		addParents(w.parents, path)
+	}
 }
 
 // freeNested returns NestedPrefix+path, or that with the prefix repeated until

@@ -32,7 +32,7 @@ func importWrite(t *testing.T, e *Engine, recs []record.Record) (refused int, er
 		t.Fatal(err)
 	}
 	defer k.Done()
-	return k.Write(recs)
+	return k.Write(recs, 0)
 }
 
 func mustImport(t *testing.T, e *Engine, recs []record.Record) {
@@ -212,7 +212,7 @@ func TestImportDoesNotBlockWriter(t *testing.T) {
 			return
 		}
 		defer k.Done()
-		_, err = k.Write(imp)
+		_, err = k.Write(imp, 0)
 		done <- err
 	}()
 	live := make([]record.Record, 1000)

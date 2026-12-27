@@ -1,6 +1,7 @@
 package store
 
 import (
+	"math"
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
@@ -17,9 +18,10 @@ import (
 type ImportRequest struct {
 	s         *Store
 	sink      *duckstore.ImportSink
-	day       int   // the block's day
-	next, end int   // the next id of the block, and its last
-	first     int64 // the first record's id; 0 before one
+	day       int        // the block's day
+	next, end int        // the next id of the block, and its last
+	first     int64      // the first record's id; 0 before one
+	ids       [][2]int64 // the records' ids, as ranges: first and last
 	last      time.Time
 	fallback  string
 	buf       []record.Record
@@ -60,6 +62,11 @@ func (q *ImportRequest) Add(r record.Record, received time.Time) {
 	if q.first == 0 {
 		q.first = int64(r.Seq)
 	}
+	if n := len(q.ids); n > 0 && q.ids[n-1][1]+1 == int64(r.Seq) {
+		q.ids[n-1][1]++
+	} else {
+		q.ids = append(q.ids, [2]int64{int64(r.Seq), int64(r.Seq)})
+	}
 	if r.AppKey == "" {
 		r.AppKey = q.fallback
 	}
@@ -88,7 +95,7 @@ func (q *ImportRequest) write() {
 	if len(buf) == 0 || q.err != nil {
 		return
 	}
-	n, err := q.sink.Write(buf)
+	n, err := q.sink.Write(buf, q.first)
 	q.refused += n
 	q.err = err
 }
@@ -104,8 +111,24 @@ func (q *ImportRequest) Flush() (refused int, err error) {
 // FirstID is the id of the request's first record, 0 when it has none.
 func (q *ImportRequest) FirstID() int64 { return q.first }
 
-// RemoveReplaced deletes the earlier copies of GitHub jobs an import stored
-// again, and returns how many records went (duckstore.Engine.RemoveReplaced).
+// Modes is how many of the request's records are stored as app and as test
+// data, after Flush. Only then is that settled: a later record can make its
+// whole process a test. After that only another import under way at the same
+// time, of the same process, can change it (ImportSink.Write).
+func (q *ImportRequest) Modes() (app, tests duckstore.ModeCount, err error) {
+	defer q.s.e.ReadLock()()
+	return q.s.e.CountModes(q.ids)
+}
+
+// CountModes is how many records the store holds as app and as test data.
+func (s *Store) CountModes() (app, tests duckstore.ModeCount, err error) {
+	defer s.read()()
+	return s.e.CountModes([][2]int64{{math.MinInt64, math.MaxInt64}})
+}
+
+// RemoveReplaced deletes the earlier copies of GitHub jobs and artifacts an
+// import stored again, and returns how many records went
+// (duckstore.Engine.RemoveReplaced).
 func (s *Store) RemoveReplaced(r duckstore.Replaced) (int64, error) { return s.e.RemoveReplaced(r) }
 
 // End ends the request (its block is dropped with it). Records not Flushed

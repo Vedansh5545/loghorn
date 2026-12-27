@@ -98,6 +98,9 @@ func markCases() []markCase {
 		{"r10", map[string]any{"otel.resource.gh.run_attempt": "2"}, "local/dev", true},
 		{"r11", map[string]any{"loghorn.test": "false"}, "local/dev", true},
 		{"r12", map[string]any{"cicd.pipeline.run.id": "900"}, "local/dev", false},
+		{"r13", map[string]any{"gh.artifact_id": "7"}, "local/dev", true},
+		{"r14", map[string]any{"otel.resource.gh.artifact_id": nil}, "local/dev", true},
+		{"r15", map[string]any{"otel.resource.gh.artifact_name": "x"}, "local/dev", false},
 	}
 }
 

@@ -526,15 +526,62 @@ func keepReadOnly(ctx context.Context, db *sql.DB, bodies map[string]string, war
 
 // StoredSpansSQL is the SQL a stored GitHub import asks /api/sql (in test
 // mode) to learn which of ids, span IDs of spans that started in [from, to),
-// are stored. It reads span_id and the time column only, and the time bound
-// prunes archives (TestDedupQueryPrunesArchives).
+// are stored. A span an artifact holds doesn't count: job span IDs can be
+// worked out from the job's number, so a file could name one. That read of
+// attributes comes after the materialized rows, so it parses only those whose
+// ID matched; the time bound prunes archives (TestDedupQueryPrunesArchives).
 func StoredSpansSQL(ids []string, from, to time.Time) string {
 	quoted := make([]string, len(ids))
 	for i, id := range ids {
 		quoted[i] = "'" + strings.ReplaceAll(id, "'", "''") + "'"
 	}
 	const ts = "2006-01-02 15:04:05.999999-07:00"
-	return "SELECT span_id FROM spans\nWHERE span_id IN (" + strings.Join(quoted, ", ") + ")\n" +
+	return "WITH found AS MATERIALIZED (\nSELECT span_id, attributes FROM spans\nWHERE span_id IN (" + strings.Join(quoted, ", ") + ")\n" +
 		"  AND time >= TIMESTAMPTZ '" + from.UTC().Format(ts) + "'\n" +
-		"  AND time <  TIMESTAMPTZ '" + to.UTC().Format(ts) + "'"
+		"  AND time <  TIMESTAMPTZ '" + to.UTC().Format(ts) + "')\n" +
+		"SELECT span_id FROM found WHERE json_exists(attributes, '/" + duckstore.ArtifactResourceKey + "') IS NOT TRUE"
+}
+
+// StoredImportsSQL is the SQL an import asks /api/sql to learn what the import
+// records say is stored, as distinct rows of a kind and an id: "started" and
+// "finished" with an artifact's ID ("empty" for one finished with no telemetry
+// in it, whose record is a DEBUG one), and a loghorn.run.id a finished import
+// stored: "run" from an artifact, "local" from a folder or file. Those rows
+// also have the seq of the import's start record (first; the start of the day
+// when that has expired) and of its finish record (last): what it stored lies
+// between them (HeldRunsSQL). A row that holds a job's ID, whatever its value, is a job's log line that claims to be
+// an import record, and doesn't count.
+const StoredImportsSQL = `WITH found AS MATERIALIZED (
+SELECT seq, "service.instance.id" AS import, attributes, severity FROM logs WHERE "otel.scope.name" = '` + duckstore.ImportScope + `'),
+marks AS MATERIALIZED (
+SELECT attributes ->> '/event.name' AS event, attributes ->> '/` + duckstore.ArtifactResourceKey + `' AS artifact,
+  attributes -> '/` + duckstore.ImportRunIDs + `' AS runs, severity, seq, import
+FROM found
+WHERE NOT ` + duckstore.HoldsJobSQL + `),
+starts AS MATERIALIZED (
+SELECT import, min(seq) AS first FROM marks WHERE event = '` + duckstore.ImportStarted + `' GROUP BY import)
+SELECT DISTINCT kind, id, first, last FROM (
+SELECT 'started' AS kind, artifact AS id, 0 AS first, 0 AS last FROM marks WHERE event = '` + duckstore.ImportStarted + `'
+UNION ALL
+SELECT CASE WHEN severity = 'DEBUG' THEN 'empty' ELSE 'finished' END, artifact, 0, 0 FROM marks WHERE event = '` + duckstore.ImportFinished + `'
+UNION ALL
+SELECT CASE WHEN artifact IS NULL THEN 'local' ELSE 'run' END, unnest(json_extract_string(runs, '$[*]')), coalesce(starts.first, (seq >> 32) << 32), seq
+FROM marks LEFT JOIN starts USING (import) WHERE event = '` + duckstore.ImportFinished + `' AND json_type(runs) = 'ARRAY')
+WHERE id IS NOT NULL`
+
+// HeldRunsSQL is the SQL an import asks /api/sql, in one mode, to learn which
+// loghorn.run.ids that mode holds records of among ids, the first and last seq
+// of earlier imports (StoredImportsSQL). An import's finish record is app data
+// though serve may have stored its records as test data, or some of them.
+func HeldRunsSQL(ids [][2]int64) string {
+	cond := make([]string, len(ids))
+	for i, r := range ids {
+		cond[i] = fmt.Sprintf("seq BETWEEN %d AND %d", r[0], r[1])
+	}
+	in := "(" + strings.Join(cond, " OR ") + ")"
+	return `SELECT DISTINCT coalesce(attributes ->> '/otel.resource.` + record.RunIDField + `', attributes ->> '/` + record.RunIDField + `') AS id FROM (
+SELECT attributes FROM logs WHERE ` + in + ` AND "otel.scope.name" IS DISTINCT FROM '` + duckstore.ImportScope + `'
+UNION ALL
+SELECT attributes FROM spans WHERE ` + in + `)
+WHERE id IS NOT NULL`
 }

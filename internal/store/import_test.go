@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
@@ -288,4 +289,51 @@ func messageTally(t *testing.T, s *Store) int {
 		t.Fatal(err)
 	}
 	return int(n.Int64)
+}
+
+// TestImportModes: Modes counts by the final marks: a test mark in a
+// request's last record makes its whole process a test, records in earlier
+// batches included. It leaves an earlier request's rows of that process
+// alone, as it would once they were published.
+func TestImportModes(t *testing.T) {
+	c := newClock(dayNow)
+	s := openLive(t, t.TempDir(), c)
+	defer s.Close()
+	rec := func(msg, proc string, test bool) record.Record {
+		r := msgRec(msg, dayNow)
+		r.Fields["service.instance.id"] = proc
+		if test {
+			r.Fields["test.case.name"] = "x"
+		}
+		return r
+	}
+	modes := func(q *ImportRequest) string {
+		t.Helper()
+		app, tests, err := q.Modes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("app %v tests %v", app, tests)
+	}
+	first := begin(t, s)
+	first.Add(rec("first", "p1", false), time.Time{})
+	flushImport(t, first)
+
+	const n = duckstore.MaxBatch + 10
+	q := begin(t, s)
+	for i := range n {
+		q.Add(rec(fmt.Sprintf("a%d", i), "p1", false), time.Time{})
+		if i%2 == 0 {
+			s.Add(msgRec(fmt.Sprintf("live %d", i), dayNow), time.Time{})
+		}
+	}
+	q.Add(rec("other", "p2", false), time.Time{})
+	q.Add(rec("marked", "p1", true), time.Time{})
+	flushImport(t, q)
+	if got, want := modes(q), fmt.Sprintf("app {1 0} tests {%d 0}", n+1); got != want {
+		t.Errorf("%s; want %s", got, want)
+	}
+	if got := modes(first); got != "app {1 0} tests {0 0}" {
+		t.Errorf("the earlier request: %s; want its record still app data", got)
+	}
 }

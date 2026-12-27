@@ -19,10 +19,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/ghtrace"
 	"github.com/jimbeveridge/loghorn/internal/otlp"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/recorder"
 	"github.com/jimbeveridge/loghorn/internal/shipper"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -41,6 +44,28 @@ type runStored struct {
 	records int
 	spans   int
 	bytes   int // job-log bytes stored
+	dups    int // job-log lines not stored, as an artifact holds them
+
+	artifacts artifactCounts
+}
+
+func (r *runStored) add(o runStored) {
+	r.stored += o.stored
+	r.skipped += o.skipped
+	r.again += o.again
+	r.running += o.running
+	r.unread += o.unread
+	r.left += o.left
+	r.records += o.records
+	r.spans += o.spans
+	r.bytes += o.bytes
+	r.dups += o.dups
+	r.artifacts.add(o.artifacts)
+}
+
+// any reports whether a record was stored.
+func (r runStored) any() bool {
+	return r.stored > 0 || r.spans > 0 || r.artifacts.logs+r.artifacts.spans > 0
 }
 
 // dedupChunk is how many span IDs one dedup query names.
@@ -58,16 +83,30 @@ type pendingJob struct {
 	again   bool   // serve has an earlier copy, which this one replaces
 }
 
-// replacing collects the earlier copies an import with -replace has stored
-// again, so that one request deletes them all: each request rewrites the
-// archives that hold them.
+// replacing collects the earlier copies an import has stored again (with
+// -replace, or an artifact that was cut off), so that one request deletes them
+// all: each request rewrites the archives that hold them.
 type replacing struct{ q sock.ReplaceRequest }
 
-// sent notes that p is stored, its first record as id first.
-func (r *replacing) sent(p pendingJob, first int64) {
+// before keeps the earlier copies to delete below first, the id of a new
+// copy's first record.
+func (r *replacing) before(first int64) {
 	if first > 0 && (r.q.Before == 0 || first < r.q.Before) {
 		r.q.Before = first
 	}
+}
+
+// sentArtifact notes that f is stored whole, its first record as id first.
+func (r *replacing) sentArtifact(f fetchedArtifact, first int64) {
+	r.before(first)
+	if f.again {
+		r.q.ArtifactIDs = append(r.q.ArtifactIDs, strconv.FormatInt(f.a.ID, 10))
+	}
+}
+
+// sent notes that p is stored, its first record as id first.
+func (r *replacing) sent(p pendingJob, first int64) {
+	r.before(first)
 	switch {
 	case !p.again:
 	case p.jobID == 0:
@@ -81,7 +120,7 @@ func (r *replacing) sent(p pendingJob, first int64) {
 // finish deletes the earlier copies of what was sent. Until it succeeds
 // serve holds both copies, which its error says how to mend.
 func (r *replacing) finish(path string, stderr io.Writer) error {
-	if len(r.q.JobIDs)+len(r.q.Roots) == 0 {
+	if len(r.q.JobIDs)+len(r.q.Roots)+len(r.q.ArtifactIDs) == 0 {
 		return nil
 	}
 	fmt.Fprintln(stderr, "loghorn: deleting the earlier copy…")
@@ -102,6 +141,9 @@ type fetchedRun struct {
 	jobs    []pendingJob
 	root    *pendingJob
 	res     runStored // what fetching counted: skipped, running, unread, left
+
+	artifacts []fetchedArtifact
+	from      artifactSource
 }
 
 // errRateLimit stops a stored import at GitHub's rate limit.
@@ -114,6 +156,7 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 	var run ghjob.RunRef
 	var jobs []ghjob.Job
 	var only int64
+	var ix *importIndex // nil: no artifacts, as for one job: which are its can't be told
 	withRoot := true
 	if o.src.kind == "gh-job" {
 		ref, err := ghjob.Parse(o.src.value)
@@ -144,45 +187,64 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 		only = job.ID
 	} else {
 		run, jobs = runJobs(o.src.value, env.stderr)
+		var err error
+		if ix, err = artifactIndex(o, path); err != nil {
+			fmt.Fprintln(env.stderr, "loghorn:", err)
+			return 1
+		}
 		if !o.gh.allJobs {
 			only = jobs[chooseRunJob(run, jobs, env.stderr)].ID
 		}
 	}
-	res, err := storeGHRun(run, jobs, only, withRoot, o, path, sess, cfg, env)
+	res, err := storeGHRun(run, jobs, only, withRoot, ix, o, path, sess, cfg, env)
+	if err == nil || errors.Is(err, errRateLimit) {
+		fmt.Fprint(env.stderr, expiredLine(res.artifacts.expired))
+	}
 	if errors.Is(err, errRateLimit) {
-		rateLimitStop(env.stderr, res.stored, res.left, 0, o.replace)
+		rateLimitStop(env.stderr, res, 0, o.replace)
 		return 1
 	}
 	if err != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return 1
 	}
-	if res.unread > 0 {
-		fmt.Fprintf(env.stderr, "loghorn: warning: %s not read: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)%s\n",
-			plural(res.unread, "job log"), byteSize(o.gh.budget.used), continueHint(o.replace))
-	}
+	fmt.Fprint(env.stderr, limitWarning(res.unread, 0, o.gh.budget, continueHint(o.replace)))
 	fmt.Fprintln(env.stderr, runSummary(run.Run, res))
-	if res.stored > 0 || res.spans > 0 {
+	if res.any() {
 		fmt.Fprintf(env.stderr, "loghorn: stored as test data in app %s (add -tests to query them); web view at %s?mode=tests\n",
 			importApp(o.app, o.src, repoOf(run, jobs)), sess.WebURL())
 	}
 	return 0
 }
 
-// rateLimitStop says a stored import stopped at GitHub's rate limit: stored
-// jobs are in, left jobs of the run it was on and runs of its window were not
-// reached.
-func rateLimitStop(w io.Writer, stored, left, runs int, replace bool) {
-	more := fmt.Sprintf("%d left", left)
-	if runs > 0 {
-		more += ", and " + plural(runs, "run") + " not reached"
+// rateLimitStop says a stored import stopped at GitHub's rate limit: what res
+// counts as stored is in, what it counts as left and runs of its window were
+// not reached.
+func rateLimitStop(w io.Writer, res runStored, runs int, replace bool) {
+	arts := res.artifacts
+	stored, next := plural(res.stored, "job"), "jobs already stored are skipped"
+	if arts.stored > 0 {
+		stored += " and " + plural(arts.stored, "artifact")
+		next = "jobs and artifacts already stored are skipped"
 	}
-	next := "jobs already stored are skipped"
+	var left []string
+	if res.left > 0 || arts.left == 0 && !arts.unlisted {
+		left = append(left, fmt.Sprintf("%d left", res.left))
+	}
+	if arts.left > 0 {
+		left = append(left, plural(arts.left, "artifact")+" left")
+	}
+	if arts.unlisted {
+		left = append(left, "the run's artifacts not listed")
+	}
+	if runs > 0 {
+		left = append(left, plural(runs, "run")+" not reached")
+	}
 	if replace {
 		next = "-replace fetches every job again, so name fewer at a time"
 	}
 	fmt.Fprintf(w, "loghorn: GitHub's API rate limit is used up; stored %s, %s. Import again after it resets (gh api rate_limit shows when); %s.\n",
-		plural(stored, "job"), more, next)
+		stored, strings.Join(left, ", and "), next)
 }
 
 // continueHint ends the -gh-max-mb warning of a stored import: importing
@@ -216,11 +278,16 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 		return 1
 	}
 	defer done()
+	ix, err := artifactIndex(o, path)
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return 1
+	}
 	budget := o.gh.budget
 	var fetched []fetchedRun
 	var fetchErr error
 	limited := false
-	unreadRuns, left, notReached := 0, 0, 0
+	unreadRuns, notReached := 0, 0
 	for i, r := range runs {
 		if budget.full() {
 			unreadRuns = len(runs) - i
@@ -238,11 +305,11 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 		if repo == "" {
 			repo = repoOf(run, jobs) // the current repository's name, for the app
 		}
-		f, err := fetchGHRun(run, jobs, 0, true, o, path, sess, cfg, env, dir)
+		f, err := fetchGHRun(run, jobs, 0, true, ix, o, path, sess, cfg, env, dir)
 		f.created = r.CreatedAt
 		fetched = append(fetched, f)
 		if errors.Is(err, errRateLimit) {
-			limited, left, notReached = true, f.res.left, len(runs)-i-1
+			limited, notReached = true, len(runs)-i-1
 			break
 		}
 		if err != nil {
@@ -259,16 +326,9 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 	var rep replacing
 	stored := 0
 	for _, f := range fetched {
-		res, err := sendGHRun(f, path, cfg, &rep)
-		tot.stored += res.stored
-		tot.skipped += res.skipped
-		tot.again += res.again
-		tot.running += res.running
-		tot.unread += res.unread
-		tot.records += res.records
-		tot.spans += res.spans
-		tot.bytes += res.bytes
-		if res.stored > 0 || res.spans > 0 {
+		res, err := sendGHRun(f, path, cfg, &rep, env.stderr)
+		tot.add(res)
+		if res.any() {
 			stored++
 		}
 		if err != nil {
@@ -280,16 +340,21 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return 1
 	}
+	fmt.Fprint(env.stderr, expiredLine(tot.artifacts.expired))
 	if limited {
-		rateLimitStop(env.stderr, tot.stored, left, notReached, o.replace)
+		rateLimitStop(env.stderr, tot, notReached, o.replace)
 		return 1
 	}
 	if fetchErr != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", fetchErr)
 		return 1
 	}
-	fmt.Fprint(env.stderr, limitWarning(tot.unread, unreadRuns, budget.used, continueHint(o.replace)))
-	s := fmt.Sprintf("loghorn: stored %s of %s since %s", plural(tot.stored, "job"), plural(stored, "run"), since)
+	fmt.Fprint(env.stderr, limitWarning(tot.unread, unreadRuns, budget, continueHint(o.replace)))
+	what := plural(tot.stored, "job")
+	if tot.artifacts.stored > 0 {
+		what += " and " + plural(tot.artifacts.stored, "artifact")
+	}
+	s := fmt.Sprintf("loghorn: stored %s of %s since %s", what, plural(stored, "run"), since)
 	if tot.bytes > 0 {
 		s += " (" + byteSize(tot.bytes) + ")"
 	}
@@ -299,11 +364,15 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 	if tot.skipped > 0 {
 		s += fmt.Sprintf("; %d already stored", tot.skipped)
 	}
+	if tot.artifacts.skipped > 0 {
+		s += "; " + plural(tot.artifacts.skipped, "artifact") + " already stored"
+	}
 	if tot.running > 0 {
 		s += fmt.Sprintf("; %d still running, not imported", tot.running)
 	}
+	s += dupClause(tot.dups)
 	fmt.Fprintln(env.stderr, s)
-	if tot.stored > 0 || tot.spans > 0 {
+	if tot.any() {
 		fmt.Fprintf(env.stderr, "loghorn: stored as test data in app %s (add -tests to query them); web view at %s?mode=tests\n",
 			importApp(o.app, o.src, repo), sess.WebURL())
 	}
@@ -327,16 +396,31 @@ func runSummary(run string, r runStored) string {
 	if len(what) > 0 {
 		s += " (" + strings.Join(what, ", ") + ")"
 	}
+	if a := r.artifacts; a.stored > 0 {
+		s += fmt.Sprintf(" and %s (%s, %s)", plural(a.stored, "artifact"), count(a.logs, "log"), count(a.spans, "span"))
+	}
 	if r.again > 0 {
 		s += fmt.Sprintf("; replaced %d already stored", r.again)
 	}
 	if r.skipped > 0 {
 		s += fmt.Sprintf("; %d already stored", r.skipped)
 	}
+	if r.artifacts.skipped > 0 {
+		s += "; " + plural(r.artifacts.skipped, "artifact") + " already stored"
+	}
 	if r.running > 0 {
 		s += fmt.Sprintf("; %d still running, not imported", r.running)
 	}
-	return s
+	return s + dupClause(r.dups)
+}
+
+// dupClause ends a summary with the job-log lines left to an artifact's copy;
+// "" for none.
+func dupClause(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return "; " + count(n, "job-log line") + " also in an artifact, not stored twice"
 }
 
 // importableJobs are the jobs an import stores: those that completed after
@@ -358,22 +442,23 @@ func importableJobs(jobs []ghjob.Job) (in []ghjob.Job, running []ghjob.Job) {
 }
 
 // storeGHRun stores the jobs of run (jobs is its whole listing; only, when
-// not 0, the one job to store) in the serve at path: fetchGHRun, then
-// sendGHRun. The error is a failed dedup check, GitHub's rate limit
-// (errRateLimit, with left set; the jobs downloaded before it are stored), a
-// log that can't be fetched or kept, or a broken request.
-func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) (runStored, error) {
+// not 0, the one job to store) and, unless ix is nil, its artifacts in the
+// serve at path: fetchGHRun, then sendGHRun. The error is a failed dedup
+// check, GitHub's rate limit (errRateLimit, with left set; the jobs downloaded
+// before it are stored), a log that can't be fetched or kept, or a broken
+// request.
+func storeGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, ix *importIndex, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv) (runStored, error) {
 	dir, done, err := importTempDir()
 	if err != nil {
 		return runStored{}, err
 	}
 	defer done()
-	f, fetchErr := fetchGHRun(run, jobs, only, withRoot, o, path, sess, cfg, env, dir)
+	f, fetchErr := fetchGHRun(run, jobs, only, withRoot, ix, o, path, sess, cfg, env, dir)
 	if fetchErr != nil && !errors.Is(fetchErr, errRateLimit) {
 		return f.res, fetchErr
 	}
 	var rep replacing
-	res, err := sendGHRun(f, path, cfg, &rep)
+	res, err := sendGHRun(f, path, cfg, &rep, env.stderr)
 	if err := errors.Join(err, rep.finish(path, env.stderr)); err != nil {
 		return res, err
 	}
@@ -416,9 +501,10 @@ func importTempDir() (dir string, done func(), err error) {
 // skipped before any log is fetched, or with -replace fetched as well (a log
 // GitHub no longer has leaves the stored copy alone). The run's root span is
 // a request of its own, once every job of the run has completed and when
-// serve lacks it or -replace is given. The
-// run returned holds what was downloaded before an error.
-func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv, dir string) (fetchedRun, error) {
+// serve lacks it or -replace is given. The artifacts come last, after every
+// job log, unless ix (what serve has of them) is nil. The run returned holds
+// what was downloaded before an error.
+func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, ix *importIndex, o importOpts, path string, sess sock.Session, cfg config.Config, env cliEnv, dir string) (fetchedRun, error) {
 	f := fetchedRun{run: run}
 	res := &f.res
 	repo := repoOf(run, jobs)
@@ -521,14 +607,35 @@ func fetchGHRun(run ghjob.RunRef, jobs []ghjob.Job, only int64, withRoot bool, o
 	if rootOK && withRoot && (!stored[rootID] || o.replace) {
 		f.root = &pendingJob{h: importHeader(app, otlp.NewRunID(time.Now()), cfg.Input, runAttrs(run.Host, repo, jobs)), spans: [][]byte{root}, spanID: rootID, again: stored[rootID]}
 	}
+	if ix != nil {
+		f.from = artifactSource{app: app, fill: runAttrs(run.Host, repo, jobs), skip: ix.local}
+		if o.replace {
+			// Skip nothing: the earlier copy is deleted, so a capture left out
+			// because a folder import names its run ID could be lost.
+			f.from.skip = nil
+		}
+		var err error
+		f.artifacts, res.artifacts, err = fetchArtifacts(run, *ix, o, dir, env.stderr)
+		if err != nil {
+			return f, err
+		}
+	}
 	return f, nil
 }
 
-// sendGHRun stores a fetched run in the serve at path, its jobs in order and
-// then its root, and returns f.res with what was stored added. rep notes what
-// was stored, for the caller to finish.
-func sendGHRun(f fetchedRun, path string, cfg config.Config, rep *replacing) (runStored, error) {
+// sendGHRun stores a fetched run in the serve at path, its artifacts, its jobs
+// in order and then its root, and returns f.res with what was stored added.
+// rep notes what was stored, for the caller to finish.
+func sendGHRun(f fetchedRun, path string, cfg config.Config, rep *replacing, stderr io.Writer) (runStored, error) {
 	res := f.res
+	var dup dupKeys // what the run's stored artifacts hold
+	for _, a := range f.artifacts {
+		s, err := sendArtifact(path, f.run, a, f.from, cfg, &res.artifacts, &dup, stderr)
+		if err != nil {
+			return res, err
+		}
+		rep.sentArtifact(a, s.FirstID)
+	}
 	for _, p := range f.jobs {
 		var log []byte
 		if p.logPath != "" {
@@ -537,7 +644,11 @@ func sendGHRun(f fetchedRun, path string, cfg config.Config, rep *replacing) (ru
 				return res, fmt.Errorf("can't read back job %d's log: %v", p.jobID, err)
 			}
 		}
-		r, err := storeJob(path, p.h, log, p.spans, cfg)
+		log, dropped := dup.filter(log, cfg.Input)
+		r, forged, err := storeJob(path, p.h, log, p.spans, cfg)
+		if forged > 0 {
+			fmt.Fprintf(stderr, "loghorn: warning: %s of job %d's log claimed to be loghorn's own import records; not stored\n", plural(forged, "line"), p.jobID)
+		}
 		if err != nil {
 			return res, storeFailure(fmt.Sprintf("job %d", p.jobID), err)
 		}
@@ -549,9 +660,10 @@ func sendGHRun(f fetchedRun, path string, cfg config.Config, rep *replacing) (ru
 		res.records += r.Records
 		res.spans += r.Spans
 		res.bytes += p.bytes
+		res.dups += dropped
 	}
 	if f.root != nil {
-		r, err := storeJob(path, f.root.h, nil, f.root.spans, cfg)
+		r, _, err := storeJob(path, f.root.h, nil, f.root.spans, cfg)
 		if err != nil {
 			if errors.Is(err, shipper.ErrRefused) {
 				return res, err
@@ -585,16 +697,21 @@ func storeFailure(what string, err error) error {
 
 // storeJob sends one request: log (a job's log as ghLogData made it), framed
 // as run frames lines, then the span lines. It returns once serve has
-// committed them.
-func storeJob(path string, h sock.ImportHeader, log []byte, spans [][]byte, cfg config.Config) (sock.ImportResult, error) {
+// committed them. A log line in the form of an import record, which would say
+// that an artifact is stored, is left out and counted in forged.
+func storeJob(path string, h sock.ImportHeader, log []byte, spans [][]byte, cfg config.Config) (res sock.ImportResult, forged int, err error) {
 	stream, err := shipper.Import(path, h)
 	if err != nil {
-		return sock.ImportResult{}, err
+		return sock.ImportResult{}, 0, err
 	}
 	var sendErr error
 	if len(log) > 0 {
+		parser := adapter.New(cfg.Input)
 		rec := recorder.New(recorder.Options{Input: cfg.Input, Sink: func(line []byte) {
-			if sendErr == nil {
+			switch {
+			case claimsImport(line, parser, cfg.Input):
+				forged++
+			case sendErr == nil:
 				sendErr = stream.Line(line)
 			}
 		}})
@@ -610,9 +727,22 @@ func storeJob(path string, h sock.ImportHeader, log []byte, spans [][]byte, cfg 
 	}
 	if sendErr != nil {
 		// No Close: it would report what was sent as a finished import.
-		return sock.ImportResult{}, sendErr
+		return sock.ImportResult{}, forged, sendErr
 	}
-	return stream.Close()
+	res, err = stream.Close()
+	return res, forged, err
+}
+
+// claimsImport reports whether serve would store line under the scope of
+// import's own records.
+func claimsImport(line []byte, parser *adapter.Parser, in config.Input) bool {
+	// Parsing costs, so only lines that can hold the name: as it is, or with
+	// letters as \u escapes.
+	if !bytes.Contains(line, []byte(duckstore.ImportScope)) && !bytes.Contains(line, []byte(`\u`)) {
+		return false
+	}
+	r, ok := record.Normalize(parser.ParseLine(line), in)
+	return ok && r.Fields["otel.scope.name"] == duckstore.ImportScope
 }
 
 // runAttrs are the attrs of the run's root span request: the run and the
@@ -684,14 +814,7 @@ func storedSpanIDs(path string, ids []string, from, to time.Time) (map[string]bo
 // a line) to out; an error status is the error serve gave.
 func readSpanIDs(resp *http.Response, out map[string]bool) error {
 	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		var e struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			return errors.New(e.Error)
-		}
-		return fmt.Errorf("serve answered %s: %s", resp.Status, strings.TrimSpace(string(b)))
+		return sqlRefusal(resp)
 	}
 	sc := bufio.NewScanner(resp.Body)
 	header := true
@@ -705,4 +828,16 @@ func readSpanIDs(resp *http.Response, out map[string]bool) error {
 		}
 	}
 	return sc.Err()
+}
+
+// sqlRefusal is the error an /api/sql answer with an error status gives.
+func sqlRefusal(resp *http.Response) error {
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		return errors.New(e.Error)
+	}
+	return fmt.Errorf("serve answered %s: %s", resp.Status, strings.TrimSpace(string(b)))
 }

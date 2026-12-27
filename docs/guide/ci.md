@@ -21,8 +21,16 @@ Use a release's own tag (`@v0.1.0`) to stay on one version, or `@nightly` for th
 build of `main`, which changes often. The action installs the `loghorn-ci` of the release
 it is used at.
 
-Reading the artifacts back into loghorn (`loghorn import`) is not built yet
-([#45](https://github.com/jimbeveridge/loghorn/issues/45)).
+`loghorn import` reads the artifacts back. With a run ID it fetches one job's log (the
+first failed job's, or every job's with `-gh-all-jobs`) and the telemetry in the run's
+artifacts; with a folder, the files `loghorn collect` wrote:
+
+```sh
+loghorn import -gh-run ID
+loghorn import DIR
+```
+
+See [Import a finished log](running.md#import-a-finished-log) for what is stored.
 
 The app under test must start an OpenTelemetry SDK that takes its exporter settings from
 the standard `OTEL_*` variables: `collect` points them at itself, over HTTP, or gRPC with
