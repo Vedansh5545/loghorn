@@ -715,3 +715,28 @@ th.adaptive .th-menu { font-style: italic; font-weight: 400; }
 .copy-link-menu .link { text-align: left; padding: 4px 8px; white-space: nowrap; }
 .copy-link-menu .link:disabled { color: var(--muted); }
 .trace-empty { margin: 16px 8px; color: var(--muted); }
+
+/* The Live view's list (livelist.js). Nothing in it is laid out by its content:
+   rows are 22px high (ROW_H in livelayout.js) and columns have set widths, so a
+   new line never moves another. The list keeps its own place, hence no scroll
+   anchoring. Cells clip rather than hide: a drag in a hidden overflow would
+   scroll the cell, which then keeps that offset for its next line. */
+.ll { height: 100%; overflow: auto; overflow-anchor: none; overscroll-behavior: none; contain: strict; font: 12px/22px var(--mono); }
+.ll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ll-head { position: sticky; top: 0; z-index: 1; display: flex; box-sizing: border-box; height: 22px; min-width: 100%; background: var(--bg); box-shadow: inset 0 -1px 0 var(--line); color: var(--muted); font-weight: 600; user-select: none; }
+.ll-th { flex: none; box-sizing: border-box; height: 22px; padding: 0 8px; overflow: clip; white-space: pre; }
+.ll-body { position: relative; min-width: 100%; contain: strict; }
+.ll-row { position: absolute; top: 0; left: 0; right: 0; display: flex; box-sizing: border-box; height: 22px; contain: strict; white-space: pre; overflow: hidden; cursor: pointer; }
+.ll-row:hover { background: var(--row-hover); }
+.ll-cell { flex: none; box-sizing: border-box; height: 22px; padding: 0 8px; overflow: clip; text-overflow: clip; }
+.ll-note { flex: 1; min-width: 0; height: 22px; padding: 0 8px; overflow: clip; }
+.ll-row.ll-notice { cursor: default; color: var(--muted); background: var(--panel); font-style: italic; }
+.ll-row.ll-hit { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.ll-row.ll-current { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.ll-cell.ll-bad { color: var(--bad-fg); background: var(--bad-bg); }
+/* A severity cell: the pill's classes, as coloured text. */
+.ll-cell.sev-debug { color: var(--sev-debug); background: none; }
+.ll-cell.sev-info { color: var(--sev-info); background: none; }
+.ll-cell.sev-notice { color: var(--sev-notice); background: none; }
+.ll-cell.sev-warning { color: var(--sev-warning); background: none; }
+.ll-cell.sev-error { color: var(--sev-error); background: none; }
