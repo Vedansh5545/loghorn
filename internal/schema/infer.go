@@ -42,7 +42,7 @@ func classify(v any) kind {
 		return kFloat
 	case bool:
 		return kBool
-	case []any:
+	case []any, map[string]any: // an object is one record.Normalize kept whole
 		return kJSON
 	case string:
 		switch {

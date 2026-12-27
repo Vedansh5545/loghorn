@@ -522,3 +522,11 @@ float64 math.
 - An import record is in the mode of the command, not of its records. To learn
   what a mode holds, use `readCaptures` with `addSelfMarked` or `addAllTests`,
   never one mode's import records (D-068).
+- A stored job is known by its span (`StoredSpansSQL`), and a job's log can
+  forge one, so a span with a `loghorn.run.id` doesn't count (`HoldsRunSQL`):
+  serve gives every log line one. Never put it on the spans `ghtrace` makes,
+  or every import stores its jobs again.
+- Lines are untrusted: whatever `internal/record` writes per member or per
+  collision must stay linear in the line (`prefixBudget`, `freeNested`,
+  `shallow`; D-070). Test a change there with a wide object under a long name
+  and with many spellings of one path (`prefix_test.go`).

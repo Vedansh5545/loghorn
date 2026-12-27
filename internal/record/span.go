@@ -93,9 +93,10 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 		return Record{}, false
 	}
 	fields := map[string]any{}
+	prefixes := newPrefixBudget(raw)
 	for _, k := range sortedKeys(obj) {
 		if k != "attributes" {
-			flatten(fields, k, obj[k])
+			flatten(fields, k, obj[k], prefixes)
 		}
 	}
 	start, _ := obj["start"].(string)
@@ -118,7 +119,7 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 	// nested expansion of the same path (the loser moves to _nested.), while a
 	// path that meets one of the span's own fields, or sits above or beneath
 	// another attribute's path, is moved whole to attributes.<key>.
-	aw := newPathWriter(map[string]any{})
+	aw := newPathWriter(map[string]any{}, prefixes)
 	aw.parents = map[string]bool{}
 	fieldParents := map[string]bool{}
 	for k := range fields {
@@ -128,7 +129,7 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 		// Flatten into a scratch map first: a map-valued attribute expands to
 		// dotted keys that can collide with a span key even when k itself
 		// does not.
-		scratch := newPathWriter(map[string]any{})
+		scratch := newPathWriter(map[string]any{}, prefixes)
 		scratch.flatten(k, attrs[k], strings.Contains(k, "."))
 		collides := false
 		for sk := range scratch.fields {
@@ -215,6 +216,7 @@ func IsSpanAttribute(path string) bool {
 
 // ancestorTaken reports whether an ancestor path of key is a field of m.
 func ancestorTaken(m map[string]any, key string) bool {
+	key = shallow(key)
 	for i := 0; i < len(key); i++ {
 		if key[i] == '.' {
 			if _, ok := m[key[:i]]; ok {
@@ -229,6 +231,7 @@ func ancestorTaken(m map[string]any, key string) bool {
 // path beneath another need not read every field: a span may have a hundred
 // thousand attributes.
 func addParents(parents map[string]bool, key string) {
+	key = shallow(key)
 	for i := len(key) - 1; i >= 0; i-- {
 		if key[i] == '.' {
 			if parents[key[:i]] {
@@ -237,4 +240,22 @@ func addParents(parents map[string]bool, key string) {
 			parents[key[:i]] = true
 		}
 	}
+}
+
+// maxParents is how many of a path's ancestors are looked at, from the root.
+// Each look reads the whole ancestor, so a name of 1 MB of dots took half a
+// minute. A clash deeper than that only leaves a field beneath another.
+const maxParents = 1000
+
+// shallow is key up to and including its dot number maxParents.
+func shallow(key string) string {
+	n := 0
+	for i := 0; i < len(key); i++ {
+		if key[i] == '.' {
+			if n++; n == maxParents {
+				return key[:i+1]
+			}
+		}
+	}
+	return key
 }
