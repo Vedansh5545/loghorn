@@ -1,6 +1,6 @@
 # Live view: follow logs and finished spans — design
 
-Date: 2026-12-27. Status: draft, awaiting the user's approval.
+Date: 2026-12-27. Status: approved by the user 2026-12-27.
 
 "User" marks what the user decided. "Call" marks a choice made in writing
 this up, open to correction.
@@ -111,8 +111,16 @@ There are two states, and the bar at the bottom always names the current one.
 - Order is arrival order (`_id`), so a late record appears at the bottom and
   never slips in above. Its timestamp can be earlier than its neighbour's.
 - A span appears when it ends. Its `timestamp` column still shows its start.
-- One row per record, on one line. Opening a row shows the full record in
-  the detail panel Samples uses, fetched from serve.
+- **Every row has the same fixed height** (user: variable heights are the
+  enemy of fast layout). One record is one line: line breaks in a cell show
+  as a mark, long text is clipped, nothing wraps. A row's position is its
+  index times the height, so no row is ever measured. The gap and notice
+  rows have the same height.
+- Column widths are fixed too, not computed from the rows, so new lines
+  never cause the columns to be laid out again. They can be resized.
+- Opening a row shows the full record, fetched from serve, in a separate
+  pane below the list, with the content Samples' detail has. Samples opens
+  it inside the list; Live must not, as that makes one row taller.
 - Each cell keeps at most 2 KB (user agreed for messages; call: the same for
   every column). A cut cell shows a mark, and opening the line shows all of
   it. Search doesn't see past the cut.
@@ -230,9 +238,15 @@ Call, for the shape; details are the builder's.
   and mode narrow it; the paused count.
 - Time-pushdown and plan checks as the other page queries have, where a
   time bound applies.
-- In a browser: 50,000 held lines at 1,000 new lines a second stay
-  scrollable, and memory is measured against the 12 MB estimate and the
-  100 MB limit.
+- **Performance in Chrome, before this is done** (user). With 50,000 held
+  lines, some with 2 KB cells and embedded line breaks, and 1,000 new lines
+  a second, record a performance trace while following, while scrolling fast
+  through the whole list, while typing a search, and while adding a column.
+  Call, for the targets: script, style and layout together stay under 16 ms
+  a frame while following and scrolling, no task runs over 50 ms, and a
+  search over 50,000 lines shows its result within 100 ms. Report the
+  measured numbers, including misses. Memory is measured against the 12 MB
+  estimate and the 100 MB limit.
 
 ## Left to the builder
 
