@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/export"
+	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/pageurl"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -219,7 +220,7 @@ func runQuery(o opts, env queryEnv) int {
 		if page.HasBranch && page.Env == nil && page.App != "*" {
 			branch := "records with no branch"
 			if page.Branch != nil {
-				branch = "branch " + *page.Branch
+				branch = "branch " + ghjob.CleanText(*page.Branch) // a link can hold escape sequences
 			}
 			note = "no env in the URL: reading " + branch + " in every environment"
 		}

@@ -792,6 +792,8 @@ func TestQueryURLFocus(t *testing.T) {
 		{"/app/shop?env=*", "", `{}`, ""},
 		{"/app/shop?env=*&branch=x", "", `{"branch":"x"}`, ""},
 		{"/app/shop?branch=x", "", `{"branch":"x"}`, "loghorn: no env in the URL: reading branch x in every environment\n"},
+		// The name is printed with nothing that drives a terminal.
+		{"/app/shop?branch=x%1b%5b31m%07%e2%80%ae", "", `{"branch":"x\u001b[31m\u0007` + "\u202e" + `"}`, "loghorn: no env in the URL: reading branch x in every environment\n"},
 		{"/app/shop?branch=", "", `{"branch":null}`, "loghorn: no env in the URL: reading records with no branch in every environment\n"},
 		{"/app/shop?branch=x", "env=ci", `{"env":"ci"}`, ""},
 		{"/app?branch=x", "", `{"branch":"x"}`, "loghorn: no env in the URL: reading branch x in every environment\n"},
