@@ -492,3 +492,15 @@ float64 math.
   or through `fetchJobLog`, which warns on a failure) with the import's
   `ghBudget`, so `-gh-max-mb` counts it; a new path that calls
   `ghjob.FetchLog` directly escapes the limit.
+- An artifact's only trusted ID is the resource key `otel.resource.gh.artifact_id`
+  (`duckstore.ArtifactResourceKey`), which the importer `Set`s over the file's.
+  Clean every value taken from GitHub (`ghjob.CleanText`) before `Set`.
+- Artifacts are sent before job logs: only the keys of an artifact serve
+  confirmed stored may drop a job-log line (`dupKeys`, D-065).
+- Every artifact download is charged to the import's `ghBudget`
+  (`addArtifact`), so `-gh-max-mb` counts it.
+- A row can hold both a job's and an artifact's keys, so a query for one must
+  exclude the other.
+- An import record is in the mode of the command, not of its records. To learn
+  what a mode holds, use `readCaptures` with `addSelfMarked` or `addAllTests`,
+  never one mode's import records (D-068).
