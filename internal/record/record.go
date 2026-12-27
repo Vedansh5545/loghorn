@@ -258,21 +258,26 @@ func sortedKeys(m map[string]any) []string {
 // map is kept as a nil leaf so the field is not lost, and one b can't afford
 // stays whole.
 func flatten(out map[string]any, path string, v any, b *prefixBudget) {
+	flattenTo(func(path string, v any) { out[path] = v }, path, v, b)
+}
+
+// flattenTo is flatten with set called for each leaf, in the order of the keys.
+func flattenTo(set func(path string, v any), path string, v any, b *prefixBudget) {
 	m, ok := v.(map[string]any)
 	if !ok {
-		out[path] = v
+		set(path, v)
 		return
 	}
 	if len(m) == 0 {
-		out[path] = nil
+		set(path, nil)
 		return
 	}
 	if !b.afford(path, len(m)) {
-		out[path] = v
+		set(path, v)
 		return
 	}
 	for _, k := range sortedKeys(m) {
-		flatten(out, path+"."+k, m[k], b)
+		flattenTo(set, path+"."+k, m[k], b)
 	}
 }
 

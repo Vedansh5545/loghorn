@@ -173,6 +173,67 @@ func TestNormalizeSpanMovedNameTaken(t *testing.T) {
 	}
 }
 
+// Values of the span line itself that meet at one path all stay: the one that
+// had the name before keeps it, whatever else the line holds.
+func TestNormalizeSpanOwnFieldsClash(t *testing.T) {
+	n := func(s string) json.Number { return json.Number(s) }
+	for name, c := range map[string]struct {
+		line string
+		want map[string]any // every field but the span's identity
+	}{
+		"dotted key beats nested": {`"a.b":1,"a":{"b":2}`,
+			map[string]any{"a.b": n("1"), "_nested.a.b": n("2")}},
+		"equal values": {`"a.b":1,"a":{"b":1}`,
+			map[string]any{"a.b": n("1")}},
+		"the longer key wins": {`"a":{"b":{"c":1},"b.c":2},"a.b":{"c":3},"a.b.c":4`,
+			map[string]any{"a.b.c": n("4"), "_nested.a.b.c": n("1"), "_nested._nested.a.b.c": n("2"), "_nested._nested._nested.a.b.c": n("3")}},
+		"timestamp": {`"timestamp":"t"`,
+			map[string]any{"_nested.timestamp": "t"}},
+		"timestamp equal to start": {`"timestamp":"2026-12-01T00:00:00Z"`, map[string]any{}},
+		"severity": {`"severity":"WARN"`,
+			map[string]any{"_nested.severity": "WARN"}},
+		"event count": {`"span":{"event_count":5},"span.event_count":7`,
+			map[string]any{"_nested.span.event_count": n("5"), "_nested._nested.span.event_count": n("7")}},
+		"service.name": {`"service":{"name":"nested"},"service.name":"dotted"`,
+			map[string]any{"service.name": "dotted", "_nested.service.name": "nested"}},
+		"attributes that is no object": {`"attributes":5,"attributes.x":1`,
+			map[string]any{"attributes": n("5"), "attributes.x": n("1")}},
+		// What a span has now keeps its name: only the value that was lost
+		// takes a new one.
+		"new name is an own field's": {`"a.b":1,"a":{"b":2},"_nested.a.b":3`,
+			map[string]any{"a.b": n("1"), "_nested.a.b": n("3"), "_nested._nested.a.b": n("2")}},
+		"new name is an attribute's": {`"a.b":1,"a":{"b":2},"attributes":{"_nested":{"a.b":3}}`,
+			map[string]any{"a.b": n("1"), "_nested.a.b": n("3"), "_nested._nested.a.b": n("2")}},
+		"attribute of the same name": {`"a.b":1,"a":{"b":2},"attributes":{"a.b":3}`,
+			map[string]any{"a.b": n("1"), "_nested.a.b": n("2"), "attributes.a.b": n("3")}},
+		// The names that tell an import's records apart.
+		"markers": {`"otel":{"scope":{"name":"x"},"resource":{"gh":{"artifact_id":"9"}},"resource.gh.artifact_id":"8"},` +
+			`"otel.scope.name":"s","otel.resource":{"gh":{"artifact_id":"7"},"gh.artifact_id":"21"},` +
+			`"gh":{"job_id":1},"gh.job_id":2,"loghorn":{"run":{"id":"x"},"run.id":"y"},"loghorn.run.id":"r"`,
+			map[string]any{"otel.scope.name": "s", "_nested.otel.scope.name": "x",
+				"otel.resource.gh.artifact_id": "21", "_nested.otel.resource.gh.artifact_id": "9",
+				"_nested._nested.otel.resource.gh.artifact_id":         "8",
+				"_nested._nested._nested.otel.resource.gh.artifact_id": "7",
+				"gh.job_id": n("2"), "_nested.gh.job_id": n("1"),
+				"loghorn.run.id": "r", "_nested.loghorn.run.id": "x", "_nested._nested.loghorn.run.id": "y"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, ok := NormalizeSpan([]byte(`{"span_id":"a1","start":"2026-12-01T00:00:00Z","name":"n",` + c.line + `}`))
+			if !ok {
+				t.Fatal("not a span")
+			}
+			want := map[string]any{"span_id": r.Fields["span_id"], "start": "2026-12-01T00:00:00Z", "name": "n",
+				"timestamp": "2026-12-01T00:00:00Z", "severity": "INFO", "span.event_count": n("0")}
+			for k, v := range c.want {
+				want[k] = v
+			}
+			if !reflect.DeepEqual(r.Fields, want) {
+				t.Errorf("got  %v\nwant %v", r.Fields, want)
+			}
+		})
+	}
+}
+
 func TestNormalizeRoutesSpans(t *testing.T) {
 	in := config.Default().Input
 	line := spanLines(t)[3]
