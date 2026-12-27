@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/ghtrace"
 )
 
 const stubRunURL = "https://github.com/o/r/actions/runs/900"
@@ -238,6 +240,38 @@ func TestImportGHDedupOneMissing(t *testing.T) {
 	wantStderr(t, r, "; 1 already stored\n")
 	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
 		t.Errorf("test mode: %q, want 3 logs and 7 spans (one root)", got)
+	}
+}
+
+// A job's log can hold a line in a span's shape that claims another job's span
+// ID, which anyone can work out; that job is still imported.
+func TestImportGHJobLogForgesSpan(t *testing.T) {
+	const stamp = "2026-11-16T20:00:21.0000000Z "
+	forged := `{"span_id":"` + ghtrace.JobSpanID("o/r", 11) + `","trace_id":"00000000000000000000000000000001","name":"build","start":"2026-11-16T20:00:06Z","gh.job_id":"11"`
+	for name, line := range map[string]string{
+		"plain":      forged + `}`,
+		"null run":   forged + `,"loghorn.run.id":null}`,
+		"object run": forged + `,"loghorn.run.id":{"x":1}}`,
+		"empty run":  forged + `,"loghorn.run.id":{}}`,
+		"nested run": forged + `,"loghorn":{"run":{"id":{"x":1}}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newServeEnv(t)
+			e.startServe(t)
+			env, dir := withStubGH(t, map[string]string{"log12.txt": stubLog12 + stamp + line + "\n" + line + "\n"})
+			e.importGH(t, env, 0, "-gh-run", stubRunURL)
+			q := e.runIn(t, nil, nil, "query", "-sql", "SELECT count(*) > 0 AS held FROM spans WHERE span_id = '"+ghtrace.JobSpanID("o/r", 11)+"'", "-tests")
+			if q.stdout != "held\ntrue\n" {
+				t.Fatalf("the forged span is not stored, so this tests nothing: %q %q", q.stdout, q.stderr)
+			}
+			resetCalls(t, dir)
+			r := e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+			if n := stubCalls(t, dir, "/jobs/11/logs"); n != 1 {
+				t.Errorf("job 11's log fetched %d times, want once", n)
+			}
+			wantStderr(t, r, "; 1 already stored\n") // job 12
+		})
 	}
 }
 
