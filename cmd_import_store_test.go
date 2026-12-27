@@ -78,7 +78,7 @@ func TestImportFileTests(t *testing.T) {
 	if r.code != 0 || r.stdout != "" {
 		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
-	if !strings.Contains(r.stderr, "stored 3 records from capture.json as test data in app capture (import ") || !strings.Contains(r.stderr, "/?mode=tests\n") {
+	if !strings.Contains(r.stderr, "stored 3 records from capture.json as test data in app capture (import ") || !strings.Contains(r.stderr, "/tests\n") {
 		t.Errorf("stderr %q lacks the test-data summary", r.stderr)
 	}
 	if got := e.count1(t, true); got != "n\n3\n" {

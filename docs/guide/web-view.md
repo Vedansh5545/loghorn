@@ -15,6 +15,12 @@ text search, and lists favorites — saved queries, each with its count in the r
 duration); a value that does not fit its type is shown raw and flagged, and is
 left out of comparisons. `serve` loads the stored days when it starts.
 
+The header reads `<app> › <environment>`. The first row under *Filters* is **Branch**:
+`all` (the default), `(no branch)` or one branch, chosen from a searchable menu. Like
+the other query controls a pick waits for **Apply**, and with a named branch applied the
+From box offers "since this branch began". See
+[Environments and branches](focus.md#the-branch-row).
+
 The sidebar's Query tab holds the rest of the query: the mode, the view tabs, the time
 range and the filters, one row per field / operator / value (a bad value is flagged on
 its own row and the other filters keep working). Three modes share it:
@@ -45,7 +51,59 @@ its own row and the other filters keep working). Three modes share it:
   would need more than 2,000 buckets asks for a coarser granularity. Hover
   for each group's value in a bucket.
 
-The URL carries the query, and a favorite saves the mode with it.
+The [URL](#page-urls) carries the query, and a favorite saves the mode with it.
+
+## Page URLs
+
+A page URL says what you are looking at in its path, and how in its parameters:
+
+```
+/<app|tests>/<app name>[/logs | /<span name>][?parameters]
+
+/app/shop-api                              all spans
+/app/shop-api/checkout.submit              the spans named checkout.submit
+/app/shop-api/logs                         logs
+/tests/shop-api/checkout.submit            the same spans in test data
+/app/*                                     All apps
+/app/shop-api/checkout.submit?env=local/dev&branch=feature-x&from=1h&view=graph
+```
+
+Each part of the path is percent-encoded, so `GET /users/{id}` is
+`GET%20%2Fusers%2F%7Bid%7D`.
+
+| Parameter | Meaning | Left out |
+|---|---|---|
+| `env` | the environment; `*` is all | the page picks one, and writes it |
+| `branch` | the branch; empty is `(no branch)` | all branches |
+| `from`, `to` | the range: `from` takes `all`, a time such as `1h` or RFC 3339; `to` takes `now` or RFC 3339 | `all`, `now` |
+| `view` | `table`, `graph`, `heatmap`, `trace` or `aggregate` (`heatmap` and `aggregate` for spans only) | Samples |
+| `fav` | the open favorite; empty is none | the default favorite (All spans, All logs) |
+| `span`, `focus` | the Trace view's selected and focused span | none |
+| `q` | JSON of every other setting that differs from its default | all defaults |
+
+The span name in the path is the filter `name = <span name>`. Apply that filter in the
+sidebar and it moves into the path; remove it and the path loses it. Any other condition
+on `name`, and a span named `logs`, `.` or `..`, stays in `q`.
+
+A URL that names an app opens that app. With no parameters it opens the default settings,
+not the query you last had there; the page fills in the environment and writes it, so a
+copied link is exact. `/` opens the last app, mode and query, and ignores any parameters.
+`/app` and `/tests` alone do the same in that mode; with parameters they open what those
+say in the last app (a global favorite's link has this form). The last query also returns
+when you switch app, mode or Spans and Logs in the page.
+
+Each tab keeps its own app, mode, environment and query, so `/` or a reload in one tab
+doesn't move it to the service another tab used last. A new tab starts from what the
+browser used last. The branch is never remembered.
+
+Old `/?q=…` and `/?app=…` URLs are not read.
+
+### A span as a dataset
+
+The span name is how loghorn names a set of records with its own fields. To make one,
+give the span its own name (`checkout.submit`), and put every attribute you want to
+query on that one span: a child span's attributes aren't on its parent, so a filter or
+group on the parent doesn't see them.
 
 ## Favorites and field settings
 
@@ -92,7 +150,7 @@ span of a trace, gets its own waterfall starting at zero; a later one says
 how long after the first it started. `Same scale` (the default) draws every
 waterfall on the longest one's axis; `Fill width` gives each the full width.
 Browser Back returns to the view and query you came from. The page URL
-carries the view, so it can be shared or reloaded.
+carries the view (`view=trace`, the trace IDs in `q`), so it can be shared or reloaded.
 
 ## Aggregate operation view
 

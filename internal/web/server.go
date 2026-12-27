@@ -124,6 +124,12 @@ func New(o Options) http.Handler {
 		instance: newInstance()}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.index)
+	// The page's URLs (internal/pageurl): the page itself reads the rest.
+	for _, mode := range []string{"/app", "/tests"} {
+		mux.HandleFunc("GET "+mode, s.index)
+		mux.HandleFunc("GET "+mode+"/{app}", s.index)
+		mux.HandleFunc("GET "+mode+"/{app}/{name}", s.index)
+	}
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(sub)))
 	mux.HandleFunc("GET /api/session", s.session)
 	mux.HandleFunc("GET /api/events", s.events)

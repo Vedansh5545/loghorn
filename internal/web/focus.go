@@ -2,20 +2,21 @@ package web
 
 import (
 	"context"
+	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
 // focusFor is the focus a request applies: under All apps only the mode it
 // sent (Focus.ForApp); with no focus for a single app, that app's app-mode
-// default (store.DefaultFocus: its default environment and that
-// environment's latest worktree; nil when the app has no records);
+// default (store.DefaultFocus: its default environment, every branch of it;
+// nil when the app has no records);
 // otherwise f, whose mode holds even with no constraints (All environments
 // of that mode). A single app with no focus gets the app-mode default:
 // modeFocus covers test mode. An app of "" is the default app.
@@ -33,8 +34,8 @@ func (s *server) focusFor(ctx context.Context, app string, f *query.Focus) (*que
 }
 
 // modeFocus is focusFor in the mode tests names: with no focus in test
-// mode, the app's default test focus (under All apps, the mode alone), and a
-// focus sent is read in that mode.
+// mode, the app's default test environment (under All apps, the mode alone),
+// and a focus sent is read in that mode.
 func (s *server) modeFocus(ctx context.Context, app string, f *query.Focus, tests bool) (*query.Focus, error) {
 	if !tests {
 		return s.focusFor(ctx, app, f)
@@ -209,22 +210,26 @@ func (s *server) focusLocate(w http.ResponseWriter, r *http.Request) {
 	if res.Candidates == nil {
 		res.Candidates = []store.Candidate{}
 	}
-	writeJSON(w, http.StatusOK, locatedJSON{LocateResult: res, URL: focusURL(res.App, res.Focus)})
+	writeJSON(w, http.StatusOK, locatedJSON{LocateResult: res, URL: focusURL(res.App, pageFocus(res.Step, res.Focus))})
 }
 
-// focusURL is the page's host-less URL for app and f: app, then f's facets
-// in query.Facets order (NULL empty), then mode=tests in test mode.
+// pageFocus is the focus of a locate match (step) as the page's URL carries
+// it: never the repo, and the branch only when the step matched one.
+func pageFocus(step string, f query.Focus) query.Focus {
+	c := maps.Clone(f.Constraints)
+	delete(c, query.FacetRepo)
+	if b, ok := c[query.FacetBranch]; ok && (b == nil || step == store.StepNone || step == store.StepNoBranch) {
+		delete(c, query.FacetBranch)
+	}
+	f.Constraints = c
+	return f
+}
+
+// focusURL is the page's host-less URL for app and f, whose repo no URL
+// carries.
 func focusURL(app string, f query.Focus) string {
-	v := f.Values()
-	var b strings.Builder
-	b.WriteString("/?app=" + url.QueryEscape(app))
-	for _, fc := range query.Facets {
-		if k := string(fc); v.Has(k) {
-			b.WriteString("&" + k + "=" + url.QueryEscape(v.Get(k)))
-		}
-	}
-	if f.Tests {
-		b.WriteString("&mode=tests")
-	}
-	return b.String()
+	p := pageurl.New(app, f.Tests)
+	p.Env = f.Constraints[query.FacetEnv]
+	p.Branch, p.HasBranch = f.Constraints[query.FacetBranch]
+	return p.String()
 }

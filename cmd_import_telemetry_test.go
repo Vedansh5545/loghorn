@@ -160,7 +160,7 @@ func TestImportDirTests(t *testing.T) {
 	e := newServeEnv(t)
 	e.startServe(t)
 	r := e.importRun(t, 0, "-tests", telDir(t))
-	wantStderr(t, r, " as test data in app myapp (import ", "/?mode=tests\n")
+	wantStderr(t, r, " as test data in app myapp (import ", "/tests\n")
 	if app, tests := e.telCounts(t, false), e.telCounts(t, true); app != "0 0 0" || tests != "2 1 2" {
 		t.Errorf("app mode %s, test mode %s; want 0 0 0 and 2 1 2", app, tests)
 	}

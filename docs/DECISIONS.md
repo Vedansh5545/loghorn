@@ -1062,6 +1062,50 @@ or has not yet answered.
 
 ---
 
+## D-061 The worktree leaves the page's header; a Branch row narrows the query
+
+- **Date:** 2026-12-26 · **Status:** Accepted · **Decided by:** user
+- **Decision:** The header is `mode › app › environment`. A Branch row in the
+  Query pane narrows to one branch or to the records without one, sent as the
+  focus's `branch` and applied by Apply. The default is `all`: the page never
+  picks a branch, and the server's default focus is the environment alone.
+  The page reads and writes no `repo`. `query` in a checkout still narrows to
+  that checkout's worktree.
+- **Why:** The header's box was a major mode that the page chose by itself,
+  so it hid every other branch, and every record without one, unasked. With
+  hundreds of worktrees it was also hard to pick from.
+- **Alternatives:** an ordinary filter on `vcs.ref.head.name` with a shortcut
+  to add it (opening a favorite drops it, and its value box doesn't know which
+  branches are recent); keeping the header box, defaulting to All worktrees
+  (still looks like a mode, still can't be searched).
+- **Would reopen it:** a need to choose a repository as well as a branch, or
+  to keep one branch chosen across visits.
+
+## D-062 A page URL names the mode, app and span name in its path
+
+- **Date:** 2026-12-26 · **Status:** Accepted · **Decided by:** user
+- **Decision:** A page URL is
+  `/<app|tests>/<app>[/logs | /<span name>][?env=&branch=&from=&to=&view=&fav=&span=&focus=&q=]`,
+  where `q` holds only the settings that differ from the default favorite's.
+  The span name is a way to write the filter row `name = X`, not a state of
+  its own. `/`, `/app` and `/tests` name no app and open the last one, and
+  each tab keeps its own. Old `/?q=`, `/?app=` and `mode=tests` URLs are not
+  read. `internal/pageurl` and `pageurl.js` are the only code that builds or
+  takes apart these URLs
+  (spec: `docs/superpowers/specs/2026-12-26-page-urls-design.md`).
+- **Why:** The user works with one tab per service, so the mode and app must
+  be visible in the URL and stay with the tab, and the URL must be readable
+  and typable, which one JSON blob was not. A span created on purpose, with
+  its own attributes, is loghorn's equivalent of a Scuba dataset, so its name
+  says what is looked at.
+- **Alternatives:** mode and app in the path with `q` unchanged (smallest, but
+  `q` stays a long blob); no `q` at all, a parameter for every setting
+  (filters would need a syntax for operators, OR and quoting, much work for
+  the part least often edited by hand).
+- **Would reopen it:** a need to name datasets of logs (the path leaves
+  `/logs/<name>` free), to edit filters by hand in the URL, or for old links
+  to keep working.
+
 ## D-063 A GitHub run's artifacts are stored between a start and a finish record
 
 - **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** user (import artifacts, discard duplicates where possible); Claude (the rest)

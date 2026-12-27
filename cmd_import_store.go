@@ -161,9 +161,9 @@ func storedLines(what, appName, after, word string, app, tests sock.ModeCount, a
 	case inApp && inTests:
 		return fmt.Sprintf("loghorn: stored %s in app %s, part of it as test data %s\n", what, appName, after) +
 			fmt.Sprintf("loghorn: app data: %s; web view at %s\n", modePart(app.Records, app.Spans, word), url) +
-			fmt.Sprintf("loghorn: test data: %s; %s; web view at %s\n", modePart(tests.Records, tests.Spans, word), testsQuery, testsURL(url))
+			fmt.Sprintf("loghorn: test data: %s; %s; web view at %s\n", modePart(tests.Records, tests.Spans, word), testsQuery, testsLink(url))
 	case inTests || !inApp && asTests:
-		return fmt.Sprintf("loghorn: stored %s as test data in app %s %s; %s; web view at %s\n", what, appName, after, testsQuery, testsURL(url))
+		return fmt.Sprintf("loghorn: stored %s as test data in app %s %s; %s; web view at %s\n", what, appName, after, testsQuery, testsLink(url))
 	}
 	return fmt.Sprintf("loghorn: stored %s as app %s %s; web view at %s\n", what, appName, after, url)
 }
@@ -184,14 +184,11 @@ func modePart(records, spans int, word string) string {
 func heldIn(app, tests bool, url string) (mode, see string) {
 	switch {
 	case app && tests:
-		return " as app and test data", "; web view at " + url + " and " + testsURL(url)
+		return " as app and test data", "; web view at " + url + " and " + testsLink(url)
 	case tests:
-		return " as test data", "; " + testsQuery + "; web view at " + testsURL(url)
+		return " as test data", "; " + testsQuery + "; web view at " + testsLink(url)
 	case app:
 		return " as app data", "; web view at " + url
 	}
 	return "", ""
 }
-
-// testsURL is the page at url in test mode.
-func testsURL(url string) string { return url + "?mode=tests" }

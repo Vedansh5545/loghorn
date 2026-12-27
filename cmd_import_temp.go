@@ -334,9 +334,9 @@ func serveTemp(t *tempStore, app, tests duckstore.ModeCount, asTests bool, env c
 	switch {
 	case tests == none && !asTests:
 	case app == none:
-		url, flag = testsURL(url), " -tests"
+		url, flag = testsLink(url), " -tests"
 	default:
-		url += " (test data: " + testsURL(url) + ")"
+		url += " (test data: " + testsLink(url) + ")"
 	}
 	fmt.Fprintf(env.stderr, "loghorn: web view at %s\n", url)
 	fmt.Fprintln(env.stderr, "loghorn: query it with")

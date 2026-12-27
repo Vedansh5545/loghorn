@@ -2,7 +2,6 @@ package query
 
 import (
 	"encoding/json"
-	"net/url"
 	"strings"
 	"testing"
 )
@@ -19,15 +18,6 @@ func envFocus(f Focus, env string) Focus {
 // TestFocusOldKeys: env= and env=* are no constraint; env is never NULL;
 // tests is never written; -focus refuses tests=.
 func TestFocusOldKeys(t *testing.T) {
-	if v, _ := FocusFromValues(url.Values{"run": {"all"}, "tests": {"yes"}}); v == nil || v.Env() != "" || v.Tests {
-		t.Errorf("tests=yes: %+v; want app mode, no env", v)
-	}
-	for _, e := range []string{"*", ""} {
-		v, err := FocusFromValues(url.Values{"env": {e}})
-		if _, has := v.Constraints[FacetEnv]; err != nil || v == nil || v.Env() != "" || has {
-			t.Errorf("env=%q: %+v, %v; want no env constraint", e, v, err)
-		}
-	}
 	for _, c := range []struct {
 		js, env string
 		tests   bool
@@ -82,10 +72,6 @@ func TestFocusOldKeys(t *testing.T) {
 		}
 	}
 	f := envFocus(Focus{}, "gcp/staging")
-	vals := f.Values()
-	if vals.Get("env") != "gcp/staging" || vals.Has("tests") || vals.Has("mode") {
-		t.Errorf("Values %v", vals)
-	}
 	if b, err := json.Marshal(f); err != nil || string(b) != `{"env":"gcp/staging"}` {
 		t.Errorf("marshal %s, %v", b, err)
 	}
@@ -95,35 +81,9 @@ func TestFocusOldKeys(t *testing.T) {
 }
 
 // TestFocusLegacyEnvMode: the old modes as environments (env=dev/test,
-// env=dev/app) and tests=only land in their mode with no env constraint,
-// in URL parameters and JSON; the mode is written as mode=tests and
-// "tests":true; -focus refuses the old envs, naming -tests.
+// env=dev/app) and tests=only in a focus's JSON land in their mode with no env
+// constraint; the mode is written as "tests":true; -focus refuses the old envs, naming -tests.
 func TestFocusLegacyEnvMode(t *testing.T) {
-	for _, c := range []struct {
-		q     string
-		tests bool
-		env   string
-	}{
-		{"env=dev/test", true, ""},
-		{"env=dev/app", false, ""},
-		{"tests=only", true, ""},
-		{"mode=tests&env=gcp/staging", true, "gcp/staging"},
-		{"mode=tests", true, ""},
-		{"mode=app", false, ""},
-	} {
-		v, _ := url.ParseQuery(c.q)
-		f, err := FocusFromValues(v)
-		if err != nil || f == nil {
-			t.Errorf("%s: %+v, %v; want a focus", c.q, f, err)
-			continue
-		}
-		if f.Tests != c.tests || f.Env() != c.env {
-			t.Errorf("%s: tests %v env %q; want %v %q", c.q, f.Tests, f.Env(), c.tests, c.env)
-		}
-		if _, has := f.Constraints[FacetEnv]; has != (c.env != "") {
-			t.Errorf("%s: constraints %v", c.q, f.Constraints)
-		}
-	}
 	for _, c := range []struct {
 		js    string
 		tests bool
@@ -147,13 +107,6 @@ func TestFocusLegacyEnvMode(t *testing.T) {
 		t.Errorf("-focus env=gcp/staging: %+v, %v", f, err)
 	}
 	tf := Focus{Tests: true}
-	v := tf.Values()
-	if v.Get("mode") != "tests" || v.Has("tests") {
-		t.Errorf("Values = %v; want mode=tests and no tests key", v)
-	}
-	if back, err := FocusFromValues(v); err != nil || back == nil || !back.Tests {
-		t.Errorf("Values round trip = %+v, %v", back, err)
-	}
 	if b, err := json.Marshal(tf); err != nil || string(b) != `{"tests":true}` {
 		t.Errorf("Marshal = %s, %v", b, err)
 	}

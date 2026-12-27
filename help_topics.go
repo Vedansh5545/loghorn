@@ -21,7 +21,7 @@ var helpTopics = []helpTopic{
 	{"query", "views", "the Trace and Aggregate views of a set of traces: -view, -trace, -sql", viewsHelp},
 	{"query", "favorites", "favorites and field statistics as SQL", favoritesHelp},
 	{"query", "incident", "investigating an incident in SQL, step by step", incidentHelp},
-	{"", "focus", "the focus: app, environment, worktree; one process or one run as a filter", focusHelp},
+	{"", "focus", "the focus: app, environment, branch; one process or one run as a filter", focusHelp},
 	{"", "tests", "test data: a mode apart from app data, -tests on query, ui and here", testsHelp},
 }
 
@@ -315,14 +315,23 @@ subtract from the day to reach back further:
 A range on the time column skips older records unread too.
 `
 
-const focusHelp = `loghorn help focus: the focus: app, environment, worktree; one process or one run as a filter
+const focusHelp = `loghorn help focus: the focus: app, environment, branch; one process or one run as a filter
 
-A focus narrows a query to one app's records in one environment and, within
-it, one worktree (a repo and a branch). ui, query and here fill it from the
-git checkout they run in: the app whose records came from that checkout,
-its most recently active environment, and the checkout's repo and branch;
-query notes it on stderr. 'loghorn here' shows the focus of the current
-directory. A focus is always in one mode, app data or test data (-tests;
+A focus narrows a query to one app's records in one environment and,
+optionally, one branch or one worktree (a repo and a branch). A page URL
+names the mode and app in its path (/app/shop, /tests/shop), and the
+environment and branch as parameters:
+  loghorn query '/app/shop?env=local/dev&branch=main'
+With env= and no branch= it reads every branch, and the records with none.
+With branch= and no env= it reads that branch in every environment, and
+query says so on stderr.
+
+In a git checkout, query reads the checkout's worktree when the URL has no
+env and no branch: the app whose records came from that checkout, its most
+recently active environment, and the checkout's repo and branch; it notes that
+on stderr. ui opens on the checkout's branch or, with nothing from it yet, on
+all branches. 'loghorn here' shows the checkout's match and ui's URL. A
+focus is always in one mode, app data or test data (-tests;
 'loghorn help tests').
 
 query's -focus sets the focus of a URL's query, winning over the URL's own:
@@ -433,10 +442,10 @@ reads one mode, never both. App data is the default; -tests switches
 query, ui and here to test data:
   loghorn ui -tests
   loghorn here -tests
-  loghorn query -tests '/?app=shop&mode=tests&q=…'
-A page link carries its mode (mode=tests), and query refuses a link whose
-mode -tests contradicts, naming the fix. A query that finds nothing says
-on stderr when the other mode has records.
+  loghorn query -tests '/tests/shop?from=1h'
+A page link names its mode in the path (/app/… or /tests/…), and query refuses
+a link whose mode -tests contradicts, naming the fix. A query that finds
+nothing says on stderr when the other mode has records.
 
 What makes a test: a record marks one when it has a key starting test.
 (test.case.name, test.suite.name, or the resource's otel.resource.test.*),
@@ -474,9 +483,6 @@ failed while their latest on the base branch (origin's HEAD of the checkout
 that query runs in, else main) passed.
   loghorn query -tests -sql 'SELECT test, "commit", passed, failed FROM loghorn.flaky_tests ORDER BY failed DESC'
   loghorn query -tests -sql 'SELECT test, branch, failed_at, error, base_passed_at FROM loghorn.test_regressions ORDER BY failed_at DESC'
-
-Older links named the mode as an environment: env=dev/test reads as test
-mode and env=dev/app as app mode, for one more release. -focus refuses both.
 `
 
 const viewsHelp = `loghorn help query views: the Trace and Aggregate views of a set of traces
@@ -493,13 +499,13 @@ union of overlapping child spans, the merge needs the path of span names, and
 a filter or LIMIT that drops spans leaves a tree that looks complete.
 
 A page URL of either view (copied from the address bar) works as is, with no
--view or -trace: 'loghorn query <url>'. A Trace URL names its traces by the
-IDs in its trace_id row; they are read whole, in both modes and every app. An
-Aggregate URL is its query: the range, search, filters, app and focus select
-spans, and the traces holding one are merged, as on the page, in the focus's
-mode. -focus narrows it as it does the other views (and a URL with no focus
-reads this checkout's worktree). At most 1000 traces are merged, the newest;
-stderr says when more matched. A URL in test mode needs -tests.
+-view or -trace: 'loghorn query <url>'. A Trace URL (view=trace) names its
+traces by the IDs in its trace_id row; they are read whole, in both modes and
+every app. An Aggregate URL is its query: the range, search, filters, app and
+focus select spans, and the traces holding one are merged, as on the page, in the focus's
+mode. -focus narrows it as it does the other views (and a URL with no env or
+branch reads this checkout's worktree). At most 1000 traces are merged, the
+newest; stderr says when more matched. A URL in test mode needs -tests.
 
 The set. -trace takes trace IDs separated by commas, spaces or newlines, or
 @file or @- to read them (a list pasted from a log or a ticket works, and so

@@ -4,13 +4,16 @@
 import { drawGraph } from "./graph.js";
 import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
-import { followTraceURL, hideTraces, initTrace, showTraces, traceURLParams } from "./trace.js";
-import { MAX_IDS, aggToFilters, badPrefix, legacyView, normTrace, parseIds, seedTrace } from "./viewstate.js";
+import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
+import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { DEFAULT_FAV, appLabel, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
+import { DEFAULT_FAV, appLabel, exactRange, fillOn, isModified, liveFrom, normalizeFav, pinAt, removeColumn, stableAdaptive, timeSet, unhide } from "./columns.js";
+import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
-import { dropLegacyFocus, testsFromParams } from "./envs.js";
-import { adoptDefault, adoptEnv, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, hideBranchBanner, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
+import { KEYS, lastPlace, memory } from "./lastused.js";
+import { isBranchPath } from "./branches.js";
+import { placeUnder } from "./branchrow.js";
+import { adoptDefault, adoptEnv, applyBranchPick, appliedBranch, branchCarried, branchSettled, clearBranch, currentBranch, emptyText, focus, focusFromPage, focusJSON, focusKey, focusParts, fullTitle, hasFocus, initFocus, loadBranches, loadEnvs, pickBranch, rememberEnv, renderBranches, renderEnvs, setFocusFromURL, shortLocal, shownBranch, syncBranchRow, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -35,8 +38,8 @@ export const state = {
   chart: "line",
   top: 10,
   bucket: "auto",
-  // trace is the Trace view's fixed row, { ids, op }: in q only while the
-  // view is trace (stateQ), kept in memory across other views.
+  // trace is the Trace view's fixed row, { ids, op }: in the URL only while
+  // the view is trace, kept in memory across other views.
   trace: { ids: [], op: "=" },
 };
 
@@ -47,7 +50,6 @@ const ownView = (v) => v === "trace" || v === "aggregate";
 // in Filters for the query's filter rows. Aggregate reads the query's rows.
 const fixedFilters = (v) => v === "trace";
 const SOURCES = ["otel", "log"];
-const CHARTS = ["line", "stacked"];
 const DEFAULT_TOP = 10;
 const TOPS = [5, 10, 20, 50, 100, 500, 1000];
 // DEFAULT_LIMIT and MAX_LIMIT match the server's samples row limits; a limit
@@ -70,12 +72,12 @@ let openFav = null;
 let hiddenOpen = false; // the favorites list's Hidden is expanded
 
 const ALL_APPS = "*";
-const APP_KEY = "loghorn.app"; // localStorage: the last app chosen
-const OLD_APP_KEY = "loghorn.service"; // read once as a fallback (one release)
 const SIDEBAR_KEY = "loghorn.sidebar"; // localStorage: "closed" when the controls are hidden
 let lastResult = null;
 let lastResultKey = ""; // the resultKey() lastResult belongs to
-let urlFocus = null; // the page URL's focus, until the first app takes it (see syncFocusApp)
+let urlFocus = null; // the page URL's focus, until the app takes it (see syncFocusApp)
+let urlApp = ""; // the app of the last place, when the URL asks for it, until chooseApp takes it
+let urlFav = null; // the page URL's favorite, until the app is known (see syncFocusApp)
 let schemaData = null; // {schema, ops} of the mode and app
 
 // el builds an element; text, when given, is set with textContent.
@@ -92,7 +94,16 @@ function showError(msg) {
   b.hidden = false;
 }
 
+// urlNotice is the message on the parts of the page URL that couldn't be read,
+// {text, ran}: it stays up through its first run (ran), whose queries clear
+// the banner as they succeed. The next run drops it (runQuery).
+let urlNotice = null;
+
 function clearError() {
+  if (urlNotice) {
+    showError(urlNotice.text);
+    return;
+  }
   $("error").hidden = true;
   $("error").textContent = "";
 }
@@ -394,7 +405,7 @@ function firstLine(text) {
 // resultKey identifies what a result and a schema belong to: the app, the
 // mode and the focus.
 function resultKey() {
-  return state.app + "|" + state.source + focusParams();
+  return state.app + "|" + state.source + "|" + focusKey();
 }
 
 // appParam is the &app= query parameter of the selected app.
@@ -412,21 +423,15 @@ function schemaURL(source) {
   return "/api/schema?source=" + encodeURIComponent(source) + appParam();
 }
 
-// favParam is the &fav= URL parameter of the open favorite: global:<id>,
-// app:<id> for the selected app, or under All app:<app>:<id>.
-function favParam() {
-  const v = favValue();
-  return v ? "&fav=" + encodeURIComponent(v) : "";
-}
-
-// favValue is favParam's value, "" when no favorite is open.
+// favValue is the URL's fav of the open favorite: global:<id>, app:<id> for
+// the selected app, or under All app:<app>:<id>; "" when none is open.
 function favValue() {
   if (!openFav) return "";
   if (openFav.scope === "app" && state.app === ALL_APPS) return "app:" + openFav.app + ":" + openFav.id;
   return openFav.scope + ":" + openFav.id;
 }
 
-// withView stamps ref (a parsed fav=) with the view on show, the view a
+// withView stamps ref (parseFav's) with the view on show, the view a
 // favorite naming none opened in (see openFav; Trace and Aggregate, views of
 // their own values, read as Samples); null stays null.
 function withView(ref) {
@@ -449,7 +454,8 @@ function parseFav(v) {
   return { scope, app: i === j ? state.app : v.slice(i + 1, j), id };
 }
 
-// stateQ is the q URL parameter of the state, as saveURL writes it.
+// stateQ is the state as rememberState keeps it, for applyQuery to read back;
+// it is never part of a URL.
 function stateQ() {
   // Columns are written as they are: empty means "inferred over the
   // interval".
@@ -462,16 +468,28 @@ function stateQ() {
   return JSON.stringify(full);
 }
 
-// pageURL is the page URL of the state: q, the focus, the open favorite and
-// the Trace view's span and focus.
-function pageURL() {
-  return "?q=" + encodeURIComponent(stateQ()) + focusParams() + favParam() + traceURLParams();
+// currentPage is the page the state shows, for formatPageURL.
+function currentPage() {
+  return { app: state.app, query: state, fav: favValue(), ...focusParts(), ...traceParts() };
 }
 
+// pageURL is the page URL of the state.
+function pageURL() {
+  return formatPageURL(currentPage());
+}
+
+// saveURL writes the state into the URL and remembers it. The URL waits while
+// no app is chosen, while openDefault is replacing the state, and while a
+// branch carried to another place isn't known to exist there: the run that
+// waits for that (runResultsIn) writes it then. Any new reason to skip the
+// write needs a write where that reason ends without its effect too
+// (superseded, failed), or the URL stays on the page left.
 function saveURL() {
-  const q = pageURL();
-  // history.state marks an entry the Trace view pushed (a focus); keep it.
-  if (location.search !== q) history.replaceState(history.state, "", q);
+  if (state.app && !replacing() && !branchCarried()) {
+    const url = pageURL();
+    // history.state marks an entry the Trace view pushed (a focus); keep it.
+    if (location.pathname + location.search !== url) history.replaceState(history.state, "", url);
+  }
   rememberState();
 }
 
@@ -482,17 +500,17 @@ function saveURL() {
 // stays).
 let restoredFav = null;
 
-// rememberState writes the state under stateKey(app, source, mode), so that
-// the next load, or a switch of app, source or mode (App / Tests), can
-// restore it (restoreState). Nothing is written before the app is chosen,
-// or while openDefault is replacing the state.
+// rememberState keeps, for this tab and this browser (lastused.js), the place
+// (app, mode, source), its environment and its query, so that the next load,
+// or a switch of app, source or mode (App / Tests), can return to them.
+// Nothing is written before the app is chosen and has taken the URL's focus
+// (its mode), or while openDefault is replacing the state.
 function rememberState() {
-  if (!state.app || (pendingDefault !== 0 && pendingDefault === defaultSeq)) return;
-  try {
-    localStorage.setItem(stateKey(state.app, state.source, focus.tests), JSON.stringify({ q: stateQ(), fav: favValue() }));
-  } catch {
-    // remembered state is a per-browser convenience only
-  }
+  if (!state.app || urlFocus || replacing()) return;
+  const { app, source } = state;
+  memory.set(KEYS.place, JSON.stringify({ app, tests: focus.tests, source }));
+  rememberEnv(app);
+  memory.set(KEYS.state(app, source, focus.tests), JSON.stringify({ q: stateQ(), fav: favValue() }));
 }
 
 // readState reads the remembered state of app and source in the page's mode:
@@ -500,7 +518,7 @@ function rememberState() {
 // opens instead).
 function readState(app, source) {
   try {
-    const e = JSON.parse(storedState((k) => localStorage.getItem(k), app, source, focus.tests) || "null");
+    const e = JSON.parse(memory.get(KEYS.state(app, source, focus.tests)) || "null");
     const q = e && (typeof e.q === "string" ? JSON.parse(e.q) : e.q);
     if (!q || typeof q !== "object" || Array.isArray(q)) return null;
     return { q, fav: typeof e.fav === "string" ? e.fav : "" };
@@ -508,6 +526,9 @@ function readState(app, source) {
     return null;
   }
 }
+
+// restoring counts the restoreState calls whose query has yet to run.
+let restoring = 0;
 
 // restoreState applies the state remembered for app (the selected one) and
 // source through switchMode, so a newer selection drops its loads. It
@@ -517,7 +538,8 @@ async function restoreState(app, source) {
   if (!app) return false;
   const e = readState(app, source);
   if (!e) return false;
-  const loaded = switchMode(source, Object.assign({}, e.q, { source }));
+  restoring++;
+  const loaded = switchMode(source, Object.assign({}, e.q, { source })).finally(() => restoring--);
   openFav = withView(parseFav(e.fav));
   restoredFav = openFav;
   renderFavList();
@@ -527,35 +549,15 @@ async function restoreState(app, source) {
   return true;
 }
 
-// liveFrom maps a retired From to what it now reads as: this-run (gone with
-// the run macros) is all, so an old link or favorite still opens.
-function liveFrom(from) {
-  return from === "this-run" ? "all" : from;
-}
-
-// OLD_RUNS is the source of an older page's Runs view (gone); fromRuns is
-// what such a q opens: Spans over its app and range, without its runs-only
-// columns, filters and settings.
-const OLD_RUNS = "runs";
-const fromRuns = (q) => ({ app: q.app, service: q.service, range: q.range });
-
-// applyQuery replaces state with q (from the URL or a favorite), filling in
-// defaults for anything missing.
+// applyQuery replaces state with q (from the URL, a favorite or stateQ),
+// filling in defaults for anything missing.
 function applyQuery(q) {
   if (!q || typeof q !== "object") return;
-  if (q.source === OLD_RUNS) q = fromRuns(q);
-  const { trace } = state;
-  Object.assign(state, q);
   // A q without trace (any other view's) keeps the Trace view's row in
   // memory.
-  state.trace = q.trace === undefined ? trace : normTrace(q.trace);
-  delete state.agg; // an older page's Aggregate rows: read into the filters below
-  delete state.stream; // an old link's stream is ignored; the filters say what it held
+  if (q.trace !== undefined) state.trace = normTrace(q.trace);
   state.source = SOURCES.includes(q.source) ? q.source : "otel";
-  // An old link names the app "service" (read for one release); saveURL
-  // then writes it back as app.
-  state.app = typeof q.app === "string" ? q.app : typeof q.service === "string" ? q.service : "";
-  delete state.service; // deliberate: keep through any service→app rename
+  state.app = typeof q.app === "string" ? q.app : "";
   state.search = typeof q.search === "string" ? q.search : "";
   state.range = Object.assign({ from: DEFAULT_FROM, to: "now" }, q.range || {});
   state.range.from = liveFrom(state.range.from);
@@ -563,13 +565,10 @@ function applyQuery(q) {
   state.filters = Array.isArray(q.filters) ? q.filters : [];
   state.columns = Array.isArray(q.columns) ? q.columns : [];
   state.hide = Array.isArray(q.hide) ? q.hide : [];
-  if (typeof q.fill !== "boolean") delete state.fill; // unset: on exactly when nothing is pinned
+  if (typeof q.fill === "boolean") state.fill = q.fill;
+  else delete state.fill; // unset: on exactly when nothing is pinned
   state.view = VIEWS.includes(q.view) ? q.view : "samples";
   if ((state.view === "heatmap" || state.view === "aggregate") && state.source !== "otel") state.view = "samples"; // logs have no durations or root spans
-  // An older page's Aggregate rows (q.agg: name, app, trace IDs) become the
-  // filters, once (saveURL writes no agg); its app is dropped. They were
-  // the view's whole query, so they replace the filters it ignored.
-  if (q.agg !== undefined && state.view === "aggregate") state.filters = aggToFilters(q.agg);
   state.groupBy = Array.isArray(q.groupBy) ? q.groupBy : [];
   state.aggregates = Array.isArray(q.aggregates) ? q.aggregates : [];
   state.plot = q.plot && typeof q.plot === "object" && q.plot.op ? q.plot : { op: "count" };
@@ -578,30 +577,25 @@ function applyQuery(q) {
   state.chart = CHARTS.includes(q.chart) ? q.chart : "line";
   state.top = Number.isInteger(q.top) && q.top > 0 ? q.top : DEFAULT_TOP;
   state.limit = validLimit(q.limit) ? q.limit : 0;
-  delete state.offset; // a batch offset is never part of a saved query
   applyCarry();
 }
 
-// carry is a view and its rows, { view, values }, kept while the state is
-// replaced (applyCarry): the Trace view's row through a switch of app or
-// mode (App / Tests), since a trace shows both modes and every app, and a
-// legacy trace= or agg= URL's view through the start (for Aggregate, values
-// are the filters its name became).
+// carry is the Trace view's row while the state is replaced by a switch of app
+// or mode (App / Tests), since a trace shows both modes and every app
+// (applyCarry keeps the view and the row); null when nothing is carried.
 let carry = null;
 
 function applyCarry() {
   if (!carry) return;
-  if (carry.view === "aggregate" && state.source !== "otel") return; // Aggregate is Spans only
-  state.view = carry.view;
-  if (carry.view === "trace") state.trace = carry.values;
-  else state.filters = carry.values.map((f) => ({ ...f, values: f.values.slice() }));
+  state.view = "trace";
+  state.trace = carry;
 }
 
 // keepingTrace runs fn, a switch of app or mode, keeping the Trace view and
 // its IDs through it when it is on show.
 async function keepingTrace(fn) {
   if (state.view !== "trace") return fn();
-  const mine = { view: "trace", values: { ...state.trace, ids: state.trace.ids.slice() } };
+  const mine = { ...state.trace, ids: state.trace.ids.slice() };
   carry = mine;
   try {
     return await fn();
@@ -610,50 +604,49 @@ async function keepingTrace(fn) {
   }
 }
 
-// urlHadQuery is whether the page loaded with a q: the URL's state wins over
-// the remembered one (see start).
-let urlHadQuery = false;
+// readLocation is the page the address bar names. The parts of it that can't
+// be read are at their defaults, and the error banner names them (urlNotice).
+function readLocation() {
+  const { page, errors } = parsePageURL(location.pathname, location.search) ||
+    { page: { last: true }, errors: ["can't read the path of the URL"] };
+  urlNotice = errors.length ? { text: errors.join("; "), ran: false } : null;
+  if (urlNotice) showError(urlNotice.text);
+  return page;
+}
 
-// loadURL reads the query (q), the open favorite and the focus from the
-// page URL. A top-level app= (the URL ui and locate open, which has no q)
-// names the app when q names none. An older page's focus keys (run, at,
-// tests, host, commit, service beside app, env dev/app or dev/test) are
-// dropped from the URL (dropLegacyFocus); tests=only and env=dev/test
-// become mode=tests.
+// opensLast: a page that asks for the last query (/, or /app or /tests with
+// nothing else). Any other is complete: what it leaves out is at its default.
+const opensLast = (page) => page.last || (!page.app && page.bare);
+
+// pageFav is the favorite a complete page names, the default built-in when it
+// names none; null for none open. The page's app and view must be in the
+// state already.
+function pageFav(page) {
+  return withView(parseFav(page.fav ?? "global:" + DEFAULT_FAV[page.query.source]));
+}
+
+// enterLast puts the page at the last place, for a page that opensLast: its
+// source, its mode unless the URL gives one, and its app, which chooseApp
+// takes. The query is a placeholder until start restores the remembered one.
+function enterLast(page) {
+  const place = lastPlace(memory);
+  urlApp = place.app;
+  urlFocus = { tests: page.last ? place.tests : page.tests, constraints: {} };
+  applyQuery(defaultQuery(place.source));
+}
+
+// loadURL reads the page URL into the state, as far as it goes: the focus and
+// the favorite wait for the app (syncFocusApp). It returns the page, for start.
 function loadURL() {
-  const p = new URLSearchParams(location.search);
-  urlFocus = focusFromParams(p);
-  const tests = testsFromParams(p);
-  if (dropLegacyFocus(p)) {
-    if (tests) p.set("mode", "tests");
-    const s = p.toString();
-    history.replaceState(history.state, "", (s ? "?" + s : location.pathname) + location.hash);
+  const page = readLocation();
+  if (opensLast(page)) {
+    enterLast(page);
+  } else {
+    urlFocus = focusFromPage(page);
+    applyQuery({ ...page.query, app: page.app });
+    urlFav = page;
   }
-  const raw = p.get("q");
-  urlHadQuery = !!raw;
-  let q = null;
-  if (raw) {
-    try {
-      q = JSON.parse(raw);
-      applyQuery(q);
-      openFav = withView(parseFav(p.get("fav")));
-    } catch {
-      showError("ignoring an unreadable query in the URL");
-    }
-  }
-  // An older page's trace=/span= or agg=/aggapp= opens the Trace or
-  // Aggregate view, unless q names one of them already: the older page wrote
-  // q.view too ("samples" by default), and this page writes span= only with
-  // q.view "trace", never trace= or agg=. With no q, the state restored or
-  // opened at start keeps it (carry). span and focus stay URL parameters.
-  const legacy = legacyView(p);
-  if (legacy && !(q && typeof q === "object" && ownView(q.view))) {
-    const c = { view: legacy.view, values: legacy.view === "trace" ? legacy.trace : legacy.filters };
-    carry = c;
-    applyCarry();
-    if (raw) carry = null; // the URL's q is the state: nothing replaces it
-  }
-  if (!state.app && p.get("app")) state.app = p.get("app");
+  return page;
 }
 
 // ---- query bar ----
@@ -664,14 +657,6 @@ function localInputValue(iso) {
   if (isNaN(d.getTime())) return "";
   return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" +
     pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + "." + pad(d.getMilliseconds(), 3);
-}
-
-// AGO matches a relative From such as 24m, 3.7h, 1d or 1d12h, as the
-// server's query.ParseAgo reads it.
-const AGO = /^\s*(?:(?:\d+\.?\d*|\.\d+)(?:ms|s|m|h|d|w))+\s*$/i;
-
-function isAgo(v) {
-  return typeof v === "string" && AGO.test(v) && /[1-9]/.test(v);
 }
 
 function syncRangeControl(which, value, presets) {
@@ -698,28 +683,18 @@ function syncRangeControl(which, value, presets) {
 const FROM_PRESETS = ["15m", "1h", "24h", "all"];
 const TO_PRESETS = ["now"];
 
-// checkoutStart is the chosen worktree and the time of its first record
-// ({name, first}), or null under All worktrees or when it has no time.
-function checkoutStart() {
-  const w = currentWorktree();
-  const first = w && timeSet(w.first);
-  if (!first) return null;
-  const v = w.values || {};
-  return { first, name: v.branch || v.repo || "this worktree" };
-}
-
-// syncCheckout enables From's "since this checkout began" when a worktree
-// is chosen, and names the worktree and time in its title.
-function syncCheckout() {
-  const opt = document.querySelector('#from option[value="checkout"]');
-  if (!opt) return;
-  const t = checkoutStart();
-  opt.disabled = !t;
-  opt.title = t ? t.name + ", first record " + t.first : "choose a worktree first";
+// syncBranchStart enables From's "since this branch began" when the applied
+// branch has a first record, and names the branch and time in its title.
+function syncBranchStart() {
+  const opt = document.querySelector('#from option[value="branch"]');
+  const b = currentBranch();
+  const first = b ? timeSet(b.first) : "";
+  opt.disabled = !first;
+  opt.title = first ? b.value + ", first record " + first : "choose a branch first";
 }
 
 function syncBar() {
-  syncCheckout();
+  syncBranchStart();
   syncMode();
   renderApps();
   renderFavList();
@@ -741,11 +716,12 @@ function rangeChanged(which) {
     agoChanged(which);
     return;
   }
-  if (which === "from" && sel.value === "checkout") {
-    const t = checkoutStart();
-    if (t) {
-      state.range.from = t.first;
-      syncRangeControl("from", t.first, FROM_PRESETS);
+  if (which === "from" && sel.value === "branch") {
+    const b = currentBranch();
+    const first = b ? timeSet(b.first) : "";
+    if (first) {
+      state.range.from = first;
+      syncRangeControl("from", first, FROM_PRESETS);
       markPending(true);
     } else {
       syncRangeControl("from", state.range.from || DEFAULT_FROM, FROM_PRESETS);
@@ -811,15 +787,11 @@ function wireBar() {
     $("fav-filter").value = "";
     renderFavList();
   });
-  $("focus-banner-hide").addEventListener("click", hideBranchBanner);
   $("fav-hidden").addEventListener("click", () => {
     hiddenOpen = !hiddenOpen;
     renderFavList();
   });
   $("from").addEventListener("change", () => rangeChanged("from"));
-  $("from").addEventListener("mousedown", syncCheckout);
-  $("worktree").addEventListener("change", syncCheckout);
-  new MutationObserver(syncCheckout).observe($("worktree"), { childList: true });
   wireCopyLink();
   $("to").addEventListener("change", () => rangeChanged("to"));
   $("from-custom").addEventListener("change", () => customChanged("from"));
@@ -869,6 +841,7 @@ function syncView() {
   for (const s of document.querySelectorAll("[data-views]")) {
     s.hidden = !s.dataset.views.split(" ").includes(state.view);
   }
+  syncBranchRow(state.view);
   syncSortRow();
   $("table").hidden = state.view === "graph";
   $("graph").hidden = state.view !== "graph";
@@ -900,8 +873,8 @@ function setView(v) {
   runQuery();
 }
 
-// traceOpts is the {span, focus} openView asks the next Trace load for;
-// null: the page URL's.
+// traceOpts is the {span, focus} openView or followURL asks the next Trace load for;
+// null: the page URL's (urlSpanFocus).
 let traceOpts = null;
 
 // openView switches to view ("trace" or "aggregate") with its values (a
@@ -918,10 +891,10 @@ function openView(view, values, { push = true, span = "", focus = "" } = {}) {
     traceOpts = { span, focus };
   } else {
     const name = values && typeof values.name === "string" ? values.name : "";
-    state.filters = aggToFilters({ name });
+    state.filters = name ? [{ field: "name", op: "=", values: [name] }] : [];
     rebuildTriples();
   }
-  if (push) history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
+  if (push) history.pushState(null, "", location.href); // runQuery's saveURL writes the new URL into it
   syncView();
   runQuery();
 }
@@ -930,12 +903,6 @@ function openView(view, values, { push = true, span = "", focus = "" } = {}) {
 function setTraceIds(ids) {
   state.trace = normTrace({ ids, op: "=" });
   drawViewFilters();
-}
-
-// urlSpanFocus is the page URL's span and focus, for a Trace load.
-function urlSpanFocus() {
-  const p = new URLSearchParams(location.search);
-  return { span: p.get("span") || "", focus: p.get("focus") || "" };
 }
 
 // ---- view filters ----
@@ -1121,7 +1088,7 @@ const heatCount = (h, ti, bi) => ((h.counts && h.counts[ti]) || [])[bi] || 0;
 // it (range, filters, search, bucket, app, focus) clears the selection.
 function heatKey() {
   const { source, app, range, filters, search, bucket } = state;
-  return JSON.stringify({ source, app, range, filters, search, bucket, focus: focusParams() });
+  return JSON.stringify({ source, app, range, filters, search, bucket, focus: focusKey() });
 }
 
 // findHeatCell is the {ti, bi} of h with bucket start and band edges c, or
@@ -1263,6 +1230,7 @@ function listQuery() {
 // loadHeatList runs the active tab's list query. A newer list load (another
 // cell, tab or heatmap) or a newer query drops its answer.
 async function loadHeatList() {
+  if (branchCarried()) return; // the run that waits for the branch lists again
   const mine = ++listSeq;
   moreSeq++; // a Load next on its way belongs to the old list
   const q0 = querySeq;
@@ -1379,10 +1347,10 @@ async function runHeatmapQuery(mine, owners) {
   moreSeq++;
   try {
     const sent = JSON.stringify(request(state));
-    const focusKey = resultKey();
+    const focusSent = resultKey();
     const r = await api("POST", "/api/query", request(state));
     if (!live()) return;
-    if (focusKey !== resultKey()) return runResults(); // the focus changed meanwhile
+    if (focusSent !== resultKey()) return runResults(); // the focus changed meanwhile
     renderHeatmapResult(r, key, keep);
     shownRequest = sent;
   } catch (err) {
@@ -1417,56 +1385,43 @@ async function loadSession() {
 
 // ---- mode, app and favorites list ----
 
-function storedApp() {
-  try {
-    return localStorage.getItem(APP_KEY) || localStorage.getItem(OLD_APP_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-
-function storeApp(app) {
-  try {
-    localStorage.setItem(APP_KEY, app);
-  } catch {
-    // the last app is a per-browser convenience only
-  }
-}
-
 // rangeQuery is the &source=&from=&to= of the mode and range.
 function rangeQuery(source = state.source) {
   return "source=" + encodeURIComponent(source) +
     "&from=" + encodeURIComponent(state.range.from || DEFAULT_FROM) + "&to=" + encodeURIComponent(state.range.to || "now");
 }
 
-// testsParam is "&tests=1" in test mode: the URL's mode until the first app
+// testsParam is "&tests=1" in test mode: the URL's mode until the app
 // takes the URL's focus (syncFocusApp), then the focus's.
 function testsParam() {
   return (urlFocus ? urlFocus.tests : focus.tests) ? "&tests=1" : "";
 }
 
-// chooseApp picks the app when the URL named none, from the apps of the
-// mode (testsParam): with exactly one app in the interval, that one; else
-// the last one used in this browser; else the one with the most records.
-// With no records and nothing stored the choice waits for the next refresh.
+// chooseApp picks the app when the URL named none: the last one used, in this
+// tab or else in this browser; else, of the mode's apps in the interval
+// (testsParam), the one with the most records. With no records and nothing
+// remembered the choice waits for the next refresh.
 async function chooseApp() {
   if (state.app) return;
-  const data = await api("GET", "/api/apps?" + rangeQuery() + testsParam());
-  const appList = Array.isArray(data.apps) ? data.apps : [];
-  if (appList.length === 1) {
-    state.app = appList[0].key;
+  const last = urlApp || lastPlace(memory).app;
+  urlApp = "";
+  if (last) {
+    state.app = last;
     return;
   }
+  const data = await api("GET", "/api/apps?" + rangeQuery() + testsParam());
+  if (state.app) return; // Back or Forward to an entry naming one, meanwhile
+  const appList = Array.isArray(data.apps) ? data.apps : [];
   const top = appList.reduce((a, b) => (!a || b.count > a.count ? b : a), null);
-  state.app = storedApp() || (top ? top.key : "");
+  state.app = top ? top.key : "";
 }
 
 let listsSeq = 0;
 
 // loadLists fetches the app's environments first and adopts one (so the
 // rest load in it), then the apps of the mode and range, the favorites of
-// the mode, app and range (uncounted) and the worktrees, and redraws the
-// header and the favorites list; the favorites' counts follow once no
+// the mode, app and range (uncounted) and the branches, and redraws the
+// header, the Branch row and the favorites list; the favorites' counts follow once no
 // query is in flight (maybeFavCounts), so a query never waits for them nor
 // shares DuckDB with them. It returns false when
 // a newer call superseded this one (its answer is dropped).
@@ -1477,26 +1432,18 @@ async function loadLists() {
   const e = await loadEnvs(app, mine);
   if (mine !== listsSeq || e === null) return false;
   // The key a result drawn so far belongs to; with no focus yet, the
-  // server's default (its default env, the latest worktree) in app mode,
-  // the mode alone in test mode.
+  // server's default (its default env) in app mode, the mode alone in test
+  // mode.
   const before = resultKey();
   const envChanged = adoptEnv(app, e);
-  let w0 = null;
-  let adopted = false;
-  if (needsDefault(app)) {
-    // No focus yet, or only the env adoptEnv just made: name the latest
-    // worktree of that env before the favorites load, so they
-    // count the focus the page shows.
-    w0 = await loadWorktrees(app, mine);
-    if (mine !== listsSeq || w0 === null) return false;
-    adopted = adoptDefault(app, w0);
-  }
-  const [a, f, w] = await Promise.all([
+  adoptDefault(app); // before the favorites load, so they count the focus the page shows
+  const adopted = resultKey(); // a carried branch may still go, once the branches are in
+  const [a, f, b] = await Promise.all([
     api("GET", "/api/apps?" + rangeQuery() + testsParam()),
     api("GET", "/api/favorites?" + favQuery() + "&counts=0"),
-    w0 || loadWorktrees(app, mine),
+    loadBranches(app, mine),
   ]);
-  if (mine !== listsSeq || w === null) return false;
+  if (mine !== listsSeq || b === null) return false;
   apps = a && Array.isArray(a.apps) ? a.apps : [];
   favs = f && Array.isArray(f.favorites) ? f.favorites : [];
   // A remembered favorite since deleted closes; its query stays.
@@ -1507,22 +1454,25 @@ async function loadLists() {
     }
     restoredFav = null;
   }
-  // With no focus in app mode the server applied its default, its default
-  // env and the most recently active worktree; the page now names it, and a
-  // result already drawn for the default belongs to the adopted focus too.
+  // With no focus in app mode the server applied its default env; the page
+  // now names it, and a result already drawn for the default belongs to the
+  // adopted focus too.
   // An env the requests did not carry (an old or retired one, or test
   // mode's default, which requests carry only once adopted) means a result
   // drawn so far is of another focus: run again.
-  if (before !== resultKey()) {
-    if (!envChanged && lastResultKey === before) lastResultKey = resultKey();
+  if (before !== adopted) {
+    if (!envChanged && lastResultKey === before) lastResultKey = adopted;
     saveURL();
   }
-  // A query still on its way reruns itself (runResults); an openDefault in
-  // progress runs its own.
-  const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey() && !(pendingDefault !== 0 && pendingDefault === defaultSeq);
+  // A query still on its way reruns itself (runResults); an openDefault or a
+  // restoreState in progress runs its own; and a run that waited for the
+  // branch, or already asks for this focus, is the rerun.
+  const runs = restoring > 0 || replacing() ||
+    (liveRun !== null && (liveRun.key === "" || liveRun.key === resultKey()));
+  const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey() && !runs;
   renderApps();
   renderEnvs(app, e);
-  renderWorktrees(app, w);
+  renderBranches(app, b);
   renderFavList();
   if (rerun) runQuery();
   favCountsFor = mine;
@@ -1598,13 +1548,17 @@ async function loadFavCounts(mine) {
   renderFavList();
 }
 
-// syncFocusApp gives the focus to the selected app when it belongs to
-// another: the URL's focus for the first app, else the app's remembered one,
-// else none (the server's default, adopted when the worktrees load).
+// syncFocusApp gives the focus to the selected app: the URL's focus when one
+// waits for the app, else, when the focus belongs to another app, the app's
+// remembered one, else none (the server's default, adopted when the
+// environments load). The URL's favorite, which may name the app, opens too.
 function syncFocusApp() {
   if (!state.app) return;
-  useFocusFor(state.app, urlFocus);
+  const f = urlFocus;
   urlFocus = null;
+  if (!useFocusFor(state.app, f) && f) setFocusFromURL(state.app, f);
+  if (urlFav && !openFav) openFav = pageFav(urlFav);
+  urlFav = null;
 }
 
 // focusChanged follows a focus the user picked: the URL, the counts and
@@ -1626,33 +1580,47 @@ async function modeChanged() {
   });
 }
 
-// syncNoRecords shows, when a result is empty, a note: when the focus has
-// no records at all (result.streamTotal 0), what it looks at (emptyText);
-// else the selected app, in bold, and one way out: clear the
-// search when there is one, else switch to the other mode.
+// syncNoRecords shows, when a result is empty, a note: with a branch applied,
+// what it looks at (emptyText) and the ways out, all branches and, when there
+// is a search, clearing it; when the focus has no records at all
+// (result.streamTotal 0), what it looks at; else the selected app, in bold,
+// and one way out: clear the search when there is one, else switch to the
+// other mode.
 function syncNoRecords(empty, result) {
   const note = $("no-records");
   note.hidden = !empty;
   if (!empty) return;
+  const way = (text, go) => {
+    const b = el("button", "link inline-link", text);
+    b.type = "button";
+    b.addEventListener("click", go);
+    return b;
+  };
+  const clear = () => {
+    const b = way("Clear the search", clearSearch);
+    b.title = "search: " + state.search;
+    return b;
+  };
+  if (appliedBranch() !== undefined) {
+    const all = way("Show all branches", () => {
+      clearBranch();
+      runQuery();
+    });
+    note.replaceChildren(emptyText(), " · ", all, ...(state.search ? [" · ", clear()] : []));
+    return;
+  }
   if (hasFocus() && result && result.streamTotal === 0) {
     note.replaceChildren(emptyText());
     return;
   }
   const label = appLabel(state.app);
   const found = ["No records found", ...(label ? [" in ", el("strong", "", label)] : []), "."];
-  const link = el("button", "link inline-link");
-  link.type = "button";
   if (state.search) {
-    link.textContent = "Clear the search";
-    link.title = "search: " + state.search;
-    link.addEventListener("click", clearSearch);
-    note.replaceChildren(...found, " ", link, "?");
+    note.replaceChildren(...found, " ", clear(), "?");
     return;
   }
   const other = state.source === "otel" ? "log" : "otel";
-  link.textContent = other === "log" ? "Logs" : "Spans";
-  link.addEventListener("click", () => setMode(other));
-  note.replaceChildren(...found, " Switch to ", link, "?");
+  note.replaceChildren(...found, " Switch to ", way(other === "log" ? "Logs" : "Spans", () => setMode(other)), "?");
 }
 
 // clearSearch empties the search box and runs the query without it.
@@ -1933,7 +1901,8 @@ async function deleteFav(f, confirmIt) {
 // normalization, so a favorite just opened never reads as modified.
 async function openFavorite(f, { push = true } = {}) {
   defaultSeq++; // a Reset still waiting for its list must not replace this favorite
-  if (push) history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
+  dropRuns(); // before the push: a run still waiting would write into the entry left
+  if (push) history.pushState(null, "", location.href); // runQuery's saveURL writes the new URL into it
   // A favorite opened in Trace or Aggregate opens in its own view, else
   // Samples.
   const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range), view: ownView(state.view) ? "samples" : state.view };
@@ -1945,7 +1914,6 @@ async function openFavorite(f, { push = true } = {}) {
   state.app = prev.app;
   if (f.scope === "app" && f.app && prev.app === ALL_APPS) {
     state.app = f.app;
-    storeApp(f.app);
     syncReadOnly();
   }
   openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id, view: prev.view };
@@ -1962,12 +1930,14 @@ async function openFavorite(f, { push = true } = {}) {
 
 let defaultSeq = 0;
 // pendingDefault is the defaultSeq of an openDefault still waiting for its
-// list: until its favorite applies, the state is a placeholder and
-// rememberState writes nothing. Both start at 0, so the test must also
+// list: until its favorite applies, the state is a placeholder, and
+// saveURL and rememberState write nothing. Both start at 0, so the test must also
 // check pendingDefault !== 0 (else it holds before any openDefault), and
 // openDefault clears it in a finally, so a superseded or failed load can't
 // leave it set.
 let pendingDefault = 0;
+// replacing: an openDefault is still to replace the state.
+const replacing = () => pendingDefault !== 0 && pendingDefault === defaultSeq;
 
 // openDefault opens the default built-in of source (All spans, All logs)
 // once the favorites list is in, in place unless push. With no such
@@ -1980,8 +1950,13 @@ async function openDefault(source, { push = false } = {}) {
     return await openDefaultIn(source, push, mine);
   } finally {
     // However this call ends (superseded, failed, done), the state is no
-    // longer its placeholder.
-    if (pendingDefault === mine) pendingDefault = 0;
+    // longer its placeholder. When nothing replaced the state (a newer list
+    // load took over, or the load failed), the page shows it as it is: write
+    // what saveURL skipped.
+    if (pendingDefault === mine) {
+      pendingDefault = 0;
+      if (mine === defaultSeq) saveURL();
+    }
   }
 }
 
@@ -1994,7 +1969,7 @@ async function openDefaultIn(source, push, mine) {
     await openFavorite(f, { push });
     return true;
   }
-  if (push) history.pushState(null, "", location.search);
+  if (push) history.pushState(null, "", location.href);
   pendingDefault = 0;
   state.source = source;
   resetQueryParts(); // no columns and fill unset: fill on
@@ -2017,6 +1992,7 @@ async function openDefaultIn(source, push, mine) {
 async function setMode(src) {
   if (src === state.source || !SOURCES.includes(src)) return;
   rememberState();
+  dropRuns();
   if (await restoreState(state.app, src)) return;
   enterMode(src);
   await openDefault(src);
@@ -2048,6 +2024,8 @@ function enterMode(src, q) {
 // switchMode is enterMode plus the list and schema loads. It returns false
 // when a newer selection superseded the schema load; a default still
 // waiting for its list (openDefault) is superseded too.
+// A caller sets openFav in the same tick, with no await between: the list
+// load's saveURL may write the new state with the old favorite otherwise.
 function switchMode(src, q) {
   defaultSeq++;
   enterMode(src, q);
@@ -2055,52 +2033,58 @@ function switchMode(src, q) {
   return loadSchema();
 }
 
-// followURL follows Back or Forward to an entry in another mode, or to an
-// entry of this mode with another query or favorite (a favorite opened, a
-// view opened from a link): the URL's query, favorite and focus replace the
-// page's. Between entries of one trace (a focus on one of its spans) only
-// the span and focus follow.
+let followSeq = 0; // the newest followURL; an older one still choosing an app is dropped
+
+// followURL follows Back or Forward to an entry of another page: its app,
+// mode, environment, branch, query and favorite replace the page's, and an
+// environment it leaves out is filled in as on a load. Between entries of one
+// trace (a focus on one of its spans) only the span and focus follow. An entry
+// that names no app is followed as a load is.
 async function followURL() {
-  const p = new URLSearchParams(location.search);
-  let q = {};
-  try {
-    q = JSON.parse(p.get("q") || "{}") || {};
-  } catch {
-    // an unreadable q reads as Spans
+  const page = readLocation();
+  const mine = ++followSeq;
+  const whole = (p) => formatPageURL({ ...p, span: "", focus: "" });
+  const picked = shownBranch() !== appliedBranch(); // a pick still waiting goes with the entry left
+  if (!page.last && !picked && whole(page) === whole(currentPage())) {
+    if (state.view === "trace") followTraceURL();
+    return;
   }
-  if (q.source === OLD_RUNS) q = fromRuns(q); // an entry of an older page's Runs view
-  const src = SOURCES.includes(q.source) ? q.source : "otel";
-  if (src === state.source) {
-    const tests = !!focusFromParams(p)?.tests;
-    if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue() && tests === focus.tests) {
-      if (state.view === "trace") followTraceURL();
-      return;
-    }
+  dropRuns(); // before the focus changes: a run waiting for a carried branch would write this entry's URL
+  urlFav = null;
+  urlApp = "";
+  if (opensLast(page)) {
+    enterLast(page);
+    return start(page);
   }
-  // An entry of another app (Back past an app favorite opened under All)
-  // returns to that app, so its query is not remembered under this one.
-  if (typeof q.app === "string" && q.app && q.app !== state.app) {
-    state.app = q.app;
-    storeApp(q.app);
-    syncReadOnly();
-    syncFocusApp();
+  urlFocus = focusFromPage(page);
+  if (!page.app) {
+    state.app = "";
+    await chooseApp();
+    if (mine !== followSeq) return;
+  } else if (page.app !== state.app) {
+    // Set first, so the entry's query is not remembered under the app left.
+    state.app = page.app;
   }
-  setFocusFromURL(state.app, focusFromParams(p));
-  if (!(await switchMode(src, Object.assign({}, q, { source: src })))) return;
-  openFav = withView(parseFav(p.get("fav")));
+  syncReadOnly();
+  syncFocusApp();
+  const { query } = page;
+  traceOpts = query.view === "trace" ? { span: page.span, focus: page.focus } : null;
+  const loaded = switchMode(query.source, query);
+  openFav = pageFav(page);
   renderFavList();
+  if (!(await loaded)) return;
   rebuildExplore();
   runQuery();
 }
 
-// setApp switches the app and remembers it in this browser. In Spans and
-// Logs the state is kept per app (rememberState): the old app's is kept,
-// the new app's returns, or the mode's default built-in opens.
+// setApp switches the app. In Spans and Logs the state is kept per app
+// (rememberState): the old app's is kept, the new app's returns, or the
+// mode's default built-in opens.
 async function setApp(app) {
   if (app === state.app) return;
   rememberState();
+  dropRuns();
   state.app = app;
-  storeApp(app);
   syncReadOnly();
   await keepingTrace(async () => {
     if (await restoreState(app, state.source)) return;
@@ -2154,21 +2138,44 @@ function aggLinked(node, cell) {
 // selects its span there); else it returns node as it is.
 function traceLinked(node, cell, path, row) {
   if (path === "name" && state.source === "otel" && row && row.spanRoot) return aggLinked(node, cell);
+  if (isBranchPath(path)) return branchLinked(node, cell);
   const isTrace = TRACE_PATHS.has(path);
   if (!isTrace && !SPAN_PATHS.has(path)) return node;
   const v = cell && !cell.bad ? cell.v : undefined;
   if (typeof v !== "string" || !v.trim()) return node;
+  return cellLink(node, isTrace ? "open this trace" : "open this span in its trace", () => {
+    if (isTrace) openView("trace", { ids: [v], op: "=" });
+    else openView("trace", { ids: [], op: "=" }, { span: v });
+  });
+}
+
+// cellLink wraps node, a rendered cell, in a link that does go.
+function cellLink(node, title, go) {
   const a = el("a", "trace-link");
   a.href = "#";
-  a.title = isTrace ? "open this trace" : "open this span in its trace";
+  a.title = title;
   a.append(node);
   a.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation(); // not the row's detail toggle
-    if (isTrace) openView("trace", { ids: [v], op: "=" });
-    else openView("trace", { ids: [], op: "=" }, { span: v });
+    go();
   });
   return a;
+}
+
+// branchLinked wraps node, the rendered branch cell, in a link that picks its
+// branch in the Branch row (none: the records without one), as a pick there:
+// it waits for Apply, so the row is brought into view. An unset cell of a
+// record (not a group) and any cell under All apps, which has no Branch row,
+// stay as they are.
+function branchLinked(node, cell, none = false) {
+  const v = cell && !cell.bad ? cell.v : undefined;
+  if (state.app === ALL_APPS || !(none || (typeof v === "string" && v))) return node;
+  return cellLink(node, none ? "show only records without a branch" : "show only this branch", () => {
+    pickBranch(none ? null : v);
+    setSidebar(true);
+    setRail("query");
+  });
 }
 
 function cellNode(row, cell, col) {
@@ -2299,7 +2306,8 @@ function renderTable(result) {
       const td = el("td", NUMERIC.has(c.type) ? "num" : "");
       const cell = row.cells[i];
       if (c.group && (!cell || cell.v === null || cell.v === undefined) && !(cell && cell.bad)) {
-        td.append(el("span", "muted", "(empty)"));
+        const none = el("span", "muted", "(empty)");
+        td.append(isBranchPath(c.path) ? branchLinked(none, cell, true) : none);
       } else {
         // The error-rate metric is a fraction shown as a percentage; a group-by
         // column that happens to be named error_rate is the user's data.
@@ -2460,7 +2468,7 @@ let moreSeq = 0;
 
 async function loadBatch(next) {
   const base = lastResult;
-  if (!base || (base.view && base.view !== "samples") || groupedList()) return;
+  if (!base || (base.view && base.view !== "samples") || groupedList() || branchCarried()) return;
   const offset = next ? (base.offset || 0) + base.rows.length : 0;
   const q0 = querySeq;
   const l0 = listSeq;
@@ -2966,7 +2974,8 @@ let shownRequest = ""; // the request (JSON) of the results on screen
 // Apply commits it) and turns Apply green (markPending). Apply, Enter in a
 // text box, or any other run of the query takes every pending change.
 // pendingRange: From or To changed, so the lists and an open aggregate
-// must follow too.
+// must follow too. A branch picked in the Branch row waits in focus.js
+// (applyBranchPick).
 let pendingRange = false;
 
 function markPending(ranged = false) {
@@ -2975,11 +2984,13 @@ function markPending(ranged = false) {
 }
 
 // runQuery runs the query (or the Trace or Aggregate view) with the state
-// as it is, which takes any pending change. After a new range the lists
-// follow it.
+// as it is, which takes any pending change. After a new range or branch
+// the lists follow it.
 export async function runQuery() {
-  const ranged = pendingRange;
+  const ranged = applyBranchPick() || pendingRange;
   pendingRange = false;
+  if (urlNotice && urlNotice.ran) urlNotice = null;
+  else if (urlNotice) urlNotice.ran = true;
   $("run-query").classList.remove("pending");
   if (ranged) reloadLists();
   return runResults();
@@ -2989,18 +3000,33 @@ export async function runQuery() {
 // favorites' counts wait for none (maybeFavCounts), so their scans never
 // slow the rows the user is waiting for.
 let resultsInFlight = 0;
+// liveRun is the newest runResults call not yet settled, null for none: key
+// is the focus (resultKey) it asks for, "" until a carried branch is settled.
+let liveRun = null;
 
 async function runResults() {
   resultsInFlight++;
+  const run = { key: "" };
+  liveRun = run;
   try {
-    return await runResultsIn();
+    return await runResultsIn(run);
   } finally {
     resultsInFlight--;
+    if (liveRun === run) liveRun = null;
     maybeFavCounts();
   }
 }
 
-let resolveSeq = 0; // the newest runResultsIn; an older prefix resolution is dropped
+let resolveSeq = 0; // the newest runResultsIn; an older one still waiting (a carried branch, prefixes) is dropped
+
+// dropRuns drops the runs still out before the app, the mode or the history
+// entry changes: the change runs its own query, and an older run would run
+// the old query for the new focus.
+function dropRuns() {
+  resolveSeq++;
+  querySeq++;
+  liveRun = null;
+}
 
 // resolvedTrace is the Trace row v ({ ids, op }) ready to load: with op
 // "starts" its prefixes resolved to trace IDs, through /api/traces/resolve.
@@ -3025,10 +3051,16 @@ async function resolvedTrace(v, mine) {
   return { ids, op: ids.length > 1 ? "in" : "=" };
 }
 
-async function runResultsIn() {
+async function runResultsIn(run) {
   dropClearedFav();
   syncFavHead();
   const mineResolve = ++resolveSeq;
+  if (branchCarried()) {
+    ++querySeq; // a query still out belongs to the place left
+    await branchSettled();
+    if (mineResolve !== resolveSeq) return; // a newer run superseded this one
+  }
+  run.key = resultKey();
   if (state.view === "trace") {
     ++querySeq; // a record query still out must not land
     const opts = traceOpts || urlSpanFocus();
@@ -3293,12 +3325,7 @@ function drawFieldMenu() {
     row.addEventListener("click", () => pickFromFieldMenu(f.path));
     return row;
   }));
-  const r = input.getBoundingClientRect();
-  m.style.left = r.left + "px";
-  m.style.top = r.bottom + 2 + "px";
-  m.style.minWidth = r.width + "px";
-  m.style.maxHeight = Math.max(120, Math.min(320, window.innerHeight - r.bottom - 8)) + "px";
-  m.hidden = false;
+  placeUnder(m, input);
   const on = m.children[fieldMenu.active];
   if (on) on.scrollIntoView({ block: "nearest" });
 }
@@ -3600,14 +3627,16 @@ async function submitQuery(e) {
   runQuery();
 }
 
-// resetQuery is the Query pane's Reset: no filters and no search, From and
+// resetQuery is the Query pane's Reset: no filters, search or branch, From and
 // To, LIMIT and ORDER back to their defaults, the newest records in Samples.
 // Spans and Logs open the mode's default built-in (All spans, All logs),
 // which takes the range and view set here when it names none.
 async function resetQuery() {
+  dropRuns(); // see openFavorite
   state.range = { from: DEFAULT_FROM, to: "now" };
   state.search = "";
   state.view = "samples";
+  clearBranch();
   await openDefault(state.source, { push: true });
 }
 
@@ -3950,7 +3979,6 @@ function syncAggregates() {
   drawOrder();
 }
 
-const BUCKETS = ["auto", "1s", "5s", "10s", "30s", "1m", "5m", "15m", "1h", "6h", "1d"];
 
 // autoBucket is the size the server chose for "auto" in the last graph.
 let autoBucket = "";
@@ -4953,6 +4981,8 @@ function wireFavHead() {
     if (f) openFavorite(f, { push: false }).catch((err) => showError(err.message));
   });
   $("fav-reset").addEventListener("click", () => {
+    dropRuns(); // see openFavorite
+    clearBranch();
     openDefault(state.source, { push: true }).catch((err) => showError(err.message));
   });
 }
@@ -5012,7 +5042,7 @@ function openCopyMenu() {
       JSON.stringify(request(state)) === shownRequest && !$("run-query").classList.contains("pending");
     const ex = exactRange(state.range, lastResult, new Date().toISOString());
     const span = ex.from ? shortLocal(ex.from) + "–" + shortLocal(ex.to) : "all → " + shortLocal(ex.to);
-    add("Copy link (exact times " + span + ")", ready ? linkWithRange(location.href, ex) : "", ready, ready ? "" : "waiting for a result of the applied query");
+    add("Copy link (exact times " + span + ")", ready ? withRange(location.href, ex) : "", ready, ready ? "" : "waiting for a result of the applied query");
   } else {
     add("Copy link", location.href);
   }
@@ -5255,14 +5285,15 @@ function watchInstance() {
   syncEvents();
 }
 
-// start is the first load: with a q in the URL, the URL's state (refresh);
-// else the state remembered for the app, source and mode (the URL's mode, or
-// the app's remembered focus's), or the source's default built-in. The source
-// itself is not remembered: a load with no q starts in Spans.
-async function start() {
-  if (urlHadQuery) return refresh();
+// start is the first load of page (loadURL's): a complete one opens as it
+// says; else the query remembered for the last place (enterLast) returns, or
+// its source's default built-in opens.
+async function start(page) {
+  if (!opensLast(page)) return refresh();
+  const mine = followSeq;
   try {
     await loadSession();
+    if (mine !== followSeq) return; // Back or Forward took over
     syncFocusApp(); // the mode says which remembered state returns
     if (!(await restoreState(state.app, state.source))) await openDefault(state.source);
   } catch (err) {
@@ -5273,7 +5304,18 @@ async function start() {
 async function init() {
   wireSidebarToggle();
   watchInstance();
-  loadURL();
+  const page = loadURL();
+  initFocus({
+    api,
+    onChange: focusChanged,
+    beforeMode: () => {
+      rememberState();
+      dropRuns();
+    },
+    onMode: () => modeChanged().catch((err) => showError(err.message)),
+    onPick: () => markPending(),
+    onRow: syncBranchStart,
+  });
   wireBar();
   syncView();
   initHeatSplit();
@@ -5289,20 +5331,10 @@ async function init() {
   window.addEventListener("popstate", () => {
     followURL().catch((err) => showError(err.message));
   });
-  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL, getSource: () => state.source });
+  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL, saveURL, inTests: () => focus.tests, getSource: () => state.source });
   if (state.view !== "trace") hideTraces(); // a stale span= or focus= goes with the next saveURL
   initAggregate({ api, el, showError, clearError, formatDuration, openView });
-  initFocus({
-    api,
-    onChange: focusChanged,
-    beforeMode: rememberState,
-    onMode: () => modeChanged().catch((err) => showError(err.message)),
-  });
-  try {
-    await start();
-  } finally {
-    carry = null; // a legacy trace or agg URL's view is in the state now
-  }
+  await start(page);
   rebuildExplore();
 }
 

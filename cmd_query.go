@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/export"
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 	"github.com/jimbeveridge/loghorn/internal/query"
-	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/store"
 	"github.com/jimbeveridge/loghorn/internal/web"
@@ -30,9 +30,9 @@ var queryUsage = `Usage: loghorn query [flags] <url | @file | @->
 
 Print the data of the web view that a page URL names, as TSV (default), CSV,
 Markdown, JSON, JSON lines, YAML or TOON, or its DuckDB SQL with -to-sql. The
-URL is a loghorn page URL (http://127.0.0.1:PORT/?q=…), a host-less /?q=…
-for the running serve, or @file / @- to read it from a file or stdin. Inside
-a git checkout, a URL with no focus reads the checkout's worktree in its
+URL is a page URL (http://127.0.0.1:PORT/app/shop?from=1h), without the host
+(/app/shop/logs) for the running serve, or @file / @- to read it from a file
+or stdin. With no env or branch, a URL reads this checkout's worktree in its
 environment.
 
 With -sql, run one read-only DuckDB query over the running serve's records
@@ -173,35 +173,31 @@ func runQuery(o opts, env queryEnv) int {
 		}
 	}
 
-	params := u.Query()
-	q, err := decodeQ(params.Get("q"))
-	if err != nil {
+	page, err := pageurl.Parse(u)
+	switch {
+	case page.Last && u.RawQuery != "":
+		return usage("that is an old page URL; the app is now in the path, as in /app/shop-api/checkout.submit?from=1h")
+	case err != nil:
 		return usage("%v", err)
+	case page.Last:
+		return usage("/ names no query: name an app, as in /app/shop-api")
+	case page.App == "" && page.Bare: // the page's last query, which only it knows
+		return usage("%s names no query: name an app, as in %s", page, pageurl.New("shop-api", page.Tests))
 	}
-	// A URL that names a focus names its mode too, and -tests must agree:
-	// a query never silently reads the other mode's records.
-	urlFocus, err := query.FocusFromValues(params)
-	if err != nil {
-		return usage("%v", err)
-	}
-	if urlFocus == nil {
-		urlFocus = q.Focus // a focus in q's JSON
-	}
-	if urlFocus != nil && urlFocus.Tests != o.tests {
-		if urlFocus.Tests {
+	// A URL names its mode, and -tests must agree: a query never silently
+	// reads the other mode's records.
+	if page.Tests != o.tests {
+		if page.Tests {
 			return usage("this link is in test mode: add -tests")
 		}
 		return usage("this link is in app mode: drop -tests")
 	}
+	q := pageQuery(page)
 	isAgg := q.View == "aggregate"
 	switch {
 	case q.View == "trace":
-		ids, err := traceURLIDs(params.Get("q"))
-		if err != nil {
-			return usage("%v", err)
-		}
 		o.url = raw
-		return runTraceURL(o, env, ids)
+		return runTraceURL(o, env, page.Trace.IDs)
 	case isAgg:
 		if msg := viewChecks(o, true); msg != "" {
 			return usage("%s", msg)
@@ -209,6 +205,7 @@ func runQuery(o opts, env queryEnv) int {
 	case o.maxCellSet || o.maxBytesSet || o.timeoutSet:
 		return usage("-max-cell and -max-bytes apply to -sql only, and -timeout to -sql and the Trace and Aggregate views; run 'loghorn help query'")
 	}
+	note := ""
 	switch {
 	case o.focus != "":
 		f, err := query.ParseFocusFlag(o.focus)
@@ -217,8 +214,17 @@ func runQuery(o opts, env queryEnv) int {
 		}
 		f.Tests = o.tests
 		q.Focus = &f
-	case urlFocus != nil:
-		q.Focus = urlFocus
+	default:
+		q.Focus = page.Focus()
+		// A branch with no environment: say which records that is. Only All
+		// apps drops the branch; serve reads no app as the app "default".
+		if page.HasBranch && page.Env == nil && page.App != "*" {
+			branch := "records with no branch"
+			if page.Branch != nil {
+				branch = "branch " + *page.Branch
+			}
+			note = "no env in the URL: reading " + branch + " in every environment"
+		}
 	}
 
 	f, err := queryFormat(o)
@@ -269,6 +275,9 @@ func runQuery(o opts, env queryEnv) int {
 		endpoint = base + "/api/view"
 	}
 
+	if note != "" {
+		fmt.Fprintln(env.stderr, "loghorn:", note)
+	}
 	// No focus from the URL or -focus: inside a git repo, open on that
 	// checkout's workspace, as ui does.
 	// The focus belongs to the located app: a query for another app, or for
@@ -458,30 +467,19 @@ func runSQL(o opts, env queryEnv) int {
 	return post(o, env, sock.ClientWait(env.socket, wait), "http://loghorn/api/sql", "serve on "+env.socket, body)
 }
 
-// decodeQ decodes the URL's q parameter as the page does: JSON, unknown
-// fields ignored, a missing source meaning Spans and a missing range end
-// defaulting as in the page, and no batch offset.
-func decodeQ(s string) (query.Query, error) {
-	var q query.Query
-	if s == "" {
-		return q, errors.New("the URL has no ?q= query; copy it from the page's address bar")
+// pageQuery is the query page p's request sends (request and aggRequest in
+// app.js), without its focus: what only another view uses is left out, or
+// serve would check it too.
+func pageQuery(p pageurl.Page) query.Query {
+	q := p.Query
+	q.App = p.App
+	switch q.View {
+	case "samples", "heatmap":
+		q.GroupBy, q.Aggregates, q.Plot, q.Order, q.Top = nil, nil, nil, nil, 0
+	case "aggregate": // the view has no search box
+		q = query.Query{Source: q.Source, App: q.App, View: q.View, Range: q.Range, Filters: q.Filters}
 	}
-	if err := json.Unmarshal([]byte(s), &q); err != nil {
-		return q, fmt.Errorf("the URL's q is not a loghorn query: %v", err)
-	}
-	if q.Range.From == "" {
-		q.Range.From = "all"
-	}
-	if q.Range.To == "" {
-		q.Range.To = "now"
-	}
-	// The page writes only a log source: a q that names none is Spans, as
-	// applyQuery in app.js reads it. Elsewhere "" still means log.
-	if q.Source == "" {
-		q.Source = record.SourceOtel
-	}
-	q.Offset = 0
-	return q, nil
+	return q
 }
 
 // queryFormat picks the output format: -format, else -to-sql's sql, else -o's
@@ -529,20 +527,6 @@ type viewRequest struct {
 	BaseBranch string       `json:"base_branch,omitempty"`
 	TimeoutMS  int64        `json:"timeout_ms,omitempty"`
 	Query      *query.Query `json:"query,omitempty"`
-}
-
-// traceURLIDs is the IDs of a Trace URL's q (q.trace.ids; its op needs no
-// reading: every ID is resolved as a prefix).
-func traceURLIDs(s string) ([]string, error) {
-	var v struct {
-		Trace struct {
-			IDs []string `json:"ids"`
-		} `json:"trace"`
-	}
-	if err := json.Unmarshal([]byte(s), &v); err != nil {
-		return nil, fmt.Errorf("the URL's q is not a loghorn query: %v", err)
-	}
-	return v.Trace.IDs, nil
 }
 
 // viewChecks refuses, as a usage message, the flags that mean nothing to

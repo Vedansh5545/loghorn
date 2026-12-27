@@ -381,8 +381,11 @@ func TestFavoritesFocusParam(t *testing.T) {
 		}
 		return *l.Count
 	}
-	if n := server(""); n != 2 { // the default focus: main
-		t.Errorf("no focus: %d; want 2", n)
+	if n := server(""); n != 3 { // the default focus: every branch
+		t.Errorf("no focus: %d; want 3", n)
+	}
+	if n := server("&focus=" + url.QueryEscape(`{"branch":"main"}`)); n != 2 {
+		t.Errorf("main: %d; want 2", n)
 	}
 	if n := server("&focus=" + url.QueryEscape(`{}`)); n != 3 {
 		t.Errorf("empty focus: %d; want 3", n)
@@ -398,7 +401,8 @@ func TestFavoritesFocusParam(t *testing.T) {
 }
 
 // TestFavoritesCountedInFocus: with no focus= the counts use the app's
-// default focus (the latest worktree); with one, that focus.
+// default focus (every branch of its default environment); with one, that
+// focus.
 func TestFavoritesCountedInFocus(t *testing.T) {
 	f := newRunsFixture(t)
 	count := func(q string) int {
@@ -411,8 +415,8 @@ func TestFavoritesCountedInFocus(t *testing.T) {
 		}
 		return *l.Count
 	}
-	if n := count(""); n != 3 { // main: I0 and I1
-		t.Errorf("default focus: %d; want 3", n)
+	if n := count(""); n != 4 { // every branch
+		t.Errorf("default focus: %d; want 4", n)
 	}
 	if n := count("&focus=" + url.QueryEscape(`{"branch":"main"}`)); n != 3 {
 		t.Errorf("main: %d; want 3", n)

@@ -219,10 +219,10 @@ func (s *Store) FacetPairs(ctx context.Context, f query.Focus, facets []query.Fa
 }
 
 // DefaultFocus is the focus of a request for app in a mode (tests) that
-// names none: among app's index rows in that mode, the default environment
-// (defaultEnvOf) and the worktree (WorktreeFocus) of that environment's
-// latest row. It is nil in app mode when app has no rows; in test mode it
-// is then the bare test-mode focus, so the mode still holds.
+// names none: the default environment (defaultEnvOf) among app's index rows
+// in that mode, and no other constraint, so every branch of it. It is nil in
+// app mode when app has no rows; in test mode it is then the bare test-mode
+// focus, so the mode still holds.
 func (s *Store) DefaultFocus(ctx context.Context, app string, tests bool) (*query.Focus, error) {
 	defer s.read()()
 	rows, err := s.e.QueryContext(ctx, `SELECT env_key, max(last_id) FROM `+sessionInstances+
@@ -250,29 +250,10 @@ func (s *Store) DefaultFocus(ctx context.Context, app string, tests bool) (*quer
 		}
 		return nil, nil
 	}
-	e := defaultEnvOf(envs)
-	wt, err := s.e.QueryContext(ctx, `SELECT repo, branch FROM `+sessionInstances+
-		` WHERE app_key = ? AND test = ? AND env_key IS NOT DISTINCT FROM ? ORDER BY last_id DESC LIMIT 1`,
-		app, tests, e)
-	if err != nil {
-		return nil, err
+	f := query.Focus{App: app, Tests: tests, Constraints: map[query.Facet]*string{}}
+	if e := defaultEnvOf(envs); e != "" {
+		f.Constraints[query.FacetEnv] = &e
 	}
-	defer wt.Close()
-	var repo, branch sql.NullString
-	if wt.Next() {
-		if err := wt.Scan(&repo, &branch); err != nil {
-			return nil, err
-		}
-	}
-	if err := wt.Err(); err != nil {
-		return nil, err
-	}
-	var ep *string
-	if e != "" {
-		ep = &e
-	}
-	f := query.WorktreeFocus(app, ep, nullStr(repo), nullStr(branch))
-	f.Tests = tests
 	return &f, nil
 }
 
@@ -553,8 +534,8 @@ func better(a, b locRow, host string) bool {
 
 // candidates is the worktrees of app (every app's for "") in env (every
 // env's for "") other than skip's, on any host, latest arrival first, at most
-// maxCandidates. A row naming neither repo nor branch is no worktree, as on
-// the page (isWorktree), and is left out.
+// maxCandidates. A row naming neither repo nor branch is no worktree
+// and is left out.
 func candidates(all []locRow, app, env string, skip *locRow, now time.Time) []Candidate {
 	type wsKey struct{ app, repo, branch string }
 	k := func(l locRow) wsKey {

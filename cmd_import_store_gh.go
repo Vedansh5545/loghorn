@@ -211,8 +211,8 @@ func storeGH(o importOpts, path string, sess sock.Session, cfg config.Config, en
 	fmt.Fprint(env.stderr, limitWarning(res.unread, 0, o.gh.budget, continueHint(o.replace)))
 	fmt.Fprintln(env.stderr, runSummary(run.Run, res))
 	if res.any() {
-		fmt.Fprintf(env.stderr, "loghorn: stored as test data in app %s (add -tests to query them); web view at %s?mode=tests\n",
-			importApp(o.app, o.src, repoOf(run, jobs)), sess.WebURL())
+		fmt.Fprintf(env.stderr, "loghorn: stored as test data in app %s (add -tests to query them); web view at %s\n",
+			importApp(o.app, o.src, repoOf(run, jobs)), testsLink(sess.WebURL()))
 	}
 	return 0
 }
@@ -373,8 +373,8 @@ func storeSince(o importOpts, path string, sess sock.Session, cfg config.Config,
 	s += dupClause(tot.dups)
 	fmt.Fprintln(env.stderr, s)
 	if tot.any() {
-		fmt.Fprintf(env.stderr, "loghorn: stored as test data in app %s (add -tests to query them); web view at %s?mode=tests\n",
-			importApp(o.app, o.src, repo), sess.WebURL())
+		fmt.Fprintf(env.stderr, "loghorn: stored as test data in app %s (add -tests to query them); web view at %s\n",
+			importApp(o.app, o.src, repo), testsLink(sess.WebURL()))
 	}
 	return 0
 }
