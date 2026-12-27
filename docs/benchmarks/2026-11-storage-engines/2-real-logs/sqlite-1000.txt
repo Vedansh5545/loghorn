@@ -1,0 +1,13 @@
+dataset: A 772654 + B 772654 records; parse A 8.798s, parse+rewrite B 9.784s, infer 2.179s, convert 2.099s (total 23.197s)
+native heap with both runs as []record.Record: 6083 MB
+RESULT sqlite load batch=1000: 1545308 rows in 19.763s (18.659s insert + 1.104s finish) = 78191 rows/s, 1546 batches, worst batch 30ms; disk 2142 MB
+RESULT sqlite Q1   p50 0.1 ms  rows 100  ok (100 rows, seqs match, matched=2159)  (all: [0.2 0.1 0.1 0.1 0.1 0.1 0.1 0.1])
+RESULT sqlite Q1b  p50 11.0 ms  rows 100  ok (100 rows, seqs match, matched=4909)  (all: [12.0 11.2 11.0 11.1 11.0 11.0 11.0 10.6])
+RESULT sqlite Q2   p50 912.8 ms  rows 10  ok (10 groups, count/avg/p95 match)  (all: [912.8 937.5 939.9 964.3 896.8 878.8 891.5 890.7])
+RESULT sqlite Q3   p50 1142.9 ms  rows 828  ok (10 series, 828 points, avgs match)  (all: [1131.2 1140.4 1129.1 1142.9 1651.0 1284.7 1133.9 1158.2])
+RESULT sqlite Q4   p50 41.5 ms  rows 20    (all: [49.5 41.7 40.9 40.4 41.6 41.5 40.7 40.2])
+RESULT sqlite Q5   p50 73.3 ms  rows 20    (all: [73.3 72.4 73.1 73.3 74.3 73.3 71.0 70.9])
+RESULT sqlite Q6   p50 681.2 ms  rows 6    (all: [792.6 681.2 687.6 668.8 686.0 675.1 661.5 663.9])
+RESULT sqlite Q7   p50 17.2 ms  rows 104    (all: [17.8 16.9 16.8 16.7 17.7 17.1 17.4 17.2])
+RESULT sqlite Q8   p50 717.1 ms  rows 3  ok (443 matches, per-stream counts match native search)  (all: [695.5 694.5 717.7 726.0 729.6 717.1 702.0 706.8])
+maxRSS 9899 MB
