@@ -148,7 +148,6 @@ func TestToSQLFocus(t *testing.T) {
 		"app_key = 'shop'",
 		`env_key = 'local/dev' AND "vcs.repository.url.full" = 'https://x/shop.git' AND "vcs.ref.head.name" = 'it''s'`,
 		"-- focus: app=shop env=local/dev repo=https://x/shop.git branch=it's\n",
-		"Identity columns, always present",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)

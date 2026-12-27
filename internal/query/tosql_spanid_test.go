@@ -122,7 +122,7 @@ func checkLogIDField(t *testing.T, path string, keys ...string) {
 				}
 				seen += len(want)
 				// A bad value (an int field's 5.5) matches not-empty and !=
-				// on the page only (SQLHeader).
+				// on the page only ('loghorn help query sql').
 				if !(c.bad && f.Op != "=") && fmt.Sprint(got) != fmt.Sprint(want) {
 					t.Errorf("%s, %+v:\n SQL gives %q\n  the page %q\n%s", c.name, q, got, want, text)
 				}
@@ -152,7 +152,7 @@ func checkLogIDField(t *testing.T, path string, keys ...string) {
 			{View: "graph", GroupBy: []string{"n"}, Aggregates: []Aggregate{{Op: "avg", Field: path}}, Order: &Order{Op: "avg", Field: path}},
 		} {
 			if c.bad {
-				continue // the page groups it apart (SQLHeader)
+				continue // the page groups it apart ('loghorn help query sql')
 			}
 			if c.typ == schema.TString && (len(q.Aggregates) > 0 || q.Order != nil || q.Plot != nil) {
 				continue // an aggregate takes a number
