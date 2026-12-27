@@ -58,8 +58,9 @@
 - `loghorn docs` renders every help text as Markdown (`helpMarkdown` in
   `help_markdown.go`), so write help in its shape: indent what is typed
   or printed (commands, SQL, tables), quote a command in prose
-  (`'loghorn help focus'`), and give a flag-table line two spaces after
-  the flag (`-tests  test data`). `loghorn docs` shows the result.
+  (`'loghorn help focus'`), give a flag-table line two spaces after
+  the flag (`-tests  test data`), and wrap a `- ` bullet with two
+  spaces (it holds text only, no code block). `loghorn docs` shows the result.
 - `Store.SQL` takes the favorites (`/api/sql` reads `Book.List("*", mode)`,
   the mode's favorites); favorite views are applied after the model's core
   DDL, one by one, so a bad one is skipped; `where_sql` and the views are

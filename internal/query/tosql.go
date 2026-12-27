@@ -14,57 +14,11 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
-// SQLHeader is the comment block that opens every ToSQL answer: the DuckDB
-// table model the statement targets, so a reader (or an LLM editing it)
-// knows what the names mean.
-const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
---   Table logs holds log records and table spans holds span records.
---   Columns: seq BIGINT (store order; every sort breaks ties on it),
---   time TIMESTAMPTZ (the effective time, inherited times included; NULL
---   when the record has none), app_key VARCHAR, raw VARCHAR (the line that
---   search matches), the identity columns below, the fixed columns
---   "service.namespace", "otel.scope.name", trace_id, span_id,
---   parent_span_id, "span.kind", severity, message (VARCHAR) and duration_ms
---   (DOUBLE), always present, then one column per other field path, quoted
---   with its dotted name ("http.status"), and last attributes (JSON, the
---   stored object: attributes->>'a.b' reads the flat key a.b).
---   "span.kind" is client, server, internal, producer or consumer (lower
---   case) for spans.
---   On logs, trace_id and span_id are the log's IDs, bare and lower-case,
---   whichever string keys the line gives them with (such as trace and
---   spanId). loghorn's own queries read the log's field of that name
---   instead, so SQL made from one reads it from attributes: the column can
---   select other rows.
---   Field types: string VARCHAR, int BIGINT, float DOUBLE, duration DOUBLE
---   (ms), bool BOOLEAN, time TIMESTAMPTZ, json JSON.
---   A missing value, null or empty string is NULL. A value that does not fit
---   its field's type (a bad value) also loads as NULL, so SQL treats it as
---   empty. In loghorn a bad value matches only not-empty; here it fails
---   not-empty and matches empty, !=, not-in and not-contains, like any NULL.
---   Durations load as milliseconds rounded to 15 significant digits, and a
---   duration filter compares against its value in ms rounded the same way,
---   so a value within rounding of a filter edge can fall on the other side.
---   A field named seq, time, app_key, raw or attributes (in any case) has no
---   column.
---   Nor has a field named like a non-promoted identity column (host.name,
---   vcs.*, loghorn.run.id): such a query is refused.
---   Identity columns, always present, read from the resource first:
---   service.instance.id, process.pid (BIGINT), service.name,
---   deployment.environment.name, host.name, vcs.repository.url.full,
---   vcs.ref.head.name, vcs.ref.head.revision, loghorn.run.id (VARCHAR).
---   Table loghorn.instances indexes the instances, launches and groups of
---   records by their identity; run_key is run:<value> for an app's run
---   attribute, else test:<test_run> for a test row with a test run (the
---   first of cicd.pipeline.run.id, test.run.id, test.run_id,
---   loghorn.run.id), else the row's key.
---   Table loghorn.favorites lists the favorites (id, name, source, where_sql,
---   columns, url); favorites."<id>" is a view of each global favorite with
---   saved columns, with no range and no focus. Table loghorn.fields counts
---   the field paths per arrival day. loghorn.attr(attributes, 'a.b') reads
---   a flat dotted key of attributes; attributes->>'$.a.b' reads the nested
---   form, which is not stored, and an unquoted service.name is table service:
---   write "service.name".
-`
+// SQLHeader is the comment line that opens every ToSQL answer. It only points
+// at the help topic that describes the table model (sqlHelp in help_topics.go):
+// an agent reads every answer whole, so text that is the same for every query
+// belongs there. What depends on the query goes in a note (sqlBuilder.notes).
+const SQLHeader = "-- loghorn query as DuckDB SQL ('loghorn help query sql' explains the tables and columns).\n"
 
 // percentileNote explains the pNN expression.
 const percentileNote = `-- pNN is loghorn's nearest-rank percentile: the value at rank ceil(p * n)
@@ -91,8 +45,8 @@ var modelColumns = []string{"seq", "time", "app_key", "env_key", "test", "raw", 
 // as an IANA name DuckDB knows. Tests replace it.
 var sqlZone = localZoneName
 
-// ToSQL translates q into a DuckDB statement over the table model in
-// SQLHeader that selects the same rows RunSQL does. r is the result of RunSQL
+// ToSQL translates q into a DuckDB statement over the table model (sqlHelp in
+// help_topics.go) that selects the same rows RunSQL does. r is the result of RunSQL
 // or of Edges (which reads no rows); it supplies what exists only after
 // resolving (the samples column list, the graph and heatmap bucket, the
 // heatmap bands). Anything

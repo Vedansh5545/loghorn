@@ -11,7 +11,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
-// ModelTable is one table of the SQL table model (query.SQLHeader): the
+// ModelTable is one table of the SQL table model ('loghorn help query sql'): the
 // records of Source (logs for log records, spans for spans), with a typed
 // column per field.
 type ModelTable struct {

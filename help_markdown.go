@@ -11,7 +11,9 @@ import (
 // SQL, the aligned tables). Prose stays prose, its command lines, flags,
 // quoted values and environment variables as inline code. A line "N. …"
 // starts a numbered item; the prose and blocks that follow it stay in the
-// item until a blank line and other prose end the list.
+// item until a blank line and other prose end the list. A line "- …" starts
+// a bullet, which holds text only: its wrapped lines are indented by two
+// spaces.
 func helpMarkdown(text string) string {
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	var out []string
@@ -41,6 +43,19 @@ func helpMarkdown(text string) string {
 		case strings.TrimSpace(l) == "":
 			afterText = false
 			i++
+		case isBullet(l):
+			gap()
+			for i < len(lines) && isBullet(lines[i]) {
+				j := i + 1
+				for j < len(lines) && bulletWrap.MatchString(lines[j]) {
+					j++
+				}
+				item := append([]string{strings.TrimPrefix(lines[i], "- ")}, lines[i+1:j]...)
+				out = append(out, "- "+mdInline(joinLines(item)))
+				i = j
+			}
+			gap()
+			inItem, afterText = false, false
 		case isHelpCode(l) || isFlagLine(l) && (i == 0 || strings.TrimSpace(lines[i-1]) == ""):
 			// A line that starts with a flag is code only when it starts a
 			// paragraph: wrapped prose can start with one too ("With\n-gh-trace …").
@@ -54,7 +69,7 @@ func helpMarkdown(text string) string {
 			i = j
 		default:
 			j := i + 1
-			for j < len(lines) && strings.TrimSpace(lines[j]) != "" && !isHelpCode(lines[j]) && !numbered.MatchString(lines[j]) {
+			for j < len(lines) && strings.TrimSpace(lines[j]) != "" && !isHelpCode(lines[j]) && !numbered.MatchString(lines[j]) && !isBullet(lines[j]) {
 				j++
 			}
 			para := lines[i:j]
@@ -85,6 +100,15 @@ func helpMarkdown(text string) string {
 }
 
 var numbered = regexp.MustCompile(`^(\d+)\. (.*)$`)
+
+// isBullet reports whether a line starts a bullet. A flag has no space after
+// its dash.
+func isBullet(l string) bool {
+	return strings.HasPrefix(l, "- ")
+}
+
+// bulletWrap matches a bullet's wrapped line.
+var bulletWrap = regexp.MustCompile(`^  \S`)
 
 // isHelpCode reports whether a help line is typed or printed rather than
 // read: indented or a usage line.

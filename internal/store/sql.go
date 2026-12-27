@@ -53,7 +53,7 @@ type SQLOptions struct {
 	BaseBranch string
 }
 
-// SQL runs a read-only query over the table model of query.SQLHeader, in
+// SQL runs a read-only query over the table model of 'loghorn help query sql', in
 // opt's mode:
 // logs and spans, built from the stored records and the schema inferred now,
 // and loghorn.favorites, one row per favorite of favs (of logs or spans). Anything but one

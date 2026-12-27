@@ -210,14 +210,16 @@ quotes, so pass such SQL on stdin:
 
 Tables: logs for log records and spans for spans. Each has seq (store
 order), time (TIMESTAMPTZ, printed in UTC), app_key, raw (the original
-line), then the fixed columns "service.namespace", "otel.scope.name",
+line, which the page's search matches), env_key (the environment), test
+(BOOLEAN, the mode), then the fixed columns "service.namespace", "otel.scope.name",
 trace_id, span_id, parent_span_id, "span.kind", severity, message and
 duration_ms, then one typed column per other field, named by its path, and
 attributes (JSON, the stored object: attributes->>'a.b'). "span.kind" is client, server,
 internal, producer or consumer (lower case) for spans. Both tables also have
 identity columns, read from the resource first: "service.instance.id",
 "process.pid", "service.name", "deployment.environment.name", "host.name",
-"vcs.repository.url.full", "vcs.ref.head.name" and "vcs.ref.head.revision".
+"vcs.repository.url.full", "vcs.ref.head.name", "vcs.ref.head.revision" and
+"loghorn.run.id" (all VARCHAR but "process.pid", a BIGINT).
 List the tables (SHOW TABLES lists internal ones that -sql cannot read):
   loghorn query -sql 'SELECT name FROM loghorn.tables'
 logs and spans can have hundreds of columns, most of them NULL in most rows.
@@ -254,6 +256,37 @@ TSV prints NULL as NULL, so an empty cell is the empty string.
 Quote dotted names and reserved words: "http.route", "end"; service.name unquoted
 is table service. loghorn.attr(attributes, 'key') reads a flat dotted key of
 attributes; attributes->>'$.a.b' reads the nested form, which is not stored.
+
+Types and NULL: a string field is VARCHAR, int BIGINT, float DOUBLE, duration
+DOUBLE (milliseconds), bool BOOLEAN, time TIMESTAMPTZ and json JSON. A missing
+value, a null and an empty string are all NULL, and so is a bad value, one
+that does not fit its field's type. time is the effective time, inherited
+times included, and NULL when the record has none. A field named like one of
+the tables' own columns (seq, time, app_key, env_key, test, raw or attributes,
+in any case) has no column; read it with loghorn.attr.
+
+SQL from a page URL ('loghorn query -to-sql <url>') selects the rows that the
+page shows, with these notes:
+- A bad value matches only not-empty on the page. In SQL it is NULL: it fails
+  not-empty and matches empty, !=, not-in and not-contains.
+- Durations are milliseconds rounded to 15 significant digits, and so is the
+  value that a filter compares with, so one within rounding of a filter's
+  edge can fall on the other side.
+- On logs the trace_id and span_id columns are the log's IDs, bare and
+  lower-case, whichever keys the line gives them with (such as trace and
+  spanId). The page reads the log's own field of that name, so SQL made from
+  a URL reads it from attributes: the column can select other rows.
+- Every sort breaks ties on seq.
+- A query on a field named "host.name", "loghorn.run.id" or
+  "vcs.ref.head.revision" (an identity column takes the name), or like one of
+  the tables' own columns, is refused.
+
+loghorn.instances has a row per instance, launch and group of records, by
+identity. Its run_key is run:<value> for an app's run attribute, else
+test:<test_run> for a test row with a test run (the first of
+cicd.pipeline.run.id, test.run.id, test.run_id and loghorn.run.id), else the
+row's key. For loghorn.favorites, the favorites' views and loghorn.fields see
+'loghorn help query favorites'.
 
 Fast columns: a few columns are stored on their own, and a query that filters,
 sorts or groups on them alone reads millions of records in under a second:
