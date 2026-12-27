@@ -808,6 +808,15 @@ func TestQueryURLFocus(t *testing.T) {
 	}
 }
 
+// A URL's host may hold a C1 control character, which some terminals obey, or
+// a mark that reorders text.
+func TestQueryURLHostCleaned(t *testing.T) {
+	r := runCLI(t, opts{url: "https://a%c2%9b31m%e2%80%aeb/app/x"}, nil, "")
+	if r.code != 2 || !strings.HasSuffix(r.stderr, "refusing https://ab\n") {
+		t.Errorf("exit %d, stderr %q", r.code, r.stderr)
+	}
+}
+
 // TestQueryURLRefused: an old page URL and one that names no query exit 2
 // and say what to write; nothing is sent.
 func TestQueryURLRefused(t *testing.T) {

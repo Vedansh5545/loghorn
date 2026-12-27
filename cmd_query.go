@@ -167,7 +167,7 @@ func runQuery(o opts, env queryEnv) int {
 	viaSocket := u.Scheme == "" && u.Host == ""
 	if !viaSocket {
 		if u.Scheme != "http" {
-			return usage("loghorn serves only http://127.0.0.1 and http://localhost; refusing %s", u.Scheme+"://"+u.Host)
+			return usage("loghorn serves only http://127.0.0.1 and http://localhost; refusing %s", ghjob.CleanText(u.Scheme+"://"+u.Host))
 		}
 		if h := u.Hostname(); h != "127.0.0.1" && h != "localhost" {
 			return usage("loghorn serves only 127.0.0.1 and localhost; refusing host %q", h)
