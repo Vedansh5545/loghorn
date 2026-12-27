@@ -481,7 +481,11 @@ func storeTelemetry(src *capture.Source, o importOpts, path string, sess sock.Se
 				mode, see = heldIn(app, tests, sess.WebURL())
 				if gone > 0 {
 					// The archive's size limit deletes test data first.
-					see = "; the records of " + count(gone, "capture") + " have since been deleted, and 'loghorn import -tests' stores them again" + see
+					lost := "; the records of " + count(gone, "capture") + " have since been deleted"
+					if !app { // else -tests would also store the app data a second time
+						lost += ", and 'loghorn import -tests' stores them again"
+					}
+					see = lost + see
 				}
 			}
 		}

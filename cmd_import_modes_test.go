@@ -280,6 +280,17 @@ func TestImportDirRecordsGone(t *testing.T) {
 	}
 	e.startServe(t)
 	wantStderr(t, e.importRun(t, 0, dir), dir+" is already stored (1 capture); the records of 1 capture have since been deleted, and 'loghorn import -tests' stores them again\n")
+	// Beside a capture app data holds, -tests isn't advised: it would store
+	// that one a second time.
+	kept := modeDir(t, "plain", "r2")
+	e.importRun(t, 0, kept)
+	if err := os.Rename(filepath.Join(kept, "b.jsonl"), filepath.Join(dir, "b.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	wantStderr(t, e.importRun(t, 0, dir), " is already stored as app data (2 captures); the records of 1 capture have since been deleted; web view at ")
+	if err := os.Remove(filepath.Join(dir, "b.jsonl")); err != nil {
+		t.Fatal(err)
+	}
 	e.importRun(t, 0, "-tests", dir)
 	if got := e.runCounts(t, "r1"); got != "0 0, 1 1" {
 		t.Errorf("after -tests: %s; want 0 0, 1 1", got)
