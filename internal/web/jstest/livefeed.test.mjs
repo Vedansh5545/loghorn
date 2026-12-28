@@ -352,6 +352,47 @@ test("a reset while paused changes no line until resume", async () => {
   assert.deepEqual(notices(s.feed), [RESTARTED]);
 });
 
+test("a pause while a restart's lines are loading keeps the old ones until resume", async () => {
+  const s = await opened({ records: recs(1001, 1010) });
+  s.serve.instance = "B";
+  s.serve.base = 1002;
+  s.serve.records = recs(1001, 1020, (id) => ({ id, a: "new" }));
+  s.serve.hold = (b) => !b.after;
+  s.data();
+  await s.tick(500);
+  assert.equal(s.feed.status().state, "loading");
+  s.feed.pause("scroll");
+  s.serve.hold = false;
+  await s.release();
+  s.data();
+  await s.tick(3000);
+  assert.deepEqual(lines(s.feed).map((l) => l.cells[0]), recs(1001, 1010).map((r) => r.a));
+  s.feed.resume();
+  await s.tick(2000);
+  assert.equal(s.feed.buffer.at(0).cells[0], "new");
+  assert.deepEqual(notices(s.feed), [RESTARTED]);
+});
+
+test("a pause while a gap's lines are loading keeps the old ones until resume", async () => {
+  const s = await opened({ records: recs(1001, 1010) });
+  s.feed.pause("button");
+  s.push(60000);
+  await s.tick(1000);
+  s.serve.hold = (b) => !b.after;
+  s.feed.resume();
+  await s.tick(100);
+  s.feed.pause("scroll");
+  s.serve.hold = false;
+  await s.release();
+  await s.tick(3000);
+  assert.deepEqual(ids(s.feed), recs(1001, 1010).map((r) => r.id));
+  assert.equal(s.feed.status().waitingCapped, true);
+  s.feed.resume();
+  await s.tick(5000);
+  assert.deepEqual(notices(s.feed), [GAP]);
+  assert.equal(s.feed.buffer.lastId, s.serve.written);
+});
+
 test("backfill takes no line whose id was used again", async () => {
   const s = setup({ records: recs(1001, 25000) });
   s.feed.open({}, ["a"]);
@@ -491,6 +532,21 @@ test("what serve skipped before open is no news, and paused it waits", async () 
   s.feed.resume();
   await s.tick(1000);
   assert.deepEqual(notices(s.feed), ["serve skipped 7 records"]);
+});
+
+test("what serve skipped between two visits is no news either", async () => {
+  const s = await opened({ records: recs(1001, 1010) });
+  s.serve.skipped = 3;
+  s.data();
+  s.feed.close();
+  s.serve.skipped = 10;
+  s.serve.hold = true;
+  s.feed.open({}, ["a"]);
+  s.data(); // before open's answer
+  s.serve.hold = false;
+  await s.release();
+  await s.tick(1000);
+  assert.deepEqual(notices(s.feed), []);
 });
 
 test("a failed request is tried again after a delay", async () => {

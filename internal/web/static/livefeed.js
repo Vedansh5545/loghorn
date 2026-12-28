@@ -598,7 +598,8 @@ export function createFeed({ post, format, changed, now, later, place, limits })
     // onData is the event stream's data event, onInstance its instance event,
     // onOffline its loss.
     onData({ skipped }) {
-      if (seen !== null && skipped > seen) skips += skipped - seen;
+      // Before open's lines are there, none of it is news.
+      if (seen !== null && skipped > seen && !load?.fresh) skips += skipped - seen;
       seen = skipped;
       if (offline) {
         offline = false;
@@ -633,8 +634,15 @@ export function createFeed({ post, format, changed, now, later, place, limits })
       reason = why;
       waiting = 0;
       arrivals = [];
-      // A load goes on; lines on their way are counted instead.
-      if (!load && tail.busy) {
+      // open's load goes on: it was asked for. Any other would change the lines
+      // on show, so it waits for resume, which finds the reason for it again.
+      // Lines on their way are counted instead.
+      if (load && !load.fresh) {
+        halt();
+        stale = !!load.restart;
+        load = null;
+        go();
+      } else if (!load && tail.busy) {
         tail.stop();
         poke();
       }
