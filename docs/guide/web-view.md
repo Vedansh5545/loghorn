@@ -28,7 +28,8 @@ its own row and the other filters keep working). Three modes share it:
 - **Samples** — the matching records themselves; click a row for the full
   record, with each SQL or multiline field (a stack trace, or any text with
   line breaks) in its own block above it. A multiline cell shows its first
-  line and how many more there are.
+  line and how many more there are. Hover over a message to see the record's
+  stack trace (`exception.stacktrace`) under it.
   The detail also lists the records around it from the same run (or service),
   ignoring the filters, with a button for more.
   Click a column name (in the header or under *Columns*) for its

@@ -368,6 +368,75 @@ func TestJoinSpringBootUTC(t *testing.T) {
 	}
 }
 
+// glog's C++ stacks: a failed check's follows its fatal line; a signal's
+// follows whatever was logged last, which is not its line.
+func TestJoinNativeStack(t *testing.T) {
+	const (
+		info  = "I0214 19:24:08.128751 113304 add_cinn_pass.cc:285] FusionOp count : *****[ 1 ]*****"
+		fatal = "F0214 19:24:08.144646 113304 codegen_llvm.cc:1640] Check failed: fn"
+		check = "*** Check failure stack trace: ***"
+		next  = "test begin: paddle.Tensor.pow()"
+	)
+	frames := []string{
+		"    @     0x7f9196f4866d  google::LogMessage::Fail()",
+		"    @              (nil)  (unknown)",
+		"    @     0x7f919a0c19d0 (unknown)",
+	}
+	signal := cat([]string{
+		`*** Aborted at 1431857979 (unix time) try "date -d @1431857979" if you are using GNU date ***`,
+		"PC: @     0x7fff4b9b7a32 (unknown)",
+		"*** SIGTERM (@0x3e90000647b) received by PID 24403 (TID 0x7f47208b3a40) from PID 25723; stack trace: ***",
+	}, frames)
+	for _, tc := range []struct {
+		name  string
+		parts [][]string // each one record
+	}{
+		{"check", [][]string{{info}, cat([]string{fatal, check}, frames), {next}, {info}, cat([]string{fatal, check}, frames)}},
+		{"check, message of two lines", [][]string{{info}, cat([]string{fatal, "more", check}, frames), {next}}},
+		{"check, then its abort", [][]string{cat([]string{fatal, check}, frames, signal), {"Aborted (core dumped)"}}},
+		{"two threads", [][]string{{fatal, check}, cat([]string{fatal, check}, frames)}},
+		{"signal", [][]string{{next}, {info}, signal, {next}}},
+		{"two crashes", [][]string{signal, signal, {next}}},
+		{"check, then two aborts", [][]string{cat([]string{fatal, check}, frames, signal), signal}},
+		{"check with no fatal line", [][]string{{fatal}, {"x"}, {info}, cat([]string{check}, frames)}},
+		{"more frames than shown", [][]string{cat([]string{fatal, check}, frames, []string{"    @ ... and at least 3 more frames"}), {next}}},
+		{"frames after a line", [][]string{{next}, cat([]string{info}, frames), {next}}},
+		{"after a go trace", [][]string{goPanic, signal}},
+		{"not a stack", [][]string{{"*** Aborted ***"}, {"*** SIGNAL ***"}, {"*** SIGNUP TESTS ***"}, {"    @ home"}, {"    @param x"}}},
+	} {
+		for _, p := range []string{"", "2026-12-27T15:59:01.1234567Z "} {
+			for _, eol := range []string{"", "\r"} {
+				var in, want []string
+				for _, part := range tc.parts {
+					lines := suffixed(eol, prefixed(p, part))
+					in, want = append(in, lines...), append(want, nl(lines...))
+				}
+				if got := joinAll(in); !slices.Equal(got, want) {
+					t.Errorf("%s, prefix %q, eol %q:\n got %q\nwant %q", tc.name, p, eol, got, want)
+				}
+				for _, rec := range want {
+					if strings.Contains(rec, "\n") && !Rejoins([]byte(rec)) {
+						t.Errorf("%s: a replay breaks %q", tc.name, rec)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Another thread's line between a fatal line and its stack stays a record.
+func TestJoinNativeStackInterleaved(t *testing.T) {
+	const (
+		fatal = "F0214 19:24:08.144646 7 a.cc:3] Check failed: fn"
+		other = "I0214 19:24:08.144650 8 b.cc:9] worker ok"
+		stack = "*** Check failure stack trace: ***\n    @     0x7f9196f4866d  f()"
+	)
+	got := joinAll(strings.Split(nl(fatal, other, stack), "\n"))
+	if want := []string{other, nl(fatal, stack)}; !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
 func TestJoinerLimitBytes(t *testing.T) {
 	big := "\t" + strings.Repeat("x", 300*1024)
 	got := joinAll([]string{"panic: oops", big, big, big, big, big})

@@ -29,8 +29,24 @@ type Record struct {
 }
 
 // Parse reads line, which has no Actions prefix. Of a record of several
-// lines only the first is matched; the others are appended to the message.
+// lines only the first is matched. A stack trace after it goes to the
+// exception.* fields, and the other lines to the message.
 func Parse(line []byte) (Record, bool) {
+	if s, ok := cutStack(line); ok {
+		r, ok := parseLines(s.head)
+		if !ok {
+			return Record{}, false
+		}
+		if _, has := r.Fields[excStack]; !has {
+			s.addTo(&r)
+			return r, true
+		}
+	}
+	return parseLines(line)
+}
+
+// parseLines is Parse, with every line after the first in the message.
+func parseLines(line []byte) (Record, bool) {
 	first, rest, joined := bytes.Cut(line, []byte{'\n'})
 	first = bytes.TrimSuffix(first, []byte{'\r'})
 	if len(first) == 0 {

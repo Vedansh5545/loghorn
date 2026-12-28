@@ -121,9 +121,12 @@ A line is a **failure** if any of these holds:
 - its HTTP status is 500 or above
 - its message matches `panic`, `fatal`, `exception` or `traceback`, case-insensitively
 
-A Java, Python or Go stack trace (a panic, a `Traceback`, an exception with its
-`at` frames) is kept as one record with the log line just before it, live and when a
-stored log is read back, so `-filter` prints it whole rather than as dozens of lines.
+A Java, Node, Python or Go stack trace (a panic, a `Traceback`, an exception with its
+`at` frames), or a C++ one that glog prints, is kept as one record with the log line
+just before it, live and when a stored log is read back, so `-filter` prints it whole
+rather than as dozens of lines. The trace is stored in `exception.stacktrace`, with
+`exception.type` and `exception.message` where it names them, and `message` is the log
+line; without one, it is the trace's line that says what happened.
 
 ## Apps that send OpenTelemetry themselves
 

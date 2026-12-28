@@ -34,6 +34,9 @@ type Cell struct {
 	Bad bool `json:"bad,omitempty"`
 	// SQL colours a string in a column shown with the sql visualizer.
 	SQL []sqlcolor.Token `json:"sql,omitempty"`
+	// Stack is, on a message, the start of the record's stack trace, for the
+	// cell's tooltip.
+	Stack string `json:"stack,omitempty"`
 }
 
 // Row is one matched record.
@@ -277,9 +280,33 @@ func samplesRows(matched []*record.Record, picked []pickedColumn, s schema.Schem
 			if s, ok := row.Cells[i].V.(string); ok && f.Visualizer == schema.VSQL && !row.Cells[i].Bad {
 				row.Cells[i].SQL = sqlcolor.Tokens(s, sqlfmt.SystemOf(r.Fields))
 			}
+			if f.Path == "message" {
+				row.Cells[i].Stack = tooltipStack(r.Fields)
+			}
 		}
 		res.Rows = append(res.Rows, row)
 	}
+}
+
+// maxTooltipStack bounds the stack trace sent with each message, in bytes: a
+// tooltip shows no more, and a trace may be a megabyte.
+const maxTooltipStack = 4000
+
+// tooltipStack is the record's stack trace, cut after a whole line, or "" for
+// none or one that the message holds already.
+func tooltipStack(fields map[string]any) string {
+	stack, _ := fields["exception.stacktrace"].(string)
+	if msg, _ := fields["message"].(string); stack == "" || strings.Contains(msg, stack) {
+		return ""
+	}
+	if len(stack) <= maxTooltipStack {
+		return stack
+	}
+	cut := strings.ToValidUTF8(stack[:maxTooltipStack], "")
+	if i := strings.LastIndexByte(cut, '\n'); i > 0 {
+		cut = cut[:i]
+	}
+	return cut + "\n…"
 }
 
 // intervalFields is s's fields as the matched records hold them: each

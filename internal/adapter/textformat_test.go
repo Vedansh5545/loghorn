@@ -49,6 +49,12 @@ func TestParseLineAtTextFormats(t *testing.T) {
 			time.Date(2026, 12, 27, 15, 59, 1, 123e6, time.UTC),
 			map[string]any{"message": "msg", "pid": json.Number("1234"), "thread.name": "main", "logger": "c.e.App"}, false},
 
+		{"stack behind prefixes", "2026-12-28T00:00:00.5Z start\n2026-12-28T00:00:01Z Error: x\n2026-12-28T00:00:01Z     at f (/a.js:1:2)", arrival, entry.SevDefault, prefix,
+			map[string]any{"message": "start", "exception.type": "Error", "exception.message": "x", "exception.stacktrace": "Error: x\n    at f (/a.js:1:2)"}, false},
+		{"stack led by a Spring Boot line in UTC", "start\n2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : failed\n\tat a.B.c(D.java:1)", stored, entry.SevDefault, stored.Time,
+			map[string]any{"message": "start\n2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : failed", "exception.stacktrace": "\tat a.B.c(D.java:1)"}, true},
+		{"stack, stored", "Error: x\n2026-12-28T00:00:01Z     at f (/a.js:1:2)", stored, entry.SevDefault, stored.Time,
+			map[string]any{"message": "Error: x", "exception.type": "Error", "exception.message": "x", "exception.stacktrace": "Error: x\n    at f (/a.js:1:2)"}, true},
 		{"plain", "error=5 while reading", arrival, entry.SevDefault, time.Time{}, nil, false},
 		{"plain, stored", "plain", stored, entry.SevDefault, stored.Time, nil, true},
 		{"plain behind a prefix", "2026-12-28T00:00:00.5Z plain", arrival, entry.SevDefault, prefix, nil, false},

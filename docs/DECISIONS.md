@@ -1304,6 +1304,25 @@ or has not yet answered.
   rewriting lines as JSON at capture (loses the original line).
   Details: `docs/superpowers/specs/2026-12-27-text-formats-design.md`.
 
+## D-074 A plain-text stack trace is `exception.stacktrace`, not message
+
+- **Date:** 2026-12-28 · **Status:** Accepted · **Decided by:** the user
+  (OTel's attributes), Claude (the rest)
+- **Decision:** This changes what the joiner's records hold, for every
+  language it knows. The lines before the trace are `message`; the trace is
+  `exception.stacktrace`, with `exception.type` and `exception.message` where
+  it names them (`internal/textformat/stack.go`). A trace with no line before
+  it has its own telling line as the message. glog's and Abseil's C++ stacks are
+  joined too: a failed check's to its fatal line, a signal's to nothing, as the
+  line before a signal says nothing of it. The type of a signal is its name.
+- **Why:** OTel's body is what the program said; "Stack dumps" and any query on
+  `exception.*` now find text traces. The raw line keeps everything, and search
+  reads it. Live's search is the exception: it reads the columns on show, so it
+  finds text in a trace only while `exception.stacktrace` is one.
+- **Rejected:** the trace in both fields (shown twice in a record's detail);
+  joining every unprefixed line to the glog line before it: a test runner's
+  `test begin:` line, or any other program's output, would be buried in it.
+
 ---
 
 ## Open questions
