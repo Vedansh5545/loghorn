@@ -601,11 +601,14 @@ export function createFeed({ post, format, changed, now, later, place, limits })
       reload({ fresh: true });
       tell({ rows: true });
     },
-    // goBack goes on with the query that the lines held belong to, after serve
-    // refused open's: nothing of it has changed since. It reports whether
-    // there is one.
+    // goBack returns, after a refusal, to the query that the lines held belong
+    // to, and reports whether there is one. When serve refused open's, it goes
+    // on with the one before: nothing of it has changed since. When serve
+    // refused the lines' own query, which it had answered before (a field's
+    // type changed), the feed stays stopped, and paused as it was, until resume.
     goBack() {
-      if (!stopped || !kept) return false;
+      if (!stopped) return false;
+      if (!kept) return !load?.fresh;
       const was = kept;
       kept = null;
       ({ query, load, older } = was);

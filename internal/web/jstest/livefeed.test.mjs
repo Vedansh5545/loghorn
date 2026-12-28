@@ -643,6 +643,68 @@ test("goBack has nothing to go back to when the first query is refused", async (
   assert.equal(s.feed.goBack(), false);
 });
 
+// A field's type is inferred anew as records arrive, so serve may refuse a
+// query it has answered before.
+const lateRefusal = () => Object.assign(new Error("bad filter"), { status: 400, data: { filter: 0 } });
+
+test("a query refused while paused keeps its lines, the pause and the place", async () => {
+  const s = await opened({ records: recs(1001, 1010) });
+  s.feed.pause("scroll");
+  await s.tick(2000);
+  s.requests.length = s.changes.length = 0;
+  s.serve.fail = lateRefusal();
+  s.push(3);
+  await s.tick(5000);
+  assert.deepEqual(s.requests.map((r) => !!r.count), [true]);
+  assert.equal(s.changes.filter((c) => c.error).length, 1);
+  s.serve.fail = null;
+  assert.equal(s.feed.goBack(), true, "the lines are this query's");
+  s.push(1);
+  await s.tick(5000);
+  assert.equal(s.requests.length, 1, "nothing is asked until resume");
+  assert.ok(s.changes.every((c) => !c.rows && !c.shifted && !c.replaced));
+  assert.equal(s.feed.paused, true);
+  assert.equal(s.feed.status().state, "stopped");
+  assert.equal(s.feed.buffer.length, 10);
+  s.feed.resume();
+  await s.tick(1000);
+  assert.deepEqual(ids(s.feed), recs(1001, 1014).map((r) => r.id));
+});
+
+test("a query refused while following keeps its lines until resume", async () => {
+  const s = await opened({ records: recs(1001, 1010) });
+  s.serve.fail = lateRefusal();
+  s.push(3);
+  await s.tick(5000);
+  s.serve.fail = null;
+  assert.equal(s.feed.goBack(), true);
+  s.push(1);
+  await s.tick(5000);
+  assert.equal(s.requests.length, 1);
+  assert.equal(s.feed.status().state, "stopped");
+  assert.equal(s.feed.buffer.length, 10);
+  assert.ok(s.changes.every((c) => !c.replaced));
+  s.feed.resume();
+  await s.tick(1000);
+  assert.equal(s.feed.buffer.length, 14);
+  assert.equal(s.feed.status().state, "live");
+});
+
+test("after goBack, the query gone back to may be refused too", async () => {
+  const s = await opened({ records: recs(1001, 1010) });
+  s.serve.fail = lateRefusal();
+  s.feed.open({ filters: ["bad"] }, ["a"]);
+  await s.tick(1000);
+  assert.equal(s.feed.goBack(), true);
+  await s.tick(1000);
+  assert.equal(s.feed.status().state, "stopped");
+  const n = s.requests.length;
+  assert.equal(s.feed.goBack(), true);
+  await s.tick(20000);
+  assert.equal(s.requests.length, n, "it is not asked again and again");
+  assert.equal(s.feed.buffer.length, 10);
+});
+
 test("an empty store shows its first lines, and keeps its notices", async () => {
   const s = await opened({ records: [] });
   s.serve.skipped = 2;

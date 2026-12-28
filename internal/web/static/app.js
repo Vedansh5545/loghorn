@@ -3125,7 +3125,11 @@ function runLive(key, back) {
     key: formatPageURL({ ...currentPage(), fav: undefined, query: { source, filters, view: "live" } }),
     search: state.search,
     back,
-    onRefused: (err) => filterRefused(err, owners, () => keepLive(query)),
+    // A refusal may come long after this run, with the rows redrawn since (a
+    // field's format saved): then the rows of the same filters are the owners.
+    onRefused: (err) => filterRefused(err,
+      !rowsWait && key === resultKey() && sameFilter(state.filters, filters) ? filterOwners() : owners,
+      () => keepLive(query)),
   });
   drawLiveColumns();
 }
@@ -3229,7 +3233,7 @@ let rowsWait = false;
 // dropped, then the query runs again without it unless the results on
 // screen are already that query's (a new filter refused). A filter is validated only
 // this way, inside the query itself, so an edit costs one query. Live instead
-// keeps the lines it had: keep goes on with them and returns their filters,
+// keeps the lines it had: keep holds on to them and returns their filters,
 // which stay the state's; rows that differ from them wait for Apply. It reports
 // whether err was such a refusal of a row still as it was sent.
 function filterRefused(err, owners, keep) {
@@ -3650,8 +3654,10 @@ function newTriple(f) {
 }
 
 // clearTriples drops every row at once, so no in-flight commit can write an
-// old query's filter back while the new schema loads.
+// old query's filter back while the new schema loads. A run meanwhile must
+// not take the missing rows for state.filters.
 function clearTriples() {
+  rowsWait = false;
   triples = [];
   $("triples").replaceChildren();
 }

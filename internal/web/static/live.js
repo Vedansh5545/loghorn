@@ -20,9 +20,8 @@ let split = null;
 
 let shown = false; // the view is on show
 let shownKey = ""; // the query the lines belong to, or are to belong to
-let asked = null; // the last query opened: { query, key }
+let asked = null; // the last query opened: { query, key, onRefused }
 let followed = null; // the one the lines held are of
-let refused = null; // what takes a refused query (showLive)
 let find = false; // Find: every line shows; else Filter: the matches alone
 let current = 0; // the id of the match stepped to, 0 for none
 let wantStep = 0; // a step asked for while the search still ran
@@ -101,14 +100,14 @@ export function initLive(deps) {
 export function showLive(query, paths, { key, search, back, onRefused }) {
   const same = back && key === shownKey && feed.status().state !== "stopped";
   shown = true;
-  refused = onRefused;
   if (same) {
+    asked.onRefused = onRefused;
     feed.setColumns(paths);
     searchLive(search);
     feed.onVisible();
   } else {
     shownKey = key;
-    asked = { query, key };
+    asked = { query, key, onRefused };
     closeLine();
     searchLive(search);
     away = false;
@@ -118,8 +117,9 @@ export function showLive(query, paths, { key, search, back, onRefused }) {
   drawStatus();
 }
 
-// keepLive goes on with the lines held, after serve refused query for a filter,
-// and returns the filters they were selected by. It returns null when query was
+// keepLive keeps the lines held, after serve refused query for a filter, and
+// returns the filters they were selected by. Lines of another query go on; the
+// refused query's own stay stopped as they are. It returns null when query was
 // for another place (app, mode, focus), whose lines these are not.
 export function keepLive(query) {
   const place = (q) => JSON.stringify({ ...q, filters: null });
@@ -182,7 +182,7 @@ function changed(what) {
     stepLive(dir);
   }
   drawStatus();
-  if (what.error && !(refused && refused(what.error))) d.showError(what.error.message);
+  if (what.error && !asked.onRefused(what.error)) d.showError(what.error.message);
 }
 
 function pause(why) {
