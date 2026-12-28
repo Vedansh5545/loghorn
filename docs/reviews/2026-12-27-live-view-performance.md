@@ -36,7 +36,8 @@ Samples.
 
 Also measured: all 50,000 lines are held 1.4 s after opening. An added column is
 filled for all of them in 1.4 s (1.1 s before: its first answer is now a small one).
-A request to `/api/live` while following takes 20 ms (median), at most 25 ms.
+A request to `/api/live` while following takes 20 ms (median), at most 25 ms
+(visible, after; headless, over two runs, 20 to 24 and at most 39 ms).
 
 ## Layout
 
@@ -79,7 +80,9 @@ visible run of this was spoilt by a click in its window):
 - Search: at most 71 ms (Filter) and 61 ms (Find).
 - First rows: at most 100 ms. Longest task on opening 37 ms, on adding a column 45 ms.
   While the 50,000 lines load, 8 of 21 frames took over 16 ms, the worst 64 ms.
-- Loading wide columns up to 100 MB: **2 tasks over 50 ms, the longest 70 ms.**
+- Loading wide columns up to 100 MB: **2 tasks over 50 ms, the longest 70 ms.** That
+  part of the visible run, which the click didn't reach, was worse: **7 tasks over
+  50 ms, the longest 87 ms.**
 
 ## Repeating it
 

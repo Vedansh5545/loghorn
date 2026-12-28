@@ -46,9 +46,15 @@ async function until(f, what, ms = 60000) {
 
 async function startDemo(...args) {
   if (await fetch(BASE).then(() => true, () => false)) throw new Error("port " + PORT + " is taken");
-  const p = spawn(demo, ["-port", String(PORT), ...args], { cwd: home, env: { ...process.env, HOME: home }, stdio: ["ignore", "ignore", "inherit"] });
+  // XDG_CONFIG_HOME would win over HOME, and lead to the user's own config.
+  const { XDG_CONFIG_HOME: _, ...env } = process.env;
+  const p = spawn(demo, ["-port", String(PORT), ...args], { cwd: home, env: { ...env, HOME: home }, stdio: ["ignore", "ignore", "inherit"] });
+  const exited = new Promise((r) => { p.on("exit", r); });
   await until(async () => (await fetch(BASE + "/api/session")).ok, "demo");
-  return () => new Promise((r) => { p.on("exit", r); p.kill("SIGINT"); });
+  return () => {
+    p.kill("SIGINT");
+    return exited;
+  };
 }
 
 // ---- traces ----
@@ -122,7 +128,15 @@ function digest(events) {
     const at = e.name + " " + (f ? `${f.functionName}@${f.url.split("/").pop()}:${f.lineNumber}` : "?");
     where[at] = (where[at] ?? 0) + 1;
   }
+  // How long each request of the feed took, from sending to the last byte.
+  const sent = new Map(), requests = [];
+  for (const e of [...events].sort((a, b) => a.ts - b.ts)) {
+    const id = e.args?.data?.requestId;
+    if (e.name === "ResourceSendRequest" && e.args.data.url.endsWith("/api/live")) sent.set(id, e.ts);
+    if (e.name === "ResourceFinish" && sent.has(id)) requests.push((e.ts - sent.get(id)) / 1000);
+  }
   return {
+    requests: requests.length, requestP50: percentile(requests, 0.5), requestMax: round(Math.max(0, ...requests)),
     frames: frames.length, frameP50: percentile(frames, 0.5), frameP99: percentile(frames, 0.99), frameMax: round(Math.max(0, ...frames)),
     framesOver16: frames.filter((f) => f > 16).length, busyP99: percentile(busy, 0.99), busyMax: round(Math.max(0, ...busy)),
     taskMax: round(Math.max(0, ...tasks.map((t) => t.dur / 1000))), tasksOver50: tasks.filter((t) => t.dur > 50000).length,
@@ -229,8 +243,8 @@ async function drawnShare(p, shots, box) {
 
 // ---- scenarios ----
 
-let stop = await startDemo("-seed", "50000", "-rate", "1000");
 const browser = await chromium.launch({ channel: "chrome", headless: !visible });
+let stop = async () => {};
 const newPage = async () => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const p = await ctx.newPage();
@@ -242,6 +256,7 @@ const newPage = async () => {
 };
 report("setup", { chrome: browser.version(), headless: !visible, slower: Number(process.env.SLOWER ?? 1) });
 try {
+  stop = await startDemo("-seed", "50000", "-rate", "1000");
   let { p, cdp } = await newPage();
   if (wants("enter")) {
     const ms = [];
