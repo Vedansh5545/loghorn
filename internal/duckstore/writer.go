@@ -16,6 +16,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // write stores one batch, logs and spans alike, with its tallies in one
@@ -188,12 +189,12 @@ func firstLine(err error) string {
 }
 
 // rebuild turns a stored _raw back into its record's fields, the same way
-// the record was first built.
-func (e *Engine) rebuild(source string, raw []byte) (record.Record, bool) {
+// the record was first built. ref is the record's own time, exact, or none.
+func (e *Engine) rebuild(source string, raw []byte, ref textformat.Reference) (record.Record, bool) {
 	if source == record.SourceOtel {
 		return record.NormalizeSpan(raw)
 	}
-	return record.Normalize(e.parser.ParseLine(raw), e.in)
+	return record.Normalize(e.parser.ParseLineAt(raw, ref), e.in)
 }
 
 func nullStr(s string) any {

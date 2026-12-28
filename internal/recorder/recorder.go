@@ -14,6 +14,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/entry"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // Options configures a Recorder.
@@ -40,7 +41,11 @@ type Options struct {
 	// Import, when set, takes the stored records instead of Store (an
 	// import request: store.ImportRequest.Add); Wait does not apply.
 	Import *store.ImportRequest
-	Now    func() time.Time // nil = time.Now
+	// Ref is the time that completes one a line prints only in part, such as
+	// glog's date without a year. Zero means the arrival time when Live, else
+	// none: such a line then has no time of its own.
+	Ref time.Time
+	Now func() time.Time // nil = time.Now
 }
 
 // Recorder serialises records from concurrent sources.
@@ -110,8 +115,12 @@ func (r *Recorder) store(rec []byte) entry.Entry {
 	if r.o.Sink != nil {
 		r.o.Sink(rec)
 	}
-	e := r.parser.ParseLine(rec)
 	now := r.o.Now()
+	ref := r.o.Ref
+	if ref.IsZero() && r.o.Live {
+		ref = now
+	}
+	e := r.parser.ParseLineAt(rec, textformat.Reference{Time: ref})
 	e.Received = now
 	e.Important = engine.IsImportant(e)
 	if r.o.Store != nil || r.o.Import != nil {

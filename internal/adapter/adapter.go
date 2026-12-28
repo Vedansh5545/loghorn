@@ -2,8 +2,12 @@
 package adapter
 
 import (
+	"bytes"
+	"time"
+
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // Adapter detects and parses one log format. Detect must be cheap.
@@ -18,6 +22,7 @@ type Parser struct {
 	logEntry  LogEntryAdapter
 	yamlEntry YAMLAdapter
 	rawText   RawTextAdapter
+	loc       *time.Location // of a printed time that names no zone
 }
 
 // New returns a Parser for in. A zero-value in behaves as if every setting
@@ -26,7 +31,16 @@ func New(in config.Input) *Parser {
 	return &Parser{
 		logEntry:  LogEntryAdapter{In: in},
 		yamlEntry: YAMLAdapter{In: in},
+		loc:       time.Local,
 	}
+}
+
+// In is a copy of p that reads printed times without a zone in loc rather
+// than in local time.
+func (p *Parser) In(loc *time.Location) *Parser {
+	q := *p
+	q.loc = loc
+	return &q
 }
 
 // defaultParser serves ParseLine, for the callers and tests that configure
@@ -36,7 +50,12 @@ var defaultParser = New(config.Default().Input)
 // ParseLine normalizes a single record with the default configuration.
 func ParseLine(line []byte) entry.Entry { return defaultParser.ParseLine(line) }
 
-// ParseLine normalizes a single record — usually one line, but one whole
+// ParseLine is ParseLineAt with no reference.
+func (p *Parser) ParseLine(line []byte) entry.Entry {
+	return p.ParseLineAt(line, textformat.Reference{})
+}
+
+// ParseLineAt normalizes a single record — usually one line, but one whole
 // document when ingest.Records has split a gcloud `--format=yaml` stream on
 // "---", or one whole object from a `--json` array. It never returns an error:
 // a record that looks like JSON or YAML but fails to parse falls back to raw
@@ -46,10 +65,18 @@ func ParseLine(line []byte) entry.Entry { return defaultParser.ParseLine(line) }
 // (`2026-11-17T17:00:30.3832868Z `) in front of whatever the step printed.
 // When what follows the prefix parses as a JSON LogEntry, the entry is that
 // LogEntry: Raw starts at the JSON, and the prefix's time stands in for a
-// missing log timestamp. Any other prefixed line is handled exactly as if the
-// prefix were ordinary text, so GitHub's own lines keep their timestamps.
-func (p *Parser) ParseLine(line []byte) entry.Entry {
-	if rest, ts, ok := StripActionsPrefix(line); ok && p.logEntry.Detect(rest) {
+// missing log timestamp. Any other prefixed line is raw text and keeps its
+// prefix in Raw.
+//
+// A raw text line in a format textformat knows gets its severity, time and
+// fields (Text). ref completes a time the line prints only in part; behind an
+// Actions prefix, the prefix's time does. An exact ref is the time of a
+// stored record, whose line lost its prefix when it was stored, so none is
+// looked for.
+func (p *Parser) ParseLineAt(line []byte, ref textformat.Reference) entry.Entry {
+	if ref.Exact {
+		// No prefix: what looks like one is the line's own text.
+	} else if rest, ts, ok := StripActionsPrefix(line); ok && p.logEntry.Detect(rest) {
 		if e, err := p.logEntry.Parse(rest); err == nil {
 			if e.Timestamp.IsZero() {
 				e.Timestamp = ts
@@ -67,10 +94,38 @@ func (p *Parser) ParseLine(line []byte) entry.Entry {
 			return e
 		}
 	default:
-		e, _ := p.rawText.Parse(line)
-		return e
+		return p.text(line, ref)
 	}
-	e, _ := p.rawText.Parse(line)
+	e := p.text(line, ref)
 	e.Malformed = true
+	return e
+}
+
+// text is the entry of a line that is neither JSON nor YAML.
+func (p *Parser) text(line []byte, ref textformat.Reference) entry.Entry {
+	e, _ := p.rawText.Parse(line)
+	// A plain-text record is stored without the blanks around it, and must
+	// read the same from there.
+	body := bytes.TrimSpace(line)
+	e.Unprefixed = ref.Exact
+	// The whole line first: Spring Boot's time, in UTC, looks like a prefix.
+	r, ok := textformat.Parse(body)
+	if ok {
+		e.Unprefixed = true
+	} else if !ref.Exact {
+		if rest, ts, cut := StripActionsPrefix(body); cut {
+			ref = textformat.Reference{Time: ts, Exact: true}
+			r, ok = textformat.Parse(bytes.TrimSpace(rest))
+		}
+	}
+	if ok {
+		e.Severity = r.Severity
+		e.Timestamp = r.Clock.Resolve(ref, p.loc)
+		e.Text = r.Fields
+		e.Text["message"] = r.Message
+	}
+	if e.Timestamp.IsZero() && ref.Exact {
+		e.Timestamp = ref.Time
+	}
 	return e
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 var bg = context.Background()
@@ -344,7 +345,11 @@ func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 // config changed, or a record made by hand), keeps the row's source with no
 // fields but the run id.
 func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record {
-	r, ok := e.rebuild(source, []byte(raw))
+	var ref textformat.Reference
+	if !inherited && !t.IsZero() {
+		ref = textformat.Reference{Time: t, Exact: true}
+	}
+	r, ok := e.rebuild(source, []byte(raw), ref)
 	if !ok || r.SourceOrLog() != source {
 		r = record.Record{Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
 	}
