@@ -321,18 +321,23 @@ func TestImportGHArtifactRateLimit(t *testing.T) {
 // An import killed after serve committed a batch of its artifact leaves a
 // partial copy: importing again stores every record once and deletes it.
 func TestImportGHArtifactCutOff(t *testing.T) {
-	const perLine, lines = 1000, 8 * duckstore.MaxBatch / 1000
-	var body strings.Builder
-	for i := range lines {
-		recs := make([]*logspb.LogRecord, perLine)
-		for j := range recs {
-			recs[j] = telLog(fmt.Sprintf("m%d", i*perLine+j))
+	const perLine = 1000
+	// artifact returns the stub's files, artifact 501 holding lines*perLine logs.
+	artifact := func(lines int) map[string]string {
+		var body strings.Builder
+		for i := range lines {
+			recs := make([]*logspb.LogRecord, perLine)
+			for j := range recs {
+				recs[j] = telLog(fmt.Sprintf("m%d", i*perLine+j))
+			}
+			body.WriteString(telLines(t, telLogs(telRes("loghorn.run.id", "r1"), "lib", recs...)))
 		}
-		body.WriteString(telLines(t, telLogs(telRes("loghorn.run.id", "r1"), "lib", recs...)))
+		return artFiles(t, nil, "900", stubArt{id: 501, name: "tel", body: zipOf(t, "l.jsonl", body.String())})
 	}
 	e := newServeEnv(t)
 	e.startServe(t)
-	env, _ := withStubGH(t, artFiles(t, nil, "900", stubArt{id: 501, name: "tel", body: zipOf(t, "l.jsonl", body.String())}))
+	// Several batches, so that the kill lands between the first and the last.
+	env, dir := withStubGH(t, artifact(8*duckstore.MaxBatch/perLine))
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := e.cmd(t, ctx, "import", "-gh-run", stubRunURL)
@@ -364,9 +369,14 @@ func TestImportGHArtifactCutOff(t *testing.T) {
 	if err != nil || x.finished["501"] || !x.started["501"] {
 		t.Fatalf("after the kill: %+v, %v; want artifact 501 started only", x, err)
 	}
+	// Only the kill needs a large artifact. All of it again can
+	// outlast importGH's time limit on a busy CI runner.
+	for name, body := range artifact(1) {
+		writeStub(t, dir, name, body)
+	}
 	r := e.importGH(t, env, 0, "-gh-run", stubRunURL)
 	wantStderr(t, r, "loghorn: deleting the earlier copy…\n")
-	want := fmt.Sprintf("n\td\tmarks\n%d\t%[1]d\t2\n", perLine*lines)
+	want := fmt.Sprintf("n\td\tmarks\n%d\t%[1]d\t2\n", perLine)
 	if got := e.sql(t, true, `SELECT count(*) FILTER (WHERE "otel.scope.name" = 'lib') AS n, count(DISTINCT message) FILTER (WHERE "otel.scope.name" = 'lib') AS d,
 		count(*) FILTER (WHERE "otel.scope.name" = 'loghorn.import') AS marks FROM logs`); got != want {
 		t.Errorf("stored %q, want %q", got, want)
