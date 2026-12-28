@@ -52,17 +52,20 @@ type Row struct {
 
 // Result is the answer to a query. A zero From means unbounded.
 type Result struct {
-	View        string    `json:"view"`
-	Groups      int       `json:"groups,omitempty"` // table: groups before the limit
-	Columns     []Column  `json:"columns"`
-	Rows        []Row     `json:"rows"`
-	Graph       *Graph    `json:"graph,omitempty"`
-	Heatmap     *Heatmap  `json:"heatmap,omitempty"`
-	Matched     int       `json:"matched"`
-	StreamTotal int       `json:"streamTotal"`
-	Truncated   bool      `json:"truncated"`
-	From        time.Time `json:"from"`
-	To          time.Time `json:"to"`
+	View        string   `json:"view"`
+	Groups      int      `json:"groups,omitempty"` // table: groups before the limit
+	Columns     []Column `json:"columns"`
+	Rows        []Row    `json:"rows"`
+	Graph       *Graph   `json:"graph,omitempty"`
+	Heatmap     *Heatmap `json:"heatmap,omitempty"`
+	Matched     int      `json:"matched"`
+	StreamTotal int      `json:"streamTotal"`
+	Truncated   bool     `json:"truncated"`
+	// Remaining is, for a samples query, the matches past this page in the
+	// query's order; Truncated is Remaining > 0.
+	Remaining int       `json:"remaining,omitempty"`
+	From      time.Time `json:"from"`
+	To        time.Time `json:"to"`
 	// FieldCounts is, for a samples query, how many of the tallied records
 	// (the newest FieldCountsOf matched ones) hold each field path.
 	FieldCounts   map[string]int `json:"fieldCounts,omitempty"`

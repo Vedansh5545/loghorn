@@ -3,8 +3,10 @@ package query
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -384,7 +386,23 @@ func (x *sqlRun) samples(res *Result) error {
 		limit = MaxLimit
 	}
 	off := min(x.q.Offset, res.Matched)
-	res.Truncated = res.Matched-off > limit
+	// after keeps, of m, the records from the cursor on.
+	after, afterArgs := "", []any(nil)
+	if c := x.q.Cursor; c != nil {
+		var err error
+		if after, afterArgs, err = x.cursorCond(*c); err != nil {
+			return err
+		}
+	}
+	// past counts the matches from the page's first row on.
+	past := res.Matched - off
+	if after != "" {
+		if err := x.row("SELECT count(*) FROM (SELECT _id, _time FROM m) WHERE "+after, afterArgs, &past); err != nil {
+			return err
+		}
+	}
+	res.Remaining = max(past-limit, 0)
+	res.Truncated = res.Remaining > 0
 	// The run id (duckstore's runIDSQL) is read from attributes only for
 	// the page's rows: parsing every matched row's attributes costs more
 	// than the rest of the query.
@@ -392,14 +410,21 @@ func (x *sqlRun) samples(res *Result) error {
 	// In time order the page is read in two steps (timeBound), so the
 	// sort carries only the records from the page's last time on, not
 	// every matched record's _raw and attributes.
-	where, args := "", []any(nil)
+	var conds []string
+	var args []any
+	if after != "" {
+		conds, args = []string{after}, afterArgs
+	}
 	if byTime {
-		w, a, err := x.timeBound(limit+off, asc)
+		c, a, err := x.timeBound(limit+off, asc, after, afterArgs)
 		if err != nil {
 			return err
 		}
-		where, args = w, a
+		if c != "" {
+			conds, args = append(conds, c), append(slices.Clip(args), a...)
+		}
 	}
+	where := whereAll(conds)
 	rows, err := x.query("SELECT _id, _time, _time_inherited, _app_key, _source, _raw, "+runID+
 		" FROM (SELECT * FROM m"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?) ORDER BY "+order, append(args, limit, off))
 	if err != nil {
@@ -439,7 +464,43 @@ func (x *sqlRun) samples(res *Result) error {
 		return err
 	}
 	samplesRows(page, picked, x.s, res)
+	if x.q.Reading {
+		slices.Reverse(res.Rows)
+	}
 	return nil
+}
+
+// cursorCond is the condition (and its arguments) that keeps, of m, the
+// records after c's record in newestFirst order, with that record too when
+// c.Include. A record the query doesn't match has nothing after it.
+func (x *sqlRun) cursorCond(c Cursor) (string, []any, error) {
+	var t sql.NullTime
+	err := x.row("SELECT _time FROM m WHERE _id = ?", []any{c.Seq}, &t)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "false", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	older := "_id < ?"
+	if c.Include {
+		older = "_id <= ?"
+	}
+	if !t.Valid {
+		return "(_time IS NULL AND " + older + ")", []any{c.Seq}, nil
+	}
+	ns := t.Time.UnixNano()
+	at := nsArg(t.Time)
+	return "(_time < " + at + " OR (_time = " + at + " AND " + older + ") OR _time IS NULL)",
+		[]any{ns, ns, c.Seq}, nil
+}
+
+// whereAll is the WHERE clause of every one of conds, or "" for none.
+func whereAll(conds []string) string {
+	if len(conds) == 0 {
+		return ""
+	}
+	return " WHERE " + strings.Join(conds, " AND ")
 }
 
 // constant reports, for each path, whether the tallied records hold one
@@ -491,30 +552,35 @@ const (
 	oldestFirst = "_time ASC NULLS FIRST, _id ASC"
 )
 
-// timeBound is the WHERE clause (and its argument) that keeps, of m, the
-// first n records in time order (newest first, or oldest first when asc)
-// and as few others as it can: those from the nth record's _time on. A
+// timeBound is the condition (and its argument) that keeps, of m's records
+// matching cond ("" for all of them; args are cond's), the first n in time
+// order (newest first, or oldest first when asc) and as few others as it
+// can: those from the nth record's _time on. A
 // top-N over m sorts every matched record's _raw and attributes along (0.5
 // s, 7 s of CPU, for the newest 100 of 5.7M test spans); one over _time
 // alone finds the bound, and the bound skips the archives outside it (0.12
 // s for both). It is empty, keeping all, when n reaches no timed record
 // or an untimed one is among the first n (NULL sorts last newest first,
 // first oldest first, and no bound on _time keeps it).
-func (x *sqlRun) timeBound(n int, asc bool) (string, []any, error) {
+func (x *sqlRun) timeBound(n int, asc bool, cond string, args []any) (string, []any, error) {
 	order, agg, op := newestFirst, "min", ">="
 	if asc {
 		order, agg, op = oldestFirst, "max", "<="
 	}
 	var bound sql.NullTime
 	var untimed int64
-	q := "SELECT " + agg + "(_time), count(*) FILTER (WHERE _time IS NULL) FROM (SELECT _time FROM m ORDER BY " + order + " LIMIT " + strconv.Itoa(n) + ")"
-	if err := x.row(q, nil, &bound, &untimed); err != nil {
+	where := ""
+	if cond != "" {
+		where = " WHERE " + cond
+	}
+	q := "SELECT " + agg + "(_time), count(*) FILTER (WHERE _time IS NULL) FROM (SELECT _time FROM m" + where + " ORDER BY " + order + " LIMIT " + strconv.Itoa(n) + ")"
+	if err := x.row(q, args, &bound, &untimed); err != nil {
 		return "", nil, err
 	}
 	if !bound.Valid || untimed > 0 {
 		return "", nil, nil
 	}
-	return " WHERE _time " + op + " ?", []any{bound.Time}, nil
+	return "_time " + op + " ?", []any{bound.Time}, nil
 }
 
 // setTally sets the tally's source, x.tallySrc (over m, with x.tallyArgs),
@@ -527,9 +593,13 @@ func (x *sqlRun) setTally(matched int, asc bool) error {
 		return nil
 	}
 	x.tallied = tallyRows
-	where, args, err := x.timeBound(tallyRows, asc)
+	cond, args, err := x.timeBound(tallyRows, asc, "", nil)
 	if err != nil {
 		return err
+	}
+	where := ""
+	if cond != "" {
+		where = " WHERE " + cond
 	}
 	order := newestFirst
 	if asc {

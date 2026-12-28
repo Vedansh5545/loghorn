@@ -743,3 +743,105 @@ func TestTimeOrderPagesBound(t *testing.T) {
 		}
 	}
 }
+
+// cursorFixture is records 1 to 7 of TestTimeOrderPagesBound: 3, 4 and 5
+// share a time, 7 is untimed. Newest first they are 6 5 4 3 2 1 7.
+func cursorFixture() (schema.Schema, []record.Record) {
+	at := func(sec int) time.Time { return t0.Add(time.Duration(sec) * time.Second) }
+	untimed := time.Date(1600, 1, 1, 0, 0, 0, 0, time.UTC) // stored as NULL _time
+	return sch(schema.Field{Path: "x", Type: schema.TString}), []record.Record{
+		rec(1, at(1), ""), rec(2, at(2), ""), rec(3, at(3), ""), rec(4, at(3), ""),
+		rec(5, at(3), ""), rec(6, at(4), ""), rec(7, untimed, ""),
+	}
+}
+
+func TestCursorPages(t *testing.T) {
+	s, recs := cursorFixture()
+	for _, c := range []struct {
+		name      string
+		cursor    *Cursor
+		want      []int
+		remaining int
+	}{
+		{"none", nil, []int{6, 5}, 5},
+		{"after 5", &Cursor{Seq: 5}, []int{4, 3}, 3},
+		{"after 4", &Cursor{Seq: 4}, []int{3, 2}, 2},
+		{"after 1", &Cursor{Seq: 1}, []int{7}, 0},
+		{"after the untimed one", &Cursor{Seq: 7}, []int{}, 0},
+		{"from 5", &Cursor{Seq: 5, Include: true}, []int{5, 4}, 4},
+		{"from the untimed one", &Cursor{Seq: 7, Include: true}, []int{7}, 0},
+		{"not matched", &Cursor{Seq: 99}, []int{}, 0},
+	} {
+		res := run(t, recs, s, Query{Range: allTime, Limit: 2, Cursor: c.cursor})
+		if got := seqs(res); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%s: seqs %v, want %v", c.name, got, c.want)
+		}
+		if res.Remaining != c.remaining || res.Truncated != (c.remaining > 0) || res.Matched != 7 {
+			t.Errorf("%s: remaining=%d truncated=%v matched=%d, want remaining %d, matched 7",
+				c.name, res.Remaining, res.Truncated, res.Matched, c.remaining)
+		}
+	}
+}
+
+// Times apart by less than a microsecond page apart: the cursor and the
+// page's bound keep nanoseconds, in both time orders.
+func TestCursorNanoseconds(t *testing.T) {
+	s := sch(schema.Field{Path: "x", Type: schema.TString})
+	var recs []record.Record
+	for i := 1; i <= 5; i++ {
+		recs = append(recs, rec(i, t0.Add(time.Duration(i)*100*time.Nanosecond), ""))
+	}
+	eq(t, seqs(run(t, recs, s, Query{Range: allTime, Limit: 2, Cursor: &Cursor{Seq: 4}})), []int{3, 2})
+	eq(t, seqs(run(t, recs, s, Query{Range: allTime, Limit: 2, Sort: Sort{Field: "timestamp"}})), []int{1, 2})
+}
+
+func TestCursorSkipsLaterArrivals(t *testing.T) {
+	s, recs := cursorFixture()
+	recs = recs[:6]
+	eq(t, seqs(run(t, recs, s, Query{Range: allTime, Limit: 2})), []int{6, 5})
+	recs = append(recs, rec(8, t0.Add(time.Hour), ""))
+	res := run(t, recs, s, Query{Range: allTime, Limit: 2, Cursor: &Cursor{Seq: 5}})
+	eq(t, seqs(res), []int{4, 3})
+	if res.Matched != 7 || res.Remaining != 2 {
+		t.Errorf("matched=%d remaining=%d, want 7 and 2", res.Matched, res.Remaining)
+	}
+}
+
+func TestReadingOrder(t *testing.T) {
+	s, recs := cursorFixture()
+	for _, c := range []struct {
+		limit  int
+		cursor *Cursor
+		want   []int
+	}{
+		{3, nil, []int{4, 5, 6}},
+		{2, &Cursor{Seq: 4}, []int{2, 3}},
+		{7, nil, []int{7, 1, 2, 3, 4, 5, 6}},
+	} {
+		res := run(t, recs, s, Query{Range: allTime, Reading: true, Limit: c.limit, Cursor: c.cursor})
+		eq(t, seqs(res), c.want)
+	}
+}
+
+func TestCursorRefused(t *testing.T) {
+	cur := &Cursor{Seq: 1}
+	if err := (Query{Cursor: cur, Offset: 1}).Validate(sch()); err == nil {
+		t.Error("cursor with an offset accepted")
+	}
+	for _, c := range []struct {
+		sort Sort
+		ok   bool
+	}{
+		{Sort{}, true},
+		{Sort{Field: "timestamp", Desc: true}, true},
+		{Sort{Field: "timestamp"}, false},
+		{Sort{Field: "x"}, false},
+		{Sort{Field: "x", Desc: true}, false},
+	} {
+		for name, q := range map[string]Query{"cursor": {Sort: c.sort, Cursor: cur}, "reading": {Sort: c.sort, Reading: true}} {
+			if err := q.Validate(sch()); (err == nil) != c.ok {
+				t.Errorf("%s with sort %+v: err = %v", name, c.sort, err)
+			}
+		}
+	}
+}

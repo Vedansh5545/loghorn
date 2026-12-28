@@ -67,6 +67,9 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 		q      query.Query
 	}{
 		{"samples", record.SourceLog, query.Query{Range: rng, Limit: 20}},
+		// The cursor is the hot day's log at its mid time.
+		{"samples cursor", record.SourceLog, query.Query{Range: rng, Limit: 20,
+			Cursor: &query.Cursor{Seq: duckstoretest.PushdownToday<<32 + 3}}},
 		{"samples to only", record.SourceLog, query.Query{Range: query.Range{From: "all", To: to.Format(time.RFC3339)}, Limit: 20}},
 		// A focus is column conditions with no time window of its own: over
 		// all time it has no bound to push, as samples over all time has none.
@@ -144,7 +147,13 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 				if strings.HasSuffix(strings.TrimSpace(r.q), "SELECT (SELECT count(*) FROM r), (SELECT count(*) FROM m)") {
 					continue
 				}
-				plantest.TimeFilters(t, e.DB(), r.q, r.args, "_time", duckstoretest.PushdownScans)
+				want := duckstoretest.PushdownScans
+				// The cursor's record is looked up by _id, so statistics drop
+				// the archives that can't hold it; a scan left still filters.
+				if strings.Contains(r.q, "SELECT _time FROM m WHERE _id = ?") {
+					want = plantest.Scans{}
+				}
+				plantest.TimeFilters(t, e.DB(), r.q, r.args, "_time", want)
 				checked++
 			}
 			if checked == 0 {
