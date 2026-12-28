@@ -97,6 +97,12 @@ func flowMap(prefix string, n int) string {
 // TestYAMLKeyPairsBounded: yaml.v3 compares every two keys of a mapping, so
 // 60,000 keys took seconds. A document with too many pairs is stored as text.
 func TestYAMLKeyPairsBounded(t *testing.T) {
+	// Aliases as keys: short to write, compared by the text they stand for.
+	var anchors, aliases strings.Builder
+	for i := range 3000 {
+		fmt.Fprintf(&anchors, "&a%d %s%05d,", i, strings.Repeat("p", 900), i)
+		fmt.Fprintf(&aliases, "*a%d : 1,", i)
+	}
 	for name, doc := range map[string]string{
 		"one map":    "m: " + flowMap("k", 10_000),
 		"root":       strings.NewReplacer("{", "", ",", "\n", "}", "").Replace(flowMap("k", 10_000)),
@@ -104,6 +110,7 @@ func TestYAMLKeyPairsBounded(t *testing.T) {
 		"aliases":    "a: &a " + flowMap("k", 6000) + "\nb: [*a, *a]",
 		"merges":     "a: &a " + flowMap("k", 6000) + "\nb: {<<: *a}\nc: {<<: [*a]}",
 		"long keys":  "m: " + flowMap(strings.Repeat("p", 900), 3000),
+		"alias keys": "l: [" + anchors.String() + "]\nm: {" + aliases.String() + "}",
 		"equal keys": "m: {" + strings.Repeat("k: ,", 3000) + "}",
 	} {
 		t.Run(name, func(t *testing.T) {

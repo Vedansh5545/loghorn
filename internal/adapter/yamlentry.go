@@ -144,13 +144,13 @@ func (b *yamlBudget) affordKeys(n *yaml.Node) bool {
 	seen := make(map[string]bool, min(len(n.Content)/2, 1<<10))
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := n.Content[i]
+		if k.Kind == yaml.AliasNode {
+			k = k.Alias // stringKeys puts its text here
+		}
 		// Long keys of one length may differ only at their end.
 		b.pairs -= (len(n.Content)/2 - 1 - i/2) * (1 + len(k.Value)/64)
 		if b.pairs < 0 {
 			return false
-		}
-		if k.Kind == yaml.AliasNode {
-			k = k.Alias
 		}
 		if k.Kind != yaml.ScalarNode {
 			return false
