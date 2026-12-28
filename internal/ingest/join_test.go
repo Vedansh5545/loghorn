@@ -326,6 +326,48 @@ func TestJoinGlogFatal(t *testing.T) {
 	}
 }
 
+// Spring Boot's time in UTC looks like an Actions prefix, and the padding of
+// its level like an indent.
+func TestJoinSpringBootUTC(t *testing.T) {
+	const (
+		warn  = "2026-12-27T15:59:01.123Z  WARN 1234 --- [main] com.example.App : failed"
+		info  = "2026-12-27T15:59:01.123Z  INFO 1234 --- [main] com.example.App : retrying"
+		empty = "2026-12-27T15:59:01.123Z  WARN 1234 --- [main] com.example.App :"
+	)
+	stack := []string{
+		"java.lang.IllegalStateException: no",
+		"\tat com.example.App.run(App.java:5)",
+		"    at com.example.App.main(App.java:3)",
+		"Caused by: java.io.IOException: closed",
+		"\tat com.example.App.read(App.java:9)",
+		"\t... 1 more",
+	}
+	for _, p := range []string{"", "2026-12-27T15:59:01.1234567Z "} {
+		for _, eol := range []string{"", "\r"} {
+			for _, line := range []string{warn, info, empty} {
+				for _, tc := range []struct {
+					name  string
+					parts [][]string // each one record
+				}{
+					{"leads a java trace", [][]string{cat([]string{line}, stack), {"next"}}},
+					{"after a java trace", [][]string{cat([]string{"failed"}, stack), cat([]string{line}, stack)}},
+					{"after a python trace", [][]string{pyTrace, {line}, {"next"}}},
+					{"after a go trace", [][]string{goPanic, {line}, {"next"}}},
+				} {
+					var want []string
+					for _, part := range tc.parts {
+						want = append(want, nl(suffixed(eol, prefixed(p, part))...))
+					}
+					in := suffixed(eol, prefixed(p, cat(tc.parts...)))
+					if got := joinAll(in); !slices.Equal(got, want) {
+						t.Errorf("%s, prefix %q, eol %q, line %q:\n got %q\nwant %q", tc.name, p, eol, line, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestJoinerLimitBytes(t *testing.T) {
 	big := "\t" + strings.Repeat("x", 300*1024)
 	got := joinAll([]string{"panic: oops", big, big, big, big, big})
