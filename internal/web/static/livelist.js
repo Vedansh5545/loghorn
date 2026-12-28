@@ -196,6 +196,10 @@ export function createList({ root, line, count, onScroll, onOpen, onSelect, stic
 
   function scrolled() {
     if (hidden) return;
+    // A list that grew at its end (an error banner went) is scrolled by the
+    // browser, and the event comes before the observer below hears of the size.
+    // It is no reader's move; the observer takes the new place.
+    if (Math.abs(scroller.clientHeight - ROW_H - viewH) >= 1) return;
     const now = scroller.scrollTop;
     const by = now - seen;
     if (!by && !wrote) return; // sideways
