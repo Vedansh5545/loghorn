@@ -742,3 +742,36 @@ func TestMigrateV4StoreToV5EndToEnd(t *testing.T) {
 		t.Errorf("second open printed %q", progress.String())
 	}
 }
+
+const timeOnlyLine = "11:00:00.000 [main] INFO  com.example.App - started"
+
+// A stored line with no date is dated from its file's modification time, by
+// Preload and by the upgrade from text logs.
+func TestStoredFileModTime(t *testing.T) {
+	y := dayNow.AddDate(0, 0, -1)
+	want := time.Date(2026, 11, 22, 11, 0, 0, 0, time.Local)
+	check := func(t *testing.T, s *Store) {
+		t.Helper()
+		recs := s.Records()
+		if len(recs) != 1 || !recs[0].Time.Equal(want) {
+			t.Errorf("stored %+v, want one record at %v", recs, want)
+		}
+	}
+	t.Run("upgrade", func(t *testing.T) {
+		dir := t.TempDir()
+		writeText(t, dir, "loghorn-2026-11-22.log", y, timeOnlyLine)
+		o := openStore(t, dir, ModeLive)
+		defer o.s.Close()
+		check(t, o.s)
+	})
+	t.Run("preload", func(t *testing.T) {
+		dir := t.TempDir()
+		writeText(t, dir, "app.log", y, timeOnlyLine)
+		o := openStore(t, t.TempDir(), ModeLive)
+		defer o.s.Close()
+		if err := Preload(o.s, []string{filepath.Join(dir, "app.log")}, config.Input{}); err != nil {
+			t.Fatal(err)
+		}
+		check(t, o.s)
+	})
+}

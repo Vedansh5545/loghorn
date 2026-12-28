@@ -555,6 +555,31 @@ func TestServeAdoptsIncoming(t *testing.T) {
 	}
 }
 
+// An adopted line that prints its time only in part is dated from its file's
+// modification time, not from the adoption.
+func TestAdoptDatesFromModTime(t *testing.T) {
+	o := testOpts(t)
+	l, sp, err := incoming.Create(o.DataDir, incoming.Meta{RunID: "ra", App: "a", Input: config.Default().Input, Started: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Write([]byte("11:00:00.000 [main] INFO  com.example.App - started"))
+	sp.Close()
+	l.Close()
+	y, m, d := time.Now().AddDate(0, 0, -2).Date()
+	mod := time.Date(y, m, d, 12, 0, 0, 0, time.Local)
+	if err := os.Chtimes(filepath.Join(o.DataDir, incoming.Dir, "ra", "loghorn.log"), mod, mod); err != nil {
+		t.Fatal(err)
+	}
+	recs := records(start(t, o))
+	if len(recs) != 1 {
+		t.Fatalf("stored %d records, want 1", len(recs))
+	}
+	if want := time.Date(y, m, d, 11, 0, 0, 0, time.Local); !recs[0].Time.Equal(want) {
+		t.Errorf("time %v, want %v", recs[0].Time, want)
+	}
+}
+
 func TestRunServiceSurvivesRestart(t *testing.T) {
 	o := testOpts(t)
 	s, err := Start(o)

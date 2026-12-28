@@ -113,27 +113,35 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 }
 
 // plainText builds the record of a line that is not a JSON object. Fields:
-// message (the line without its line ending, each byte that isn't UTF-8 as
-// U+FFFD, which Raw keeps), severity when the adapter detected one, timestamp
-// when it has the line's own time.
+// those of a line in a known format (e.Text), else message (the line without
+// its line ending); severity when the adapter detected one, timestamp when it
+// has the line's own time. In text, each byte that isn't UTF-8 is U+FFFD,
+// which Raw keeps.
 func plainText(e entry.Entry, raw []byte) (Record, bool) {
 	// A GitHub Actions prefix is not part of the line: its time is the
 	// record's when the adapter found none.
 	ts := e.Timestamp
-	if rest, pt, ok := adapter.StripActionsPrefix(raw); ok {
-		raw = bytes.TrimSpace(rest)
-		if ts.IsZero() {
-			ts = pt
+	if !e.Unprefixed {
+		if rest, pt, ok := adapter.StripActionsPrefix(raw); ok {
+			raw = bytes.TrimSpace(rest)
+			if ts.IsZero() {
+				ts = pt
+			}
 		}
 	}
 	if len(raw) == 0 {
 		return Record{}, false
 	}
-	msg := string(raw)
-	if !utf8.ValidString(msg) {
-		msg = string([]rune(msg)) // as encoding/json does; DuckDB refuses the row otherwise
+	fields := make(map[string]any, len(e.Text)+3)
+	for k, v := range e.Text {
+		if s, ok := v.(string); ok {
+			v = validText(s)
+		}
+		fields[k] = v
 	}
-	fields := map[string]any{"message": msg}
+	if e.Text == nil {
+		fields["message"] = validText(string(raw))
+	}
 	if e.Severity != entry.SevDefault {
 		fields["severity"] = e.Severity.String()
 	}
@@ -142,6 +150,15 @@ func plainText(e entry.Entry, raw []byte) (Record, bool) {
 	}
 	return Record{Source: SourceLog, AppKey: AppKey(fields), Fields: fields,
 		Raw: append([]byte(nil), raw...), Time: ts}, true
+}
+
+// validText is s with each byte that isn't UTF-8 as U+FFFD, as encoding/json
+// writes it; DuckDB refuses the row otherwise.
+func validText(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return string([]rune(s))
 }
 
 // lostValue is a value whose path a later one took.

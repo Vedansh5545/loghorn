@@ -156,6 +156,12 @@
   `ChildEnv` on purpose: it overrides the user's OTLP endpoint and protocol.
   It listens on 4318 and 4317 when they are free, so a test that runs the
   program passes `-otlp-http-port 0 -otlp-grpc-port 0`.
+- A plain-text line in a known format (`internal/textformat`: glog, logfmt, Java)
+  may print a time with no year, date or zone, so a new caller that parses
+  lines uses `Parser.ParseLineAt` with a reference (arrival, or the file's
+  modification time), not `ParseLine`. A rebuild passes the stored `_time` as
+  an exact one. What the parser learns must come from the line and that time
+  alone, or the rebuilt record differs from the stored one.
 
 ## Web view (`internal/web`)
 

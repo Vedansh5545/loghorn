@@ -119,6 +119,7 @@ done < "$work/duckdb-files"
 		licenses/gcc-runtime-exception.txt
 	section "MinGW-w64 runtime (Windows)" licenses/mingw-w64-runtime.txt
 	section "winpthreads (Windows)" licenses/winpthreads.txt
+	section "lnav: its glog and Java log format definitions, which loghorn's parsers follow" licenses/lnav.txt
 } >> "$out"
 
 if [ -z "$check" ]; then

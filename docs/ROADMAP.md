@@ -251,10 +251,13 @@ overlaps an earlier section or a spec, it says so.
 
 ### Non-OTel logs (raw and structured)
 
-1. **Text-format parsers** — glog/klog, logfmt, Go `slog`/zap text, Python `logging`,
-   nginx/Apache access logs; detected per stream, giving time, severity, file:line and
-   message fields. The first rung of the raw → structured → OTel ladder has no fields
-   today, and lnav ships dozens of formats. Extends "Additional format adapters" below.
+1. **Text-format parsers** — giving time, severity, message and other fields to the
+   first rung of the raw → structured → OTel ladder (lnav ships dozens of formats).
+   **Done**, detected per line: glog/klog, logfmt (Go `slog`'s TextHandler) and the
+   Java defaults (Spring Boot, unconfigured Logback, Log4j 2). Left: Python `logging`,
+   zap's console text, nginx/Apache access logs, database logs, a generic
+   "timestamp + level" fallback, and the lines inside JSON records (a GitHub
+   import's job logs). Extends "Additional format adapters" below.
 2. ~~**Multi-line grouping**~~ — **done**. Java, Python and Go panic stack traces kept as one record,
    so failure detection and `-filter` don't show a traceback as dozens of lines. The v1
    item above.

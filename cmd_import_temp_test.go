@@ -723,3 +723,21 @@ func TestImportTempArtifactsNoJobLogs(t *testing.T) {
 		t.Errorf("spans: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
 }
+
+// import -temp dates a time-only line from the file's modification time too,
+// with and without -tests.
+func TestImportTempFileModTime(t *testing.T) {
+	unixOnly(t, "the tests run sh")
+	const sql = "SELECT epoch_ms(time) AS ms FROM logs"
+	p, want := timeOnlyFile(t)
+	for _, tests := range []bool{false, true} {
+		args := []string{p}
+		if tests {
+			args = []string{"-tests", p}
+		}
+		r := importQuery(t, t.TempDir(), nil, tests, sql, args...)
+		if r.code != 0 || r.stdout != want {
+			t.Errorf("tests=%v: code %d stdout %q stderr %q, want %q", tests, r.code, r.stdout, r.stderr, want)
+		}
+	}
+}

@@ -159,13 +159,17 @@ const StopPath = "/api/stop"
 // ImportResult, sent once everything is written.
 const ImportPath = "/api/import"
 
-// ImportHeader is the first line of an import body. RunID and Attrs go to its
-// log lines only: a span is stored as sent.
+// ImportHeader is the first line of an import body. RunID, Attrs and RefTime
+// go to its log lines only: a span is stored as sent.
 type ImportHeader struct {
 	App   string            `json:"app"`
 	RunID string            `json:"run_id"`
 	Input json.RawMessage   `json:"input,omitempty"` // config.Input as JSON
 	Attrs map[string]string `json:"attrs,omitempty"`
+	// RefTime is the time that completes one a line prints only in part
+	// (recorder.Options.Ref): the imported file's modification time. None
+	// means the arrival time.
+	RefTime time.Time `json:"ref_time,omitzero"`
 }
 
 // ImportResult is serve's answer to an import: lines stored (plain or JSON),

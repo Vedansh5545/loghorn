@@ -370,6 +370,7 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 	// for the next record, not for a timer; stdin is live and keeps the
 	// default quiet flush.
 	var joinQuiet time.Duration
+	var refTime time.Time // the file's modification time; other input has none
 	repo := ""
 	name := importName(o.src, ghjob.Ref{})
 	load := tempLoad{from: name}
@@ -403,6 +404,12 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 		if !found.Empty() {
 			src = found
 		}
+		fi, err := f.Stat()
+		if err != nil {
+			fmt.Fprintln(env.stderr, "loghorn:", err)
+			return load, 1
+		}
+		refTime = fi.ModTime()
 		data = f
 		joinQuiet = -1
 		if storedLogName(o.src.value) {
@@ -459,14 +466,14 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 		loadDups(dropped, env.stderr)
 		data = bytes.NewReader(log)
 	}
-	rec := recorder.New(recorder.Options{Store: st, Input: cfg.Input, App: app, Wait: true})
+	rec := recorder.New(recorder.Options{Store: st, Input: cfg.Input, App: app, Wait: true, Ref: refTime})
 	if o.tests && !load.github {
 		// Every record of the file carries loghorn.test: a JSON record in
 		// its own text (TagRecord), a plain line through the store's
 		// recorder. A Sink-only recorder frames the input, as the stored
 		// client does.
 		tags := map[string]string{"loghorn.test": "true"}
-		storeRec := recorder.New(recorder.Options{Store: st, Input: cfg.Input, App: app, Attrs: tags, Wait: true})
+		storeRec := recorder.New(recorder.Options{Store: st, Input: cfg.Input, App: app, Attrs: tags, Wait: true, Ref: refTime})
 		rec = recorder.New(recorder.Options{Input: cfg.Input, Sink: func(line []byte) {
 			storeRec.Line(ingest.TagRecord(line, "", "", tags))
 		}})

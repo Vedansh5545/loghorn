@@ -61,6 +61,7 @@ func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, e
 	var data io.Reader
 	frame := configuredFrame(cfg)
 	var joinQuiet time.Duration
+	var refTime time.Time // the file's modification time; stdin has none
 	switch o.src.kind {
 	case "dir":
 		return storeDir(o, path, sess, cfg, env)
@@ -79,6 +80,12 @@ func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, e
 		if !src.Empty() {
 			return storeTelemetry(src, o, path, sess, cfg, env)
 		}
+		fi, err := f.Stat()
+		if err != nil {
+			fmt.Fprintln(env.stderr, "loghorn:", err)
+			return 1
+		}
+		refTime = fi.ModTime()
 		data = f
 		joinQuiet = -1
 		if storedLogName(o.src.value) {
@@ -93,7 +100,9 @@ func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, e
 	if o.tests {
 		attrs = map[string]string{"loghorn.test": "true"}
 	}
-	stream, err := shipper.Import(path, importHeader(app, runID, cfg.Input, attrs))
+	h := importHeader(app, runID, cfg.Input, attrs)
+	h.RefTime = refTime
+	stream, err := shipper.Import(path, h)
 	if err != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return 1

@@ -14,6 +14,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/entry"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/store"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // Options configures a Recorder.
@@ -40,7 +41,11 @@ type Options struct {
 	// Import, when set, takes the stored records instead of Store (an
 	// import request: store.ImportRequest.Add); Wait does not apply.
 	Import *store.ImportRequest
-	Now    func() time.Time // nil = time.Now
+	// Ref is the time that completes one a line prints only in part, such as
+	// glog's date without a year. Zero means the arrival time when Live, else
+	// none: such a line then has no time of its own.
+	Ref time.Time
+	Now func() time.Time // nil = time.Now
 }
 
 // Recorder serialises records from concurrent sources.
@@ -62,6 +67,12 @@ func New(o Options) *Recorder {
 // Line records one framed input record and returns its parsed entry, whether
 // or not it was stored. rec is only valid during the call.
 func (r *Recorder) Line(rec []byte) entry.Entry {
+	return r.LineAt(rec, r.o.Ref)
+}
+
+// LineAt is Line with ref in place of Options.Ref, for input whose reference
+// time changes from line to line.
+func (r *Recorder) LineAt(rec []byte, ref time.Time) entry.Entry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.o.DedupeAfterOTLP && r.seen && isJSONObject(rec) {
@@ -70,7 +81,7 @@ func (r *Recorder) Line(rec []byte) entry.Entry {
 		e.Important = engine.IsImportant(e)
 		return e
 	}
-	return r.store(rec)
+	return r.store(rec, ref)
 }
 
 // SetIdentity changes the app and identity attributes of records stored from
@@ -86,7 +97,7 @@ func (r *Recorder) OTLP(rec []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.seen = true
-	r.store(rec)
+	r.store(rec, r.o.Ref)
 }
 
 // MarkOTLP records that OTLP has arrived for this source without storing
@@ -106,12 +117,15 @@ func (r *Recorder) SawOTLP() bool {
 }
 
 // store runs the full path; the caller holds mu.
-func (r *Recorder) store(rec []byte) entry.Entry {
+func (r *Recorder) store(rec []byte, ref time.Time) entry.Entry {
 	if r.o.Sink != nil {
 		r.o.Sink(rec)
 	}
-	e := r.parser.ParseLine(rec)
 	now := r.o.Now()
+	if ref.IsZero() && r.o.Live {
+		ref = now
+	}
+	e := r.parser.ParseLineAt(rec, textformat.Reference{Time: ref})
 	e.Received = now
 	e.Important = engine.IsImportant(e)
 	if r.o.Store != nil || r.o.Import != nil {
