@@ -1,0 +1,150 @@
+package textformat
+
+import (
+	"bytes"
+	"encoding/json"
+	"strconv"
+
+	"github.com/jimbeveridge/loghorn/internal/entry"
+)
+
+// parseGlog reads a glog or klog line:
+//
+//	Lmmdd hh:mm:ss.uuuuuu threadid file:line] msg
+//
+// where the date may also be yyyymmdd.
+func parseGlog(s []byte) (Record, bool) {
+	var r Record
+	switch s[0] {
+	case 'I':
+		r.Severity = entry.SevInfo
+	case 'W':
+		r.Severity = entry.SevWarning
+	case 'E':
+		r.Severity = entry.SevError
+	case 'F':
+		r.Severity = entry.SevCritical
+	}
+	sp := 1
+	for sp < len(s) && sp <= 8 && s[sp] >= '0' && s[sp] <= '9' {
+		sp++
+	}
+	date := s[1:sp]
+	if (len(date) != 4 && len(date) != 8) || sp >= len(s) || s[sp] != ' ' {
+		return Record{}, false
+	}
+	c := &r.Clock
+	n, _ := digits(date)
+	c.Month, c.Day = n/100%100, n%100
+	year := 2000 // a leap year: without a year, any year's date will do
+	if len(date) == 8 {
+		c.Year = n / 10000
+		if c.Year == 0 {
+			return Record{}, false
+		}
+		year = c.Year
+	}
+	if !dateExists(year, c.Month, c.Day) {
+		return Record{}, false
+	}
+	s = s[sp+1:]
+	if !c.timeOfDay(s) || len(s) < 9 || s[8] != '.' {
+		return Record{}, false
+	}
+	s = s[9:]
+	f := c.fraction(s)
+	if f == 0 {
+		return Record{}, false
+	}
+	thread, s, ok := column(s[f:])
+	if !ok || len(thread) > 19 {
+		return Record{}, false
+	}
+	if _, ok := digits(thread); !ok {
+		return Record{}, false
+	}
+	end := bytes.IndexByte(s, ']')
+	if end < 0 || (end+1 < len(s) && s[end+1] != ' ') {
+		return Record{}, false
+	}
+	src, msg := s[:end], s[end+1:]
+	colon := bytes.LastIndexByte(src, ':')
+	if colon < 1 || bytes.IndexByte(src, ' ') >= 0 {
+		return Record{}, false
+	}
+	file, line := src[:colon], src[colon+1:]
+	if _, ok := digits(line); !ok || len(line) > 9 {
+		return Record{}, false
+	}
+	if len(msg) > 0 {
+		msg = msg[1:]
+	}
+	r.Fields = map[string]any{
+		"thread.id":        integer(thread),
+		"code.file.path":   string(file),
+		"code.line.number": integer(line),
+	}
+	r.Message = klog(msg, r.Fields)
+	return r, true
+}
+
+// column reads the next space-padded column of s: it must follow a space and
+// be followed by one.
+func column(s []byte) (col, rest []byte, ok bool) {
+	i := 0
+	for i < len(s) && s[i] == ' ' {
+		i++
+	}
+	if i == 0 {
+		return nil, nil, false
+	}
+	s = s[i:]
+	end := bytes.IndexByte(s, ' ')
+	if end < 1 {
+		return nil, nil, false
+	}
+	col, rest = s[:end], s[end:]
+	for len(rest) > 0 && rest[0] == ' ' {
+		rest = rest[1:]
+	}
+	return col, rest, true
+}
+
+// integer is the number that the digits d spell, without leading zeros,
+// which JSON doesn't allow.
+func integer(d []byte) json.Number {
+	for len(d) > 1 && d[0] == '0' {
+		d = d[1:]
+	}
+	return json.Number(d)
+}
+
+// klog reads klog's structured form, "msg" key="value" …, adding the pairs
+// to fields. The first of a key wins, and the line's own fields come before
+// any pair. A msg not of that form is returned as it is.
+func klog(msg []byte, fields map[string]any) string {
+	end := quotedEnd(msg)
+	if end == 0 || (end < len(msg) && msg[end] != ' ') {
+		return string(msg)
+	}
+	text, err := strconv.Unquote(string(msg[:end]))
+	if err != nil {
+		return string(msg)
+	}
+	pairs := map[string]any{}
+	rest := msg[end:]
+	// "key=<" opens a value on the lines that follow.
+	if bytes.HasSuffix(rest, []byte("=<")) || !scanPairs(rest, func(key string, v any) {
+		if _, seen := pairs[key]; !seen {
+			pairs[key] = v
+		}
+	}) {
+		return string(msg)
+	}
+	for k, v := range pairs {
+		if _, seen := fields[k]; !seen {
+			fields[k] = v
+		}
+	}
+	return text
+}
