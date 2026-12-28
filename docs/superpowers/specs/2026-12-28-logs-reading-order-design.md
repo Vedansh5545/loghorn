@@ -18,8 +18,6 @@ they aren't fetched at all.
 - Older lines load above, without moving the line being read.
 - Samples and Live read the same way for logs, yet can't be mistaken for each
   other.
-- Someone writing SQL, an LLM above all, can find out how to sort records as
-  the input file had them (user).
 
 ## Non-goals
 
@@ -111,41 +109,6 @@ they aren't fetched at all.
 Copying the table gives the rows as shown: every loaded row, in reading order.
 An export format fetched from serve (`fetchExport`) must match that too.
 
-## Sorting as the input file, in SQL
-
-What was found on 2026-12-28:
-
-- `logs` and `spans` already have `seq`: the stored `_id`, numbered as serve
-  receives each record. It is a fast column. An import sends its file in
-  order, so `ORDER BY seq` gives the file's order.
-- Checked with a 20,000-line JSON file, `import -temp`: 1,000 lines shared each
-  timestamp, some were out of time order and some had no time. By `seq`, no
-  line was out of place. `ORDER BY time, seq` differs from the file only where
-  the file itself isn't in time order.
-- OpenTelemetry defines no `seq`. Neither its log record (OTLP) nor its
-  semantic conventions (v1.43.0) have a sequence field. The nearest is
-  `log.file.record_number`, which the Collector's file log receiver can add.
-- loghorn sets no such attribute, and needs none: `seq` does the job.
-
-Call: change the help, not the data. `loghorn help query sql` calls `seq`
-"store order" and never says it is the file's order. It should say:
-
-- `ORDER BY seq` is the order the records arrived in: for an imported file, the
-  file's order. `ORDER BY time` alone leaves equal times in any order.
-- `ORDER BY time, seq` is Samples' order.
-- `seq` is not a line number: it has gaps, and one record can hold several
-  lines. Two files, or an app logging during an import, can interleave, so
-  filter to one import by its "loghorn.run.id".
-- The newest 100, reading down:
-
-  ```sql
-  SELECT time, message FROM (
-    SELECT seq, time, message FROM logs ORDER BY time DESC, seq DESC LIMIT 100)
-  ORDER BY time, seq
-  ```
-
-The examples that sort by `time` alone gain `, seq`.
-
 ## Checks
 
 - Page logic, in `internal/web/jstest/`: the default sort per source and view,
@@ -155,9 +118,6 @@ The examples that sort by `time` alone gain `, seq`.
 - Server: loading older repeats and misses nothing across equal times, untimed
   records, and records arriving between two loads; it still reads only the
   archives it needs (`TestPageQueriesPushTimeDown`).
-- SQL: a test that an import with equal and out-of-order times comes back in
-  file order by `seq`, and that the reading-down example runs without
-  `topNFailed` or, if its shape can't be split, within the memory limit.
 - Browser, wide and narrow: opens at the bottom; Load older doesn't move the
   text, with wrapped rows and an open detail; Refresh keeps the place.
 
