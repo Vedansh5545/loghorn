@@ -315,6 +315,10 @@
   Scoop and winget manifests find release files by name. The list is in
   `scripts/release-checksums.sh`, which stops a release that differs from
   it: change a name in all of them.
+- `THIRD_PARTY_NOTICES` is generated: after a dependency change, or when code,
+  patterns or samples are taken from another project, follow
+  `licenses/README.md` and run `scripts/third-party-notices.sh`
+  (`notices.yml` fails while the file is stale).
 - `loghorn-ci/` is the GitHub action's folder, so `go build ./cmd/loghorn-ci`
   at the root needs `-o` with another path.
 - An untracked file in the checkout makes `go build` stamp `+dirty` on the

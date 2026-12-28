@@ -275,4 +275,5 @@ feature live in `docs/superpowers/specs/`.
 
 ## License
 
-Apache 2.0 — see [LICENSE](LICENSE).
+Apache 2.0 — see [LICENSE](LICENSE). The licenses of the software it contains are in
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

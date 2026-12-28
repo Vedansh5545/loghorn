@@ -90,6 +90,13 @@ A Linux binary needs the glibc of the image it was built on, or newer. Moving `b
 to a newer Ubuntu therefore drops systems: raise `min_glibc` in `install.sh` and the
 README's requirement with it.
 
+## Third-party notices
+
+Every package holds `THIRD_PARTY_NOTICES`, the licenses of the software in it. After a
+change of dependencies (a Dependabot pull request too), run
+`scripts/third-party-notices.sh` and commit the result: `notices.yml` fails until the
+file matches. `licenses/README.md` says what is kept by hand.
+
 ## Homebrew tap
 
 `release.yml` writes `Formula/loghorn.rb` (from `scripts/homebrew-formula.sh`) to the

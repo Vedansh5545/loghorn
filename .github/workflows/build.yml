@@ -3,10 +3,10 @@ name: build
 # Tests one commit on every platform a release has files for, and builds and
 # checks those files. release.yml and nightly.yml call it and publish what it
 # uploads, so a release is exactly what was tested here:
-#   loghorn_{linux,darwin}_{amd64,arm64}.tar.gz   loghorn, LICENSE, README.md, docs/guide/*.md
-#   loghorn_X.Y.Z_windows_amd64.zip      loghorn.exe, duckdb.dll, LICENSE, README.md, docs\guide\*.md
+#   loghorn_{linux,darwin}_{amd64,arm64}.tar.gz   loghorn, LICENSE, THIRD_PARTY_NOTICES, README.md, docs/guide/*.md
+#   loghorn_X.Y.Z_windows_amd64.zip      loghorn.exe, duckdb.dll, LICENSE, THIRD_PARTY_NOTICES, README.md, docs\guide\*.md
 #   loghorn-setup-X.Y.Z.exe              the Windows installer (packaging/windows); not in a nightly
-#   loghorn-ci_<os>_<arch>.tar.gz        loghorn-ci, LICENSE: what the GitHub action installs
+#   loghorn-ci_<os>_<arch>.tar.gz        loghorn-ci, LICENSE, THIRD_PARTY_NOTICES: what the GitHub action installs
 # The README links into docs/guide/, which describes this version: ship it
 # alongside. The rest of docs/ is for working on loghorn and stays out.
 #
@@ -111,12 +111,12 @@ jobs:
           cat "$tmp/serve.log"
       - name: package
         run: |
-          cp LICENSE README.md dist/
+          cp LICENSE THIRD_PARTY_NOTICES README.md dist/
           mkdir -p dist/docs/guide
           cp docs/guide/*.md dist/docs/guide/
           # Keeps macOS's tar from adding its own files to the archive.
           export COPYFILE_DISABLE=1
-          tar -czf loghorn_${{ matrix.target }}.tar.gz -C dist loghorn LICENSE README.md docs
+          tar -czf loghorn_${{ matrix.target }}.tar.gz -C dist loghorn LICENSE THIRD_PARTY_NOTICES README.md docs
       - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
@@ -222,7 +222,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist\docs\guide | Out-Null
           Copy-Item docs\guide\*.md dist\docs\guide\
-          Compress-Archive -Path dist\loghorn.exe, dist\duckdb.dll, LICENSE, README.md, dist\docs `
+          Compress-Archive -Path dist\loghorn.exe, dist\duckdb.dll, LICENSE, THIRD_PARTY_NOTICES, README.md, dist\docs `
             -DestinationPath "loghorn_${env:VERSION}_windows_amd64.zip"
       - name: installer
         # Its version must be a number, which a nightly has none of.

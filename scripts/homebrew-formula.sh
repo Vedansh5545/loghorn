@@ -61,6 +61,8 @@ ${linux_amd64}
 
   def install
     bin.install "loghorn"
+    # Releases up to 0.2.0 have none.
+    prefix.install "THIRD_PARTY_NOTICES" if File.exist?("THIRD_PARTY_NOTICES")
   end
 
   def caveats
