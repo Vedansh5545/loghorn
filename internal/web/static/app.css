@@ -117,6 +117,7 @@
 .tab-sym { margin-left: 0.35em; opacity: 0.8; font-size: 1.15em; line-height: 1; }
 .tab-svg { width: 14px; height: 14px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .cut-note { padding: 10px 0 4px; } /* under the last row: rows that Top or Rows left out */
+.end-line { display: flex; align-items: center; gap: 8px; padding: 6px 0 4px; } /* under the last row of logs that read downward */
 .more { display: flex; align-items: center; gap: 8px; padding: 10px 0 4px; }
 .more button { padding: 4px 14px; }
 .bad-input { border-color: var(--err-fg) !important; outline-color: var(--err-fg); }

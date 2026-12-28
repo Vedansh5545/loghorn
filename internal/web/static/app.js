@@ -9,7 +9,7 @@ import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, liveFrom, liveStart, normalizeFav, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
 import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
-import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit } from "./reading.js";
+import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, orderChoices } from "./reading.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
 import { hideLive, initLive, keepLive, layoutLive, liveEvents, liveValues, reformatLive, searchLive, setLiveColumns, showLive, stepLive } from "./live.js";
@@ -807,6 +807,8 @@ function wireBar() {
   });
   $("refresh").addEventListener("click", () => refresh());
   $("live-open").addEventListener("click", () => openView("live"));
+  $("end-refresh").addEventListener("click", () => refresh());
+  $("end-live").addEventListener("click", () => openView("live"));
   $("sb-view").addEventListener("change", () => {
     setView($("sb-view").value);
     $("sb-view").value = state.view; // a refused view (Heatmap outside Spans) leaves it as it was
@@ -840,6 +842,7 @@ function syncShown() {
 // syncView shows the current view in the View select and only the sidebar
 // sections whose data-views list the current view.
 function syncView() {
+  const place = placeOnShow();
   const spansOnly = state.source !== "otel"; // only spans have durations and root spans
   for (const v of ["heatmap", "aggregate"]) {
     const o = $("sb-view").querySelector('option[value="' + v + '"]');
@@ -866,6 +869,12 @@ function syncView() {
   if (!inLive()) hideLive();
   syncEvents();
   drawViewFilters();
+  // A narrow window's scroll is the page's, which another view moves.
+  if (place) leftPlace = place;
+  else if (leftPlace && placeOnShow()) {
+    toPlace(leftPlace);
+    leftPlace = null;
+  }
 }
 
 function setView(v) {
@@ -1202,6 +1211,7 @@ function request(q) {
   // serve's own default is DEFAULT_LIMIT: a longer one is sent.
   const n = defaultLimit(query.view, query.source);
   if (!query.limit && n !== DEFAULT_LIMIT) query.limit = n;
+  if (isReading(query.view, query.source, query.sort)) query.reading = true;
   if (query.view !== "samples" && query.view !== "heatmap") return withFocus(query);
   const { groupBy, aggregates, plot, order, top, ...rest } = query;
   return withFocus(rest);
@@ -2315,12 +2325,16 @@ async function recheckStore() {
   }
 }
 
+// downShown: the last result shown read downward (readsDown).
+let downShown = false;
+
 // renderResult shows a query result in the view it was run for.
-function renderResult(result) {
+function renderResult(result, place) {
   if (storeEmpty(session)) recheckStore();
   const view = result.view || "samples";
   $("more").hidden = true; // render shows it for a samples batch that has more
   $("cut-note").hidden = true; // shown when Top or Rows left rows out
+  $("end-line").hidden = true; // render shows it for logs that read downward
   $("table").hidden = view === "graph";
   $("graph").hidden = view !== "graph";
   // A graph's answer is its series: it has no rows, even when records match.
@@ -2329,7 +2343,12 @@ function renderResult(result) {
   if (view !== "samples") closeColumnMenu(); // the menu is of a samples column
   if (view === "table") renderTable(result);
   else if (view === "graph") renderGraph(result);
-  else render(result);
+  else render(result, place);
+  // Rows that read downward leave the scroll at their end; any others open at
+  // the top.
+  const down = view === "samples" && readsDown();
+  if (downShown && !down) $("results").scrollTop = document.scrollingElement.scrollTop = 0;
+  downShown = down;
 }
 
 // metricLabel names an aggregate: "count", or its operator and field.
@@ -2477,7 +2496,95 @@ function orderAdaptive(result) {
   for (const row of result.rows || []) if (Array.isArray(row.cells)) row.cells = move(row.cells);
 }
 
-export function render(result) {
+// asked is what the state asks for besides its columns. Two results whose key
+// is equal hold the same rows but for what arrived in between.
+function asked() {
+  const { view, source, sort, filters, search, range } = state;
+  return {
+    reading: isReading(view, source, sort),
+    toNow: !range.to || range.to === "now",
+    key: JSON.stringify([resultKey(), view, sort, filters, search, range, rowLimit()]),
+  };
+}
+
+// readsDown reports whether the rows on show are in the reading order. It goes
+// by their own query: ORDER may hold a choice not applied yet.
+const readsDown = () => !!(lastResult && lastResult.asked && lastResult.asked.reading);
+
+// ---- the reader's place ----
+
+// scrollBox is what scrolls the rows: #results in a wide window, the page in a
+// narrow one.
+function scrollBox() {
+  const r = $("results");
+  return r.scrollHeight > r.clientHeight + 1 ? r : document.scrollingElement;
+}
+
+// anchoringOff stops the browser's own scroll anchoring for the frame of a
+// change that sets the scroll itself, or the move could be corrected twice.
+function anchoringOff() {
+  $("results").style.overflowAnchor = "none";
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    $("results").style.overflowAnchor = "";
+  }));
+}
+
+// keepPlace runs change and scrolls so that anchor, an element of the table,
+// stays at the same height on screen.
+function keepPlace(anchor, change) {
+  anchoringOff();
+  const top = anchor.getBoundingClientRect().top;
+  change();
+  if (anchor.isConnected) scrollBox().scrollTop += anchor.getBoundingClientRect().top - top;
+}
+
+// placeOnShow is where the reader is in rows that read downward: { end: true }
+// with the last one in view, else the first visible row and its height on
+// screen, { seq, top }. null in another order, or with no row on show.
+function placeOnShow() {
+  const body = $("body");
+  if (!readsDown() || !body.querySelector("tr.row") || !body.getClientRects().length) return null;
+  const page = scrollBox() !== $("results");
+  const view = $("results").getBoundingClientRect();
+  if (body.lastElementChild.getBoundingClientRect().bottom <= (page ? innerHeight : view.bottom) + 1) return { end: true };
+  // In a wide window the headings stay over the rows.
+  const from = page ? 0 : $("head").firstElementChild.getBoundingClientRect().bottom;
+  for (const tr of body.querySelectorAll("tr.row")) {
+    const r = tr.getBoundingClientRect();
+    if (r.bottom > from + 1) return { seq: tr.dataset.seq, top: r.top };
+  }
+  return null;
+}
+
+// toPlace scrolls back to place, which placeOnShow returned; to the end when
+// its row is gone.
+function toPlace(place) {
+  anchoringOff();
+  const tr = place.seq && $("body").querySelector('tr.row[data-seq="' + CSS.escape(place.seq) + '"]');
+  const box = scrollBox();
+  if (tr) box.scrollTop += tr.getBoundingClientRect().top - place.top;
+  else box.scrollTop = box.scrollHeight;
+}
+
+// holdPlace runs change, which may change the rows' heights, and keeps the
+// place of logs that read downward.
+function holdPlace(change) {
+  const place = placeOnShow();
+  change();
+  if (place) toPlace(place);
+}
+
+// leftPlace is the place in rows that another view hides, until they show again
+// (syncView).
+let leftPlace = null;
+
+// endWaits: rows that open at their end were drawn while the table wasn't
+// displayed; watchTableShown scrolls to it when the table shows.
+let endWaits = false;
+
+// render shows a samples result. Logs that read downward go to place (none: to
+// their end); any other order leaves the scroll as it is.
+export function render(result, place = null) {
   orderAdaptive(result);
   lastResult = result;
   lastResultKey = resultKey();
@@ -2504,6 +2611,10 @@ export function render(result) {
   renderRestore();
   applyWidths();
   refreshColumnMenu();
+  // After applyWidths, which changes the rows' heights.
+  leftPlace = null;
+  endWaits = readsDown() && widthsStale;
+  if (readsDown() && !endWaits) toPlace(place || { end: true });
 }
 
 // sourceNoun names the mode's records: spans or log records.
@@ -2538,7 +2649,8 @@ function appendRows(rows, columns) {
 
 // renderSamplesFooter shows the counts, the note under the last row, and the
 // batch buttons: Load next while the sorted matches go on past this batch,
-// First after the first.
+// First after the first. Logs that read downward end in a line of their own
+// instead.
 function renderSamplesFooter(result) {
   const off = result.offset || 0;
   const shown = result.rows.length;
@@ -2546,6 +2658,11 @@ function renderSamplesFooter(result) {
   $("summary").textContent = !result.streamTotal ? noneStored() : result.matched.toLocaleString() + " of " + result.streamTotal.toLocaleString() + " " +
     sourceNoun() + " match · showing " + (off ? span : shown.toLocaleString());
   drawLimit();
+  if (readsDown()) {
+    $("more").hidden = $("cut-note").hidden = true;
+    drawEndLine(shown > 0);
+    return;
+  }
   $("more").hidden = !result.truncated && !off;
   $("more-first").hidden = !off;
   $("more-btn").hidden = !result.truncated;
@@ -2558,6 +2675,18 @@ function renderSamplesFooter(result) {
   note.hidden = !result.truncated && !off;
   note.textContent = "Showing records " + span + " of " + result.matched.toLocaleString() + "." +
     (result.truncated ? " Raise Rows or load the next batch to see more." : "");
+}
+
+// drawEndLine shows the line under logs that read downward, so that a still
+// list isn't taken for a quiet app.
+function drawEndLine(shown) {
+  $("end-line").hidden = !shown;
+  const { toNow } = lastResult.asked;
+  const t = new Date();
+  $("end-text").textContent = toNow
+    ? "newest as of " + pad(t.getHours()) + ":" + pad(t.getMinutes()) + ":" + pad(t.getSeconds())
+    : "end of the range";
+  $("end-live").hidden = !toNow || noLive();
 }
 
 // loadBatch replaces the rows with the batch at offset (the next one, or
@@ -2576,7 +2705,9 @@ async function loadBatch(next) {
   for (const b of buttons) b.disabled = true;
   try {
     const columns = base.columns.map((c) => c.path);
-    const res = await api("POST", "/api/query", Object.assign(listQuery(), { columns, offset, fill: false }));
+    const q = listQuery();
+    delete q.reading; // an order picked but not applied: the batches on show go newest first
+    const res = await api("POST", "/api/query", Object.assign(q, { columns, offset, fill: false }));
     if (q0 !== querySeq || l0 !== listSeq || mine !== moreSeq || lastResult !== base) return;
     res.offset = offset;
     const adaptive = new Set(base.columns.filter((c) => c.adaptive).map((c) => c.path));
@@ -2815,7 +2946,10 @@ function applyWidths(extra) {
 
 function watchTableShown() {
   new ResizeObserver(() => {
-    if (widthsStale && $("table").getClientRects().length) applyWidths();
+    if (!widthsStale || !$("table").getClientRects().length) return;
+    applyWidths();
+    if (endWaits && readsDown() && !widthsStale) toPlace({ end: true });
+    endWaits = false;
   }).observe($("results"));
 }
 
@@ -2828,6 +2962,7 @@ function startResize(e, th) {
   const path = th.dataset.path;
   const startX = e.clientX;
   const startW = th.getBoundingClientRect().width;
+  const place = placeOnShow();
   applyWidths({ [path]: startW });
   const table = $("table");
   const tableW = parseFloat(table.style.width);
@@ -2839,6 +2974,7 @@ function startResize(e, th) {
     width = Math.max(MIN_COL, Math.round(startW + ev.clientX - startX));
     th.style.width = width + "px";
     table.style.width = tableW - startW + width + "px";
+    if (place) toPlace(place);
   };
   const up = () => {
     grip.removeEventListener("pointermove", move);
@@ -2849,6 +2985,7 @@ function startResize(e, th) {
       // A press and release with no movement is a click (a double-click on
       // the grip delivers two): never save a width for it.
       applyWidths();
+      if (place) toPlace(place);
     } else if (th.dataset.temp) {
       tempWidths[path] = width;
     } else {
@@ -2913,14 +3050,20 @@ async function toggleDetail(tr, span) {
     tr.classList.remove("open");
     return;
   }
-  tr.classList.add("open");
   const d = el("tr", "detail");
   const td = el("td");
   td.colSpan = span;
   td.append(el("span", "", "loading…"));
   d.append(td);
-  tr.after(d);
-  await fillRecordDetail(td, tr.dataset.seq);
+  // The detail can change the columns' widths, and so where the lines above
+  // the row wrap.
+  keepPlace(tr, () => {
+    tr.classList.add("open");
+    tr.after(d);
+  });
+  const box = el("div");
+  await fillRecordDetail(box, tr.dataset.seq);
+  keepPlace(tr, () => td.replaceChildren(box));
 }
 
 // detailSection is a collapsible titled block of a record's detail.
@@ -3197,7 +3340,7 @@ async function runResultsIn(run) {
   liveBack = false;
   if (rowsWait) syncFilters();
   dropClearedFav();
-  syncFavHead();
+  holdPlace(syncFavHead); // its line can come or go above the rows
   const mineResolve = ++resolveSeq;
   if (branchCarried()) {
     ++querySeq; // a query still out belongs to the place left
@@ -3236,11 +3379,15 @@ async function runResultsIn(run) {
   try {
     const sent = JSON.stringify(request(state));
     const key = resultKey();
+    const now = asked();
     const result = await api("POST", "/api/query", withKeep(request(state)));
     if (mine !== querySeq) return; // a newer query superseded this one
     if (key !== resultKey()) return runResults(); // the focus changed meanwhile (loadLists adopted one)
     clearError();
-    renderResult(result);
+    result.asked = now;
+    // The same query again (Refresh, a column change) keeps the place.
+    const again = lastResult && lastResult.asked && lastResult.asked.key === now.key;
+    renderResult(result, again ? placeOnShow() : null);
     shownRequest = sent;
   } catch (err) {
     if (mine === querySeq && !filterRefused(err, owners)) showError(err.message);
@@ -4274,6 +4421,8 @@ function drawOrder() {
 // with no sort chosen it reads as the default (timestamp, newest first; the
 // Heatmap list by duration, longest first). The column headers' arrows set
 // the same state.sort, and render redraws this control, so the two agree.
+// Where timestamp has choices of its own (orderChoices), a select of them
+// stands in the toggle's place.
 // The shown columns come first, then the schema's other fields.
 function drawSort() {
   const box = $("sb-sort-body");
@@ -4301,9 +4450,33 @@ function drawSort() {
   // Both handlers read the order when they fire: a click while a query is
   // in flight must not put back the field this control was drawn with.
   sel.addEventListener("change", () => {
-    state.sort = { field: sel.value, desc: listSort().desc };
+    const picks = orderChoices(state.view, state.source);
+    state.sort = picks.length && sel.value === "timestamp" ? { ...picks[0].sort } : { field: sel.value, desc: listSort().desc };
+    if (picks.length) { // timestamp's choices come or go
+      drawSort();
+      box.querySelector("select").focus();
+    }
     markPending();
   });
+  const row = el("div", "metric");
+  const choices = s.field === "timestamp" ? orderChoices(state.view, state.source) : [];
+  if (choices.length) {
+    const pick = el("select");
+    pick.setAttribute("aria-label", "which end of the time range, and which way it reads");
+    for (const c of choices) {
+      const o = el("option", "", c.label);
+      o.value = c.value;
+      pick.append(o);
+    }
+    pick.value = choices.find((c) => c.sort.field === state.sort.field && (!c.sort.field || c.sort.desc === state.sort.desc)).value;
+    pick.addEventListener("change", () => {
+      state.sort = { ...choices.find((c) => c.value === pick.value).sort };
+      markPending();
+    });
+    row.append(sel);
+    box.replaceChildren(row, pick); // a line of its own: both don't fit in one
+    return;
+  }
   const dir = el("button", "order-dir", s.desc ? "↓ desc" : "↑ asc");
   dir.type = "button";
   dir.title = s.desc ? "descending; click for ascending" : "ascending; click for descending";
@@ -4314,7 +4487,6 @@ function drawSort() {
     drawSort();
     markPending();
   });
-  const row = el("div", "metric");
   row.append(sel, dir);
   box.replaceChildren(row);
 }
@@ -4774,27 +4946,32 @@ function drawColumnMenu(draft) {
 
 // sortedBy reports whether the rows are in path's order, descending or not.
 // With no sort chosen the server orders by timestamp, newest first (the
-// Heatmap list by duration, longest first).
+// Heatmap list by duration, longest first); logs in Samples then read
+// downward, so they are in ascending order.
 function sortedBy(path, desc) {
+  if (isReading(state.view, state.source, state.sort)) return path === "timestamp" && !desc;
   const s = listSort();
   return s.field === path && s.desc === desc;
 }
 
 // sortArrows are a column's ascending and descending buttons. The one matching
 // the current order is lit (with no sort chosen, the server orders by
-// timestamp, newest first); clicking a lit arrow returns to that default.
+// timestamp, newest first); clicking a lit arrow returns to that default. For
+// logs that read downward ▲ is lit and names that order; a click on it goes
+// to the oldest ones.
 function sortArrows(path) {
   const box = el("span", "col-sort");
+  const reading = isReading(state.view, state.source, state.sort);
   for (const d of [false, true]) {
     const b = el("button", "sort-btn", d ? "▼" : "▲");
     b.type = "button";
     const on = sortedBy(path, d);
     b.classList.toggle("on", on);
     b.setAttribute("aria-pressed", on ? "true" : "false");
-    b.title = on ? "sorted " + (d ? "descending" : "ascending") + "; click for the default order" : "sort " + (d ? "descending" : "ascending");
+    b.title = on && reading ? orderChoices(state.view, state.source)[0].label : on ? "sorted " + (d ? "descending" : "ascending") + "; click for the default order" : "sort " + (d ? "descending" : "ascending");
     b.setAttribute("aria-label", "sort " + path + (d ? " descending" : " ascending"));
     b.addEventListener("click", () => {
-      state.sort = on ? { field: "", desc: true } : { field: path, desc: d };
+      state.sort = on && !reading ? { field: "", desc: true } : { field: path, desc: d };
       runQuery();
     });
     box.append(b);
@@ -4904,7 +5081,7 @@ async function saveFieldFormat(path, patch) {
     if ("width" in patch) {
       if (patch.width) tempWidths[path] = patch.width;
       else delete tempWidths[path];
-      applyWidths();
+      holdPlace(applyWidths);
     }
     return;
   }
@@ -4926,7 +5103,7 @@ async function saveFieldFormat(path, patch) {
   // once the save lands; a width shows now. Wrap is visual: it changes how
   // much of each value a cell shows.
   const visual = Object.keys(patch).some((k) => k !== "width");
-  if (!visual) applyWidths();
+  if (!visual) holdPlace(applyWidths);
   const app = state.app;
   const run = async () => {
     if (state.app !== app || state.source !== source || !loaded()) return;
@@ -4954,7 +5131,7 @@ async function saveFieldFormat(path, patch) {
         rebuildExplore();
         runQuery();
       } else {
-        applyWidths();
+        holdPlace(applyWidths);
       }
     } catch (err) {
       showError("saving the schema: " + (err.detail || err.message));
