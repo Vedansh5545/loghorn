@@ -21,6 +21,8 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 	"github.com/jimbeveridge/loghorn/internal/store"
 	"github.com/jimbeveridge/loghorn/internal/testenv"
+
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 )
 
 // The binary tests here start no serve, and loghornCmd's LOGHORN_SOCKET
@@ -526,6 +528,27 @@ func TestImportTempCommandStop409(t *testing.T) {
 	}
 }
 
+// The web URL opens the logs of a load without spans: the page opens in Spans.
+func TestTempLink(t *testing.T) {
+	const web = "http://127.0.0.1:1/"
+	for _, c := range []struct {
+		n     duckstore.ModeCount
+		tests bool
+		want  string
+	}{
+		{duckstore.ModeCount{Logs: 3}, false, web + "app/*/logs"},
+		{duckstore.ModeCount{Logs: 3}, true, web + "tests/*/logs"},
+		{duckstore.ModeCount{Logs: 3, Spans: 1}, false, web},
+		{duckstore.ModeCount{Logs: 3, Spans: 1}, true, web + "tests"},
+		{duckstore.ModeCount{}, false, web},
+		{duckstore.ModeCount{}, true, web + "tests"},
+	} {
+		if got := tempLink(web, c.n, c.tests); got != c.want {
+			t.Errorf("tempLink(%+v, tests %v) = %s; want %s", c.n, c.tests, got, c.want)
+		}
+	}
+}
+
 // The web URL opens test mode for a GitHub load and for a file with -tests.
 func TestImportTempServeModeTests(t *testing.T) {
 	unixOnly(t, "SIGTERM")
@@ -533,14 +556,15 @@ func TestImportTempServeModeTests(t *testing.T) {
 	for name, tc := range map[string]struct {
 		env  []string
 		args []string
+		path string
 	}{
-		"github": {env, []string{"-gh-run", "900", "-gh-all-jobs"}},
-		"file":   {nil, []string{"-tests", captureFile(t)}},
+		"github": {env, []string{"-gh-run", "900", "-gh-all-jobs"}, `/tests/\*/logs`},
+		"file":   {nil, []string{"-tests", captureFile(t)}, `/tests/\*/logs`},
 	} {
 		s := startTempServe(t, tc.env, tc.args...)
-		if !regexp.MustCompile(`web view at http://127\.0\.0\.1:\d+/tests\n`).MatchString(s.stderr.String()) ||
+		if !regexp.MustCompile(`web view at http://127\.0\.0\.1:\d+`+tc.path+`\n`).MatchString(s.stderr.String()) ||
 			!strings.Contains(s.stderr.String(), "loghorn query -sql -tests 'SELECT") {
-			t.Errorf("%s: stderr %q lacks /tests and -tests", name, s.stderr.String())
+			t.Errorf("%s: stderr %q lacks %s and -tests", name, s.stderr.String(), tc.path)
 		}
 		_ = terminate(s.cmd)
 		s.wait(t)

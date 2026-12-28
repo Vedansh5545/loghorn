@@ -97,7 +97,7 @@ A page URL says what you are looking at in its path, and how in its parameters:
 /app/shop-api/checkout.submit              the spans named checkout.submit
 /app/shop-api/logs                         logs
 /tests/shop-api/checkout.submit            the same spans in test data
-/app/*                                     All apps
+/app/*                                     All services
 /app/shop-api/checkout.submit?env=local/dev&branch=feature-x&from=1h&view=graph
 ```
 

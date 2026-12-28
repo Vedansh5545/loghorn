@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, DEFAULT_FAV, exactRange, nameRow, shareText } from "../static/columns.js";
+import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, askedApp, firstChoice, storeEmpty, DEFAULT_FAV, exactRange, nameRow, shareText } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -28,8 +28,27 @@ test("fillOn: explicit wins", () => {
 
 test("appLabel names the selected app", () => {
   assert.equal(appLabel("loghorn"), "loghorn");
-  assert.equal(appLabel("*"), "All apps");
-  assert.equal(appLabel(""), "");
+  assert.equal(appLabel("*"), "All services");
+  assert.equal(appLabel(""), "All services");
+});
+
+test("askedApp never sends an unchosen app, which the server reads as default", () => {
+  assert.equal(askedApp(""), "*");
+  assert.equal(askedApp("*"), "*");
+  assert.equal(askedApp("shop"), "shop");
+});
+
+test("firstChoice opens the busiest app, else every app of a store with records", () => {
+  assert.equal(firstChoice([{ key: "a", count: 1 }, { key: "b", count: 3 }], false), "b");
+  assert.equal(firstChoice([], false), "*"); // logs only, opened in Spans
+  assert.equal(firstChoice([], true), "");
+});
+
+test("storeEmpty takes a count of 0 only from a session without an error", () => {
+  assert.equal(storeEmpty({ count: 0 }), true);
+  assert.equal(storeEmpty({ count: 0, error: "busy" }), false);
+  assert.equal(storeEmpty({ count: 2 }), false);
+  assert.equal(storeEmpty(null), false);
 });
 
 test("stableAdaptive keeps shown order, appends new", () => {

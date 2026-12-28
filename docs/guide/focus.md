@@ -31,7 +31,7 @@ A pick waits for **Apply**, as the other query controls do; until then the resul
 the URL and the favorites' counts keep the earlier branch. **Reset** goes back to
 `all`. Changing app, mode or environment keeps a branch that the new place has, else
 shows all. The branch is not remembered between visits or saved in a favorite. The
-row is hidden under All apps, in the Trace view, and when no record has a branch and
+row is hidden under All services, in the Trace view, and when no record has a branch and
 none is chosen. The From box's "since this branch began" reads from the chosen
 branch's first record in the environment.
 

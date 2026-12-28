@@ -139,11 +139,34 @@ export function headings(paths) {
   return Object.fromEntries(items.map((it) => [it.path, it.forms[0]]));
 }
 
+// ALL_APPS is the app of a query over every app; ALL_APPS_LABEL is its name
+// in the header and in a sentence.
+export const ALL_APPS = "*";
+export const ALL_APPS_LABEL = "All services";
+
+// askedApp is the app a request names: every app while none is chosen, as the
+// header then shows. The server reads "" as the app "default", so an unchosen
+// app must never be sent as it is.
+export const askedApp = (app) => app || ALL_APPS;
+
+// firstChoice is the app a page that names none opens: of apps ({key, count}),
+// the one with the most records. With none, every app unless the store is
+// empty (the records are in the other source, mode or range), else "": the
+// choice waits for the first records.
+export function firstChoice(apps, empty) {
+  const top = apps.reduce((a, b) => (!a || b.count > a.count ? b : a), null);
+  if (top) return top.key;
+  return empty ? "" : ALL_APPS;
+}
+
+// storeEmpty reports whether session (/api/session's answer) says that the
+// store holds no record. One with an error counts 0 without having counted.
+export const storeEmpty = (session) => !!session && !session.error && session.count === 0;
+
 // appLabel names the header's selected app in a sentence, so that an empty
-// result shows a query in the wrong app. "*" is All; "" (none chosen yet) has
-// no name: the server reads it as the app "default", not as All.
+// result shows a query in the wrong app.
 export function appLabel(app) {
-  return app === "*" ? "All apps" : app;
+  return askedApp(app) === ALL_APPS ? ALL_APPS_LABEL : app;
 }
 
 // liveFrom maps a retired From to what it now reads as: this-run (gone with

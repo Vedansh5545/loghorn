@@ -26,6 +26,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/recorder"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -329,14 +330,14 @@ func serveTemp(t *tempStore, app, tests duckstore.ModeCount, asTests bool, env c
 	if f, ok := env.stdout.(interface{ Sync() error }); ok {
 		_ = f.Sync()
 	}
-	url, flag := t.ws.url, ""
+	url, flag := tempLink(t.ws.url, app, false), ""
 	none := duckstore.ModeCount{}
 	switch {
 	case tests == none && !asTests:
 	case app == none:
-		url, flag = testsLink(url), " -tests"
+		url, flag = tempLink(t.ws.url, tests, true), " -tests"
 	default:
-		url += " (test data: " + testsLink(url) + ")"
+		url += " (test data: " + tempLink(t.ws.url, tests, true) + ")"
 	}
 	fmt.Fprintf(env.stderr, "loghorn: web view at %s\n", url)
 	fmt.Fprintln(env.stderr, "loghorn: query it with")
@@ -353,6 +354,19 @@ func serveTemp(t *tempStore, app, tests duckstore.ModeCount, asTests bool, env c
 		t.cleanup()
 		return 0
 	}
+}
+
+// tempLink is the page on web of a mode holding n: its logs, of every app,
+// when it has no spans, because the page opens in Spans; else the mode as it
+// opens.
+func tempLink(web string, n duckstore.ModeCount, tests bool) string {
+	switch {
+	case n.Logs > 0 && n.Spans == 0:
+		return pageLink(web, pageurl.NewLogs("*", tests).String())
+	case tests:
+		return testsLink(web)
+	}
+	return web
 }
 
 // tempLog loads one finished log into the temporary store: a file, stdin,

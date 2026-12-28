@@ -7,7 +7,7 @@ import { makeSplit } from "./split.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { DEFAULT_FAV, appLabel, exactRange, fillOn, headings, isModified, liveFrom, liveStart, normalizeFav, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, timeSet, unhide } from "./columns.js";
+import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, liveFrom, liveStart, normalizeFav, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
 import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
@@ -75,7 +75,6 @@ let apps = []; // [{key, count}] of every app in the interval
 let openFav = null;
 let hiddenOpen = false; // the favorites list's Hidden is expanded
 
-const ALL_APPS = "*";
 const SIDEBAR_KEY = "loghorn.sidebar"; // localStorage: "closed" when the controls are hidden
 let lastResult = null;
 let lastResultKey = ""; // the resultKey() lastResult belongs to
@@ -346,7 +345,7 @@ function resultKey() {
 
 // appParam is the &app= query parameter of the selected app.
 function appParam() {
-  return "&app=" + encodeURIComponent(state.app);
+  return "&app=" + encodeURIComponent(askedApp(state.app));
 }
 
 // withApp appends the selected app to an endpoint path.
@@ -363,7 +362,7 @@ function schemaURL(source) {
 // the selected app, or under All app:<app>:<id>; "" when none is open.
 function favValue() {
   if (!openFav) return "";
-  if (openFav.scope === "app" && state.app === ALL_APPS) return "app:" + openFav.app + ":" + openFav.id;
+  if (openFav.scope === "app" && askedApp(state.app) === ALL_APPS) return "app:" + openFav.app + ":" + openFav.id;
   return openFav.scope + ":" + openFav.id;
 }
 
@@ -386,7 +385,7 @@ function parseFav(v) {
   const id = v.slice(j + 1);
   if (!id || (scope !== "app" && scope !== "global")) return null;
   if (scope === "global") return i === j ? { scope, app: "", id } : null;
-  if (i === j && state.app === ALL_APPS) return null; // under All an app ref names its app
+  if (i === j && askedApp(state.app) === ALL_APPS) return null; // under All an app ref names its app
   return { scope, app: i === j ? state.app : v.slice(i + 1, j), id };
 }
 
@@ -829,7 +828,7 @@ const noLive = () => !!session && !!session.temp;
 function syncShown() {
   const own = ownView(state.view);
   const live = inLive();
-  const none = !!session && session.count === 0; // the empty note shows instead; Live waits for records
+  const none = storeEmpty(session); // the empty note shows instead; Live waits for records
   const opt = $("sb-view").querySelector('option[value="live"]');
   opt.hidden = opt.disabled = noLive();
   $("live-open").hidden = live || noLive();
@@ -1208,10 +1207,10 @@ function request(q) {
 }
 
 // withFocus is the request body q with the page's focus (none: the
-// server's default).
+// server's default), and every app while none is chosen (askedApp).
 function withFocus(q) {
   const f = focusJSON();
-  return f ? Object.assign({}, q, { focus: f }) : q;
+  return Object.assign({}, q, { app: askedApp(q.app) }, f ? { focus: f } : null);
 }
 
 // focusQuery is the &focus= parameter of a GET that selects records; "" with
@@ -1414,8 +1413,9 @@ function testsParam() {
 
 // chooseApp picks the app when the URL named none: the last one used, in this
 // tab or else in this browser; else, of the mode's apps in the interval
-// (testsParam), the one with the most records. With no records and nothing
-// remembered the choice waits for the next refresh.
+// (testsParam), the one with the most records. When only the other source,
+// mode or range has records it is every app; with an empty store the choice
+// waits for the next refresh (firstChoice).
 async function chooseApp() {
   if (state.app) return;
   const last = urlApp || lastPlace(memory).app;
@@ -1427,8 +1427,7 @@ async function chooseApp() {
   const data = await api("GET", "/api/apps?" + rangeQuery() + testsParam());
   if (state.app) return; // Back or Forward to an entry naming one, meanwhile
   const appList = Array.isArray(data.apps) ? data.apps : [];
-  const top = appList.reduce((a, b) => (!a || b.count > a.count ? b : a), null);
-  state.app = top ? top.key : "";
+  state.app = firstChoice(appList, storeEmpty(session));
 }
 
 let listsSeq = 0;
@@ -1601,7 +1600,8 @@ async function modeChanged() {
 // syncNoRecords shows, when a result is empty, a note: with a branch applied,
 // what it looks at (emptyText) and the ways out, all branches and, when there
 // is a search, clearing it; when the focus has no records at all
-// (result.streamTotal 0), what it looks at; else the selected app, in bold,
+// (result.streamTotal 0), what it looks at and the switch to the other mode;
+// else the selected app, in bold,
 // and one way out: clear the search when there is one, else switch to the
 // other mode.
 function syncNoRecords(empty, result) {
@@ -1613,6 +1613,10 @@ function syncNoRecords(empty, result) {
     b.type = "button";
     b.addEventListener("click", go);
     return b;
+  };
+  const switchSource = () => {
+    const other = state.source === "otel" ? "log" : "otel";
+    return ["Switch to ", way(other === "log" ? "Logs" : "Spans", () => setMode(other)), "?"];
   };
   const clear = () => {
     const b = way("Clear the search", clearSearch);
@@ -1628,17 +1632,15 @@ function syncNoRecords(empty, result) {
     return;
   }
   if (hasFocus() && result && result.streamTotal === 0) {
-    note.replaceChildren(emptyText());
+    note.replaceChildren(emptyText(), ". ", ...switchSource());
     return;
   }
-  const label = appLabel(state.app);
-  const found = ["No records found", ...(label ? [" in ", el("strong", "", label)] : []), "."];
+  const found = ["No records found in ", el("strong", "", appLabel(state.app)), "."];
   if (state.search) {
     note.replaceChildren(...found, " ", clear(), "?");
     return;
   }
-  const other = state.source === "otel" ? "log" : "otel";
-  note.replaceChildren(...found, " Switch to ", way(other === "log" ? "Logs" : "Spans", () => setMode(other)), "?");
+  note.replaceChildren(...found, " ", ...switchSource());
 }
 
 // clearSearch empties the search box and runs the query without it.
@@ -1667,12 +1669,12 @@ function syncMode() {
   syncReadOnly();
 }
 
-// renderApps lists All, then the apps in the interval by count. A
+// renderApps lists All services, then the apps in the interval by count. A
 // selected app with no records in the interval stays listed.
 function renderApps() {
   const sel = $("app");
   sel.replaceChildren();
-  const all = el("option", "", "All");
+  const all = el("option", "", ALL_APPS_LABEL);
   all.value = ALL_APPS;
   sel.append(all);
   const byCount = apps.slice().sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -1681,7 +1683,7 @@ function renderApps() {
     o.value = s.key;
     sel.append(o);
   }
-  const cur = state.app || ALL_APPS;
+  const cur = askedApp(state.app);
   if (cur !== ALL_APPS && !apps.some((s) => s.key === cur)) {
     const o = el("option", "", cur + " (none in range)");
     o.value = cur;
@@ -1711,7 +1713,7 @@ const noSaveWhy = () => (readOnly() ? NEED_APP : "");
 
 // readOnly is true under All: the union of apps is shown but nothing is
 // saved for one app, because that config is per app.
-const readOnly = () => state.app === ALL_APPS;
+const readOnly = () => askedApp(state.app) === ALL_APPS;
 
 // favWritable reports whether f's menu may write: an app favorite needs its
 // app selected (not All).
@@ -1931,14 +1933,14 @@ async function openFavorite(f, { push = true } = {}) {
   const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range), view: ownView(state.view) ? "samples" : state.view };
   // An app favorite under All switches to its app: All's state is kept
   // under All's key first, the favorite then becomes the app's.
-  if (f.scope === "app" && f.app && prev.app === ALL_APPS) rememberState();
+  if (f.scope === "app" && f.app && askedApp(prev.app) === ALL_APPS) rememberState();
   const q = normalizeFav(f.query, { view: prev.view, range: state.range });
-  const app = f.scope === "app" && f.app && prev.app === ALL_APPS ? f.app : prev.app;
+  const app = f.scope === "app" && f.app && askedApp(prev.app) === ALL_APPS ? f.app : prev.app;
   // One that names no view stays in Live, but its columns are not Live's.
   if (prev.view === "live" && !(f.query && f.query.view)) q.liveColumns = app === prev.app ? state.liveColumns : null;
   applyQuery(q, app);
   state.app = prev.app;
-  if (f.scope === "app" && f.app && prev.app === ALL_APPS) {
+  if (f.scope === "app" && f.app && askedApp(prev.app) === ALL_APPS) {
     state.app = f.app;
     syncReadOnly();
   }
@@ -2289,8 +2291,24 @@ function shownTable() {
   return { headers, rows };
 }
 
+// recheckStore asks again whether the store is empty, so that #empty doesn't
+// outlive the first records: a query doesn't refresh the session. A newer
+// session drops the answer; a failed request leaves the page as it is.
+async function recheckStore() {
+  const held = session;
+  try {
+    const fresh = await apiCall("GET", "/api/session");
+    if (session !== held) return;
+    session = fresh;
+    syncShown();
+  } catch {
+    // the next query asks again
+  }
+}
+
 // renderResult shows a query result in the view it was run for.
 function renderResult(result) {
+  if (storeEmpty(session)) recheckStore();
   const view = result.view || "samples";
   $("more").hidden = true; // render shows it for a samples batch that has more
   $("cut-note").hidden = true; // shown when Top or Rows left rows out
@@ -2363,7 +2381,7 @@ function renderTable(result) {
   const n = result.groups || 0;
   let foot = n.toLocaleString() + " " + (n === 1 ? "group" : "groups") + " · " + result.matched.toLocaleString() + " records match";
   if (result.truncated) foot += " · showing the top " + result.rows.length.toLocaleString();
-  $("summary").textContent = foot;
+  $("summary").textContent = result.streamTotal ? foot : noneStored();
   // Under the last row too: the summary is easy to miss, and a group that
   // ranks below Top looks absent rather than cut.
   const note = $("cut-note");
@@ -2401,7 +2419,7 @@ function renderGraph(result) {
     foot += " · top " + g.top + " of " + g.groups.toLocaleString() + " groups, the rest in other";
     if (state.top > g.top) foot += " (the graph draws at most " + g.top + ")";
   }
-  $("summary").textContent = foot;
+  $("summary").textContent = result.streamTotal ? foot : noneStored();
 }
 
 // lastAdaptive is the adaptive column paths of the previous Samples result,
@@ -2482,6 +2500,11 @@ export function render(result) {
 // sourceNoun names the mode's records: spans or log records.
 const sourceNoun = () => (state.source === "otel" ? "spans" : "log records");
 
+// noneStored is the summary when the app and focus on show hold no record of
+// the mode, whatever the filters. The database isn't empty then: #empty shows
+// in place of the results when it is (syncShown).
+const noneStored = () => "No " + sourceNoun() + " stored for this selection";
+
 // isSpanKind reports whether column path holds a span's kind, stored lower
 // case and shown upper case: "span.kind", or "kind" in Spans mode (the
 // inferred field the span records carry).
@@ -2510,7 +2533,7 @@ function renderSamplesFooter(result) {
   const off = result.offset || 0;
   const shown = result.rows.length;
   const span = shown ? (off + 1).toLocaleString() + "–" + (off + shown).toLocaleString() : "none";
-  $("summary").textContent = result.matched.toLocaleString() + " of " + result.streamTotal.toLocaleString() + " " +
+  $("summary").textContent = !result.streamTotal ? noneStored() : result.matched.toLocaleString() + " of " + result.streamTotal.toLocaleString() + " " +
     sourceNoun() + " match · showing " + (off ? span : shown.toLocaleString());
   $("limit").value = String(state.limit || DEFAULT_LIMIT);
   $("more").hidden = !result.truncated && !off;
@@ -5524,7 +5547,7 @@ async function firstApp() {
   findingApp = true;
   findAgain = false;
   try {
-    await chooseApp();
+    await loadSession(); // the store was empty when last asked; it chooses the app
     if (state.app) await refresh();
   } catch {
     // the next records try again

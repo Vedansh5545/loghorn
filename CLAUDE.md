@@ -116,7 +116,9 @@
 - gRPC exporters retry `Unavailable` for about a minute. An e2e test child
   that may hit the wrong port (or a closed one) needs a bounded context, or
   the test waits out the retries.
-- The web handler maps an empty query app to `default`, and records from
+- The web handler maps an empty query app to `default`, so the page sends
+  `askedApp(state.app)` (`columns.js`: `*` while no app is chosen), never
+  `state.app` as it is. Records from
   `run` carry the run's app, so a hand-written page URL or request that
   should see them names the app (`/app/<app>`, or `/app/*`; `"app":"*"` in
   `/api/*`). The old `"service"` key and `?service=` are still read on

@@ -73,6 +73,13 @@ func New(app string, tests bool) Page {
 	return Page{Tests: tests, App: app, Query: defaultQuery(record.SourceOtel), Bare: !isDots(app)}
 }
 
+// NewLogs is New for app's logs.
+func NewLogs(app string, tests bool) Page {
+	p := New(app, tests)
+	p.Query = defaultQuery(record.SourceLog)
+	return p
+}
+
 // defaultQuery is the default built-in's query of source as the page opens
 // it. TestDefaultsMatchBuiltins ties it to the built-ins.
 func defaultQuery(source string) query.Query {

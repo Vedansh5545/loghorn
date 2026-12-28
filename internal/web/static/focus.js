@@ -262,14 +262,14 @@ export function adoptEnv(app, list) {
 // renderEnvs draws the environment box: All environments, then app's
 // environments (list) that #env-filter's text matches, the focus's always
 // listed. The filter shows when the list is long (ENV_FILTER_MIN). Under
-// All apps the box is disabled and shows "—".
+// All services the box is disabled and shows All environments.
 export function renderEnvs(app, list) {
   const sel = $("env");
   const filter = $("env-filter");
   sel.replaceChildren();
   if (!remembers(app)) {
     envs = [];
-    sel.append(option("—", ""));
+    sel.append(option("All environments", ""));
     sel.disabled = true;
     sel.title = "Choose an app to pick an environment";
     sel.style.width = "";
