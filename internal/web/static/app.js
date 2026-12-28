@@ -2233,6 +2233,14 @@ function addSQLCopy(td, cell, col) {
   td.append(copyButton(() => text, { cls: "cell-copy" }));
 }
 
+// addStackTitle makes the tooltip of td, a message's cell, the whole message
+// and then the record's stack trace. A title inside the cell would hide it.
+function addStackTitle(td, cell, col) {
+  if (!cell || !cell.stack) return;
+  for (const x of td.querySelectorAll("[title]")) x.removeAttribute("title");
+  td.title = cellString(cell.v, col, cell.bad) + "\n\n" + cell.stack;
+}
+
 // cellCopyText is the text of a results cell as the user sees it, but whole
 // where the page cropped it (an element marked with data-full).
 function cellCopyText(td) {
@@ -2519,6 +2527,7 @@ function appendRows(rows, columns) {
       const td = el("td", NUMERIC.has(c.type) ? "num" : isSpanKind(c.path) ? "upper" : "");
       td.append(traceLinked(cellNode(row, row.cells[i], c), row.cells[i], c.path, row));
       addSQLCopy(td, row.cells[i], c);
+      addStackTitle(td, row.cells[i], c);
       tr.append(td);
     });
     tr.addEventListener("click", () => toggleDetail(tr, columns.length));
