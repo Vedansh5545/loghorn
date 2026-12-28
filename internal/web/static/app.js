@@ -2793,12 +2793,16 @@ function applyWidths(extra) {
   table.style.width = total + "px";
   table.classList.add("fixed");
   if (!cut.some(Boolean)) return;
+  // Every cell is measured before any title is set, so reads and writes of
+  // the layout don't alternate.
+  const cropped = [];
   for (const tr of $("body").children) {
     if (tr.classList.contains("detail")) continue;
     Array.from(tr.children).forEach((td, i) => {
-      if (cut[i] && !td.title && td.scrollWidth > td.clientWidth) td.title = td.textContent;
+      if (cut[i] && !td.title && td.scrollWidth > td.clientWidth) cropped.push(td);
     });
   }
+  for (const td of cropped) td.title = td.textContent;
 }
 
 function watchTableShown() {
