@@ -295,3 +295,34 @@ func TestReplaceArtifacts(t *testing.T) {
 		t.Errorf("%d records left, want 3", len(left))
 	}
 }
+
+// A time printed only in part is completed from the header's reference, and
+// from serve's clock when the client sends none.
+func TestImportRefTime(t *testing.T) {
+	const line = "I1120 10:00:00.000000    1234 server.go:42] started"
+	day := func(y, m, d int) time.Time { return time.Date(y, time.Month(m), d, 12, 0, 0, 0, time.Local) }
+	for name, c := range map[string]struct {
+		ref  time.Time
+		want string
+	}{
+		"file time":   {day(2026, 1, 5), "2025-11-20"},
+		"serve clock": {time.Time{}, "2026-11-20"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := testOpts(t)
+			o.Now = func() time.Time { return day(2027, 1, 5) }
+			s := start(t, o)
+			code, body, res := postImport(t, s, sock.ImportHeader{App: "capture", RunID: "r", RefTime: c.ref}, lineOf(line))
+			if code != 200 || res.Records != 1 {
+				t.Fatalf("got %d %q %+v", code, body, res)
+			}
+			recs := records(s)
+			if len(recs) != 1 {
+				t.Fatalf("stored %d records, want 1", len(recs))
+			}
+			if got := recs[0].Time.In(time.Local).Format(time.DateOnly); got != c.want {
+				t.Errorf("stored on %s, want %s", got, c.want)
+			}
+		})
+	}
+}

@@ -23,6 +23,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // Mode says where the session's records come from.
@@ -372,7 +373,8 @@ func (s *Store) Info() (Info, error) {
 }
 
 // Preload reads stored log or span files into s, in order, with no received
-// time, and waits until they are written.
+// time, and waits until they are written. A time a line prints only in part
+// is completed from its file's modification time.
 func Preload(s *Store, paths []string, in config.Input) error {
 	p := adapter.New(in)
 	defer s.Flush()
@@ -381,8 +383,14 @@ func Preload(s *Store, paths []string, in config.Input) error {
 		if err != nil {
 			return err
 		}
+		fi, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return err
+		}
+		ref := textformat.Reference{Time: fi.ModTime()}
 		err = ingest.Stored(f, func(rec []byte) {
-			e := p.ParseLine(bytes.Clone(rec))
+			e := p.ParseLineAt(bytes.Clone(rec), ref)
 			if r, ok := record.Normalize(e, in); ok {
 				s.Add(r, time.Time{})
 			}

@@ -61,7 +61,7 @@ func (s *Server) handleImport(w http.ResponseWriter, r *http.Request) {
 	defer req.End()
 	rec := recorder.New(recorder.Options{
 		Import: req, Input: in, Live: true, Now: s.o.Now,
-		App: h.App, RunID: h.RunID, Attrs: h.Attrs,
+		App: h.App, RunID: h.RunID, Attrs: h.Attrs, Ref: h.RefTime,
 	})
 	var res sock.ImportResult
 	for {

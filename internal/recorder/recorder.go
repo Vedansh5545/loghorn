@@ -67,6 +67,12 @@ func New(o Options) *Recorder {
 // Line records one framed input record and returns its parsed entry, whether
 // or not it was stored. rec is only valid during the call.
 func (r *Recorder) Line(rec []byte) entry.Entry {
+	return r.LineAt(rec, r.o.Ref)
+}
+
+// LineAt is Line with ref in place of Options.Ref, for input whose reference
+// time changes from line to line.
+func (r *Recorder) LineAt(rec []byte, ref time.Time) entry.Entry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.o.DedupeAfterOTLP && r.seen && isJSONObject(rec) {
@@ -75,7 +81,7 @@ func (r *Recorder) Line(rec []byte) entry.Entry {
 		e.Important = engine.IsImportant(e)
 		return e
 	}
-	return r.store(rec)
+	return r.store(rec, ref)
 }
 
 // SetIdentity changes the app and identity attributes of records stored from
@@ -91,7 +97,7 @@ func (r *Recorder) OTLP(rec []byte) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.seen = true
-	r.store(rec)
+	r.store(rec, r.o.Ref)
 }
 
 // MarkOTLP records that OTLP has arrived for this source without storing
@@ -111,12 +117,11 @@ func (r *Recorder) SawOTLP() bool {
 }
 
 // store runs the full path; the caller holds mu.
-func (r *Recorder) store(rec []byte) entry.Entry {
+func (r *Recorder) store(rec []byte, ref time.Time) entry.Entry {
 	if r.o.Sink != nil {
 		r.o.Sink(rec)
 	}
 	now := r.o.Now()
-	ref := r.o.Ref
 	if ref.IsZero() && r.o.Live {
 		ref = now
 	}
