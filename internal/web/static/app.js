@@ -9,6 +9,7 @@ import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, liveFrom, liveStart, normalizeFav, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
 import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
+import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit } from "./reading.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
 import { hideLive, initLive, keepLive, layoutLive, liveEvents, liveValues, reformatLive, searchLive, setLiveColumns, showLive, stepLive } from "./live.js";
@@ -56,10 +57,6 @@ const fixedFilters = (v) => v === "trace";
 const SOURCES = ["otel", "log"];
 const DEFAULT_TOP = 10;
 const TOPS = [5, 10, 20, 50, 100, 500, 1000];
-// DEFAULT_LIMIT and MAX_LIMIT match the server's samples row limits; a limit
-// of 0 in state means the default.
-const DEFAULT_LIMIT = 100;
-const MAX_LIMIT = 10000;
 const MAX_GRAPH_TOP = 50; // the server draws at most this many series
 
 // stackable: only metrics that add up across groups can be stacked; a stack
@@ -854,6 +851,7 @@ function syncView() {
   }
   syncBranchRow(state.view);
   syncSortRow();
+  drawLimit();
   $("table").hidden = state.view === "graph";
   $("graph").hidden = state.view !== "graph";
   $("heatmap").hidden = state.view !== "heatmap";
@@ -1201,6 +1199,9 @@ const GROUPED_BY = ["name", "service.name"];
 // others is text, so a leftover metric would fail the query.
 function request(q) {
   const { trace, liveColumns, ...query } = q; // Trace's and Live's own values: never a record query's
+  // serve's own default is DEFAULT_LIMIT: a longer one is sent.
+  const n = defaultLimit(query.view, query.source);
+  if (!query.limit && n !== DEFAULT_LIMIT) query.limit = n;
   if (query.view !== "samples" && query.view !== "heatmap") return withFocus(query);
   const { groupBy, aggregates, plot, order, top, ...rest } = query;
   return withFocus(rest);
@@ -2544,12 +2545,12 @@ function renderSamplesFooter(result) {
   const span = shown ? (off + 1).toLocaleString() + "–" + (off + shown).toLocaleString() : "none";
   $("summary").textContent = !result.streamTotal ? noneStored() : result.matched.toLocaleString() + " of " + result.streamTotal.toLocaleString() + " " +
     sourceNoun() + " match · showing " + (off ? span : shown.toLocaleString());
-  $("limit").value = String(state.limit || DEFAULT_LIMIT);
+  drawLimit();
   $("more").hidden = !result.truncated && !off;
   $("more-first").hidden = !off;
   $("more-btn").hidden = !result.truncated;
   if (result.truncated) {
-    const next = Math.min(state.limit || DEFAULT_LIMIT, result.matched - off - shown);
+    const next = Math.min(rowLimit(), result.matched - off - shown);
     $("more-btn").textContent = "Load next " + next.toLocaleString() + " ▶";
   }
   // Under the last row: rows past this batch are easy to miss in the summary.
@@ -2590,19 +2591,26 @@ async function loadBatch(next) {
 }
 
 function validLimit(n) {
-  return Number.isInteger(n) && n >= 1 && n <= MAX_LIMIT;
+  return Number.isInteger(n) && n >= 1 && n <= MAX_ROWS;
+}
+
+// rowLimit is the rows asked for: LIMIT, or the view's and source's default.
+const rowLimit = () => state.limit || defaultLimit(state.view, state.source);
+
+function drawLimit() {
+  $("limit").value = String(rowLimit());
 }
 
 function wireLimit() {
   const input = $("limit");
-  input.value = String(state.limit || DEFAULT_LIMIT);
+  drawLimit();
   input.addEventListener("change", () => {
     const n = Number(input.value);
     if (!validLimit(n)) {
-      input.value = String(state.limit || DEFAULT_LIMIT);
+      drawLimit();
       return;
     }
-    state.limit = n === DEFAULT_LIMIT ? 0 : n;
+    state.limit = n === defaultLimit(state.view, state.source) ? 0 : n;
     markPending();
   });
   input.addEventListener("input", () => markPending());
