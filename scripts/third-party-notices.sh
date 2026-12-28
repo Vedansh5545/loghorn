@@ -103,8 +103,10 @@ duckdb="v$((10#$n / 10000)).$((10#$n / 100 % 100)).$((10#$n % 100))"
 # No blobs: the checkout below fetches only the license files, in one request.
 git clone -q -c advice.detachedHead=false --depth 1 --branch "$duckdb" --filter=blob:none --no-checkout \
 	https://github.com/duckdb/duckdb "$work/duckdb"
+# No release holds DuckDB's TPC extensions (D-071).
 git -C "$work/duckdb" ls-tree -r --name-only HEAD |
 	grep -E '^(src|extension|third_party)/' |
+	grep -vE '^extension/tpc(h|ds)/' |
 	grep -iE '/(licen[sc]e|copying|notice)[^/]*$' > "$work/duckdb-files"
 git -C "$work/duckdb" checkout -q HEAD --pathspec-from-file="$work/duckdb-files"
 while IFS= read -r f; do

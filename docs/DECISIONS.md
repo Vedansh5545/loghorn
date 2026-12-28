@@ -1265,6 +1265,24 @@ or has not yet answered.
   not in the artifact reader, because every line passes there.
 - **Rejected:** skipping such a line (it loses a record that may be honest).
 
+## D-071 Releases link DuckDB without its TPC extensions
+
+- **Decided:** 2026-12-27, by the user. The Linux and macOS builds link the
+  Go bindings' prebuilt archives except `tpch` and `tpcds`, through the
+  bindings' `duckdb_use_static_lib` tag (`scripts/duckdb-without-tpc.sh`).
+  `test.yml` tests that build, and `build.yml` fails when a release binary
+  holds either extension.
+- **Why:** Their code is the TPC's, not under DuckDB's MIT license: `tpch`
+  has the TPC's own license agreement, and `tpcds` source files reserve all
+  rights. loghorn uses neither. Turning extension autoloading off doesn't
+  matter here: they are linked in, not loaded.
+- **Limits:** A plain `go build` or `go install` still links both, on the
+  machine of whoever runs it. Windows ships DuckDB's own `duckdb.dll`, which
+  holds neither (checked for 2.0.1), so `THIRD_PARTY_NOTICES` leaves the TPC
+  license out.
+- **Rejected:** compiling DuckDB without them (slow, and the archives are
+  separate already).
+
 ---
 
 ## Open questions

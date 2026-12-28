@@ -71,6 +71,10 @@ jobs:
       - name: DuckDB (Windows)
         if: runner.os == 'Windows'
         uses: ./.github/actions/duckdb-windows
+      - name: DuckDB without the TPC extensions
+        # As the releases link it (D-071).
+        if: runner.os != 'Windows'
+        run: bash scripts/duckdb-without-tpc.sh "$RUNNER_TEMP/duckdb" >> "$GITHUB_ENV"
       - name: gofmt
         # A Windows checkout has CRLF line ends, which gofmt reports.
         if: runner.os != 'Windows'

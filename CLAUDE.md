@@ -319,6 +319,9 @@
   patterns or samples are taken from another project, follow
   `licenses/README.md` and run `scripts/third-party-notices.sh`
   (`notices.yml` fails while the file is stale).
+- A workflow that builds or tests loghorn on Linux or macOS first runs
+  `scripts/duckdb-without-tpc.sh` into `$GITHUB_ENV`: a plain `go build`
+  links DuckDB's TPC extensions, which no release may hold (D-071).
 - `loghorn-ci/` is the GitHub action's folder, so `go build ./cmd/loghorn-ci`
   at the root needs `-o` with another path.
 - An untracked file in the checkout makes `go build` stamp `+dirty` on the
