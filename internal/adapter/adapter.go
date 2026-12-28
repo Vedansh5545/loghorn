@@ -109,7 +109,9 @@ func unprefixRest(rec []byte) []byte {
 	}
 	lines := bytes.Split(rec, []byte("\n"))
 	for i, l := range lines[1:] {
-		lines[i+1], _, _ = StripActionsPrefix(l)
+		if !textformat.SpringBoot(bytes.TrimSuffix(l, []byte("\r"))) { // its own time looks like a prefix
+			lines[i+1], _, _ = StripActionsPrefix(l)
+		}
 	}
 	return bytes.Join(lines, []byte("\n"))
 }

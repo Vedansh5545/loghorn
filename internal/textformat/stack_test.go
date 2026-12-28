@@ -63,6 +63,15 @@ func TestParseStack(t *testing.T) {
 		{"the line's own stack wins", "level=error msg=x exception.stacktrace=mine\n\tat A.main(A.java:3)", entry.SevError,
 			map[string]any{"message": "x\n\tat A.main(A.java:3)", "exception.stacktrace": "mine"}},
 
+		{"check after an ordinary line", "build ok\n" + check + "\n" + frames, entry.SevDefault,
+			map[string]any{"message": "build ok", "exception.stacktrace": check + "\n" + frames}},
+		{"java, one frame then its cause", "at a.b(C.java:1)\nCaused by: java.lang.Error: x\n\tat d.e(F.java:1)", entry.SevDefault,
+			map[string]any{"message": "at a.b(C.java:1)", "exception.stacktrace": "at a.b(C.java:1)\nCaused by: java.lang.Error: x\n\tat d.e(F.java:1)"}},
+		{"python, local class", python + "__main__.f.<locals>.MyErr: boom", entry.SevDefault,
+			map[string]any{"message": "__main__.f.<locals>.MyErr: boom", "exception.type": "__main__.f.<locals>.MyErr", "exception.message": "boom", "exception.stacktrace": python + "__main__.f.<locals>.MyErr: boom"}},
+		{"python, chain cut off", python + "ValueError: b\n\nDuring handling of the above exception, another exception occurred:", entry.SevDefault,
+			map[string]any{"message": "ValueError: b", "exception.type": "ValueError", "exception.message": "b", "exception.stacktrace": python + "ValueError: b\n\nDuring handling of the above exception, another exception occurred:"}},
+
 		{"one line", "panic: oops", 0, nil},
 		{"no goroutine", "panic: oops\nexit status 2", 0, nil},
 		{"json", "{\n\"a\":\n\tat x", 0, nil},

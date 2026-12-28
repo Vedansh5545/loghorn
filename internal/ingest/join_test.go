@@ -396,9 +396,13 @@ func TestJoinNativeStack(t *testing.T) {
 		{"check, then its abort", [][]string{cat([]string{fatal, check}, frames, signal), {"Aborted (core dumped)"}}},
 		{"two threads", [][]string{{fatal, check}, cat([]string{fatal, check}, frames)}},
 		{"signal", [][]string{{next}, {info}, signal, {next}}},
+		{"two crashes", [][]string{signal, signal, {next}}},
+		{"check, then two aborts", [][]string{cat([]string{fatal, check}, frames, signal), signal}},
+		{"check with no fatal line", [][]string{{fatal}, {"x"}, {info}, cat([]string{check}, frames)}},
+		{"more frames than shown", [][]string{cat([]string{fatal, check}, frames, []string{"    @ ... and at least 3 more frames"}), {next}}},
 		{"frames after a line", [][]string{{next}, cat([]string{info}, frames), {next}}},
 		{"after a go trace", [][]string{goPanic, signal}},
-		{"not a stack", [][]string{{"*** Aborted ***"}, {"*** SIGNAL ***"}, {"    @ home"}, {"    @param x"}}},
+		{"not a stack", [][]string{{"*** Aborted ***"}, {"*** SIGNAL ***"}, {"*** SIGNUP TESTS ***"}, {"    @ home"}, {"    @param x"}}},
 	} {
 		for _, p := range []string{"", "2026-12-27T15:59:01.1234567Z "} {
 			for _, eol := range []string{"", "\r"} {
@@ -417,6 +421,19 @@ func TestJoinNativeStack(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// Another thread's line between a fatal line and its stack stays a record.
+func TestJoinNativeStackInterleaved(t *testing.T) {
+	const (
+		fatal = "F0214 19:24:08.144646 7 a.cc:3] Check failed: fn"
+		other = "I0214 19:24:08.144650 8 b.cc:9] worker ok"
+		stack = "*** Check failure stack trace: ***\n    @     0x7f9196f4866d  f()"
+	)
+	got := joinAll(strings.Split(nl(fatal, other, stack), "\n"))
+	if want := []string{other, nl(fatal, stack)}; !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
 

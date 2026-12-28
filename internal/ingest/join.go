@@ -64,10 +64,11 @@ type Joiner struct {
 	closed bool
 
 	state      joinState
-	held       [][]byte // idle: up to two unflushed lines
-	trace      [][]byte // the trace being built
-	traceBytes int      // len of trace joined with "\n"
-	tail       [][]byte // blank lines held tentatively after a trace
+	held       [][]byte              // idle: up to two unflushed lines
+	trace      [][]byte              // the trace being built
+	traceBytes int                   // len of trace joined with "\n"
+	crash      textformat.NativeLine // inNative: the last NativeAbort or NativeSignal of trace
+	tail       [][]byte              // blank lines held tentatively after a trace
 }
 
 // NewJoiner returns a joiner that passes records to emit. quiet > 0
@@ -229,10 +230,18 @@ func (j *Joiner) line(rec, k []byte) {
 			return
 		}
 	case inNative:
-		// A signal's stack too: a failed check aborts once it has printed its own.
-		if n := textformat.Native(k); n != textformat.NotNative && n != textformat.NativeCheck {
+		switch n := textformat.Native(k); n {
+		case textformat.NativeFrame, textformat.NativePC:
 			j.extend(rec)
 			return
+		case textformat.NativeAbort, textformat.NativeSignal:
+			// One signal's stack too: a failed check aborts once it has
+			// printed its own. A second signal is another crash.
+			if n > j.crash {
+				j.crash = n
+				j.extend(rec)
+				return
+			}
 		}
 	}
 	if j.state != idle {
@@ -252,18 +261,11 @@ func (j *Joiner) line(rec, k []byte) {
 func (j *Joiner) idleLine(rec, k []byte) {
 	switch native := textformat.Native(k); {
 	case native == textformat.NativeCheck:
-		// The fatal line's message may have a second line.
-		if n := len(j.held); n == 2 && !j.fatalAt(1) && j.fatalAt(0) {
-			lead := j.held
-			j.held = nil
-			j.state = inNative
-			j.extend(lead[0], lead[1], rec)
-			return
-		}
-		j.startTrace(inNative, rec)
-	case native == textformat.NativeSignal:
+		j.startCheck(rec)
+	case native == textformat.NativeAbort, native == textformat.NativeSignal:
 		// A signal comes at any time: the line before it says nothing of it.
 		j.flushHeld()
+		j.crash = native
 		j.startTrace(inNative, rec)
 	case native == textformat.NativeFrame:
 		j.startTrace(inNative, rec)
@@ -302,6 +304,30 @@ func (j *Joiner) afterGlogFatal() bool {
 
 func (j *Joiner) fatalAt(i int) bool {
 	return i >= 0 && textformat.GlogFatal(joinKey(j.held[i]))
+}
+
+// startCheck begins the stack of a failed check. Its fatal line is the newest
+// held one, or the one before: the message may have a second line, or another
+// thread may have logged in between, whose line goes out first, on its own.
+func (j *Joiner) startCheck(rec []byte) {
+	n := len(j.held)
+	if n > 0 && !j.fatalAt(n-1) {
+		_, other := textformat.Parse(joinKey(j.held[n-1]))
+		switch {
+		case n == 2 && j.fatalAt(0) && !other:
+			lead := j.held
+			j.held = nil
+			j.state = inNative
+			j.extend(lead[0], lead[1], rec)
+			return
+		case n == 2 && j.fatalAt(0):
+			j.emit(j.held[1])
+			j.held = j.held[:1]
+		case other:
+			j.flushHeld()
+		}
+	}
+	j.startTrace(inNative, rec)
 }
 
 // startTrace begins a trace of state s from recs (the header, and for
@@ -370,6 +396,7 @@ func (j *Joiner) flushTrace() {
 	}
 	j.trace = nil
 	j.traceBytes = 0
+	j.crash = textformat.NotNative
 	j.state = idle
 }
 

@@ -1317,7 +1317,8 @@ or has not yet answered.
   line before a signal says nothing of it. The type of a signal is its name.
 - **Why:** OTel's body is what the program said; "Stack dumps" and any query on
   `exception.*` now find text traces. The raw line keeps everything, and search
-  reads it.
+  reads it. Live's search is the exception: it reads the columns on show, so it
+  finds text in a trace only while `exception.stacktrace` is one.
 - **Rejected:** the trace in both fields (shown twice in a record's detail);
   joining every unprefixed line to the glog line before it: a test runner's
   `test begin:` line, or any other program's output, would be buried in it.

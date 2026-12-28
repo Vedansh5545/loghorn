@@ -17,16 +17,17 @@ const (
 const nativeCheck = "*** Check failure stack trace: ***"
 
 var (
-	reNativeFrame  = regexp.MustCompile(`^\s+@\s+(0x[0-9a-fA-F]+|\(nil\))(\s|$)`)
+	reNativeFrame  = regexp.MustCompile(`^\s+@\s+(?:(?:0x[0-9a-fA-F]+|\(nil\))(?:\s|$)|\.\.\. and at least \d+ more frames)`)
 	reNativeAbort  = regexp.MustCompile(`^\*\*\* Aborted at \d+ .*\*\*\*$`)
-	reNativeSignal = regexp.MustCompile(`^\*\*\* (SIG[A-Z0-9]+) .*\*\*\*$`)
+	reNativeSignal = regexp.MustCompile(`^\*\*\* (SIG[A-Z0-9]+) (?:\(@|received ).*\*\*\*$`)
 	reNativePC     = regexp.MustCompile(`^PC: @\s`)
 
 	reCallFrame = regexp.MustCompile(`^\s+at \S`) // Java, Node
+	reCallMore  = regexp.MustCompile(`^\s*(?:(?:Caused by|Suppressed): |\.\.\. \d+ )`)
 	// The line above a Java or Node trace's frames: a class name that says it
 	// is an exception, with a code (Node), then the message.
 	reThrown    = regexp.MustCompile(`^(?:Exception in thread ".*" |Uncaught )?([\w$.]*(?:Error|Exception|Throwable))(?: \[\w+\])?(?:: (.*))?$`)
-	rePyThrown  = regexp.MustCompile(`^([\pL_][\pL\pN_.]*)(?:: (.*))?$`)
+	rePyThrown  = regexp.MustCompile(`^([\pL_][\pL\pN_.<>]*)(?:: (.*))?$`)
 	reGoroutine = regexp.MustCompile(`^goroutine \d+ \[`)
 )
 
@@ -36,7 +37,8 @@ type NativeLine int
 const (
 	NotNative    NativeLine = iota
 	NativeCheck             // heads a failed check's stack: follows its fatal line
-	NativeSignal            // heads a signal's stack: follows whatever was logged last
+	NativeAbort             // comes before NativeSignal in glog's: follows whatever was logged last
+	NativeSignal            // names the signal; heads its stack in Abseil's
 	NativeFrame             // a frame
 	NativePC                // the program counter, within a signal's stack
 )
@@ -51,7 +53,9 @@ func Native(line []byte) NativeLine {
 		switch {
 		case string(line) == nativeCheck:
 			return NativeCheck
-		case reNativeAbort.Match(line), reNativeSignal.Match(line):
+		case reNativeAbort.Match(line):
+			return NativeAbort
+		case reNativeSignal.Match(line):
 			return NativeSignal
 		}
 	case ' ', '\t':
@@ -78,7 +82,8 @@ type stack struct {
 	summary string // the line of text that says what happened
 	typ     string
 	message string
-	// headSays: the trace doesn't say what happened, the line before it does.
+	// headSays: the trace doesn't say what happened, the fatal line before
+	// it does.
 	headSays bool
 }
 
@@ -95,7 +100,7 @@ func cutStack(rec []byte) (stack, bool) {
 		var s stack
 		start, ok := i, true
 		switch l := lines[i]; {
-		case isFrame(l), i == 0 && isFrame(" "+l) && isFrame(lines[1]): // the record's own indent is trimmed
+		case isFrame(l), i == 0 && isFrame(" "+l) && (isFrame(lines[1]) || reCallMore.MatchString(lines[1])): // the record's own indent is trimmed
 			if i > 0 && reCallFrame.MatchString(l) {
 				if m := reThrown.FindStringSubmatch(lines[i-1]); m != nil {
 					start = i - 1
@@ -103,7 +108,7 @@ func cutStack(rec []byte) (stack, bool) {
 				}
 			}
 			s.summary = lines[start]
-		case Native([]byte(l)) == NativeCheck, Native([]byte(l)) == NativeSignal:
+		case Native([]byte(l)) != NotNative && l[0] == '*':
 			s.native(lines[i:])
 		case l == "Traceback (most recent call last):":
 			s.python(lines[i:])
@@ -115,6 +120,7 @@ func cutStack(rec []byte) (stack, bool) {
 		if !ok {
 			continue
 		}
+		s.headSays = s.headSays && start > 0 && GlogFatal([]byte(lines[0]))
 		s.head = []byte(strings.Join(lines[:start], "\n"))
 		s.text = strings.Join(lines[start:], "\n")
 		return s, true
@@ -140,17 +146,15 @@ func (s *stack) native(lines []string) {
 	}
 }
 
-// python reads the line that ends the trace; of chained exceptions, the last.
+// python reads the line that ends the trace: of chained exceptions, the last
+// one that the trace holds.
 func (s *stack) python(lines []string) {
 	s.summary = lines[0]
 	for _, l := range slices.Backward(lines[1:]) {
-		if l == "" {
-			continue
-		}
 		if m := rePyThrown.FindStringSubmatch(l); m != nil {
 			s.summary, s.typ, s.message = l, m[1], m[2]
+			return
 		}
-		return
 	}
 }
 

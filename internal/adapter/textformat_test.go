@@ -51,6 +51,8 @@ func TestParseLineAtTextFormats(t *testing.T) {
 
 		{"stack behind prefixes", "2026-12-28T00:00:00.5Z start\n2026-12-28T00:00:01Z Error: x\n2026-12-28T00:00:01Z     at f (/a.js:1:2)", arrival, entry.SevDefault, prefix,
 			map[string]any{"message": "start", "exception.type": "Error", "exception.message": "x", "exception.stacktrace": "Error: x\n    at f (/a.js:1:2)"}, false},
+		{"stack led by a Spring Boot line in UTC", "start\n2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : failed\n\tat a.B.c(D.java:1)", stored, entry.SevDefault, stored.Time,
+			map[string]any{"message": "start\n2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : failed", "exception.stacktrace": "\tat a.B.c(D.java:1)"}, true},
 		{"stack, stored", "Error: x\n2026-12-28T00:00:01Z     at f (/a.js:1:2)", stored, entry.SevDefault, stored.Time,
 			map[string]any{"message": "Error: x", "exception.type": "Error", "exception.message": "x", "exception.stacktrace": "Error: x\n    at f (/a.js:1:2)"}, true},
 		{"plain", "error=5 while reading", arrival, entry.SevDefault, time.Time{}, nil, false},
