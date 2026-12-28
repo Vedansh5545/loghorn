@@ -39,7 +39,7 @@ export function createFeed({ post, format, changed, now, later, place, limits })
   let closed = false; // out of view: no requests
   let stopped = false; // serve refused the query
   let offline = false; // the event stream is down
-  const failing = new Set(); // the lanes whose last request failed
+  const failing = new Map(); // the lanes whose last request failed, and its error
 
   // Everything up to id after is held or was passed over, and holds under serve
   // instance. The two change together, and only by an answer that follows
@@ -124,7 +124,7 @@ export function createFeed({ post, format, changed, now, later, place, limits })
             refused(err.request ?? err);
             return;
           }
-          failing.add(name);
+          failing.set(name, err.request);
           tell();
           asleep = true;
           await sleep(delay, signal);
@@ -691,6 +691,7 @@ export function createFeed({ post, format, changed, now, later, place, limits })
     },
     buffer,
     get search() { return search; },
+    get text() { return text; },
     get count() { return count(); },
     index,
     rowOf,
@@ -698,6 +699,9 @@ export function createFeed({ post, format, changed, now, later, place, limits })
       return {
         state: state(),
         reason: paused ? reason : "",
+        // What serve answered instead of lines; "" when it can't be reached.
+        error: [...failing.values()].map((e) => e.detail).find(Boolean) ?? "",
+        stale, // paused, and the ids held may name other records now
         held: buffer.length,
         waiting: Math.min(waiting, MAX_LINES),
         waitingCapped: waiting > MAX_LINES,

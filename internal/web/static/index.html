@@ -41,6 +41,7 @@
 <aside id="sidebar" class="sidebar">
   <div class="rail-top">
     <select id="sb-view" class="view-pick" aria-label="view" title="how the results show">
+      <option value="live">Live</option>
       <option value="samples">Samples</option>
       <option value="table">Table</option>
       <option value="graph">Graph</option>
@@ -64,8 +65,8 @@
     <div id="fav-hidden-list" class="fav-list" hidden></div>
   </div>
   <div id="sb-cols" class="sb-pane" role="tabpanel" aria-label="columns" hidden>
-    <p class="muted sb-cols-note" data-views="table graph trace aggregate">Columns apply to the Samples and Heatmap views.</p>
-    <section id="sb-columns" class="sb" data-views="samples heatmap">
+    <p class="muted sb-cols-note" data-views="table graph trace aggregate">Columns apply to the Live, Samples and Heatmap views.</p>
+    <section id="sb-columns" class="sb" data-views="samples heatmap live">
       <div class="sb-row">
         <button id="col-az" type="button" title="order the columns by their headings, A to Z; timestamp stays first">A→Z</button>
         <button id="col-all" type="button" title="add every field as a column">show all</button>
@@ -168,9 +169,17 @@
   </div>
 </aside>
 <div class="content">
-<form id="bar" class="bar" autocomplete="off" data-views="samples table graph heatmap">
+<form id="bar" class="bar" autocomplete="off" data-views="samples table graph heatmap live">
   <label class="grow">Search <input id="search" type="search" placeholder="text in any field; Enter to run"></label>
-  <button id="refresh" type="button">Refresh</button>
+  <button id="refresh" type="button" data-views="samples table graph heatmap">Refresh</button>
+  <button id="live-open" type="button" title="follow new records as they arrive">▶ Live</button>
+  <span id="live-tools" class="live-tools" data-views="live">
+    <span id="live-mode" class="tabs live-mode" role="group" aria-label="what the search does"><button type="button" class="tab" data-find="0" title="show only the lines that match">Filter</button><button type="button" class="tab" data-find="1" title="show every line and mark those that match">Find</button></span>
+    <button id="live-prev" type="button" title="previous match (Shift+Enter)" aria-label="previous match">◀</button>
+    <button id="live-next" type="button" title="next match (Enter)" aria-label="next match">▶</button>
+    <span id="live-count" class="muted live-count"></span>
+    <button id="live-pause" type="button" class="live-pause" title="pause or resume (Space)">❚❚ Pause</button>
+  </span>
 </form>
 <section id="heatmap" class="heatmap" aria-label="latency heatmap" hidden>
   <div id="heat-chart" class="heat-chart"></div>
@@ -194,6 +203,26 @@
   <div id="more" class="more" hidden><button id="more-first" type="button">◀ First</button><button id="more-btn" type="button"></button></div>
   <div id="graph" hidden></div>
 </main>
+<section id="live" class="live" aria-label="live lines" hidden>
+  <div id="live-main" class="live-main">
+    <div id="live-list" class="live-list"></div>
+    <p id="live-empty" class="live-empty muted" hidden></p>
+    <div class="live-status">
+      <span id="live-state" class="live-state" role="status"></span>
+      <span id="live-info" class="live-info"></span>
+      <button id="live-new" type="button" class="link" title="show them (End)" hidden></button>
+      <button id="live-resume" type="button" hidden>▶ Resume</button>
+    </div>
+  </div>
+  <div id="live-split" class="trace-split" role="separator" aria-orientation="horizontal" aria-controls="live-main" aria-label="resize the lines" title="drag to resize the lines; ↑/↓ when focused" tabindex="0" hidden></div>
+  <div id="live-pane" class="live-pane" hidden>
+    <div class="live-pane-head">
+      <button id="live-pane-trace" type="button" title="open this line's trace; Back returns here" hidden>Open trace</button>
+      <button id="live-pane-close" type="button" class="link" title="close (Esc)">close</button>
+    </div>
+    <div id="live-pane-body" class="live-pane-body"></div>
+  </div>
+</section>
 <section id="trace" class="trace" aria-label="trace waterfall" hidden>
   <div class="trace-top">
     <div id="trace-head" class="trace-head"></div>

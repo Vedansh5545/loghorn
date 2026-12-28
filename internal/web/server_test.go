@@ -345,6 +345,30 @@ func TestRecordEventStackText(t *testing.T) {
 	}
 }
 
+// TestRecordFields: the answer names the record's fields, and the trace and
+// span it belongs to, for the Live view's pane.
+func TestRecordFields(t *testing.T) {
+	logf := filepath.Join(t.TempDir(), "app.log")
+	line := `{"severity":"INFO","time":"2026-11-17T17:00:01.000Z","message":"hi","http":{"status":200},"trace":"projects/p/traces/0000000000000000000000000000000A","spanId":"000000000000000a","logging.googleapis.com/labels":{"schema":"app"}}` + "\n"
+	if err := os.WriteFile(logf, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, logf)
+	var got struct {
+		Fields          []string
+		TraceID, SpanID string
+	}
+	f.getJSON(t, "/api/record?seq=1", &got)
+	for _, p := range []string{"http.status", "message", "severity"} {
+		if !slices.Contains(got.Fields, p) {
+			t.Errorf("fields = %q, want %s in them", got.Fields, p)
+		}
+	}
+	if !slices.IsSorted(got.Fields) || got.TraceID != "0000000000000000000000000000000a" || got.SpanID != "000000000000000a" {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestRecordSQLFormatted(t *testing.T) {
 	f := newFixture(t, pino)
 	sdir := f.svcDir("default")

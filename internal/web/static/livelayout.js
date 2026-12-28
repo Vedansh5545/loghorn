@@ -40,3 +40,22 @@ export function scrollFor(index, scrollTop, viewH, count) {
   else if (top + ROW_H > scrollTop + viewH) to = top + ROW_H - viewH;
   return clamp(to, 0, maxTop(viewH, count));
 }
+
+// columnChars is the width a column has until the user drags it, in characters:
+// from what the column holds, never from the rows, so a new line can't change
+// it. The heading always fits.
+export function columnChars({ path, type, visualizer }, heading) {
+  return Math.max(wants(path, type, visualizer), heading.length + 1);
+}
+
+function wants(path, type, visualizer) {
+  if (path === "message") return 72;
+  if (visualizer === "local-time") return 23; // with the date, for older days
+  if (visualizer === "severity") return 9;
+  if (visualizer === "sql" || visualizer === "json" || visualizer === "multiline") return 80;
+  if (/(^|\.)(trace|trace_id)$/.test(path)) return 32;
+  if (/(^|\.)(\w+_)?span_?id$/i.test(path)) return 16;
+  if (type === "bool") return 6;
+  if (type === "int" || type === "float" || type === "duration") return 10;
+  return path === "name" ? 40 : 24;
+}

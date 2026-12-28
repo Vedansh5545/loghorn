@@ -7,9 +7,11 @@ import { makeSplit } from "./split.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { DEFAULT_FAV, appLabel, exactRange, fillOn, headings, isModified, liveFrom, normalizeFav, pinAt, removeColumn, shareText, stableAdaptive, timeSet, unhide } from "./columns.js";
+import { DEFAULT_FAV, appLabel, exactRange, fillOn, headings, isModified, liveFrom, liveStart, normalizeFav, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, timeSet, unhide } from "./columns.js";
+import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
+import { hideLive, initLive, layoutLive, liveEvents, liveValues, reformatLive, searchLive, setLiveColumns, showLive, stepLive } from "./live.js";
 import { KEYS, lastPlace, memory } from "./lastused.js";
 import { isBranchPath } from "./branches.js";
 import { placeUnder } from "./branchrow.js";
@@ -28,6 +30,7 @@ export const state = {
   search: "",
   columns: [],
   hide: [], // paths the interval never adds (a removed column)
+  liveColumns: null, // the Live view's columns, its own list; null until it is first entered
   sort: { field: "", desc: true },
   limit: 0,
   view: "samples",
@@ -43,9 +46,10 @@ export const state = {
   trace: { ids: [], op: "=" },
 };
 
-const VIEWS = ["samples", "table", "graph", "heatmap", "trace", "aggregate"];
+const VIEWS = ["live", "samples", "table", "graph", "heatmap", "trace", "aggregate"];
 // ownView: a view in place of the results (no search bar, no favorite).
 const ownView = (v) => v === "trace" || v === "aggregate";
+const inLive = () => state.view === "live";
 // fixedFilters: a view of its own values, whose fixed rows (viewRows) stand
 // in Filters for the query's filter rows. Aggregate reads the query's rows.
 const fixedFilters = (v) => v === "trace";
@@ -137,8 +141,8 @@ async function api(method, path, body) {
   }
 }
 
-async function apiCall(method, path, body) {
-  const opts = { method, headers: {} };
+async function apiCall(method, path, body, signal) {
+  const opts = { method, headers: {}, signal };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
@@ -169,63 +173,6 @@ async function apiCall(method, path, body) {
 }
 
 // ---- visualizers ----
-
-const pad = (n, w = 2) => String(n).padStart(w, "0");
-
-function sameLocalDate(a, b) {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-}
-
-function localTime(d) {
-  const t = pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + "." + pad(d.getMilliseconds(), 3);
-  if (sameLocalDate(d, new Date())) return t;
-  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + t;
-}
-
-function toDate(v) {
-  if (v instanceof Date) return v;
-  if (typeof v === "number") return new Date(v);
-  if (typeof v === "string") return new Date(v);
-  return null;
-}
-
-const DURATION_SCALE = { s: 1, ms: 1e3, us: 1e6, ns: 1e9 };
-
-// formatDuration takes seconds. With a display unit (s|ms|us|ns) it prints in
-// that unit; otherwise it picks ms below one second and s above.
-export function formatDuration(sec, unit) {
-  const scale = DURATION_SCALE[unit];
-  if (scale) {
-    const n = Math.round(sec * scale * 100) / 100; // at most two decimals
-    return n.toLocaleString() + " " + unit;
-  }
-  const ms = Math.round(sec * 10000) / 10; // ms, at most one decimal
-  if (Math.abs(ms) < 1000) return ms + " ms";
-  return sec.toFixed(2) + " s";
-}
-
-// groupDigits groups an integer string exactly, without going through Number.
-function groupDigits(s) {
-  const m = /^(-?)(\d+)$/.exec(s);
-  if (!m) return s;
-  return m[1] + m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-
-const SEV_NAMES = {
-  DEFAULT: "debug", DEBUG: "debug", TRACE: "debug",
-  INFO: "info",
-  NOTICE: "notice",
-  WARN: "warning", WARNING: "warning",
-  ERROR: "error", CRITICAL: "error", ALERT: "error", EMERGENCY: "error", FATAL: "error",
-};
-
-function severityClass(v) {
-  if (typeof v === "number") {
-    if (v <= 60) return v >= 50 ? "error" : v >= 40 ? "warning" : v >= 30 ? "info" : "debug"; // pino levels
-    return v >= 500 ? "error" : v >= 400 ? "warning" : v >= 300 ? "notice" : v >= 200 ? "info" : "debug"; // LogEntry
-  }
-  return SEV_NAMES[String(v).toUpperCase()] || "debug";
-}
 
 // URL_RE finds http(s) URLs; it stops at whitespace and at characters that
 // cannot belong to a URL in prose or markup.
@@ -318,39 +265,31 @@ function truncated(s, n) {
   return linkify(s, n);
 }
 
-function asText(v) {
-  if (v === null || v === undefined) return "";
-  if (typeof v === "string") return v;
-  return JSON.stringify(v);
-}
-
 // visualize renders one result cell ({v, bad}) of a column ({path, type,
 // visualizer, ...}) as a DOM node.
 export function visualize(cell, column) {
   const v = cell ? cell.v : undefined;
   if (cell && cell.bad) {
-    const e = el("span", "bad", asText(v));
+    const e = el("span", "bad", cellString(v, column, true));
     e.title = "doesn't match type " + column.type;
     return e;
   }
   if (v === null || v === undefined) return el("span");
   const wrap = !!(fieldByPath(column.path) || {}).wrap;
   const clip = (n) => (wrap ? WRAP_MAX : n);
+  const text = cellString(v, column);
   switch (column.visualizer) {
     case "local-time": {
       const d = toDate(v);
-      if (!d || isNaN(d.getTime())) return el("span", "", asText(v));
-      const e = el("span", "", localTime(d));
-      e.title = d.toISOString();
+      const e = el("span", "", text);
+      if (d && !isNaN(d.getTime())) e.title = d.toISOString();
       return e;
     }
     case "duration":
-      if (typeof v === "number") return el("span", "", formatDuration(v, column.unit));
-      return el("span", "", asText(v));
     case "plain":
-      return el("span", "", String(v));
+    case "number":
+      return el("span", "", text);
     case "link": {
-      const text = asText(v);
       const href = /^https?:\/\//.test(text) ? safeURL(text) : "";
       if (!href) return truncated(text, clip(120));
       const n = clip(120);
@@ -361,24 +300,21 @@ export function visualize(cell, column) {
       }
       return a;
     }
-    case "number":
-      if (typeof v === "number") return el("span", "", v.toLocaleString());
-      return el("span", "", groupDigits(String(v)));
     case "severity":
-      return el("span", "sev sev-" + severityClass(v), asText(v));
+      return el("span", "sev sev-" + severityClass(v), text);
     case "json":
       // The server sends JSON cells as text; never re-parse it, because
       // JSON.parse rounds integers above 2^53.
-      return truncated(asText(v), clip(80));
+      return truncated(text, clip(80));
     case "multiline":
-      if (!wrap) return firstLine(asText(v));
-      return truncated(asText(v), WRAP_MAX);
+      if (!wrap) return firstLine(text);
+      return truncated(text, WRAP_MAX);
     case "sql":
-      if (cell && Array.isArray(cell.sql)) return sqlSpan(cell.sql, asText(v), clip(120));
+      if (cell && Array.isArray(cell.sql)) return sqlSpan(cell.sql, text, clip(120));
     // falls through: a value the server did not colour shows as raw
     case "raw":
     default:
-      return truncated(asText(v), clip(120));
+      return truncated(text, clip(120));
   }
 }
 
@@ -470,7 +406,7 @@ function stateQ() {
 
 // currentPage is the page the state shows, for formatPageURL.
 function currentPage() {
-  return { app: state.app, query: state, fav: favValue(), ...focusParts(), ...traceParts() };
+  return { app: state.app, query: pageQuery(state), fav: favValue(), ...focusParts(), ...traceParts() };
 }
 
 // pageURL is the page URL of the state.
@@ -485,12 +421,42 @@ function pageURL() {
 // write needs a write where that reason ends without its effect too
 // (superseded, failed), or the URL stays on the page left.
 function saveURL() {
+  dropSaveSoon();
   if (state.app && !replacing() && !branchCarried()) {
     const url = pageURL();
     // history.state marks an entry the Trace view pushed (a focus); keep it.
     if (location.pathname + location.search !== url) history.replaceState(history.state, "", url);
   }
   rememberState();
+}
+
+// saveSoon is saveURL for typing in Live's search, which runs at every key: a
+// browser refuses a page that changes its URL too often. Whatever moves to
+// another entry must save first (pushEntry) or drop it (dropRuns).
+let saveTimer = 0;
+
+function saveSoon() {
+  dropSaveSoon();
+  saveTimer = setTimeout(() => {
+    saveURL();
+    syncFavHead();
+  }, 400);
+}
+
+function dropSaveSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+}
+
+// savePending makes a save still waiting now, for the entry about to be left.
+function savePending() {
+  if (saveTimer) saveURL();
+}
+
+// pushEntry adds a history entry; the next saveURL writes the new URL into it.
+function pushEntry() {
+  savePending();
+  history.pushState(null, "", location.href);
 }
 
 // ---- remembered state ----
@@ -516,9 +482,9 @@ function rememberState() {
 // readState reads the remembered state of app and source in the page's mode:
 // {q, fav}, or null when there is none or it is unreadable (no banner: the default
 // opens instead).
-function readState(app, source) {
+function readState(app, source, tests = focus.tests) {
   try {
-    const e = JSON.parse(memory.get(KEYS.state(app, source, focus.tests)) || "null");
+    const e = JSON.parse(memory.get(KEYS.state(app, source, tests)) || "null");
     const q = e && (typeof e.q === "string" ? JSON.parse(e.q) : e.q);
     if (!q || typeof q !== "object" || Array.isArray(q)) return null;
     return { q, fav: typeof e.fav === "string" ? e.fav : "" };
@@ -549,9 +515,24 @@ async function restoreState(app, source) {
   return true;
 }
 
+// columnsOf is the place (placeKey) state's lists of columns belong to.
+let columnsOf = "";
+
+const placeKey = (app, source) => [app, source, urlFocus ? urlFocus.tests : focus.tests].join("|");
+
+// keptColumns is what app and source have for the list a query leaves out
+// (splitColumns): the state's when it is of that place, else the remembered
+// one, so that opening a Live URL doesn't clear the other views' columns.
+function keptColumns(app, source) {
+  if (columnsOf === placeKey(app, source)) return state;
+  const e = app ? readState(app, source, urlFocus ? urlFocus.tests : focus.tests) : null;
+  return e && e.q;
+}
+
 // applyQuery replaces state with q (from the URL, a favorite or stateQ),
-// filling in defaults for anything missing.
-function applyQuery(q) {
+// filling in defaults for anything missing. app is the one q is for when q
+// doesn't name it.
+function applyQuery(q, app = "") {
   if (!q || typeof q !== "object") return;
   onShow = null;
   // A q without trace (any other view's) keeps the Trace view's row in
@@ -564,12 +545,12 @@ function applyQuery(q) {
   state.range.from = liveFrom(state.range.from);
   state.sort = Object.assign({ field: "", desc: true }, q.sort || {});
   state.filters = Array.isArray(q.filters) ? q.filters : [];
-  state.columns = Array.isArray(q.columns) ? q.columns : [];
-  state.hide = Array.isArray(q.hide) ? q.hide : [];
-  if (typeof q.fill === "boolean") state.fill = q.fill;
-  else delete state.fill; // unset: on exactly when nothing is pinned
-  state.view = VIEWS.includes(q.view) ? q.view : "samples";
+  state.view = VIEWS.includes(q.view) && !(q.view === "live" && noLive()) ? q.view : "samples";
   if ((state.view === "heatmap" || state.view === "aggregate") && state.source !== "otel") state.view = "samples"; // logs have no durations or root spans
+  const place = placeKey(state.app || app, state.source);
+  Object.assign(state, splitColumns(q, state.view, keptColumns(state.app || app, state.source)));
+  if (state.fill === undefined) delete state.fill; // on exactly when nothing is pinned
+  columnsOf = place;
   state.groupBy = Array.isArray(q.groupBy) ? q.groupBy : [];
   state.aggregates = Array.isArray(q.aggregates) ? q.aggregates : [];
   state.plot = q.plot && typeof q.plot === "object" && q.plot.op ? q.plot : { op: "count" };
@@ -581,22 +562,24 @@ function applyQuery(q) {
   applyCarry();
 }
 
-// carry is the Trace view's row while the state is replaced by a switch of app
-// or mode (App / Tests), since a trace shows both modes and every app
-// (applyCarry keeps the view and the row); null when nothing is carried.
+// carry is the view kept while the state is replaced by a switch of app or mode
+// (App / Tests), { view, trace }: Trace with its row, since a trace shows both
+// modes and every app, or Live, which goes on with the new place's records
+// (applyCarry); null when nothing is carried.
 let carry = null;
 
 function applyCarry() {
   if (!carry) return;
-  state.view = "trace";
-  state.trace = carry;
+  state.view = carry.view;
+  if (carry.trace) state.trace = carry.trace;
 }
 
-// keepingTrace runs fn, a switch of app or mode, keeping the Trace view and
-// its IDs through it when it is on show.
-async function keepingTrace(fn) {
-  if (state.view !== "trace") return fn();
-  const mine = { ...state.trace, ids: state.trace.ids.slice() };
+// keepingView runs fn, a switch of app or mode, keeping the Trace view and its
+// IDs, or the Live view, through it when it is on show.
+async function keepingView(fn) {
+  const { view, trace } = state;
+  if (view !== "trace" && view !== "live") return fn();
+  const mine = view === "trace" ? { view, trace: { ...trace, ids: trace.ids.slice() } } : { view };
   carry = mine;
   try {
     return await fn();
@@ -813,12 +796,21 @@ function wireBar() {
     }
     if (e.key !== "Enter") return;
     e.preventDefault();
+    if (inLive()) {
+      stepLive(e.shiftKey ? -1 : 1);
+      return;
+    }
     flashSubmit();
     submitQuery();
   });
-  // Typing (or the box's own clear button) waits for Apply.
-  $("search").addEventListener("input", () => markPending());
+  // Typing (or the box's own clear button) waits for Apply, but in Live, whose
+  // search is the page's own, it searches at once.
+  $("search").addEventListener("input", () => {
+    if (inLive()) liveSearched();
+    else markPending();
+  });
   $("refresh").addEventListener("click", () => refresh());
+  $("live-open").addEventListener("click", () => openView("live"));
   $("sb-view").addEventListener("change", () => {
     setView($("sb-view").value);
     $("sb-view").value = state.view; // a refused view (Heatmap outside Spans) leaves it as it was
@@ -827,11 +819,30 @@ function wireBar() {
 
 // ---- view ----
 
-// syncView shows the current view in the View select and only the sidebar
-// sections whose data-views list the current view.
+// noLive: serve shows a finished import, where nothing can arrive.
+const noLive = () => !!session && !!session.temp;
+
+// syncShown shows the part of the page the view on show fills.
 //
 // The Trace and Aggregate views take the place of the search bar, the
-// results and their header.
+// results and their header; Live that of the results alone.
+function syncShown() {
+  const own = ownView(state.view);
+  const live = inLive();
+  const none = !!session && session.count === 0; // the empty note shows instead; Live waits for records
+  const opt = $("sb-view").querySelector('option[value="live"]');
+  opt.hidden = opt.disabled = noLive();
+  $("live-open").hidden = live || noLive();
+  $("empty").hidden = !none || live;
+  $("bar").hidden = own;
+  $("live").hidden = !live;
+  $("results").hidden = own || live || none;
+  $("results-head").hidden = own || (none && !live);
+  $("search").placeholder = live ? "search visible columns" : "text in any field; Enter to run";
+}
+
+// syncView shows the current view in the View select and only the sidebar
+// sections whose data-views list the current view.
 function syncView() {
   const spansOnly = state.source !== "otel"; // only spans have durations and root spans
   for (const v of ["heatmap", "aggregate"]) {
@@ -849,21 +860,23 @@ function syncView() {
   $("heatmap").hidden = state.view !== "heatmap";
   const tr = state.view === "trace";
   const ag = state.view === "aggregate";
-  const own = tr || ag;
-  const none = !!session && session.count === 0; // loadSession's empty note shows instead
   $("trace").hidden = !tr;
   $("agg").hidden = !ag;
-  $("bar").hidden = own;
-  $("results").hidden = own || none;
-  $("results-head").hidden = own || none;
-  $("fav-save").disabled = own; // a view of its own values: no favorite (first version)
+  syncShown();
+  $("fav-save").disabled = tr || ag; // a view of its own values: no favorite (first version)
   if (!tr) hideTraces();
   if (!ag) hideAggregate();
+  if (!inLive()) hideLive();
+  syncEvents();
   drawViewFilters();
 }
 
 function setView(v) {
   if (!VIEWS.includes(v) || v === state.view) return;
+  if (v === "live") {
+    openView(v);
+    return;
+  }
   if ((v === "heatmap" || v === "aggregate") && state.source !== "otel") return;
   if (state.view === "heatmap") forgetHeatSelection(); // coming back starts afresh
   // The picker opens Trace on the query's trace_id filter when the row is
@@ -878,24 +891,25 @@ function setView(v) {
 // null: the page URL's (urlSpanFocus).
 let traceOpts = null;
 
-// openView switches to view ("trace" or "aggregate") with its values (a
+// openView switches to view ("trace", "aggregate" or "live") with its values (a
 // trace ID link, a span ID link with span; a ∑ link's { name }, which
 // replaces the filters with name = <name>): a history step when push (Back
 // returns to the view and query before, filters too), else in place.
 function openView(view, values, { push = true, span = "", focus = "" } = {}) {
-  if (view !== "trace" && view !== "aggregate") return;
+  if (view !== "trace" && view !== "aggregate" && view !== "live") return;
+  if (view === "live" && (inLive() || noLive())) return;
   if (view === "aggregate" && state.source !== "otel") return;
   if (state.view === "heatmap") forgetHeatSelection();
+  if (push) pushEntry(); // before the state changes: it may save the page left
   state.view = view;
   if (view === "trace") {
     state.trace = normTrace(values);
     traceOpts = { span, focus };
-  } else {
+  } else if (view === "aggregate") {
     const name = values && typeof values.name === "string" ? values.name : "";
     state.filters = name ? [{ field: "name", op: "=", values: [name] }] : [];
     rebuildTriples();
   }
-  if (push) history.pushState(null, "", location.href); // runQuery's saveURL writes the new URL into it
   syncView();
   runQuery();
 }
@@ -1187,7 +1201,7 @@ const GROUPED_BY = ["name", "service.name"];
 // metric's field, and over every record a field numeric in some but text in
 // others is text, so a leftover metric would fail the query.
 function request(q) {
-  const { trace, ...query } = q; // the Trace view's own values: never a record query's
+  const { trace, liveColumns, ...query } = q; // Trace's and Live's own values: never a record query's
   if (query.view !== "samples" && query.view !== "heatmap") return withFocus(query);
   const { groupBy, aggregates, plot, order, top, ...rest } = query;
   return withFocus(rest);
@@ -1376,11 +1390,11 @@ function renderHeader() {
 async function loadSession() {
   session = await api("GET", "/api/session");
   renderHeader();
-  const none = session.count === 0;
-  $("empty").hidden = !none;
-  const covered = ownView(state.view); // a view in their place (syncView)
-  $("results").hidden = none || covered;
-  $("results-head").hidden = none || covered;
+  if (inLive() && noLive()) {
+    // A Live URL opened here: its columns, in Samples.
+    Object.assign(state, { view: "samples", columns: state.liveColumns || [], hide: [], fill: !state.liveColumns });
+    syncView();
+  } else syncShown();
   await chooseApp();
 }
 
@@ -1577,7 +1591,7 @@ function focusChanged() {
 // left was remembered first): the new mode's remembered state returns, or
 // the source's default built-in opens.
 async function modeChanged() {
-  await keepingTrace(async () => {
+  await keepingView(async () => {
     if (await restoreState(state.app, state.source)) return;
     enterMode(state.source);
     await openDefault(state.source);
@@ -1630,6 +1644,10 @@ function syncNoRecords(empty, result) {
 // clearSearch empties the search box and runs the query without it.
 function clearSearch() {
   $("search").value = "";
+  if (inLive()) {
+    liveSearched();
+    return;
+  }
   if (!state.search) return;
   state.search = "";
   runQuery();
@@ -1905,8 +1923,9 @@ async function deleteFav(f, confirmIt) {
 // normalization, so a favorite just opened never reads as modified.
 async function openFavorite(f, { push = true } = {}) {
   defaultSeq++; // a Reset still waiting for its list must not replace this favorite
+  savePending();
   dropRuns(); // before the push: a run still waiting would write into the entry left
-  if (push) history.pushState(null, "", location.href); // runQuery's saveURL writes the new URL into it
+  if (push) pushEntry();
   // A favorite opened in Trace or Aggregate opens in its own view, else
   // Samples.
   const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range), view: ownView(state.view) ? "samples" : state.view };
@@ -1914,7 +1933,10 @@ async function openFavorite(f, { push = true } = {}) {
   // under All's key first, the favorite then becomes the app's.
   if (f.scope === "app" && f.app && prev.app === ALL_APPS) rememberState();
   const q = normalizeFav(f.query, { view: prev.view, range: state.range });
-  applyQuery(q);
+  const app = f.scope === "app" && f.app && prev.app === ALL_APPS ? f.app : prev.app;
+  // One that names no view stays in Live, but its columns are not Live's.
+  if (prev.view === "live" && !(f.query && f.query.view)) q.liveColumns = app === prev.app ? state.liveColumns : null;
+  applyQuery(q, app);
   state.app = prev.app;
   if (f.scope === "app" && f.app && prev.app === ALL_APPS) {
     state.app = f.app;
@@ -1973,7 +1995,7 @@ async function openDefaultIn(source, push, mine) {
     await openFavorite(f, { push });
     return true;
   }
-  if (push) history.pushState(null, "", location.href);
+  if (push) pushEntry();
   pendingDefault = 0;
   state.source = source;
   resetQueryParts(); // no columns and fill unset: fill on
@@ -1997,9 +2019,12 @@ async function setMode(src) {
   if (src === state.source || !SOURCES.includes(src)) return;
   rememberState();
   dropRuns();
-  if (await restoreState(state.app, src)) return;
-  enterMode(src);
-  await openDefault(src);
+  const enter = async () => {
+    if (await restoreState(state.app, src)) return;
+    enterMode(src);
+    await openDefault(src);
+  };
+  await (inLive() ? keepingView(enter) : enter());
 }
 
 // enterMode is the page's change of mode before any load: src with q (a
@@ -2007,7 +2032,7 @@ async function setMode(src) {
 function enterMode(src, q) {
   const app = state.app;
   if (q) {
-    applyQuery(q);
+    applyQuery(q, app);
     state.app = app; // the app is the page's, not the query's
   } else {
     state.source = src;
@@ -2078,6 +2103,7 @@ async function followURL() {
   renderFavList();
   if (!(await loaded)) return;
   rebuildExplore();
+  liveBack = inLive();
   runQuery();
 }
 
@@ -2090,7 +2116,7 @@ async function setApp(app) {
   dropRuns();
   state.app = app;
   syncReadOnly();
-  await keepingTrace(async () => {
+  await keepingView(async () => {
     if (await restoreState(app, state.source)) return;
     enterMode(state.source);
     await openDefault(state.source);
@@ -2101,6 +2127,8 @@ async function setApp(app) {
 function resetQueryParts() {
   onShow = null;
   state.columns = [];
+  state.liveColumns = null;
+  columnsOf = placeKey(state.app, state.source);
   state.hide = [];
   delete state.fill;
   state.filters = [];
@@ -2703,6 +2731,10 @@ function capped(th, i, wrap) {
 let widthsStale = false;
 
 function applyWidths(extra) {
+  if (inLive()) {
+    layoutLive();
+    return;
+  }
   const table = $("table");
   if (!table.getClientRects().length) {
     widthsStale = true;
@@ -2787,7 +2819,8 @@ function startResize(e, th) {
 // renderRestore shows the restore button while anything is pinned or hidden
 // or Adaptive is off, and keeps the Adaptive checkbox in step with state.
 function renderRestore() {
-  $("col-restore").hidden = !state.columns.length && !state.hide.length && fillOn(state);
+  $("col-restore").hidden = inLive() ? stable(state.liveColumns) === stable(defaultQuery(state.source).columns)
+    : !state.columns.length && !state.hide.length && fillOn(state);
   $("col-all").hidden = !unshownFields().length;
   $("col-adaptive").checked = fillOn(state);
 }
@@ -2858,7 +2891,7 @@ function detailSection(title, body, open) {
 // fields formatted and coloured, its multiline fields as they are, then the
 // raw record, each in a section that
 // opens and closes; recordOpen sets whether the raw record starts open. An
-// error shows in place.
+// error shows in place. It resolves to the answer, null on an error.
 export async function fillRecordDetail(container, seq, { recordOpen = true, context = true } = {}) {
   try {
     const rec = await api("GET", "/api/record?seq=" + encodeURIComponent(seq));
@@ -2888,8 +2921,10 @@ export async function fillRecordDetail(container, seq, { recordOpen = true, cont
       raw.append(sqlSpan(rec.rawTokens, rec.raw));
     }
     container.append(detailSection("record", raw, recordOpen));
+    return rec;
   } catch (err) {
     container.replaceChildren(el("span", "bad", err.message));
+    return null;
   }
 }
 
@@ -3038,6 +3073,7 @@ let resolveSeq = 0; // the newest runResultsIn; an older one still waiting (a ca
 // entry changes: the change runs its own query, and an older run would run
 // the old query for the new focus.
 function dropRuns() {
+  dropSaveSoon();
   resolveSeq++;
   querySeq++;
   liveRun = null;
@@ -3066,7 +3102,50 @@ async function resolvedTrace(v, mine) {
   return { ids, op: ids.length > 1 ? "in" : "=" };
 }
 
+// liveBack: the next run follows Back or Forward to Live, which returns to the
+// lines as they were left.
+let liveBack = false;
+
+// runLive opens the Live view's lines (live.js) for the state.
+function runLive(key, back) {
+  lastResult = null; // the columns and counts of a result aren't Live's
+  lastResultKey = key;
+  state.search = $("search").value; // it may hold text not applied before Live
+  if (!state.liveColumns) {
+    state.liveColumns = liveStart(onShow && onShow.key === key ? onShow.paths : [], state.columns, defaultQuery(state.source).columns);
+  }
+  saveURL();
+  syncFavHead();
+  $("summary").textContent = "";
+  const owners = filterOwners();
+  const { source, app, filters } = state;
+  showLive(withFocus({ source, app, filters }), state.liveColumns, {
+    // The one form a URL has, so an entry come back to compares equal.
+    key: formatPageURL({ ...currentPage(), fav: undefined, query: { source, filters, view: "live" } }),
+    search: state.search,
+    back,
+    onRefused: (err) => filterRefused(err, owners),
+  });
+  drawLiveColumns();
+}
+
+// liveSearched takes what is typed in the search box in Live.
+function liveSearched() {
+  state.search = $("search").value;
+  searchLive(state.search);
+  saveSoon();
+}
+
+// drawLiveColumns redraws what shows Live's columns outside the list.
+function drawLiveColumns() {
+  renderColumnNames();
+  renderRestore();
+  refreshColumnMenu();
+}
+
 async function runResultsIn(run) {
+  const back = liveBack;
+  liveBack = false;
   dropClearedFav();
   syncFavHead();
   const mineResolve = ++resolveSeq;
@@ -3076,6 +3155,10 @@ async function runResultsIn(run) {
     if (mineResolve !== resolveSeq) return; // a newer run superseded this one
   }
   run.key = resultKey();
+  if (inLive()) {
+    ++querySeq; // a record query still out must not land
+    return runLive(run.key, back);
+  }
   if (state.view === "trace") {
     ++querySeq; // a record query still out must not land
     const opts = traceOpts || urlSpanFocus();
@@ -3150,7 +3233,7 @@ function filterRefused(err, owners) {
   who.t.filter = null;
   syncFilters();
   setTripleError(who.t, d.error || err.detail);
-  if (JSON.stringify(request(state)) === shownRequest) saveURL();
+  if (!inLive() && JSON.stringify(request(state)) === shownRequest) saveURL();
   else runQuery();
   return true;
 }
@@ -3210,8 +3293,16 @@ function badge(text, cls) {
   return el("span", "badge" + (cls ? " badge-" + cls : ""), text);
 }
 
+// shownColumns is the columns on show, as a result names them; Live's have
+// their paths alone.
+function shownColumns() {
+  if (inLive()) return (state.liveColumns || []).map((path) => ({ path }));
+  return lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+}
+
 // currentColumns is the column paths the table shows now.
 function currentColumns() {
+  if (inLive()) return (state.liveColumns || []).slice();
   if (lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns)) return lastResult.columns.map((c) => c.path);
   if (state.columns.length) return state.columns.slice();
   return schemaData && schemaData.schema && Array.isArray(schemaData.schema.columns) ? schemaData.schema.columns.slice() : [];
@@ -3235,7 +3326,9 @@ function sharePercent(path, shown) {
 // the interval), hidden (removed), or none.
 function fieldMark(path, cols) {
   const c = cols.find((x) => x.path === path);
+  if (c && inLive()) return ["pin", "a column of the Live view"];
   if (c) return c.adaptive ? ["auto", "adaptive: added automatically"] : ["pin", "pinned"];
+  if (inLive()) return ["", ""]; // pins and hidden paths are the other views'
   if (state.columns.includes(path)) return ["pin", "pinned, but in none of these results"];
   if (state.hide.includes(path)) return ["hid", "hidden"];
   return ["", ""];
@@ -3249,10 +3342,10 @@ function fieldMark(path, cols) {
 function renderColumnNames() {
   const box = $("colnames");
   box.replaceChildren();
-  const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+  const cols = shownColumns();
   const paths = new Set(cols.map((c) => c.path));
   for (const f of schemaFields()) paths.add(f.path);
-  for (const p of state.columns.concat(state.hide)) paths.add(p);
+  if (!inLive()) for (const p of state.columns.concat(state.hide)) paths.add(p);
   const want = $("col-filter").value.trim().toLowerCase();
   const sorted = Array.from(paths).filter((p) => !want || p.toLowerCase().includes(want)).sort();
   const absent = (p) => sharePercent(p, cols.some((c) => c.path === p)) === "0%";
@@ -3649,6 +3742,7 @@ async function submitQuery(e) {
 // Spans and Logs open the mode's default built-in (All spans, All logs),
 // which takes the range and view set here when it names none.
 async function resetQuery() {
+  savePending();
   dropRuns(); // see openFavorite
   state.range = { from: DEFAULT_FROM, to: "now" };
   state.search = "";
@@ -4269,40 +4363,41 @@ function colInfo(path) {
 
 // setPins sets the pinned columns (and optionally the hidden ones) and runs
 // the query. fill is written explicitly: pinning would otherwise turn the
-// unset fill off and drop the adaptive columns the user is looking at.
+// unset fill off and drop the adaptive columns the user is looking at. In Live
+// it sets Live's own columns (pinEdit), and the lines and the place stay.
 function setPins(columns, hide) {
-  const fill = fillOn(state);
-  state.columns = columns;
-  if (hide) state.hide = hide;
-  state.fill = fill;
-  return runQuery();
+  Object.assign(state, pinEdit(state, columns, hide));
+  if (!inLive()) return runQuery();
+  setLiveColumns(columns);
+  saveURL();
+  syncFavHead();
+  drawLiveColumns();
 }
 
-// pinList is the list pinAt edits: the pins.
+// pinList is the list pinAt edits: the pins, or Live's columns.
 function pinList() {
-  return state.columns;
+  return inLive() ? state.liveColumns || [] : state.columns;
 }
 
 // shownPinned is the pinned paths the result shows, in the pins' order: a
 // move not yet drawn counts, so quick clicks on an arrow add up.
 function shownPinned() {
-  const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
-  const shown = new Set(cols.map((c) => c.path));
-  return state.columns.filter((p) => shown.has(p));
+  const shown = new Set(shownColumns().map((c) => c.path));
+  return pinList().filter((p) => shown.has(p));
 }
 
 // hideColumn unpins path and hides it, so the interval does not bring it
 // back; the last shown column stays.
 function hideColumn(path) {
   if (currentColumns().filter((p) => p !== path).length < 1) return;
-  const r = removeColumn({ columns: state.columns, hide: state.hide }, path);
+  const r = removeColumn({ columns: pinList(), hide: state.hide }, path);
   setPins(r.columns, r.hide);
 }
 
 // addColumn pins path at the end of the pinned columns and unhides it. It
 // counts as on show, so it appears even when no matched record holds it.
 function addColumn(path) {
-  if (onShow) onShow.paths = onShow.paths.filter((p) => p !== path).concat(path);
+  if (onShow && !inLive()) onShow.paths = onShow.paths.filter((p) => p !== path).concat(path);
   setPins(pinAt(pinList(), shownPinned(), path, Infinity), unhide(state.hide, path));
 }
 
@@ -4354,13 +4449,14 @@ function columnIcons(path, shown) {
     add(icon("group"), !f ? "not a field of these records" : grouped ? "already grouped by this column" : "group by this column", !f || grouped, () => groupByColumn(path));
   }
   const th = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"]');
-  const temp = !!(th && th.dataset.temp);
+  const temp = !inLive() && !!(th && th.dataset.temp);
   const sized = temp ? path in tempWidths : !!(f && f.width);
-  add(icon("fit"), sized ? "fit width to content" : "width already fits its content", !sized, () => {
+  const fit = inLive() ? ["default width", "the width is the default"] : ["fit width to content", "width already fits its content"];
+  add(icon("fit"), fit[sized ? 0 : 1], !sized, () => {
     fitColumn(path, temp);
     refreshColumnMenu();
   });
-  if (f) {
+  if (f && !inLive()) { // a line of Live never wraps
     const tip = ro ? noSaveWhy() : f.wrap ? "crop long text" : "wrap long text";
     add(icon(f.wrap ? "crop" : "wrap"), tip, ro, () => saveFieldFormat(path, { wrap: !f.wrap }));
   }
@@ -4400,20 +4496,22 @@ function groupByColumn(path) {
   closeColumnMenu();
   if (!state.groupBy.includes(path)) state.groupBy.push(path);
   drawGroupBy();
-  if (state.view === "samples" || state.view === "heatmap") setView("table");
+  if (state.view === "samples" || state.view === "heatmap" || inLive()) setView("table");
   else runQuery();
 }
 
 // copyColumnValues copies the column's shown values, one per line.
 async function copyColumnValues(path, button) {
-  const ths = Array.from($("head").children);
-  const i = ths.findIndex((th) => th.dataset.path === path);
-  if (i < 0) return;
-  const vals = [];
-  for (const tr of $("body").children) {
-    if (tr.classList.contains("detail")) continue; // an opened record, not a value
-    const td = tr.children[i];
-    if (td) vals.push(td.textContent);
+  const vals = inLive() ? liveValues(path) : [];
+  if (!inLive()) {
+    const ths = Array.from($("head").children);
+    const i = ths.findIndex((th) => th.dataset.path === path);
+    if (i < 0) return;
+    for (const tr of $("body").children) {
+      if (tr.classList.contains("detail")) continue; // an opened record, not a value
+      const td = tr.children[i];
+      if (td) vals.push(td.textContent);
+    }
   }
   try {
     await navigator.clipboard.writeText(vals.join("\n"));
@@ -4531,8 +4629,8 @@ function refreshColumnMenu() {
   // The result redrew the headings and the Columns tab's list.
   if (!menuAnchor.isConnected) {
     const path = '[data-path="' + CSS.escape(menuPath) + '"]';
-    menuAnchor = (menuAnchor.classList.contains("th-menu")
-      ? $("head").querySelector("th" + path + " .th-menu") : $("colnames").querySelector(path)) || menuAnchor;
+    menuAnchor = (menuAnchor.classList.contains("ll-th") ? $("live-list").querySelector(".ll-th" + path)
+      : menuAnchor.classList.contains("th-menu") ? $("head").querySelector("th" + path + " .th-menu") : $("colnames").querySelector(path)) || menuAnchor;
   }
   drawColumnMenu(draft);
   if (!sub.hidden) {
@@ -4592,7 +4690,8 @@ function drawColumnMenu(draft) {
   label.addEventListener("blur", () => labelCommit && labelCommit());
   menu.append(menuRow("label", fmt(label)));
   menu.append(el("hr"));
-  for (const [text, d] of [["Sort ascending", false], ["Sort descending", true]]) {
+  // Live's order is the lines' arrival.
+  for (const [text, d] of inLive() ? [] : [["Sort ascending", false], ["Sort descending", true]]) {
     const on = sortedBy(path, d);
     const b = menuButton((on ? "✓ " : "") + text, () => sortBy(path, d));
     b.setAttribute("role", "menuitemcheckbox");
@@ -4651,7 +4750,7 @@ function openColumnSubmenu(path, anchorEl) {
   for (const f of schemaFields()) {
     if (!shown.includes(f.path) && !add.includes(f.path)) add.push(f.path);
   }
-  for (const p of state.hide) if (!shown.includes(p) && !add.includes(p)) add.push(p);
+  if (!inLive()) for (const p of state.hide) if (!shown.includes(p) && !add.includes(p)) add.push(p);
   add.sort();
   const list = (title, paths, empty, onPick, tip) => {
     const box = el("div", "menu-list");
@@ -4663,7 +4762,7 @@ function openColumnSubmenu(path, anchorEl) {
       b.classList.add("fpath");
       b.append(document.createTextNode(p));
       if (f && f.label) b.append(el("span", "flabel", " " + f.label));
-      if (state.hide.includes(p) && !shown.includes(p)) b.append(el("span", "flabel", " · hidden"));
+      if (!inLive() && state.hide.includes(p) && !shown.includes(p)) b.append(el("span", "flabel", " · hidden"));
       const pct = sharePercent(p, shown.includes(p));
       if (pct) b.append(el("span", "flabel", " · " + pct));
       b.title = tip(p);
@@ -4699,6 +4798,10 @@ function wireColumns() {
   });
   $("col-restore").addEventListener("click", () => {
     closeColumnMenu();
+    if (inLive()) {
+      setPins(defaultQuery(state.source).columns);
+      return;
+    }
     onShow = null;
     state.columns = [];
     state.hide = [];
@@ -4774,7 +4877,13 @@ async function saveFieldFormat(path, patch) {
       const fresh = await api("GET", schemaURL(source));
       if (state.app !== app || state.source !== source) return;
       schemaData = fresh;
-      if (visual) {
+      if (visual && inLive()) {
+        rebuildExplore();
+        // A label is only in the headings.
+        if (Object.keys(patch).every((k) => k === "label")) layoutLive();
+        else reformatLive(path);
+        drawLiveColumns();
+      } else if (visual) {
         rebuildExplore();
         runQuery();
       } else {
@@ -4976,7 +5085,7 @@ function favSaved(name) {
 // savedQuery is the query a favorite keeps: state without the app (the
 // scope says where it belongs), the batch offset, a heatmap cell or format.
 function savedQuery() {
-  const { app, offset, cell, format, ...q } = JSON.parse(JSON.stringify(state));
+  const { app, offset, cell, format, ...q } = JSON.parse(JSON.stringify(pageQuery(state)));
   return q;
 }
 
@@ -4984,9 +5093,10 @@ function savedQuery() {
 // columns on show), with fill written as a boolean so a saved favorite
 // never reads as an override saved before favorites carried columns.
 function pinsOf(q) {
-  q.columns = Array.isArray(state.columns) ? state.columns.slice() : [];
-  q.hide = Array.isArray(state.hide) ? state.hide.slice() : [];
-  q.fill = fillOn(state);
+  const { columns, hide, fill } = pageQuery(state);
+  q.columns = Array.isArray(columns) ? columns.slice() : [];
+  q.hide = Array.isArray(hide) ? hide.slice() : [];
+  q.fill = fillOn({ columns, fill });
   return q;
 }
 
@@ -5000,7 +5110,9 @@ function curFav() {
 // favModified reports whether the state differs from f's query (range,
 // focus and app don't count; see columns.js isModified).
 function favModified(f) {
-  return isModified(state, f.query, { DEFAULT_FROM, DEFAULT_TOP, view: (openFav && openFav.view) || state.view, range: state.range });
+  // A favorite naming no view has the other views' columns, also in Live.
+  const q = f.query && f.query.view ? pageQuery(state) : state;
+  return isModified(q, f.query, { DEFAULT_FROM, DEFAULT_TOP, view: (openFav && openFav.view) || state.view, range: state.range });
 }
 
 // dropClearedFav closes the open favorite's label when the filters and the
@@ -5060,6 +5172,7 @@ function wireFavHead() {
     if (f) openFavorite(f, { push: false }).catch((err) => showError(err.message));
   });
   $("fav-reset").addEventListener("click", () => {
+    savePending();
     dropRuns(); // see openFavorite
     clearBranch();
     openDefault(state.source, { push: true }).catch((err) => showError(err.message));
@@ -5326,6 +5439,7 @@ function rootLabel() {
 
 let instance = "";
 let events = null; // the EventSource while the tab is visible
+let eventsURL = ""; // its URL: Live's also says when new records are in
 
 function noteInstance(id) {
   if (!id) return;
@@ -5334,21 +5448,36 @@ function noteInstance(id) {
 }
 
 // syncEvents opens the stream when the tab is visible and the link is not
-// shown yet, and closes it otherwise.
+// shown yet, and closes it otherwise. Live needs its stream, which also tells
+// of new records, with the link shown too. There is one stream at a time.
 function syncEvents() {
-  const want = !document.hidden && $("reload").hidden;
-  if (!want) {
-    if (events) events.close();
+  const live = inLive();
+  const want = !document.hidden && (live || $("reload").hidden);
+  const url = live ? "/api/events?live=1" : "/api/events";
+  if (events && (!want || eventsURL !== url)) {
+    events.close();
     events = null;
-    return;
   }
-  if (events) return;
-  const es = new EventSource("/api/events");
+  if (!want || events) return;
+  const es = new EventSource(url);
   events = es;
+  eventsURL = url;
   es.addEventListener("instance", (e) => {
+    if (events !== es) return;
     noteInstance(e.data);
-    if (!$("reload").hidden) syncEvents();
+    if (live) liveEvents.instance(e.data);
+    else if (!$("reload").hidden) syncEvents();
   });
+  if (live) {
+    es.addEventListener("data", (e) => {
+      if (events !== es) return;
+      liveEvents.data(JSON.parse(e.data));
+      if (!state.app) firstApp();
+    });
+    es.addEventListener("error", () => {
+      if (events === es) liveEvents.offline();
+    });
+  }
   // EventSource retries a dropped stream itself (serve down: connection
   // refused); it gives up only on a bad answer. Start over a little later.
   es.addEventListener("error", () => {
@@ -5358,9 +5487,29 @@ function syncEvents() {
   });
 }
 
+// firstApp takes the app of the first records to arrive when Live was opened on
+// an empty store, which had none to choose.
+let findingApp = false;
+
+async function firstApp() {
+  if (findingApp || !session) return;
+  findingApp = true;
+  try {
+    await chooseApp();
+    if (state.app) await refresh();
+  } catch {
+    // the next records try again
+  } finally {
+    setTimeout(() => (findingApp = false), 1000);
+  }
+}
+
 function watchInstance() {
   $("reload").addEventListener("click", () => location.reload());
-  document.addEventListener("visibilitychange", syncEvents);
+  document.addEventListener("visibilitychange", () => {
+    syncEvents();
+    if (!document.hidden) liveEvents.visible();
+  });
   syncEvents();
 }
 
@@ -5384,6 +5533,19 @@ async function init() {
   wireSidebarToggle();
   watchInstance();
   const page = loadURL();
+  // Before anything shows a view (syncView).
+  initLive({
+    el, showError, clearError, fillRecordDetail, openView, openMenu: openColumnMenu, addColumn, noun: sourceNoun,
+    post: (body, signal) => apiCall("POST", "/api/live", body, signal), // no wait cursor: Live asks all the time
+    column: (path) => {
+      const c = colInfo(path);
+      return { ...c, visualizer: c.visualizer || defaultVisualizer(path, c.type) };
+    },
+    heading: colName,
+    widths: savedWidths,
+    saveWidth: (path, width) => saveFieldFormat(path, { width }),
+    menuOpen: () => menuPath !== "",
+  });
   initFocus({
     api,
     onChange: focusChanged,

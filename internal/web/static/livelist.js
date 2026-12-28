@@ -21,7 +21,9 @@ function div(cls) {
 //   onScroll({ byUser, atBottom }): the scroll position changed.
 //   onOpen(i): a click on line i that selected no text.
 //   onSelect(): a text selection started in the list.
-export function createList({ root, line, count, onScroll, onOpen, onSelect }) {
+//   stick(): whether a list at its end stays there when its height changes;
+//     else its top stays.
+export function createList({ root, line, count, onScroll, onOpen, onSelect, stick = () => true }) {
   const scroller = div("ll");
   scroller.tabIndex = 0; // the scroll keys work once it has the focus
   const head = div("ll-head");
@@ -207,8 +209,7 @@ export function createList({ root, line, count, onScroll, onOpen, onSelect }) {
       hidden = true;
       return;
     }
-    // A list at its end stays there when its height changes.
-    if (viewH && atBottom(top, viewH, drawn)) top = maxTop(h, drawn);
+    if (viewH && stick() && atBottom(top, viewH, drawn)) top = maxTop(h, drawn);
     viewH = h;
     hidden = false;
     // The browser may have moved the scroller for the new size.

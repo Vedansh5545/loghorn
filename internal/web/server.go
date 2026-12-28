@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -936,7 +937,8 @@ func writeResolveError(w http.ResponseWriter, err error) {
 
 // record answers one record by ?seq=: the raw record pretty-printed and
 // coloured, each sql field formatted and coloured, and each multiline field
-// that holds more than one line (text) as it is, for the page's row detail.
+// that holds more than one line (text) as it is, for the page's row detail;
+// also the paths of its fields, and the trace and span it belongs to.
 func (s *server) record(w http.ResponseWriter, r *http.Request) {
 	seq, err := strconv.Atoi(r.URL.Query().Get("seq"))
 	if err != nil || seq < 1 {
@@ -993,13 +995,17 @@ func (s *server) record(w http.ResponseWriter, r *http.Request) {
 	if src == record.SourceOtel {
 		eventText(text, rec.Raw)
 	}
+	traceID, spanID := record.TraceRef(rec.Fields)
 	writeJSON(w, http.StatusOK, struct {
 		Raw       string                      `json:"raw"`
 		RawTokens []sqlcolor.Token            `json:"rawTokens,omitempty"`
 		SQL       map[string]string           `json:"sql"`
 		SQLTokens map[string][]sqlcolor.Token `json:"sqlTokens"`
 		Text      map[string]string           `json:"text"`
-	}{raw, jsoncolor.Tokens(raw), sql, tokens, text})
+		Fields    []string                    `json:"fields"`
+		TraceID   string                      `json:"traceId,omitempty"`
+		SpanID    string                      `json:"spanId,omitempty"`
+	}{raw, jsoncolor.Tokens(raw), sql, tokens, text, slices.Sorted(maps.Keys(rec.Fields)), traceID, spanID})
 }
 
 // eventText adds to text each multi-line stack trace on the span events of
