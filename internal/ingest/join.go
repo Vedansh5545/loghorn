@@ -144,10 +144,15 @@ func (j *Joiner) pending() bool {
 }
 
 // joinKey is the text the rules match: rec after an Actions prefix, with a
-// trailing '\r' removed.
+// trailing '\r' removed. A Spring Boot line's own time is no prefix: without
+// it, a padded level would look like an indent.
 func joinKey(rec []byte) []byte {
-	k, _, _ := adapter.StripActionsPrefix(rec)
-	return bytes.TrimSuffix(k, []byte("\r"))
+	rec = bytes.TrimSuffix(rec, []byte("\r"))
+	k, _, cut := adapter.StripActionsPrefix(rec)
+	if cut && textformat.SpringBoot(rec) {
+		return rec
+	}
+	return k
 }
 
 func indented(k []byte) bool { return len(k) > 0 && (k[0] == ' ' || k[0] == '\t') }

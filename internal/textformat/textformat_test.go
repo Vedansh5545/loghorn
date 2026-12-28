@@ -16,3 +16,21 @@ func TestParseRejectAllocs(t *testing.T) {
 		}
 	}
 }
+
+// TestSpringBootRejectAllocs: the joiner asks this of every line of an
+// Actions log.
+func TestSpringBootRejectAllocs(t *testing.T) {
+	const prefix = "2026-12-27T15:59:01.1234567Z "
+	for _, s := range []string{"", "ordinary text", "\tat com.example.App.run(App.java:5)",
+		"    at run (/srv/app/server.js:1:2)", " WARN 1234 files changed",
+		"2026-12-27T15:59:01.123Z  WARN 1234 --- [main] com.example.App : msg"} {
+		line := []byte(prefix + s)
+		if n := testing.AllocsPerRun(100, func() {
+			if SpringBoot(line) {
+				t.Errorf("%q was taken for a Spring Boot line", line)
+			}
+		}); n != 0 {
+			t.Errorf("%q: %v allocations, want 0", line, n)
+		}
+	}
+}

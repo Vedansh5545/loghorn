@@ -16,6 +16,13 @@ func parseJava(s []byte) (Record, bool) {
 	return parseSpring(s)
 }
 
+// SpringBoot reports whether line is a Spring Boot line. In UTC, the time that
+// starts it looks like an Actions prefix.
+func SpringBoot(line []byte) bool {
+	_, ok := parseSpring(line)
+	return ok
+}
+
 func parseSpring(s []byte) (Record, bool) {
 	var r Record
 	n, zone := r.Clock.dateTime(s)
