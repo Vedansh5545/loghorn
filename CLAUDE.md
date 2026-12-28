@@ -164,6 +164,11 @@
   modification time), not `ParseLine`. A rebuild passes the stored `_time` as
   an exact one. What the parser learns must come from the line and that time
   alone, or the rebuilt record differs from the stored one.
+- A plain-text stack trace is recognised twice: `ingest.Joiner` joins its lines,
+  and `cutStack` (`internal/textformat/stack.go`) finds it again in the joined
+  line, also at a rebuild, to fill `exception.*` (D-074). A new kind of trace or
+  lead line needs both, and a lead that is another thread's log line must stay a
+  record of its own.
 
 ## Web view (`internal/web`)
 
