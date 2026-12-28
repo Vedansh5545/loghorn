@@ -1,0 +1,13 @@
+dataset: A 772654 + B 772654 records; parse A 8.933s, parse+rewrite B 9.884s, infer 1.713s, convert 1.664s (total 22.518s)
+native heap with both runs as []record.Record: 6075 MB
+RESULT duckdb load batch=1000: 1545308 rows in 20.586s (20.569s insert + 17ms finish) = 75067 rows/s, 1546 batches, worst batch 503ms; disk 2377 MB
+RESULT duckdb Q1   p50 1.1 ms  rows 100  ok (100 rows, seqs match, matched=2159)  (all: [1.2 1.2 1.1 1.1 1.1 1.1 1.1 1.1])
+RESULT duckdb Q1b  p50 1.2 ms  rows 100  ok (100 rows, seqs match, matched=4909)  (all: [1.2 1.3 1.1 1.2 1.1 1.3 1.1 1.2])
+RESULT duckdb Q2   p50 4.8 ms  rows 10  ok (10 groups, count/avg/p95 match)  (all: [4.5 4.8 4.6 4.8 4.8 5.2 5.2 4.7])
+RESULT duckdb Q3   p50 5.1 ms  rows 828  ok (10 series, 828 points, avgs match)  (all: [5.1 4.9 4.9 5.2 5.1 5.2 5.1 5.5])
+RESULT duckdb Q4   p50 4.9 ms  rows 20    (all: [5.5 5.0 4.9 4.7 4.9 4.9 4.9 4.5])
+RESULT duckdb Q5   p50 2.2 ms  rows 20    (all: [2.2 2.0 2.2 2.1 2.2 2.0 2.2 2.0])
+RESULT duckdb Q6   p50 3.8 ms  rows 6    (all: [3.6 4.0 3.6 3.9 3.9 3.8 3.8 3.7])
+RESULT duckdb Q7   p50 1.2 ms  rows 104    (all: [1.2 1.1 1.2 1.1 1.2 1.2 1.2 1.1])
+RESULT duckdb Q8   p50 79.5 ms  rows 3  ok (443 matches, per-stream counts match native search)  (all: [81.0 79.6 78.7 79.5 81.7 76.9 74.2 75.7])
+maxRSS 11179 MB

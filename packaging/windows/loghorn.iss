@@ -79,6 +79,7 @@ Type: files; Name: "{app}\docs\guide\*.md"
 Source: "{#Dist}\loghorn.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Dist}\duckdb.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Repo}\THIRD_PARTY_NOTICES"; DestDir: "{app}"; Flags: ignoreversion
 ; The README links into docs\guide\, which describes this version. The rest
 ; of docs\ is for working on loghorn and is not installed.
 Source: "{#Repo}\README.md"; DestDir: "{app}"; Flags: ignoreversion

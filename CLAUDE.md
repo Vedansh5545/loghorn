@@ -58,8 +58,9 @@
 - `loghorn docs` renders every help text as Markdown (`helpMarkdown` in
   `help_markdown.go`), so write help in its shape: indent what is typed
   or printed (commands, SQL, tables), quote a command in prose
-  (`'loghorn help focus'`), and give a flag-table line two spaces after
-  the flag (`-tests  test data`). `loghorn docs` shows the result.
+  (`'loghorn help focus'`), give a flag-table line two spaces after
+  the flag (`-tests  test data`), and wrap a `- ` bullet with two
+  spaces (it holds text only, no code block). `loghorn docs` shows the result.
 - `Store.SQL` takes the favorites (`/api/sql` reads `Book.List("*", mode)`,
   the mode's favorites); favorite views are applied after the model's core
   DDL, one by one, so a bad one is skipped; `where_sql` and the views are
@@ -155,6 +156,12 @@
   `ChildEnv` on purpose: it overrides the user's OTLP endpoint and protocol.
   It listens on 4318 and 4317 when they are free, so a test that runs the
   program passes `-otlp-http-port 0 -otlp-grpc-port 0`.
+- A plain-text line in a known format (`internal/textformat`: glog, logfmt, Java)
+  may print a time with no year, date or zone, so a new caller that parses
+  lines uses `Parser.ParseLineAt` with a reference (arrival, or the file's
+  modification time), not `ParseLine`. A rebuild passes the stored `_time` as
+  an exact one. What the parser learns must come from the line and that time
+  alone, or the rebuilt record differs from the stored one.
 
 ## Web view (`internal/web`)
 
@@ -298,6 +305,18 @@
   `trace.js`); a focus on a span is its own entry, marked
   `history.state.traceFocus`. There is no view
   stack, breadcrumb or sidebar lock: Back is the browser's.
+- Live (`live.js`, `livefeed.js`, `livelist.js`; D-073) is the exception to
+  three rules above. Its Search runs in the page as you type and never marks
+  Apply. Its loaders drop stale answers by an AbortSignal per lane, checked
+  after every `await`, not by a sequence number. Its columns are
+  `state.liveColumns`, edited only through `pinEdit`: never write
+  `state.columns`, `hide` or `fill` for it.
+- Every Live row is `ROW_H` high and is never measured: no wrapping, nothing
+  opened inside the list. Check a change to the list with
+  `internal/web/demo/livebench.mjs` (headless by default): it takes pictures
+  of fast scrolls, because blank rows don't show in the frame times.
+- `document.getSelection()`'s properties force a layout in Chrome: read them
+  in a redraw only after `selectionchange` said there is a selection.
 - The demo loads spans with `-spans FILE` (one span JSON per line, as
   `loghorn run`'s incoming spool writes them).
 - Table and graph groups that tie order by count descending, then by the
@@ -314,6 +333,13 @@
   Scoop and winget manifests find release files by name. The list is in
   `scripts/release-checksums.sh`, which stops a release that differs from
   it: change a name in all of them.
+- `THIRD_PARTY_NOTICES` is generated: after a dependency change, or when code,
+  patterns or samples are taken from another project, follow
+  `licenses/README.md` and run `scripts/third-party-notices.sh`
+  (`notices.yml` fails while the file is stale).
+- A workflow that builds or tests loghorn on Linux or macOS first runs
+  `scripts/duckdb-without-tpc.sh` into `$GITHUB_ENV`: a plain `go build`
+  links DuckDB's TPC extensions, which no release may hold (D-071).
 - `loghorn-ci/` is the GitHub action's folder, so `go build ./cmd/loghorn-ci`
   at the root needs `-o` with another path.
 - An untracked file in the checkout makes `go build` stamp `+dirty` on the
@@ -449,6 +475,11 @@ float64 math.
 - To store an untimed record in a store test, give it a time
   `TimeFits` rejects (year 1600): a zero `Record.Time` is filled in from
   the next timed record, so it never reaches `_time` as NULL.
+- DuckDB refuses a whole row, and the record is lost with one warning, when a
+  field that is a column isn't valid UTF-8 or the fields can't be marshalled
+  as JSON (`±Inf`, `map[any]any`); protobuf likewise refuses a whole batch.
+  `Normalize` alone doesn't show it: test an odd line in
+  `TestOddLinesAreStored` (`internal/store/lossless_test.go`).
 - A record added straight to an engine in a test needs
   `Seq = DayNumber(day)<<32 + n`: the archive reads the arrival day from
   `_id`'s high 32 bits, so a small `Seq` is day 0 and expires at once.
@@ -522,3 +553,11 @@ float64 math.
 - An import record is in the mode of the command, not of its records. To learn
   what a mode holds, use `readCaptures` with `addSelfMarked` or `addAllTests`,
   never one mode's import records (D-068).
+- A stored job is known by its span (`StoredSpansSQL`), and a job's log can
+  forge one, so a span with a `loghorn.run.id` doesn't count (`HoldsRunSQL`):
+  serve gives every log line one. Never put it on the spans `ghtrace` makes,
+  or every import stores its jobs again.
+- Lines are untrusted: whatever `internal/record` writes per member or per
+  collision must stay linear in the line (`prefixBudget`, `freeNested`,
+  `shallow`; D-070). Test a change there with a wide object under a long name
+  and with many spellings of one path (`prefix_test.go`).

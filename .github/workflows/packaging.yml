@@ -11,6 +11,7 @@ on:
     paths: &packaging
       - "packaging/**"
       - "LICENSE"
+      - "THIRD_PARTY_NOTICES"
       - ".github/workflows/packaging.yml"
       - "!**/*.md"
   pull_request:

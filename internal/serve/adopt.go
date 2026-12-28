@@ -1,6 +1,8 @@
 package serve
 
 import (
+	"time"
+
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/incoming"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
@@ -35,8 +37,8 @@ func (s *Server) adopt() {
 			RunID: p.Meta.RunID, Attrs: p.Meta.Attrs, Wait: true,
 		})
 		n := 0
-		err := incoming.Adopt(p, func(line []byte) {
-			rec.Line(ingest.TagRecord(line, p.Meta.App, p.Meta.RunID, p.Meta.Attrs))
+		err := incoming.Adopt(p, func(line []byte, mod time.Time) {
+			rec.LineAt(ingest.TagRecord(line, p.Meta.App, p.Meta.RunID, p.Meta.Attrs), mod)
 			n++
 		}, s.adoptSpan)
 		if err != nil {

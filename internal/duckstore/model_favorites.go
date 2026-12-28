@@ -70,21 +70,21 @@ func listOrNull(l []string) string {
 	return "CAST([" + strings.Join(parts, ", ") + "] AS VARCHAR[])"
 }
 
-// FavoriteText reports whether s can be a literal in the model's DDL: valid
-// UTF-8 with no NUL byte.
+// SQLText reports whether s can be an identifier or a plain literal in the
+// model's DDL: valid UTF-8 with no NUL byte.
 //
 // Every favorite text that reaches the DDL must pass it before the tables
 // are built: filter fields and saved columns become model columns, not only
 // literals, and one bad text would fail the whole core transaction and so
 // every -sql query.
-func FavoriteText(s string) bool {
+func SQLText(s string) bool {
 	return utf8.ValidString(s) && strings.IndexByte(s, 0) < 0
 }
 
 // favoriteOK reports whether every text of f can be a literal.
 func favoriteOK(f ModelFavorite) bool {
 	for _, s := range append([]string{f.ID, f.Name, f.Description, f.Scope, f.App, f.Table, f.WhereSQL, f.RangeFrom, f.RangeTo, f.URL}, f.Columns...) {
-		if !FavoriteText(s) {
+		if !SQLText(s) {
 			return false
 		}
 	}

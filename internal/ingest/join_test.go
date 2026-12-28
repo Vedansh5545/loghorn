@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -287,6 +288,41 @@ func TestJoiner(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestJoinGlogFatal(t *testing.T) {
+	const (
+		fatal = "F1227 15:59:01.123456    1234 main.go:9] boom"
+		info  = "I1227 15:59:01.123456    1234 main.go:8] starting"
+	)
+	stack := []string{
+		"goroutine 1 [running]:",
+		"main.main()",
+		"\t/srv/app/main.go:9 +0x1d",
+		"",
+		"goroutine 18 [chan receive]:",
+		"main.worker()",
+		"\t/srv/app/worker.go:4 +0x2a",
+	}
+	trace := nl(cat([]string{fatal}, stack)...)
+	for _, p := range []string{"", "2026-12-27T15:59:01.1234567Z "} {
+		got := joinAll(prefixed(p, cat([]string{info, fatal}, stack, []string{"next line"})))
+		want := []string{p + info, nl(prefixed(p, cat([]string{fatal}, stack))...), p + "next line"}
+		if !slices.Equal(got, want) {
+			t.Errorf("prefix %q: fatal stack:\n got %q\nwant %q", p, got, want)
+		}
+		// Only a fatal line, as the line just before, leads a stack.
+		for _, lead := range [][]string{{info}, {fatal, "an ordinary line"}, {fatal, ""}} {
+			in := prefixed(p, cat(lead, stack[:3]))
+			if got := joinAll(in); !slices.Equal(got, in) {
+				t.Errorf("prefix %q, lead %q: got %q, want the lines alone", p, lead, got)
+			}
+		}
+	}
+	got := joinAll(suffixed("\r", cat([]string{fatal}, stack)))
+	if want := []string{nl(suffixed("\r", strings.Split(trace, "\n"))...)}; !slices.Equal(got, want) {
+		t.Errorf("crlf:\n got %q\nwant %q", got, want)
 	}
 }
 

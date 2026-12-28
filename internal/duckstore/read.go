@@ -10,6 +10,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 var bg = context.Background()
@@ -339,12 +340,18 @@ func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 
 // Rebuild is the record a stored row stands for: its line normalized again,
 // with the row's id, time and app key, and its stored run id (runIDSQL; ""
-// for none) when the line doesn't give one. A zero t means no time. A line
+// for none) when the line doesn't give one. A zero t means no time. Unless
+// inherited, t is also what a time the line prints only in part, or without
+// a zone, resolves to, so that the record equals the one first stored. A line
 // that no longer normalizes, or normalizes as another source (the input
 // config changed, or a record made by hand), keeps the row's source with no
 // fields but the run id.
 func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record {
-	r, ok := e.rebuild(source, []byte(raw))
+	var ref textformat.Reference
+	if !inherited && !t.IsZero() {
+		ref = textformat.Reference{Time: t, Exact: true}
+	}
+	r, ok := e.rebuild(source, []byte(raw), ref)
 	if !ok || r.SourceOrLog() != source {
 		r = record.Record{Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
 	}

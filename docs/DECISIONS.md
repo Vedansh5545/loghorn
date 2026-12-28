@@ -1240,29 +1240,69 @@ or has not yet answered.
   chose the adaptive columns on each query, so a filter swapped columns, and
   adding a field the matches lack did nothing visible.
 
-## D-070 Live is a list of fixed-height lines, held as text, followed by record id
+## D-070 An object that would flatten to too much stays whole
 
-- **Date:** 2026-12-27 · **Status:** Accepted · **Decided by:** the user (its own
-  view, search over the visible columns only, no slow layout), Claude for the rest
-- **Decision:**
-  - *Stateless id cursor.* The page asks `/api/live` for the records after an `_id`,
-    and serve keeps nothing per page. An answer says how far it looked, not the last
-    match, and never past what the writer has finished with, so a record still queued
-    isn't missed. `instance` and the highest id stored at open tell the page when a
-    restarted serve may use its ids again; it then loads the lines anew and says so.
-  - *Displayed text in the page.* The page holds only the text of the columns on show,
-    at most 50,000 lines and 100 MB, and searches that. A column added later is
-    fetched for the lines held.
-  - *Fixed row height.* Every line is 22 px and column widths are set, so a line's place
-    is its index times 22 and nothing is measured. Only the rows near the visible
-    part are in the DOM, in a box that stays put while the list scrolls.
-- **Why:** A stream per page would hold state in serve for each tab and need its own
-  catching up after a sleep or a restart; a cursor needs neither, and time can't be one,
-  because records arrive out of time order. Raw records in the page would take many
-  times the memory and match text that isn't on screen. Rows of varying height make the
-  browser lay out lines to find where any of them is. The cost is that a line shows a
-  stack trace cut to one row; a click opens it whole.
-- **Evidence:** [the measurements in Chrome](reviews/2026-12-27-live-view-performance.md).
+- **Date:** 2026-12-27 · **Status:** Accepted · **Decided by:** Claude, fixing
+  a security review's finding at the user's request
+- **Decision:** Flattening repeats an object's path before each of its members.
+  A line may write 8 KB, plus 16 bytes for each of its own, of what paths over
+  64 bytes repeat (`prefixBudget`, `internal/record/record.go`); an object past
+  that is stored whole under its own name, as an array is. Shorter paths
+  always flatten, so the names that mark a test, an artifact or an import
+  record can't be hidden this way. Values that meet at one path are numbered
+  from the fourth loser on (`_nested.4.<path>`), not given one more `_nested.`
+  each.
+  A YAML document whose aliases and exponent floats would write more than 8 KB
+  plus 16 bytes for each of its own beyond its text is stored as plain text
+  (`DecodeYAML`, `internal/adapter/yamlentry.go`), as is one that needs
+  over 32 million key comparisons, or has a key twice (by its
+  text) or one that isn't a scalar.
+  Every other key is its text, whatever its type: `1` and `0x1` are two
+  fields, as they are at the top of a document.
+- **Why:** A 73 KB line with one 10 KB name over 5,000 numbers made 50 MB of
+  field names, growing with the square of the line. Job logs and artifacts
+  are written by whoever opens a pull request. The limit is in the normalizer,
+  not in the artifact reader, because every line passes there.
+- **Rejected:** skipping such a line (it loses a record that may be honest).
+
+## D-071 Releases link DuckDB without its TPC extensions
+
+- **Decided:** 2026-12-27, by the user. The Linux and macOS builds link the
+  Go bindings' prebuilt archives except `tpch` and `tpcds`, through the
+  bindings' `duckdb_use_static_lib` tag (`scripts/duckdb-without-tpc.sh`).
+  `test.yml` tests that build, and `build.yml` fails when a release binary
+  holds either extension.
+- **Why:** Their code is the TPC's, not under DuckDB's MIT license: `tpch`
+  has the TPC's own license agreement, and `tpcds` source files reserve all
+  rights. loghorn uses neither. Turning extension autoloading off doesn't
+  matter here: they are linked in, not loaded.
+- **Limits:** A plain `go build` or `go install` still links both, on the
+  machine of whoever runs it. Windows ships DuckDB's own `duckdb.dll`, which
+  holds neither (checked for 2.0.1), so `THIRD_PARTY_NOTICES` leaves the TPC
+  license out.
+- **Rejected:** compiling DuckDB without them (slow, and the archives are
+  separate already).
+
+## D-072 Text formats are detected per line
+
+- **Date:** 2026-12-27 · **Status:** Accepted · **Decided by:** the user
+  (the approach and the 12-month rule), Claude (`pid`)
+- **Decision:** glog/klog, logfmt and the Java console defaults are read by
+  hand-written scanners, chosen for each line by its first bytes
+  (`internal/textformat`). A line that fits none stays plain text. A date
+  with no year is within the past 12 months: the latest such date no more than
+  14 hours after the reference (arrival, or the file's modification time), so
+  in January a November line is last year's. The 14 hours (Claude) are the
+  largest difference from UTC, which containers print: with a minute, a live
+  line read west of UTC was dated a year ago. Spring Boot's process ID is
+  `pid`, not `process.pid`. `run -notify` ignores the time a text line prints,
+  which may be in whole seconds or another zone.
+- **Why:** A record is rebuilt from its line alone, and one stream may mix the
+  formats of several programs. A `process.pid` column starts pid sessions,
+  which would split a run's instance in two.
+- **Rejected:** detecting the format per stream (a rebuild can't repeat it);
+  rewriting lines as JSON at capture (loses the original line).
+  Details: `docs/superpowers/specs/2026-12-27-text-formats-design.md`.
 
 ---
 
@@ -1292,3 +1332,27 @@ or has not yet answered.
   `open` records nothing, so a run read with D-038 is gone when the view
   closes. Should a run be importable into `serve`'s store, and if so as a
   run of its own (`loghorn.run.id`)? Not decided.
+
+## D-073 Live is a list of fixed-height lines, held as text, followed by record id
+
+- **Date:** 2026-12-27 · **Status:** Accepted · **Decided by:** the user (its own
+  view, search over the visible columns only, no slow layout), Claude for the rest
+- **Decision:**
+  - *Stateless id cursor.* The page asks `/api/live` for the records after an `_id`,
+    and serve keeps nothing per page. An answer says how far it looked, not the last
+    match, and never past what the writer has finished with, so a record still queued
+    isn't missed. `instance` and the highest id stored at open tell the page when a
+    restarted serve may use its ids again; it then loads the lines anew and says so.
+  - *Displayed text in the page.* The page holds only the text of the columns on show,
+    at most 50,000 lines and 100 MB, and searches that. A column added later is
+    fetched for the lines held.
+  - *Fixed row height.* Every line is 22 px and column widths are set, so a line's place
+    is its index times 22 and nothing is measured. Only the rows near the visible
+    part are in the DOM, in a box that stays put while the list scrolls.
+- **Why:** A stream per page would hold state in serve for each tab and need its own
+  catching up after a sleep or a restart; a cursor needs neither, and time can't be one,
+  because records arrive out of time order. Raw records in the page would take many
+  times the memory and match text that isn't on screen. Rows of varying height make the
+  browser lay out lines to find where any of them is. The cost is that a line shows a
+  stack trace cut to one row; a click opens it whole.
+- **Evidence:** [the measurements in Chrome](reviews/2026-12-27-live-view-performance.md).

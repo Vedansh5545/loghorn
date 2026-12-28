@@ -23,7 +23,9 @@ type Notifier interface {
 //
 //   - Freshness gate: an event whose own log timestamp is older than maxAge is
 //     ignored — we're probably replaying an old log file, not seeing it live.
-//     Events with no timestamp are treated as live (we can't prove otherwise).
+//     Events with no timestamp are treated as live (we can't prove otherwise),
+//     and so are text lines: the time one prints may be in whole seconds or in
+//     another zone.
 //   - One-per-burst: the first error of a burst fires; further errors are
 //     suppressed until a resetIdle-long gap with no errors ends the burst, so
 //     the next error fires again.
@@ -53,7 +55,7 @@ func (c *Coalescer) Observe(e entry.Entry) (bool, string, string) {
 	now := c.now()
 
 	// Freshness gate: skip errors already stale by their own clock.
-	if !e.Timestamp.IsZero() && now.Sub(e.Timestamp) > c.maxAge {
+	if e.Format != entry.FormatRawText && !e.Timestamp.IsZero() && now.Sub(e.Timestamp) > c.maxAge {
 		return false, "", ""
 	}
 

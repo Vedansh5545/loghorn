@@ -11,7 +11,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
-// ModelTable is one table of the SQL table model (query.SQLHeader): the
+// ModelTable is one table of the SQL table model ('loghorn help query sql'): the
 // records of Source (logs for log records, spans for spans), with a typed
 // column per field.
 type ModelTable struct {
@@ -423,6 +423,11 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 	// in case, the one with the most values gets the column.
 	best := map[string]schema.Field{}
 	for _, f := range t.Fields {
+		// No identifier can hold such a name (a JSON key may), and one would
+		// fail the whole model: the field stays in attributes only.
+		if !SQLText(f.Path) {
+			continue
+		}
 		k := strings.ToLower(f.Path)
 		if b, ok := best[k]; !ok || f.Count > b.Count {
 			best[k] = f

@@ -40,7 +40,7 @@ func TestInferTypes(t *testing.T) {
 			"timestamp": "2026-11-17T17:00:01.123Z", "message": "query ok",
 			"databaseContext.metadata.rowsAffected": json.Number("0"),
 			"databaseContext.metadata.latency":      "0.4ms",
-			"ok":                                    true, "tags": []any{"a"}, "ratio": json.Number("1.5"),
+			"ok":                                    true, "whole": map[string]any{"a": "b"}, "tags": []any{"a"}, "ratio": json.Number("1.5"),
 		},
 		map[string]any{
 			"timestamp": "2026-11-17T17:00:02.123Z", "message": "slow",
@@ -51,7 +51,7 @@ func TestInferTypes(t *testing.T) {
 	)
 	want := map[string]Type{
 		"databaseContext.metadata.rowsAffected": TInt, "databaseContext.metadata.latency": TDuration,
-		"timestamp": TTimestamp, "message": TString, "ok": TBool, "tags": TJSON, "ratio": TFloat,
+		"timestamp": TTimestamp, "message": TString, "ok": TBool, "tags": TJSON, "whole": TJSON, "ratio": TFloat,
 	}
 	for p, ty := range want {
 		if got := typeOf(t, s, p); got != ty {

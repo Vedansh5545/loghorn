@@ -115,6 +115,7 @@ These loghorn features have no counterpart in the picture. They're here so the l
 | Schema editor (type, unit, label, hidden) | **done** | |
 | Loopback/Host guard | **done** | A token for `-web` is proposed and still open. |
 | Live view of new records | **done** | Follows logs or spans as they arrive, with pause and a local search ([plan](superpowers/plans/2026-12-27-live-view.md)). |
+| Fields from text log lines | **done** | glog/klog, logfmt (Go `slog`), Spring Boot, Logback and Log4j 2, detected per line. |
 
 ---
 

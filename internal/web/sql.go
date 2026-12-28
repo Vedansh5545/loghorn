@@ -52,7 +52,7 @@ type sqlRequest struct {
 }
 
 // sql answers POST /api/sql: one read-only query over the table model (see
-// query.SQLHeader), its rows in format (default tsv), at most limit of them
+// 'loghorn help query sql'), its rows in format (default tsv), at most limit of them
 // (default DefaultSQLLimit) with X-Loghorn-Note saying so when more matched.
 // Each text value is cut to max_cell bytes and rows past about max_bytes of
 // answer are left out (capCells, capBytes), with a note for each.

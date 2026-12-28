@@ -1,0 +1,5 @@
+base 2834226 bytes, build 0s
+sqlite 8065794 bytes, build 1s
+duckdb 60590482 bytes, build 0s
+chdb 3075010 bytes, build 0s
+chgo 10601730 bytes, build 0s

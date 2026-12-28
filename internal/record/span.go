@@ -3,6 +3,7 @@ package record
 import (
 	"bytes"
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -93,21 +94,33 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 		return Record{}, false
 	}
 	fields := map[string]any{}
+	prefixes := newPrefixBudget(raw)
+	// Of the line's own values that meet at one path the last one written keeps
+	// it: a dotted key sorts after the nested spelling of its path, so it wins,
+	// and the fields computed below win over the line's. The others get their
+	// names at the end.
+	var lost []lostValue
+	set := func(path string, v any) {
+		if old, ok := fields[path]; ok {
+			lost = append(lost, lostValue{path, old})
+		}
+		fields[path] = v
+	}
 	for _, k := range sortedKeys(obj) {
 		if k != "attributes" {
-			flatten(fields, k, obj[k])
+			flattenTo(set, k, obj[k], prefixes)
 		}
 	}
 	start, _ := obj["start"].(string)
 	attrs, isMap := obj["attributes"].(map[string]any)
 	// span.event_count makes the number of span events a column.
 	evs, _ := obj["events"].([]any)
-	fields["span.event_count"] = json.Number(strconv.Itoa(len(evs)))
-	fields["timestamp"] = start
+	set("span.event_count", json.Number(strconv.Itoa(len(evs))))
+	set("timestamp", start)
 	if s, _ := obj["status"].(string); s == "error" {
-		fields["severity"] = "ERROR"
+		set("severity", "ERROR")
 	} else {
-		fields["severity"] = "INFO"
+		set("severity", "INFO")
 	}
 	if !isMap {
 		if v, ok := obj["attributes"]; ok {
@@ -118,7 +131,7 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 	// nested expansion of the same path (the loser moves to _nested.), while a
 	// path that meets one of the span's own fields, or sits above or beneath
 	// another attribute's path, is moved whole to attributes.<key>.
-	aw := newPathWriter(map[string]any{})
+	aw := newPathWriter(map[string]any{}, prefixes)
 	aw.parents = map[string]bool{}
 	fieldParents := map[string]bool{}
 	for k := range fields {
@@ -128,7 +141,7 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 		// Flatten into a scratch map first: a map-valued attribute expands to
 		// dotted keys that can collide with a span key even when k itself
 		// does not.
-		scratch := newPathWriter(map[string]any{})
+		scratch := newPathWriter(map[string]any{}, prefixes)
 		scratch.flatten(k, attrs[k], strings.Contains(k, "."))
 		collides := false
 		for sk := range scratch.fields {
@@ -144,12 +157,31 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 			aw.flatten("attributes."+k, attrs[k], strings.Contains(k, "."))
 			continue
 		}
-		for sk, v := range scratch.fields {
-			aw.put(sk, v, scratch.literal[sk])
+		// Sorted: a member that loses its name may take another member's.
+		for _, sk := range sortedKeys(scratch.fields) {
+			aw.put(sk, scratch.fields[sk], scratch.literal[sk])
 		}
 	}
+	// An attribute's new name (attributes. or _nested.) can be one of the
+	// span's own fields too. That field keeps it, and the attribute gets a name
+	// that no field has, so the others are written first.
+	var met []string
 	for k, v := range aw.fields {
-		fields[k] = v
+		if _, own := fields[k]; own {
+			met = append(met, k)
+		} else {
+			fields[k] = v
+		}
+	}
+	sort.Strings(met)
+	fw := newPathWriter(fields, prefixes)
+	for _, k := range met {
+		fw.put(k, aw.fields[k], false)
+	}
+	// Last, so that no other field's name depends on them: a line can't use a
+	// clash to hide or move a field that marks an import or an artifact.
+	for _, l := range lost {
+		fw.put(l.path, l.v, false)
 	}
 	normalizeSpanIDs(fields)
 	r := Record{Source: SourceOtel, AppKey: AppKey(fields), Fields: fields, Raw: append([]byte(nil), raw...)}
@@ -197,8 +229,10 @@ var spanOwnFields = map[string]bool{
 
 // IsSpanAttribute reports whether a span record field came from the span's
 // attributes. Attributes are flattened to top-level paths, or under
-// attributes. when they collide with a span field.
+// attributes. when they collide with a span field, or under _nested. when that
+// name is taken too. A path under _nested. is what the path it lost is.
 func IsSpanAttribute(path string) bool {
+	path = lostPath(path)
 	if strings.HasPrefix(path, "attributes.") {
 		return true
 	}
@@ -213,8 +247,26 @@ func IsSpanAttribute(path string) bool {
 	return true
 }
 
+// lostPath is the path that a value named by freeNested lost; any other path is
+// returned as it is.
+func lostPath(path string) string {
+	for {
+		rest, ok := strings.CutPrefix(path, NestedPrefix)
+		if !ok {
+			return path
+		}
+		if n, after, ok := strings.Cut(rest, "."); ok {
+			if _, err := strconv.ParseUint(n, 10, 32); err == nil {
+				rest = after
+			}
+		}
+		path = rest
+	}
+}
+
 // ancestorTaken reports whether an ancestor path of key is a field of m.
 func ancestorTaken(m map[string]any, key string) bool {
+	key = shallow(key)
 	for i := 0; i < len(key); i++ {
 		if key[i] == '.' {
 			if _, ok := m[key[:i]]; ok {
@@ -229,6 +281,7 @@ func ancestorTaken(m map[string]any, key string) bool {
 // path beneath another need not read every field: a span may have a hundred
 // thousand attributes.
 func addParents(parents map[string]bool, key string) {
+	key = shallow(key)
 	for i := len(key) - 1; i >= 0; i-- {
 		if key[i] == '.' {
 			if parents[key[:i]] {
@@ -237,4 +290,22 @@ func addParents(parents map[string]bool, key string) {
 			parents[key[:i]] = true
 		}
 	}
+}
+
+// maxParents is how many of a path's ancestors are looked at, from the root.
+// Each look reads the whole ancestor, so a name of 1 MB of dots took half a
+// minute. A clash deeper than that only leaves a field beneath another.
+const maxParents = 1000
+
+// shallow is key up to and including its dot number maxParents.
+func shallow(key string) string {
+	n := 0
+	for i := 0; i < len(key); i++ {
+		if key[i] == '.' {
+			if n++; n == maxParents {
+				return key[:i+1]
+			}
+		}
+	}
+	return key
 }

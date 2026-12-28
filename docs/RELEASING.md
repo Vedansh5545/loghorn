@@ -90,6 +90,28 @@ A Linux binary needs the glibc of the image it was built on, or newer. Moving `b
 to a newer Ubuntu therefore drops systems: raise `min_glibc` in `install.sh` and the
 README's requirement with it.
 
+## Third-party notices
+
+Every package holds `THIRD_PARTY_NOTICES`, the licenses of the software in it. After a
+change of dependencies (a Dependabot pull request too), run
+`scripts/third-party-notices.sh` and commit the result: `notices.yml` fails until the
+file matches. `licenses/README.md` says what is kept by hand.
+
+## DuckDB without the TPC extensions
+
+The Linux and macOS builds leave out DuckDB's `tpch` and `tpcds` extensions (D-071).
+`scripts/duckdb-without-tpc.sh` prints the build's environment, from the archives and flags
+of the module that `go.mod` pins. To build the same way in a checkout (bash or zsh):
+
+```bash
+scripts/duckdb-without-tpc.sh /tmp/loghorn-duckdb > /tmp/loghorn-duckdb.env &&
+while read -r v; do export "$v"; done < /tmp/loghorn-duckdb.env &&
+go build -trimpath -ldflags="-s -w" -o loghorn .
+```
+
+If a DuckDB upgrade makes the script stop, compare the module's `prebuilt.go` and
+`static_extension_loader.c` with what it expects.
+
 ## Homebrew tap
 
 `release.yml` writes `Formula/loghorn.rb` (from `scripts/homebrew-formula.sh`) to the

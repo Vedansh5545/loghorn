@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -177,4 +179,37 @@ func TestImportServeRefuses(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, "serve answered 503: serve's store is in memory only") || strings.Contains(stderr, "stored 3") {
 		t.Errorf("code %d stderr %q", code, stderr)
 	}
+}
+
+// A line with a time of day and no date is dated from the file's
+// modification time.
+func TestImportFileModTime(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	p, want := timeOnlyFile(t)
+	r := e.runIn(t, nil, nil, "import", p)
+	if r.code != 0 {
+		t.Fatalf("import: code %d stderr %q", r.code, r.stderr)
+	}
+	q := e.runIn(t, nil, nil, "query", "-sql", "SELECT epoch_ms(time) AS ms FROM logs")
+	if q.code != 0 || q.stdout != want {
+		t.Errorf("query: code %d stdout %q stderr %q, want %q", q.code, q.stdout, q.stderr, want)
+	}
+}
+
+// timeOnlyFile writes a Logback line with no date to a file last modified 40
+// days ago, and returns it with what 'SELECT epoch_ms(time) AS ms' should
+// print for it.
+func timeOnlyFile(t *testing.T) (path, want string) {
+	t.Helper()
+	y, m, d := time.Now().AddDate(0, 0, -40).Date()
+	mod := time.Date(y, m, d, 12, 0, 0, 0, time.Local)
+	path = filepath.Join(t.TempDir(), "app.out")
+	if err := os.WriteFile(path, []byte("11:00:00.000 [main] INFO  com.example.App - started\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, mod, mod); err != nil {
+		t.Fatal(err)
+	}
+	return path, fmt.Sprintf("ms\n%d\n", time.Date(y, m, d, 11, 0, 0, 0, time.Local).UnixMilli())
 }

@@ -49,15 +49,9 @@ func TestToSQLHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"Table logs", "table spans",
-		"seq BIGINT", "time TIMESTAMPTZ", "app_key VARCHAR", "raw VARCHAR",
-		"string VARCHAR", "int BIGINT", "float DOUBLE", "duration DOUBLE\n--   (ms)", "bool BOOLEAN",
-		"time TIMESTAMPTZ", "json JSON", "loads as NULL", "not-empty",
-	} {
-		if !strings.Contains(SQLHeader, want) {
-			t.Errorf("header lacks %q", want)
-		}
+	// The header is paid for in every answer: one line, naming the help topic.
+	if strings.Count(SQLHeader, "\n") != 1 || !strings.Contains(SQLHeader, "'loghorn help query sql'") {
+		t.Errorf("header = %q; want one line that names the help topic", SQLHeader)
 	}
 	want := SQLHeader + `SELECT "message"
 FROM logs
@@ -398,7 +392,7 @@ func TestToSQLOr(t *testing.T) {
 }
 
 // TestToSQLThisRunIsAll: the retired this-run range translates as all (no
-// condition), and the header names no run macros.
+// condition).
 func TestToSQLThisRunIsAll(t *testing.T) {
 	got, err := ToSQL(Query{Range: Range{From: "this-run", To: "now"}}, sqlSchema, samplesRes("message"))
 	if err != nil {
@@ -406,9 +400,6 @@ func TestToSQLThisRunIsAll(t *testing.T) {
 	}
 	if strings.Contains(got, "this_run") || strings.Contains(got, "this-run") {
 		t.Errorf("SQL still names the run:\n%s", got)
-	}
-	if strings.Contains(SQLHeader, "Macros") || strings.Contains(SQLHeader, "this_run") {
-		t.Errorf("header still lists the run macros:\n%s", SQLHeader)
 	}
 	if body := strings.TrimPrefix(got, SQLHeader); !strings.Contains(body, "WHERE test = false\n") || strings.Contains(body, "AND") {
 		t.Errorf("this-run kept a condition beside the mode:\n%s", body)

@@ -31,6 +31,7 @@ loghorn query '/app/shop?from=1h'                          # no host: the runnin
   extension (`.csv`, `.md`, `.json`, `.jsonl`, `.yaml`, `.toon`, `.sql`).
 - `-to-sql` prints DuckDB SQL that reproduces the view instead of its data. The SQL of a
   `/tests/…` URL runs under `loghorn query -tests -sql`, as its comment says.
+  `loghorn help query sql` explains the tables and columns, and where the SQL and the page differ.
 - `-limit N` overrides the URL's row limit (samples) or top (table, graph).
 - `-sql <text | @file | @->` runs one read-only DuckDB query against the running
   serve instead of a URL: `loghorn query -sql 'SELECT count(*) FROM loghorn.tables'`.

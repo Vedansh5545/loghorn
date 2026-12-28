@@ -474,6 +474,9 @@ LLM's interface to it.
 
 ## Investigations
 
+The raw output of spikes 1–3 is in
+[`docs/benchmarks/2026-11-storage-engines/`](../../benchmarks/2026-11-storage-engines/README.md).
+
 ### Spike 1 — SQL engines on synthetic data (done)
 
 Branch `worktree-agent-a566f5b8576d37f38` (worktree

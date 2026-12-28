@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/record"
 )
 
 // Replaced names the earlier copies of GitHub jobs and artifacts that a newer
@@ -42,6 +44,12 @@ const (
 // value: an object's members are stored as keys of their own (gh.job_id.x).
 // Such a row is a job's log line, so it is never an import record.
 const HoldsJobSQL = `coalesce(len(list_filter(json_keys(attributes), lambda k: k IN ('gh.job_id', 'otel.resource.gh.job_id') OR starts_with(k, 'gh.job_id.') OR starts_with(k, 'otel.resource.gh.job_id.'))) > 0, false)`
+
+// HoldsRunSQL is whether a row's attributes hold a loghorn.run.id, whatever
+// its value, as HoldsJobSQL reads a job's ID. Every line of an import does:
+// serve adds the import's own where a line has none. The spans an importer
+// makes of a GitHub run don't.
+const HoldsRunSQL = `coalesce(len(list_filter(json_keys(attributes), lambda k: k = '` + record.RunIDField + `' OR starts_with(k, '` + record.RunIDField + `.'))) > 0, false)`
 
 // The writer connection's temporary tables of one removal: the ids to
 // remove, the import records of the artifacts to remove, and what the removed

@@ -794,6 +794,8 @@ func TestQueryURLFocus(t *testing.T) {
 		{"/app/shop?env=*", "", `{}`, ""},
 		{"/app/shop?env=*&branch=x", "", `{"branch":"x"}`, ""},
 		{"/app/shop?branch=x", "", `{"branch":"x"}`, "loghorn: no env in the URL: reading branch x in every environment\n"},
+		// The name is printed with nothing that drives a terminal.
+		{"/app/shop?branch=x%1b%5b31m%07%e2%80%ae", "", `{"branch":"x\u001b[31m\u0007` + "\u202e" + `"}`, "loghorn: no env in the URL: reading branch x in every environment\n"},
 		{"/app/shop?branch=", "", `{"branch":null}`, "loghorn: no env in the URL: reading records with no branch in every environment\n"},
 		{"/app/shop?branch=x", "env=ci", `{"env":"ci"}`, ""},
 		{"/app?branch=x", "", `{"branch":"x"}`, "loghorn: no env in the URL: reading branch x in every environment\n"},
@@ -805,6 +807,15 @@ func TestQueryURLFocus(t *testing.T) {
 		if r.code != 0 || string(sent) != c.sent || r.stderr != c.stderr {
 			t.Errorf("%s -focus %q: exit %d; focus %s, want %s; stderr %q, want %q", c.url, c.focus, r.code, sent, c.sent, r.stderr, c.stderr)
 		}
+	}
+}
+
+// A URL's host may hold a C1 control character, which some terminals obey, or
+// a mark that reorders text.
+func TestQueryURLHostCleaned(t *testing.T) {
+	r := runCLI(t, opts{url: "https://a%c2%9b31m%e2%80%aeb/app/x"}, nil, "")
+	if r.code != 2 || !strings.HasSuffix(r.stderr, "refusing https://ab\n") {
+		t.Errorf("exit %d, stderr %q", r.code, r.stderr)
 	}
 }
 
