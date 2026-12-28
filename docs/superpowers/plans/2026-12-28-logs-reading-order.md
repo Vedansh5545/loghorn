@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Only Samples of logs (`view` samples, `source` log) with no sort chosen changes. Spans, Table, Graph, Heatmap, Live and `loghorn query` keep their order and their default limit of 100.
+- Only Samples of logs (`view` samples, `source` log) with no sort chosen changes. Spans, Table, Graph, Heatmap, Live and `loghorn query` keep their order and their default limit of 100. The one exception is `-to-sql` (Task 2): `LIMIT 2500`, still newest first.
 - The page URL format, `internal/pageurl` and `cases.json`'s existing cases don't change: the new default is the unset sort (`{field: "", desc: true}`) and the unset limit (0).
 - The default LIMIT for logs in Samples is 2,500. The most rows loaded, and the largest LIMIT, is 10,000.
 - `query.DefaultLimit` stays 100. The page sends its own default.
@@ -73,8 +73,8 @@ test("the default limit is 2500 for logs in Samples only", () => {
 **Review: full**
 
 **Files:**
-- Modify: `internal/query/query.go` (`Query`, `Validate`, `MatchOnly`), `internal/query/run.go` (`Result`), `internal/query/sqlrun.go` (`samples`, `timeBound`)
-- Test: `internal/query/run_test.go`, `internal/store/pushdown_test.go`
+- Modify: `internal/query/query.go` (`Query`, `Validate`, `MatchOnly`), `internal/query/run.go` (`Result`), `internal/query/sqlrun.go` (`samples`, `timeBound`), `internal/query/tosql.go` (`samplesSQL`), `help_topics.go` (the notes on SQL from a page URL)
+- Test: `internal/query/run_test.go`, `internal/query/tosql_test.go`, `internal/store/pushdown_test.go`
 
 **Interfaces:**
 - Produces, on `query.Query` (neither is saved with a favorite: `toml:"-"`):
@@ -119,10 +119,18 @@ func TestCursorRefused(t *testing.T)
 ```
 
 - [ ] **Step 2: Run** `go test ./internal/query/ -run 'Cursor|Reading'`. Expected: FAIL to compile.
-- [ ] **Step 3: Implement.** Read the cursor record's `_time` from `m` by `_id`. The rows after it, matching `newestFirst` (`_time DESC NULLS LAST, _id DESC`), are `_time < t OR (_time = t AND _id < i) OR _time IS NULL` when it has a time, and `_time IS NULL AND _id < i` when it has none; `Include` makes the `_id` comparison `<=`. The condition goes into `timeBound`'s inner query as well as the page's, so the two steps agree and archives newer than the cursor are skipped. `Remaining` for a cursor is a count over `_time` and `_id` alone. Reverse the rows in Go after `samplesRows`. The column tally doesn't change with a cursor. `MatchOnly` clears both fields. `ToSQL` ignores both.
+- [ ] **Step 3: Implement.** Read the cursor record's `_time` from `m` by `_id`. The rows after it, matching `newestFirst` (`_time DESC NULLS LAST, _id DESC`), are `_time < t OR (_time = t AND _id < i) OR _time IS NULL` when it has a time, and `_time IS NULL AND _id < i` when it has none; `Include` makes the `_id` comparison `<=`. The condition goes into `timeBound`'s inner query as well as the page's, so the two steps agree and archives newer than the cursor are skipped. `Remaining` for a cursor is a count over `_time` and `_id` alone. Reverse the rows in Go after `samplesRows`. The column tally doesn't change with a cursor. `MatchOnly` clears both fields. `ToSQL` reads neither.
 - [ ] **Step 4: Run** the tests of step 2, then `go test ./internal/query/ ./internal/export/ ./internal/web/`. Expected: PASS.
 - [ ] **Step 5: Add `{"samples cursor", …}`** to `TestPageQueriesPushTimeDown`, with `rng`, `Limit: 20` and a cursor on a record the fixture stores. Run `go test ./internal/store/ -run TestPageQueriesPushTimeDown`. Expected: PASS.
 - [ ] **Step 6: Commit** `query: samples can page from a record, in reading order`.
+- [ ] **Step 7: Write the failing `ToSQL` tests** in the table of `tosql_test.go`, for the samples view:
+  - source log, no sort, `Limit` 0: ends `ORDER BY time DESC NULLS LAST, seq DESC` and `LIMIT 2500;`, and holds the comment line `-- The page shows these rows oldest first.`
+  - source log, no sort, `Limit` 40: `LIMIT 40;`, with the comment.
+  - source log, `Sort{Field: "timestamp", Desc: true}`, `Limit` 0: `LIMIT 2500;`, no comment.
+  - source otel, `Limit` 0: `LIMIT 100;`, no comment.
+- [ ] **Step 8: Implement** with `const LogPageLimit = 2500` in `internal/query`, its comment naming `LOG_LIMIT` in `reading.js` as its twin, and a test that reads `internal/web/static/reading.js` and compares the two (CRLF turned into LF first). `RunSQL` keeps `DefaultLimit`. In `help_topics.go`, beside "Every sort breaks ties on seq", add a note: with no LIMIT in the link, SQL of a log link takes the page's 2500 rows where 'loghorn query <url>' prints 100, and it is newest first where the page shows the rows oldest first. Check it with `loghorn docs`.
+- [ ] **Step 9: Run** `go test ./internal/query/` and the help tests of the root package (`go test . -run 'Help|Readme|Usage|Topic|Docs'`). Expected: PASS.
+- [ ] **Step 10: Commit** `query: -to-sql takes as many logs as the page`.
 
 ### Task 3: Samples of logs reads downward and opens at the newest line
 
@@ -174,9 +182,9 @@ assert.deepEqual(shownRequest(rows), { cursor: { seq: 9, include: true }, limit:
 ```
 
 - [ ] **Step 2: Run** `node --test internal/web/jstest/reading.test.mjs`. Expected: FAIL.
-- [ ] **Step 3: Load older.** A button above the first row, "▲ Load 2,500 older" (the smaller of the limit, what remains, and the room to 10,000), with "4,312 of 90,551 match" beside it. It asks for `olderRequest` with the columns on show, `fill: false`, and the range fixed by `exactRange` to the first answer's times. The answer's rows go in above through `keepPlace`, anchored on the first visible row, and into `lastResult.rows`, with `remaining` updated, so that column values, percentages and Copy see every loaded row. It follows `loadBatch`'s guards (`querySeq`, `listSeq`, `moreSeq`, `lastResult`) and frees the button in `finally`. At 10,000 rows the button gives way to "10,000 rows shown; narrow the time range to see older ones". Other orders keep Load next and First.
+- [ ] **Step 3: Load older.** A row above the first line, shown while `remaining` is over 0: "▲ 3,501 earlier lines not shown", the button "Load 2,500 older" (the smaller of the limit, what remains, and the room to 10,000), and the button "Go to the start of the range" ("Go to the oldest line" when From is `all`), which sets the sort to `orderChoices`'s `oldest` and calls `runQuery()`. Load older works like this. It asks for `olderRequest` with the columns on show, `fill: false`, and the range fixed by `exactRange` to the first answer's times. The answer's rows go in above through `keepPlace`, anchored on the first visible row, and into `lastResult.rows`, with `remaining` updated, so that column values, percentages and Copy see every loaded row. It follows `loadBatch`'s guards (`querySeq`, `listSeq`, `moreSeq`, `lastResult`) and frees the button in `finally`. At 10,000 rows Load older gives way to "10,000 rows shown; narrow the time range to see older ones", and "Go to the start of the range" stays. Other orders keep Load next and First.
 - [ ] **Step 4: Copy.** In the reading order `batchPart` returns the columns on show, `shownRequest`, `reading: true` and the same fixed range, so an export holds the loaded rows, in the order shown.
 - [ ] **Step 5: Run** `go test ./internal/web/`. Expected: PASS.
-- [ ] **Step 6: Browser check**, headless, at 1500×950 and 700×900, over a demo with at least 12,000 logs, some wrapped: scrolled to the very top, Load older moves the first visible row by at most 1 px, also with a detail open; four loads reach 10,000 rows and the note; no `data-seq` repeats and the rows are in order; Copy as CSV has as many rows as the table, in its order; choosing "newest first" while a delayed Load older is out leaves the newest-first rows alone. Then run `samplesbench.mjs` alone with 2500: within 500 ms.
-- [ ] **Step 7: Docs.** README and the guide say that logs read downward from the newest and spans newest first, and describe ORDER's choices, Load older and the 2,500 and 10,000 limits. D-075 records the decision, the options turned down and the measurements, all from the spec. CLAUDE.md gains two rules: the reading order is the unset sort and is decided only by `isReading`; and never change the table's class, or alternate measuring and writing, with every row in place (with the measured cost).
+- [ ] **Step 6: Browser check**, headless, at 1500×950 and 700×900, over a demo with at least 12,000 logs, some wrapped: scrolled to the very top, Load older moves the first visible row by at most 1 px, also with a detail open; three loads reach 10,000 rows and the note; the count of earlier lines is right after each; "Go to the start of the range" shows the first rows of the range, oldest first, from the top, and Back returns; no `data-seq` repeats and the rows are in order; Copy as CSV has as many rows as the table, in its order; choosing "newest first" while a delayed Load older is out leaves the newest-first rows alone. Then run `samplesbench.mjs` alone with 2500: within 500 ms.
+- [ ] **Step 7: Docs.** README and the guide say that logs read downward from the newest and spans newest first, and describe ORDER's choices, the row above the first line, Load older and the 2,500 and 10,000 limits. D-075 records the decision, the options turned down and the measurements, all from the spec. CLAUDE.md gains two rules: the reading order is the unset sort and is decided only by `isReading`; and never change the table's class, or alternate measuring and writing, with every row in place (with the measured cost).
 - [ ] **Step 8: Commit** `web: older logs load above, without moving the text`.

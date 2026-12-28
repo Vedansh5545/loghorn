@@ -24,8 +24,8 @@ they aren't fetched at all.
 - Spans: they stay newest first (user). Live shows spans newest at the bottom,
   so switching between the two views still turns spans over.
 - Any change to Live, or following new lines in Samples.
-- Call: `loghorn query <url>`, `-to-sql` and favorites' SQL keep their order,
-  newest first.
+- `loghorn query <url>`, `-to-sql` and favorites' SQL keep their order, newest
+  first.
 
 ## Anti-goals
 
@@ -45,7 +45,7 @@ they aren't fetched at all.
 ## The screen
 
 ```text
-        ▲ Load 2,500 older                                 4,312 of 90,551 match
+ ▲ 3,501 earlier lines not shown · Load 2,500 older · Go to the start of the range
  timestamp     severity  message
  11:42:07.113  INFO      request started
  11:42:07.342  WARN      retrying connection
@@ -71,7 +71,9 @@ they aren't fetched at all.
   order, because a click on ▲ in another order means "oldest first".
 - Any other sort field, and "newest first" and "oldest first", work as now:
   they open at the top, with Load next and First below.
-- With a fixed From and To, the default opens at the end of the range.
+- With a fixed From and To, the default opens at the end of the range, and when
+  the range holds more than LIMIT it shows the last ones, not the first (user:
+  this must not be a surprise; see "The cut at the top").
 
 ### LIMIT
 
@@ -81,7 +83,11 @@ they aren't fetched at all.
   groups Table and Graph show.
 - Call: the page sends its default with the query. `loghorn query <url>` still
   prints 100 rows for a link that sets no LIMIT, so a terminal or an LLM isn't
-  handed 2,500.
+  handed 2,500. It says how many matched.
+- `-to-sql` of such a link writes `LIMIT 2500`, since its help promises the rows
+  that the page shows (user). It stays newest first: `-sql` cuts its output by
+  size and by rows, and the cut must drop the oldest rows, not the newest. A
+  comment in the SQL says that the page shows the rows oldest first.
 - First, as a commit of its own: `applyWidths` (`app.js`) must stop costing the
   square of the row count. It adds the `fixed` class to the table with every
   row in place, and Chrome then spends 0.9 s on styles for 1,500 rows and 40 s
@@ -104,6 +110,14 @@ they aren't fetched at all.
   does nothing at the very top, where the Load button is.
 - In a narrow window the whole page scrolls, not `#results`. Both must work.
 
+### The cut at the top
+
+Text that reads downward looks as if it begins at the start of the range. So
+while older matches are left out, the row above the first line says so (user):
+"3,501 earlier lines not shown", then "Load 2,500 older", then "Go to the start
+of the range", which chooses "oldest first" and runs at once. With From at "all"
+the last one reads "Go to the oldest line".
+
 ### Load older
 
 - It adds rows above; today's Load next replaces them. The columns stay those
@@ -113,7 +127,8 @@ they aren't fetched at all.
   carries that row's `seq`, and serve reads the row's exact time itself, so no
   time is rounded on the way. The match count still covers the whole query.
 - Call: the page stops at 10,000 rows (LIMIT's own maximum), as every row is
-  in the DOM, and then says to narrow the time range.
+  in the DOM, and then says to narrow the time range. "Go to the start
+  of the range" stays.
 - The button is hidden once the first match is shown.
 
 ### End line
