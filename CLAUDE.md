@@ -322,6 +322,16 @@
   opened inside the list. Check a change to the list with
   `internal/web/demo/livebench.mjs` (headless by default): it takes pictures
   of fast scrolls, because blank rows don't show in the frame times.
+- Logs in Samples read downward, from the unset sort (D-075). Whether a query
+  does is decided only by `isReading` (`reading.js`), and whether the rows on
+  show do only by `readsDown()`: the state may hold an ORDER not applied yet.
+  A request for more of those rows starts from the one they were sent with
+  (`downQuery`), never from the state.
+- Never change the table's class in a way that restyles its cells, or
+  alternate measuring and writing, with every row in place: one class on the
+  table cost 0.9 s of styles for 1,500 rows and 40 s for 10,000. Measure all,
+  then write all (`applyWidths`), and check with
+  `internal/web/demo/samplesbench.mjs` (2,500 rows: about 340 ms).
 - `document.getSelection()`'s properties force a layout in Chrome: read them
   in a redraw only after `selectionchange` said there is a selection.
 - The demo loads spans with `-spans FILE` (one span JSON per line, as

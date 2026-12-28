@@ -117,6 +117,8 @@
 .tab-sym { margin-left: 0.35em; opacity: 0.8; font-size: 1.15em; line-height: 1; }
 .tab-svg { width: 14px; height: 14px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .cut-note { padding: 10px 0 4px; } /* under the last row: rows that Top or Rows left out */
+.start-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding: 4px 0 6px; } /* above logs that read downward, while earlier ones are left out */
+.end-line { display: flex; align-items: center; gap: 8px; padding: 6px 0 4px; } /* under the last row of logs that read downward */
 .more { display: flex; align-items: center; gap: 8px; padding: 10px 0 4px; }
 .more button { padding: 4px 14px; }
 .bad-input { border-color: var(--err-fg) !important; outline-color: var(--err-fg); }
@@ -173,7 +175,11 @@ th { position: relative; text-align: left; vertical-align: bottom; font-weight: 
 table.fixed { table-layout: fixed; }
 table.fixed th { overflow: hidden; }
 table.fixed .th-label { overflow-wrap: anywhere; }
-table.fixed tr.row td { overflow: hidden; text-overflow: ellipsis; }.col-sort { flex: none; display: inline-flex; flex-direction: column; }
+/* Cells crop in every layout, though it shows only under .fixed. Don't write
+   this as `table.fixed tr.row td`: applyWidths adds .fixed with every row in
+   place, and restyling each cell then cost the square of the row count. */
+tr.row td { overflow: hidden; text-overflow: ellipsis; }
+.col-sort { flex: none; display: inline-flex; flex-direction: column; }
 .sort-btn { padding: 0 2px; border: none; background: transparent; color: var(--muted); opacity: 0.35; font-size: 8px; line-height: 1; }
 .sort-btn:hover, .sort-btn:focus-visible { opacity: 1; background: var(--row-hover); }
 .sort-btn.on { opacity: 1; color: var(--accent); }

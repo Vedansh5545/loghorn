@@ -121,7 +121,7 @@
     </div>
     <div id="sb-limit" class="sb-field" data-views="samples heatmap">
       <label class="sb-l" for="limit">LIMIT</label>
-      <div class="sb-body"><input id="limit" type="number" min="1" max="10000" step="1" inputmode="numeric" title="rows per batch; Load next shows the following batch"></div>
+      <div class="sb-body"><input id="limit" type="number" min="1" max="10000" step="1" inputmode="numeric" title="rows per batch (unset: 2,500 for logs, 100 for spans); Load next shows the following batch, Load older adds one above"></div>
     </div>
     <div id="sb-sort" class="sb-field" data-views="samples heatmap">
       <span class="sb-l" id="sb-sort-label">ORDER</span>
@@ -194,11 +194,13 @@
   </div>
 </section>
 <main id="results">
+  <div id="start-line" class="start-line muted" hidden><span id="start-text"></span><button id="start-older" type="button" class="link"></button><button id="start-first" type="button" class="link"></button></div>
   <table id="table">
     <thead><tr id="head"></tr></thead>
     <tbody id="body"></tbody>
   </table>
   <p id="no-records" class="empty" hidden></p>
+  <div id="end-line" class="end-line muted" hidden><span id="end-text"></span><button id="end-refresh" type="button" class="link">Refresh</button><button id="end-live" type="button" class="link" title="follow new records as they arrive">▶ Live</button></div>
   <div id="cut-note" class="cut-note muted" hidden></div>
   <div id="more" class="more" hidden><button id="more-first" type="button">◀ First</button><button id="more-btn" type="button"></button></div>
   <div id="graph" hidden></div>

@@ -139,8 +139,9 @@ reputation comes from somewhere else:
 
 ## What you can see
 
-- **Samples** — the records themselves, newest first, with typed filters, a time range
-  and text search.
+- **Samples** — the records themselves, with typed filters, a time range and text
+  search. Logs read downward like a text file and open at the newest line; spans are
+  newest first.
 - **Live** — new records as they arrive, with pause and a search as you type.
 - **Table** and **Graph** — group by any fields; count, sum, average and p50/p95/p99
   per group, as a table or as lines over time.

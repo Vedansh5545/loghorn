@@ -4,6 +4,7 @@ package query
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -19,6 +20,10 @@ import (
 const (
 	DefaultLimit = 100
 	MaxLimit     = 10000
+	// LogPageLimit is how many logs the page's Samples shows with no LIMIT,
+	// which SQL from a page URL takes too (ToSQL). The page's twin is
+	// LOG_LIMIT in internal/web/static/reading.js.
+	LogPageLimit = 2500
 )
 
 // Group limits (Top): how many groups the table shows and the graph draws
@@ -48,6 +53,19 @@ type Filter struct {
 type Sort struct {
 	Field string `json:"field" toml:"field"`
 	Desc  bool   `json:"desc" toml:"desc"`
+}
+
+// newestByTime reports whether s is Samples' newest-first time order, the
+// only one a Cursor or Reading works in.
+func (s Sort) newestByTime() bool {
+	return s.Field == "" || s.Field == "timestamp" && s.Desc
+}
+
+// Cursor pages a samples query in newest-first time order from a record
+// instead of an offset: the records older than it, or, with Include, it too.
+type Cursor struct {
+	Seq     int64 `json:"seq"`
+	Include bool  `json:"include,omitempty"`
 }
 
 // Aggregate is one metric: an operator over a numeric field. Op "count"
@@ -85,6 +103,12 @@ type Query struct {
 	// Offset skips that many sorted rows of a samples query, for the page's
 	// "load more". It is not saved with a favorite.
 	Offset int `json:"offset,omitempty" toml:"-"`
+	// Cursor pages a samples query from a record instead of an offset. It
+	// is not saved with a favorite.
+	Cursor *Cursor `json:"cursor,omitempty" toml:"-"`
+	// Reading returns a samples page's rows oldest first. Which records the
+	// page holds doesn't change. It is not saved with a favorite.
+	Reading bool `json:"reading,omitempty" toml:"-"`
 	// Keep lists the columns the page has on show, so an edited query keeps
 	// them: a pin in it shows even when no matched record holds it, and any
 	// other path stays, as an adaptive column, while some matched record
@@ -153,11 +177,12 @@ func (q *Query) UnmarshalJSON(b []byte) error {
 }
 
 // MatchOnly returns q without what only shapes a result (the view, sort,
-// groups, metrics, graph settings, columns, limit and offset), leaving how
-// it matches records: range, search, filters and focus.
+// groups, metrics, graph settings, columns and paging), leaving how it
+// matches records: range, search, filters and focus.
 func (q Query) MatchOnly() Query {
 	q.View, q.Sort, q.GroupBy, q.Aggregates, q.Plot, q.Order = "", Sort{}, nil, nil, nil, nil
 	q.Top, q.Columns, q.Limit, q.Offset, q.Bucket, q.Chart = 0, nil, 0, 0, "", ""
+	q.Cursor, q.Reading = nil, false
 	return q
 }
 
@@ -395,6 +420,12 @@ func (q Query) validateExplore(s schema.Schema) error {
 	}
 	if q.Offset < 0 {
 		return fmt.Errorf("offset %d: want 0 or more", q.Offset)
+	}
+	if q.Cursor != nil && q.Offset > 0 {
+		return errors.New("cursor and offset: want one of them")
+	}
+	if (q.Cursor != nil || q.Reading) && !q.Sort.newestByTime() {
+		return errors.New("cursor and reading: want the newest-first time order")
 	}
 	if q.Top < 0 || q.Top > MaxLimit {
 		return fmt.Errorf("top %d: want 1 to %d", q.Top, MaxLimit)
