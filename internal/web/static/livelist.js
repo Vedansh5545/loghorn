@@ -28,6 +28,12 @@ export function createList({ root, line, count, onScroll, onOpen, onSelect, stic
   scroller.tabIndex = 0; // the scroll keys work once it has the focus
   const head = div("ll-head");
   const body = div("ll-body");
+  // The rows are in a box that stays with the visible part (position: sticky)
+  // and is moved by draw(). Chrome scrolls a list before its page has drawn the
+  // rows for the new place: in body itself, a fast scroll showed an empty list;
+  // so it shows, for that frame, the rows of the last one.
+  const pane = div("ll-rows");
+  body.append(pane);
   scroller.append(head, body);
   root.append(scroller);
 
@@ -43,7 +49,8 @@ export function createList({ root, line, count, onScroll, onOpen, onSelect, stic
   let drawn = 0; // count() at the last draw, moved along by shift()
   let height = -1; // the spacer's, in rows
   let frame = 0;
-  let selecting = false;
+  let selecting = false; // a selection started in the list
+  let selected = false; // one has an end in it
 
   function schedule() {
     if (!frame) frame = requestAnimationFrame(draw);
@@ -121,7 +128,9 @@ export function createList({ root, line, count, onScroll, onOpen, onSelect, stic
 
   // holder tells which rows outside the window stay for the selection.
   function holder() {
-    const s = selection();
+    // Asking for the selection makes Chrome lay out the page there and then, so
+    // a draw while nothing is selected doesn't.
+    const s = selected ? selection() : null;
     if (!s) return () => false;
     const range = s.getRangeAt(0);
     let room = HELD_MAX;
@@ -140,12 +149,8 @@ export function createList({ root, line, count, onScroll, onOpen, onSelect, stic
       body.style.height = n * ROW_H + "px";
       height = n;
     }
-    if (Math.abs(top - seen) < 1) top = seen; // only the browser's rounding
-    else {
-      scroller.scrollTop = top;
-      seen = top;
-      wrote = true;
-    }
+    const move = Math.abs(top - seen) >= 1;
+    if (!move) top = seen; // only the browser's rounding
     const { first, last } = windowOf(top, viewH, n);
     const held = holder();
     const have = new Map();
@@ -176,9 +181,16 @@ export function createList({ root, line, count, onScroll, onOpen, onSelect, stic
     let next = null;
     for (let k = rows.length - 1; k >= 0; k--) {
       const row = rows[k];
-      if (fresh.has(row) && (row.el.parentNode !== body || row.el.nextSibling !== next)) body.insertBefore(row.el, next);
+      if (fresh.has(row) && (row.el.parentNode !== pane || row.el.nextSibling !== next)) pane.insertBefore(row.el, next);
       next = row.el;
       fill(row, row.index);
+    }
+    pane.style.transform = `translateY(${-top}px)`;
+    // Last, because it lays the list out: that is then the frame's one layout.
+    if (move) {
+      scroller.scrollTop = top;
+      seen = top;
+      wrote = true;
     }
   }
 
@@ -220,6 +232,7 @@ export function createList({ root, line, count, onScroll, onOpen, onSelect, stic
 
   function selectionChanged() {
     const s = selection();
+    selected = s !== null;
     const now = s !== null && body.contains(s.anchorNode);
     if (now && !selecting) onSelect?.();
     if (!now && selecting) schedule(); // lets go of the rows it held

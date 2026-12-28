@@ -149,6 +149,9 @@ export const liveEvents = {
   },
 };
 
+// liveBuffer is the lines held, for the benchmark (demo/livebench.mjs).
+export const liveBuffer = () => feed.buffer;
+
 // ---- lines ----
 
 function line(row) {

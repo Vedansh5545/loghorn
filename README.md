@@ -143,6 +143,7 @@ reputation comes from somewhere else:
 
 - **Samples** — the records themselves, newest first, with typed filters, a time range
   and text search.
+- **Live** — new records as they arrive, with pause and a search as you type.
 - **Table** and **Graph** — group by any fields; count, sum, average and p50/p95/p99
   per group, as a table or as lines over time.
 - **Heatmap** — span durations over time, so a slow minority stands out from the
@@ -265,7 +266,7 @@ topic. The details are in `docs/`:
 | [Capture telemetry in CI](docs/guide/ci.md) | the `loghorn-ci` action's inputs, tagging records, matrix jobs, your own files in the artifact, limits |
 | [Where data lives](docs/guide/data.md) | the data folder, the Parquet archive, `keep-days` and `archive-cap`, a second instance |
 | [Environments and branches](docs/guide/focus.md) | the focus (app › environment, and the Branch row), app data versus test data |
-| [The web view](docs/guide/web-view.md) | Samples, Table and Graph, favorites and field settings, the trace waterfall, the aggregate operation view |
+| [The web view](docs/guide/web-view.md) | Samples, Table and Graph, the Live view, favorites and field settings, the trace waterfall, the aggregate operation view |
 | [Query from the command line](docs/guide/query.md) | `loghorn query` on a page URL, `-to-sql`, `-sql` and its limits |
 | [Commands and flags](docs/guide/commands.md) | every command's flags, and where the old top-level flags went |
 | [Working on loghorn](docs/guide/development.md) | building from a checkout, the `air` rebuild loop |

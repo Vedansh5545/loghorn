@@ -453,14 +453,31 @@ test("a column added while paused is filled through after and upto", async () =>
   assert.deepEqual(s.feed.buffer.at(5).cells, ["a1006", ""]);
   const [first] = s.requests.filter((r) => !r.count);
   assert.deepEqual(first.query.columns, ["b"]);
-  assert.deepEqual([first.after, first.upto], [3000, 13000]);
+  assert.deepEqual([first.after, first.upto, first.limit], [12000, 13000, 1000]);
   s.serve.hold = false;
   await s.release();
   await s.tick(3000);
   assert.equal(s.feed.status().filling, "");
   assert.ok(lines(s.feed).every((l) => l.cells[1] === "b" + l.id));
   assert.equal(s.feed.paused, true);
-  assert.equal(s.requests.filter((r) => !r.count).length, 2);
+  assert.deepEqual(s.requests.filter((r) => !r.count).map((r) => r.limit), [1000, 10000, 10000]);
+});
+
+test("wide lines are asked for in smaller answers", async () => {
+  const wide = (id) => ({ id, a: "a".repeat(2000), b: "b".repeat(1000) });
+  const s = setup({ records: recs(1001, 21000, wide) });
+  s.feed.open({ source: "log" }, ["a"]);
+  await s.tick(5000);
+  const older = s.requests.filter((r) => r.before);
+  assert.ok(older.length > 3);
+  assert.ok(older.every((r) => r.limit > 3000 && r.limit < 5000), older.map((r) => r.limit).join());
+  assert.equal(s.feed.buffer.length, 20000);
+  assert.ok(contiguous(ids(s.feed)));
+  s.requests.length = 0;
+  s.feed.setColumns(["a", "b"]);
+  await s.tick(5000);
+  assert.deepEqual(s.requests.filter((r) => r.after && r.upto).slice(0, 2).map((r) => r.limit), [1000, 8388]);
+  assert.ok(lines(s.feed).every((l) => l.cells[1].length === 1000));
 });
 
 test("removing a column while it fills stops the fill", async () => {

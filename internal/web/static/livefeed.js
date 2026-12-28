@@ -7,7 +7,8 @@ import { LineBuffer, MAX_LINES, cellText } from "./livebuf.js";
 import { LineSearch, lowerBound } from "./livesearch.js";
 
 const FIRST = 1000; // lines of the first answer, to show something soon
-const PAGE = 10000; // of every other one; serve's most
+const PAGE = 10000; // of every other one, at most; also serve's most
+const ANSWER = 8 * 1024 * 1024; // bytes of cell text an answer may come to, about
 const REDRAW = 250; // ms between two redraws for arriving lines
 const COUNT_EVERY = 1000; // ms between two counts while paused
 const RETRY = 1000, RETRY_MAX = 10000; // ms after a failed request, doubling
@@ -53,7 +54,7 @@ export function createFeed({ post, format, changed, now, later, place, limits })
   let behind = false; // maybe far behind: count before following
   let catching = false; // following, not yet up to date
   let older = null; // where backfill goes on: { before, gap }
-  let jobs = []; // columns to fill: { path, first, upto, after, floor }
+  let jobs = []; // columns to fill: { path, first, upto, after, floor, page }
   let waiting = 0, counted = -Infinity;
 
   let find = false, text = "";
@@ -213,6 +214,11 @@ export function createFeed({ post, format, changed, now, later, place, limits })
     } else reload({ restart: true });
   }
 
+  // pageOf is how many lines of size bytes to ask for at once: an answer is
+  // read and added in one task, and 10,000 wide lines took 70 ms.
+  const pageOf = (size) => Math.max(100, Math.min(PAGE, Math.floor(ANSWER / Math.max(1, size))));
+  const page = () => pageOf(buffer.length ? buffer.bytes / buffer.length : 1);
+
   // tailStep follows: the pending load, else the count while paused, else the
   // lines after the cursor.
   async function tailStep(signal) {
@@ -240,7 +246,7 @@ export function createFeed({ post, format, changed, now, later, place, limits })
       load = { start: true };
       return true;
     }
-    const res = await ask({ after, limit: PAGE }, signal);
+    const res = await ask({ after, limit: page() }, signal);
     if (signal.aborted) return false;
     if (res.reset) return reset();
     const lines = linesOf(res);
@@ -312,7 +318,7 @@ export function createFeed({ post, format, changed, now, later, place, limits })
     // before alone never makes serve ask for a reset; upto does, when the ids
     // asked for may have been used again.
     const { before } = older;
-    const res = await ask({ before, upto: before - 1, limit: Math.min(PAGE, room()) }, signal);
+    const res = await ask({ before, upto: before - 1, limit: Math.min(page(), room()) }, signal);
     if (signal.aborted) return false;
     if (res.reset) return reset();
     const lines = linesOf(res);
@@ -355,15 +361,17 @@ export function createFeed({ post, format, changed, now, later, place, limits })
         tell();
         return jobs.length > 0;
       }
-      job.floor = job.after = buffer.at(Math.max(low, end - PAGE + 1)).id - 1;
+      job.floor = job.after = buffer.at(Math.max(low, end - job.page + 1)).id - 1;
     }
-    const res = await ask({ after: job.after, upto: job.upto, limit: PAGE }, signal, [job.path]);
+    const res = await ask({ after: job.after, upto: job.upto, limit: job.page }, signal, [job.path]);
     if (signal.aborted) return false;
     if (res.reset) return reset();
     await turn();
     if (signal.aborted) return false;
     const rows = linesOf(res).map(({ id, cells, bad }) => [id, cells[0], !!bad]);
     buffer.fillColumn(job.path, rows);
+    // The first answer is small, for it alone tells how wide the column is.
+    if (rows.length) job.page = pageOf(rows.reduce((sum, r) => sum + r[1].length, 0) / rows.length);
     if (res.more) job.after = res.cursor;
     else {
       job.upto = job.floor;
@@ -542,7 +550,7 @@ export function createFeed({ post, format, changed, now, later, place, limits })
     jobs = jobs.filter((j) => paths.includes(j.path));
     if (jobs[0]?.path !== filling) fill.stop();
     if (buffer.lastId) {
-      for (const path of added) jobs.push({ path, first: buffer.firstId, upto: buffer.lastId, after: 0, floor: 0 });
+      for (const path of added) jobs.push({ path, first: buffer.firstId, upto: buffer.lastId, after: 0, floor: 0, page: FIRST });
     }
     return true;
   }

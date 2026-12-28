@@ -114,7 +114,7 @@ These loghorn features have no counterpart in the picture. They're here so the l
 | Visualizers (links, durations, timestamps, bad-type flags) | **done** | |
 | Schema editor (type, unit, label, hidden) | **done** | |
 | Loopback/Host guard | **done** | A token for `-web` is proposed and still open. |
-| Live auto-refresh while the child runs | **todo** | Refresh is manual today. |
+| Live view of new records | **done** | Follows logs or spans as they arrive, with pause and a local search ([plan](superpowers/plans/2026-12-27-live-view.md)). |
 
 ---
 

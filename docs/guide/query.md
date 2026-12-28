@@ -19,6 +19,9 @@ loghorn query '/app/shop?from=1h'                          # no host: the runnin
   mode, app, span name, range, filters and the rest. A trace or aggregate URL prints that
   view (`loghorn help query views`). `@file` and `@-` read a long URL from a file or stdin.
   A URL from an `import -temp` view works while that view is up.
+- A [Live](web-view.md#live-view) URL isn't followed: it prints what Samples would for
+  the same filters and columns, the newest records up to the limit, and says so on
+  stderr. Its search text is matched against the whole record, not the columns on show.
 - `/`, `/app` and `/tests` alone name no query (only the page knows its last one). An old
   `/?q=…` URL is refused, with the new form.
 - The URL names the mode: `/tests/…` reads test data with no `-tests`, and `-tests` with an

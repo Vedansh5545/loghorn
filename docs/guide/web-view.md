@@ -1,6 +1,6 @@
 # The web view
 
-[← README](../../README.md) · Samples, Table and Graph, favorites and field settings, the trace waterfall and the aggregate view.
+[← README](../../README.md) · Samples, Table and Graph, the Live view, favorites and field settings, the trace waterfall and the aggregate view.
 
 `serve` serves a browser view of the stored records at `http://127.0.0.1:4380/`
 (`loghorn ui` opens it), and `import -temp -serve` serves the same page for one finished log. The
@@ -57,6 +57,35 @@ its own row and the other filters keep working). Three modes share it:
 
 The [URL](#page-urls) carries the query, and a favorite saves the mode with it.
 
+## Live view
+
+**▶ Live**, beside the search box (or *Live* in the view list), follows new logs or
+spans as they arrive, oldest at the top and newest at the bottom. The header's app,
+environment and branch and the filters narrow it as they do Samples; it has no time
+range, sort or limit.
+
+- **Lines.** Each record is one line of a fixed height. A line break shows as `⏎`, a
+  tab as a space, any other control character as `�`, and a cell over 2,048
+  characters ends in `…`. Click a line for the whole record.
+- **Pause.** Scrolling up, selecting text, opening a line or stepping to a match
+  pauses, and so does **Pause** or Space. Nothing on screen moves then; the bar
+  counts the new lines. **Resume**, Space, End or scrolling back to the end follows
+  again.
+- **Search** looks in the text of the columns on show, ignoring case, as you type.
+  *Filter* shows only the lines that match, *Find* marks them among the others, and
+  ◀ ▶ step through them. It never asks serve: to select by a field you don't show,
+  use a filter.
+- **Columns.** Live has its own list of columns. Add one under *Columns* or from an
+  opened line's fields; the lines already held get its values too. Drag a heading's edge
+  to set the width.
+- **What is held.** The page holds the newest 50,000 lines, or fewer when their text
+  comes to 100 MB; the oldest go first. If more than 50,000 arrive while you are
+  paused, resuming goes to the newest and a row says that lines were skipped: open
+  them in Samples. Rows also say when serve restarted or skipped records.
+
+Spans show once they end. Records from `loghorn import` aren't followed: read them in
+Samples.
+
 ## Page URLs
 
 A page URL says what you are looking at in its path, and how in its parameters:
@@ -80,7 +109,7 @@ Each part of the path is percent-encoded, so `GET /users/{id}` is
 | `env` | the environment; `*` is all | the page picks one, and writes it |
 | `branch` | the branch; empty is `(no branch)` | all branches |
 | `from`, `to` | the range: `from` takes `all`, a time such as `1h` or RFC 3339; `to` takes `now` or RFC 3339 | `all`, `now` |
-| `view` | `table`, `graph`, `heatmap`, `trace` or `aggregate` (`heatmap` and `aggregate` for spans only) | Samples |
+| `view` | `live`, `table`, `graph`, `heatmap`, `trace` or `aggregate` (`heatmap` and `aggregate` for spans only) | Samples |
 | `fav` | the open favorite; empty is none | the default favorite (All spans, All logs) |
 | `span`, `focus` | the Trace view's selected and focused span | none |
 | `q` | JSON of every other setting that differs from its default | all defaults |

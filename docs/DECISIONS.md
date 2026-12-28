@@ -1240,6 +1240,30 @@ or has not yet answered.
   chose the adaptive columns on each query, so a filter swapped columns, and
   adding a field the matches lack did nothing visible.
 
+## D-070 Live is a list of fixed-height lines, held as text, followed by record id
+
+- **Date:** 2026-12-27 · **Status:** Accepted · **Decided by:** the user (its own
+  view, search over the visible columns only, no slow layout), Claude for the rest
+- **Decision:**
+  - *Stateless id cursor.* The page asks `/api/live` for the records after an `_id`,
+    and serve keeps nothing per page. An answer says how far it looked, not the last
+    match, and never past what the writer has finished with, so a record still queued
+    isn't missed. `instance` and the highest id stored at open tell the page when a
+    restarted serve may use its ids again; it then loads the lines anew and says so.
+  - *Displayed text in the page.* The page holds only the text of the columns on show,
+    at most 50,000 lines and 100 MB, and searches that. A column added later is
+    fetched for the lines held.
+  - *Fixed row height.* Every line is 22 px and column widths are set, so a line's place
+    is its index times 22 and nothing is measured. Only the rows near the visible
+    part are in the DOM, in a box that stays put while the list scrolls.
+- **Why:** A stream per page would hold state in serve for each tab and need its own
+  catching up after a sleep or a restart; a cursor needs neither, and time can't be one,
+  because records arrive out of time order. Raw records in the page would take many
+  times the memory and match text that isn't on screen. Rows of varying height make the
+  browser lay out lines to find where any of them is. The cost is that a line shows a
+  stack trace cut to one row; a click opens it whole.
+- **Evidence:** [the measurements in Chrome](reviews/2026-12-27-live-view-performance.md).
+
 ---
 
 ## Open questions

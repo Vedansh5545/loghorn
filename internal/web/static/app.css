@@ -726,6 +726,7 @@ th.adaptive .th-menu { font-style: italic; font-weight: 400; }
 .ll-head { position: sticky; top: 0; z-index: 1; display: flex; box-sizing: border-box; height: 22px; min-width: 100%; background: var(--bg); box-shadow: inset 0 -1px 0 var(--line); color: var(--muted); font-weight: 600; user-select: none; }
 .ll-th { flex: none; box-sizing: border-box; height: 22px; padding: 0 8px; overflow: clip; white-space: pre; }
 .ll-body { position: relative; min-width: 100%; contain: strict; }
+.ll-rows { position: sticky; top: 22px; height: 0; }
 .ll-row { position: absolute; top: 0; left: 0; right: 0; display: flex; box-sizing: border-box; height: 22px; contain: strict; white-space: pre; overflow: hidden; cursor: pointer; }
 .ll-row:hover { background: var(--row-hover); }
 .ll-cell { flex: none; box-sizing: border-box; height: 22px; padding: 0 8px; overflow: clip; text-overflow: clip; }
