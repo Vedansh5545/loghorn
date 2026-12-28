@@ -6,10 +6,12 @@ package record
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
@@ -91,6 +93,10 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 		n.w.protected[k] = true
 	}
 	n.payload()
+	// Last, so that no other field's name depends on them (see spanRecord).
+	for _, l := range n.lost {
+		n.w.put(l.path, l.v, false)
+	}
 
 	r := Record{Source: SourceLog, AppKey: AppKey(n.fields), Fields: n.fields, Raw: append([]byte(nil), raw...)}
 	if ts, ok := n.fields["timestamp"].(string); ok {
@@ -107,8 +113,9 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 }
 
 // plainText builds the record of a line that is not a JSON object. Fields:
-// message (the line without its line ending), severity when the adapter
-// detected one, timestamp when it has the line's own time.
+// message (the line without its line ending, each byte that isn't UTF-8 as
+// U+FFFD, which Raw keeps), severity when the adapter detected one, timestamp
+// when it has the line's own time.
 func plainText(e entry.Entry, raw []byte) (Record, bool) {
 	// A GitHub Actions prefix is not part of the line: its time is the
 	// record's when the adapter found none.
@@ -122,7 +129,11 @@ func plainText(e entry.Entry, raw []byte) (Record, bool) {
 	if len(raw) == 0 {
 		return Record{}, false
 	}
-	fields := map[string]any{"message": string(raw)}
+	msg := string(raw)
+	if !utf8.ValidString(msg) {
+		msg = string([]rune(msg)) // as encoding/json does; DuckDB refuses the row otherwise
+	}
+	fields := map[string]any{"message": msg}
 	if e.Severity != entry.SevDefault {
 		fields["severity"] = e.Severity.String()
 	}
@@ -133,6 +144,12 @@ func plainText(e entry.Entry, raw []byte) (Record, bool) {
 		Raw: append([]byte(nil), raw...), Time: ts}, true
 }
 
+// lostValue is a value whose path a later one took.
+type lostValue struct {
+	path string
+	v    any
+}
+
 type normalizer struct {
 	obj    map[string]any
 	naming config.FieldNaming
@@ -140,6 +157,7 @@ type normalizer struct {
 	used   map[string]bool // root keys consumed by promotion
 	top    map[string]bool // first path segments written by promotion
 	w      *pathWriter     // payload and root keys; literal dotted keys beat nested ones
+	lost   []lostValue     // promoted values whose path another promoted value took
 
 	prefixes *prefixBudget
 }
@@ -173,10 +191,17 @@ func snakeCase(camel string) string {
 	return b.String()
 }
 
-// set stores v under the canonical name, flattening maps.
+// set stores v under the canonical name, flattening maps. Of the values that
+// meet at one path the last one keeps it; the others get their names once every
+// other field has one.
 func (n *normalizer) set(name string, v any) {
 	n.top[strings.SplitN(name, ".", 2)[0]] = true
-	flatten(n.fields, name, v, n.prefixes)
+	flattenTo(func(path string, v any) {
+		if old, ok := n.fields[path]; ok {
+			n.lost = append(n.lost, lostValue{path, old})
+		}
+		n.fields[path] = v
+	}, name, v, n.prefixes)
 }
 
 func (n *normalizer) promote(sev entry.Severity) {
@@ -254,14 +279,9 @@ func sortedKeys(m map[string]any) []string {
 	return ks
 }
 
-// flatten writes v at path, recursing into maps; arrays stay whole. An empty
-// map is kept as a nil leaf so the field is not lost, and one b can't afford
-// stays whole.
-func flatten(out map[string]any, path string, v any, b *prefixBudget) {
-	flattenTo(func(path string, v any) { out[path] = v }, path, v, b)
-}
-
-// flattenTo is flatten with set called for each leaf, in the order of the keys.
+// flattenTo calls set for each leaf of v at path, in the order of the keys,
+// recursing into maps; arrays stay whole. An empty map is kept as a nil leaf so
+// the field is not lost, and one b can't afford stays whole.
 func flattenTo(set func(path string, v any), path string, v any, b *prefixBudget) {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -318,7 +338,9 @@ func (b *prefixBudget) afford(path string, n int) bool {
 }
 
 // numberize converts decoded YAML/JSON values to the canonical leaf types:
-// float64 and the YAML integer types become json.Number.
+// float64 and the YAML integer types become json.Number. What JSON can't hold
+// becomes text: a float that isn't finite, spelled as in an OTLP record, and a
+// time, as JSON refuses some (an offset of 24 hours).
 func numberize(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -334,7 +356,13 @@ func numberize(v any) any {
 		}
 		return out
 	case float64:
-		return json.Number(strconv.FormatFloat(t, 'f', -1, 64))
+		s := strconv.FormatFloat(t, 'f', -1, 64)
+		if math.IsNaN(t) || math.IsInf(t, 0) {
+			return s // NaN, +Inf or -Inf
+		}
+		return json.Number(s)
+	case time.Time:
+		return t.Format(time.RFC3339Nano)
 	case int:
 		return json.Number(strconv.Itoa(t))
 	case int64:

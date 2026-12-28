@@ -55,7 +55,7 @@ var errYAMLRefused = errors.New("yaml: document repeats a key or costs too much 
 // many values aliases make, not how long they are. It also refuses one with
 // too many keys in a mapping, as yaml.v3 compares every two of them. The check
 // comes before decoding, which does those comparisons and already copies some
-// values (binary ones).
+// values (binary ones). Every key decodes to its text, whatever its type.
 func DecodeYAML(rec []byte) (map[string]any, error) {
 	// A record is stored trimmed; it must decode the same when read back.
 	rec = bytes.TrimSpace(rec)
@@ -112,7 +112,28 @@ func (b *yamlBudget) afford(n *yaml.Node, repeated bool) bool {
 			return false
 		}
 	}
+	if n.Kind == yaml.MappingNode {
+		stringKeys(n)
+	}
 	return true
+}
+
+// stringKeys makes every key of n a string, its text, as yaml.v3 does for the
+// document's own keys. Else a mapping with a key such as 1 or true decodes to a
+// map[any]any, which is neither flattened nor JSON, and two spellings of one
+// value (1 and 0x1) are one key. A key gets a new node: an alias elsewhere may
+// stand for the old one's value. It comes after n's cost was taken, for which a
+// key that is an alias counts as repeated.
+func stringKeys(n *yaml.Node) {
+	for i := 0; i < len(n.Content); i += 2 {
+		k := n.Content[i]
+		if k.Kind == yaml.AliasNode {
+			k = k.Alias
+		} else if k.Value == "<<" && k.ShortTag() == "!!merge" {
+			continue
+		}
+		n.Content[i] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: scalarText(k), Line: k.Line, Column: k.Column}
+	}
 }
 
 // affordKeys takes the comparisons of n's keys out of the budget. It also

@@ -106,9 +106,10 @@ func spellings(n int, next *int) string {
 // their own, and the names don't grow with their number.
 func TestCollisionsBounded(t *testing.T) {
 	for name, head := range map[string]string{
-		"log":  `{"message":"m","x":`,
-		"span": `{"span_id":"00000000000000a1","start":"2026-12-01T00:00:00Z","name":"n","attributes":`,
-		"own":  `{"span_id":"00000000000000a1","start":"2026-12-01T00:00:00Z","name":"n","x":`,
+		"log":      `{"message":"m","x":`,
+		"span":     `{"span_id":"00000000000000a1","start":"2026-12-01T00:00:00Z","name":"n","attributes":`,
+		"promoted": `{"message":"m","labels":`,
+		"own":      `{"span_id":"00000000000000a1","start":"2026-12-01T00:00:00Z","name":"n","x":`,
 	} {
 		n := 0
 		raw := head + spellings(11, &n) + "}"

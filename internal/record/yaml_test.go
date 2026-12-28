@@ -130,3 +130,24 @@ func TestYAMLListAsKey(t *testing.T) {
 		}
 	}
 }
+
+// TestYAMLKeysAreText: a key that is no string is its text at any depth, and
+// making it one leaves alone what shares its node, or a merge.
+func TestYAMLKeysAreText(t *testing.T) {
+	for doc, want := range map[string]map[string]any{
+		"m: {&k 1: a}\nn: *k":                    {"m.1": "a", "n": json.Number("1")},
+		"n: &k 1\nm: {*k : a}":                   {"m.1": "a", "n": json.Number("1")},
+		"a: &a {1: x, 2: y}\nm: {<<: *a, 1: z}":  {"a.1": "x", "a.2": "y", "m.1": "z", "m.2": "y"},
+		"a: &a {1: x}\nm: {<<: [*a], 0x1: z}":    {"a.1": "x", "m.1": "x", "m.0x1": "z"},
+		"m: {\"<<\": {1: x}}":                    {"m.<<.1": "x"},
+		"m: {!!binary QUJD: 1}":                  {"m.ABC": json.Number("1")},
+		"m: {1: {true: {~: a}}}":                 {"m.1.true.~": "a"},
+		"labels: {1: a}\njsonPayload: {2: b}":    {"labels.1": "a", "2": "b"},
+		"timestamp: 2026-12-01T00:00:00Z\nm: &m": {"timestamp": "2026-12-01T00:00:00Z", "m": nil},
+	} {
+		r, ok := norm(t, "---\n"+doc, auto)
+		if !ok || !reflect.DeepEqual(r.Fields, want) {
+			t.Errorf("%s:\n got %v\nwant %v", doc, r.Fields, want)
+		}
+	}
+}

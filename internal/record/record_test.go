@@ -401,3 +401,22 @@ func TestNormalizeCollisionsDropNothing(t *testing.T) {
 		t.Errorf("literal first: %v", r.Fields)
 	}
 }
+
+// TestPromotedClash: promoted values that meet at one path all stay. The last
+// one keeps the path, and the others take names no other field has.
+func TestPromotedClash(t *testing.T) {
+	n := func(s string) json.Number { return json.Number(s) }
+	for line, want := range map[string]map[string]any{
+		`{"labels":{"a":{"b":1},"a.b":2}}`:                           {"labels.a.b": n("2"), "_nested.labels.a.b": n("1")},
+		`{"labels":{"a":{"b":1},"a.b":1}}`:                           {"labels.a.b": n("1")},
+		`{"labels":{"a":1},"logging.googleapis.com/labels":{"a":2}}`: {"labels.a": n("2"), "_nested.labels.a": n("1")},
+		`{"logging.googleapis.com/trace":"x","trace":"y"}`:           {"trace": "y", "_nested.trace": "x"},
+		// The name is taken: the line's own field keeps it.
+		`{"labels":{"a":{"b":1},"a.b":2},"_nested.labels.a.b":3}`: {"labels.a.b": n("2"), "_nested.labels.a.b": n("3"), "_nested._nested.labels.a.b": n("1")},
+		`{"labels":{"a":{"b":1},"a.b":2},"labels.a.b":4}`:         {"labels.a.b": n("2"), "_nested.labels.a.b": n("4"), "_nested._nested.labels.a.b": n("1")},
+	} {
+		if r := normalizeJSON(t, line); !reflect.DeepEqual(r.Fields, want) {
+			t.Errorf("%s:\n got %v\nwant %v", line, r.Fields, want)
+		}
+	}
+}
