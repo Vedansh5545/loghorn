@@ -11,6 +11,7 @@ itself. The texts here are for what it can't find:
 | `gcc-runtime-exception.txt` | libstdc++ and libgcc, linked into the Linux and Windows builds | GCC's `COPYING.RUNTIME` |
 | `mingw-w64-runtime.txt` | the MinGW-w64 runtime, linked into the Windows builds | mingw-w64's `COPYING.MinGW-w64-runtime.txt` |
 | `winpthreads.txt` | winpthreads, linked into the Windows builds | mingw-w64's `mingw-w64-libraries/winpthreads/COPYING` |
+| `lnav.txt` | lnav's `glog_log.json` and `java_log.json`, followed by `internal/textformat` | `LICENSE` of github.com/tstack/lnav |
 
 When you copy or adapt code, patterns or sample data from another project, add its
 license here and a `section` line for it in the script, and name the project in a

@@ -88,6 +88,16 @@ func parseGlog(s []byte) (Record, bool) {
 	return r, true
 }
 
+// GlogFatal reports whether line, which has no Actions prefix, is a glog or
+// klog fatal line: the program's stacks follow it.
+func GlogFatal(line []byte) bool {
+	if len(line) == 0 || line[0] != 'F' {
+		return false
+	}
+	_, ok := parseGlog(line)
+	return ok
+}
+
 // column reads the next space-padded column of s: it must follow a space and
 // be followed by one.
 func column(s []byte) (col, rest []byte, ok bool) {

@@ -27,11 +27,9 @@ off on its own.
 
 | Your app writes | Loghorn gives you |
 |---|---|
-| **Plain text** — whatever your server prints today | Every line kept per run and searchable after the terminal scrolls away; errors, panics and 5xx responses surfaced; `-filter` to see only failures |
+| **Plain text** — whatever your server prints today | Every line kept per run and searchable after the terminal scrolls away; glog/klog, logfmt (Go `slog`) and Java (Spring Boot, Logback, Log4j 2) lines get their time, severity and other fields; errors, panics and 5xx responses surfaced; `-filter` to see only failures |
 | **Structured logs** — JSON such as GCP `LogEntry`, or OpenTelemetry logs | Filter and group by any field, count and percentiles per group, charts over time, saved queries |
 | **Traces** — OpenTelemetry spans | A waterfall of every request showing where the time went, latency heatmaps where slow outliers stand out, per-operation breakdowns, and each log line attached to the request that wrote it |
-
-<!-- TODO: add glog-style lines (time, severity, file:line, text) to the first rung once supported. -->
 
 ## Quick start
 

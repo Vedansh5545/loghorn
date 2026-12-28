@@ -101,9 +101,8 @@ What nobody else does:
   off on its own is uncommon; the closest are Grafana's derived fields and Aspire
   under an AppHost.
 
-Gap: glog lines aren't parsed into time, severity and file:line fields yet (see the
-README's TODO). Plain-text lines are recorded and searchable, but lnav is ahead on the
-raw-text rung until that lands.
+Gap: glog/klog, logfmt and default Java lines are parsed into fields, but lnav knows
+many more text formats, so it is still ahead on the raw-text rung.
 
 ## Where loghorn is ahead
 

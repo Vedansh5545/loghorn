@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/adapter"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // DefaultJoinQuiet is how long a live joiner waits with no new input
@@ -50,7 +51,7 @@ const (
 )
 
 // Joiner joins the lines of a plain-text stack trace (Python, Java/JVM,
-// Node, Go) into one record. Other records pass through one by one, in
+// Node, Go, glog's fatal stacks) into one record. Other records pass through one by one, in
 // order. See docs/superpowers/specs/2026-12-03-multiline-join-design.md.
 type Joiner struct {
 	mu     sync.Mutex
@@ -242,6 +243,8 @@ func (j *Joiner) idleLine(rec, k []byte) {
 		j.startTrace(inPython, rec)
 	case isGoStart(k):
 		j.startTrace(inGo, rec)
+	case reGoroutine.Match(k) && j.afterGlogFatal():
+		j.startTrace(inGo, rec)
 	case reFrame.Match(k):
 		var header []byte
 		if n := len(j.held); n > 0 && !blank(joinKey(j.held[n-1])) {
@@ -261,6 +264,13 @@ func (j *Joiner) idleLine(rec, k []byte) {
 			j.held = j.held[1:]
 		}
 	}
+}
+
+// afterGlogFatal reports whether the newest held line is a glog fatal line,
+// whose stacks come with no "panic:" line before them.
+func (j *Joiner) afterGlogFatal() bool {
+	n := len(j.held)
+	return n > 0 && textformat.GlogFatal(joinKey(j.held[n-1]))
 }
 
 // startTrace begins a trace of state s from recs (the header, and for

@@ -1283,6 +1283,24 @@ or has not yet answered.
 - **Rejected:** compiling DuckDB without them (slow, and the archives are
   separate already).
 
+## D-072 Text formats are detected per line
+
+- **Date:** 2026-12-27 · **Status:** Accepted · **Decided by:** the user
+  (the approach and the 12-month rule), Claude (`pid`)
+- **Decision:** glog/klog, logfmt and the Java console defaults are read by
+  hand-written scanners, chosen for each line by its first bytes
+  (`internal/textformat`). A line that fits none stays plain text. A date
+  with no year is within the past 12 months: the latest such date no more than
+  a minute after the reference (arrival, or the file's modification time), so
+  in January a November line is last year's. Spring Boot's process ID is
+  `pid`, not `process.pid`.
+- **Why:** A record is rebuilt from its line alone, and one stream may mix the
+  formats of several programs. A `process.pid` column starts pid sessions,
+  which would split a run's instance in two.
+- **Rejected:** detecting the format per stream (a rebuild can't repeat it);
+  rewriting lines as JSON at capture (loses the original line).
+  Details: `docs/superpowers/specs/2026-12-27-text-formats-design.md`.
+
 ---
 
 ## Open questions

@@ -1,6 +1,10 @@
 // Package textformat reads one line of a common text log format with
 // hand-written scanners, chosen by the line's first bytes. A line that fits
 // no format is left to the caller as plain text.
+//
+// What the glog and Java formats accept follows the glog_log.json and
+// java_log.json definitions of lnav (https://github.com/tstack/lnav,
+// BSD-2-Clause, licenses/lnav.txt).
 package textformat
 
 import (
