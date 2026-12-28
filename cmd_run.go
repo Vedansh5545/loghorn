@@ -58,7 +58,7 @@ An AI coding agent's run ignores -serve unless LOGHORN_ALLOW_AGENT=1.
 func runFlags(fs *flag.FlagSet, o *opts) {
 	fs.BoolVar(&o.filter, "filter", false, "print only important records to stdout instead of everything")
 	fs.BoolVar(&o.notify, "notify", false, "fire a desktop notification when fresh errors occur")
-	fs.DurationVar(&o.notifyMaxAge, "notify-max-age", time.Second, "skip notifications for errors older than this (by their log timestamp)")
+	fs.DurationVar(&o.notifyMaxAge, "notify-max-age", time.Second, "skip notifications for errors older than this (by their log timestamp; not applied to plain-text lines)")
 	fs.DurationVar(&o.notifyReset, "notify-reset", 15*time.Second, "end an error burst after this quiet gap, so the next error notifies again")
 	fs.BoolVar(&o.notifySound, "notify-sound", true, "play the system alert sound with notifications (with -notify)")
 	fs.DurationVar(&o.grace, "shutdown-grace", 5*time.Second, "after forwarding SIGTERM to the command, SIGKILL it this much later")

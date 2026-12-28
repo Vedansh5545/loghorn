@@ -219,6 +219,21 @@ logs and traces, and plain text, deciding per stream which it is. A text line
 in a common format (glog/klog, logfmt, Java's console defaults) is read into
 fields, whatever the lines around it are.
 
+Some of these formats leave out the year, the date or the time zone. A line's
+time is then read in your local zone, as the latest one that fits before the
+line arrived or, for an imported file, before the file was last modified.
+That can be wrong:
+
+- In a file that covers several days with only a time of day on each line, every
+  line lands within a day of the file's modification time.
+- A line printed in another zone, as containers often do in UTC, is off by the
+  difference: hours, or a day when it has no date.
+- glog lines have no year. One within 14 hours of a full year old is dated this
+  year, and one whose clock is over 14 hours ahead of yours is dated a year early.
+
+A format that prints the date and zone, as Spring Boot 3 and Go's `slog` do, has
+none of these problems.
+
 
 <!-- loghorn help -->
 ```
