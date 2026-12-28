@@ -97,6 +97,73 @@ func dateExists(year, month, day int) bool {
 	return time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC).Day() == day
 }
 
+// dateTime reads "2006-01-02", "T" or a space and "15:04:05" at the start
+// of s into c, then a fraction and a zone if there are any. It returns how
+// many bytes they take, 0 when s starts with no date and time, and the zone
+// as written, for zoneOf once the whole line is accepted.
+func (c *Clock) dateTime(s []byte) (n int, zone []byte) {
+	if len(s) < 19 || s[4] != '-' || s[7] != '-' || (s[10] != 'T' && s[10] != ' ') {
+		return 0, nil
+	}
+	year, ok1 := digits(s[0:4])
+	month, ok2 := digits(s[5:7])
+	day, ok3 := digits(s[8:10])
+	if !ok1 || !ok2 || !ok3 || year == 0 || !dateExists(year, month, day) || !c.timeOfDay(s[11:]) {
+		return 0, nil
+	}
+	c.Year, c.Month, c.Day = year, month, day
+	n = 19
+	if n < len(s) && (s[n] == '.' || s[n] == ',') {
+		f := c.fraction(s[n+1:])
+		if f == 0 {
+			return 0, nil
+		}
+		n += 1 + f
+	}
+	z := zoneLen(s[n:])
+	return n + z, s[n : n+z]
+}
+
+// zoneLen is the length of the "Z", "+hh:mm" or "+hhmm" that starts s, or 0.
+func zoneLen(s []byte) int {
+	if len(s) > 0 && s[0] == 'Z' {
+		return 1
+	}
+	if len(s) < 5 || (s[0] != '+' && s[0] != '-') {
+		return 0
+	}
+	n, m := 5, s[3:]
+	if s[3] == ':' {
+		if len(s) < 6 {
+			return 0
+		}
+		n, m = 6, s[4:]
+	}
+	h, ok1 := digits(s[1:3])
+	mins, ok2 := digits(m[:2])
+	if !ok1 || !ok2 || h > 23 || mins > 59 {
+		return 0
+	}
+	return n
+}
+
+// zoneOf is the location a zone that zoneLen measured names; nil for none.
+func zoneOf(z []byte) *time.Location {
+	switch {
+	case len(z) == 0:
+		return nil
+	case z[0] == 'Z':
+		return time.UTC
+	}
+	h, _ := digits(z[1:3])
+	m, _ := digits(z[len(z)-2:])
+	offset := h*3600 + m*60
+	if z[0] == '-' {
+		offset = -offset
+	}
+	return time.FixedZone("", offset)
+}
+
 // timeOfDay reads "HH:MM:SS" at the start of s into c.
 func (c *Clock) timeOfDay(s []byte) bool {
 	if len(s) < 8 || s[2] != ':' || s[5] != ':' {

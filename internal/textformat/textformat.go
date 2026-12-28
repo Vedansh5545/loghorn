@@ -34,9 +34,11 @@ func Parse(line []byte) (Record, bool) {
 	}
 	var r Record
 	var ok bool
-	switch first[0] {
-	case 'I', 'W', 'E', 'F':
+	switch c := first[0]; {
+	case c == 'I' || c == 'W' || c == 'E' || c == 'F':
 		r, ok = parseGlog(first)
+	case c >= '0' && c <= '9':
+		r, ok = parseJava(first)
 	}
 	if !ok {
 		return Record{}, false
@@ -45,6 +47,35 @@ func Parse(line []byte) (Record, bool) {
 		r.Message += "\n" + string(rest)
 	}
 	return r, true
+}
+
+// levelSeverity is the severity of a format's level name, in any case.
+func levelSeverity(name []byte) (entry.Severity, bool) {
+	var buf [8]byte // the longest name
+	if len(name) > len(buf) {
+		return entry.SevDefault, false
+	}
+	for i, c := range name {
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	switch string(buf[:len(name)]) {
+	case "TRACE", "DEBUG":
+		return entry.SevDebug, true
+	case "INFO":
+		return entry.SevInfo, true
+	case "NOTICE":
+		return entry.SevNotice, true
+	case "WARN", "WARNING":
+		return entry.SevWarning, true
+	case "ERR", "ERROR":
+		return entry.SevError, true
+	case "FATAL", "CRITICAL", "PANIC", "DPANIC":
+		return entry.SevCritical, true
+	}
+	return entry.SevDefault, false
 }
 
 // digits reads s, which must be all ASCII digits and not empty.
