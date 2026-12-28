@@ -45,10 +45,11 @@ func TestGlog(t *testing.T) {
 		{"I" + head + `"Pod ready" pod="a/b" n=3`,
 			Record{entry.SevInfo, "Pod ready", header(map[string]any{"pod": "a/b", "n": json.Number("3")}), clock}},
 		{"I" + head + `"Pod ready"`, Record{entry.SevInfo, "Pod ready", header(nil), clock}},
-		{"I" + head + `"a \"b\"" ok=true off=false id=0012 big=12345678901234567890 d=-1.5 e=1e3 none= q="7" n=1 n=2 thread.id=9`,
+		{"I" + head + `"a \"b\"" ok=true off=false id=0012 big=12345678901234567890 d=-1.5 e=1e3 none= q="7" n=1 n=2 thread.id=9 severity=low gh.run=1`,
 			Record{entry.SevInfo, `a "b"`, header(map[string]any{
 				"ok": true, "off": false, "id": "0012", "big": "12345678901234567890",
 				"d": json.Number("-1.5"), "e": "1e3", "none": "", "q": "7", "n": json.Number("1"),
+				"logfmt.thread.id": json.Number("9"), "logfmt.severity": "low", "logfmt.gh.run": json.Number("1"),
 			}), clock}},
 		{"I" + head + `"quoted" then prose`, Record{entry.SevInfo, `"quoted" then prose`, header(nil), clock}},
 		{"I" + head + `"m" a="\q"`, Record{entry.SevInfo, `"m" a="\q"`, header(nil), clock}},

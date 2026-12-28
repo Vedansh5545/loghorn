@@ -40,6 +40,10 @@ func Parse(line []byte) (Record, bool) {
 	case c >= '0' && c <= '9':
 		r, ok = parseJava(first)
 	}
+	// Every logfmt line starts with a key, which may start as glog's do.
+	if !ok && keyByte(first[0], true) {
+		r, ok = parseLogfmt(first)
+	}
 	if !ok {
 		return Record{}, false
 	}

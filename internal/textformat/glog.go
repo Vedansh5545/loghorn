@@ -120,8 +120,8 @@ func integer(d []byte) json.Number {
 }
 
 // klog reads klog's structured form, "msg" key="value" …, adding the pairs
-// to fields. The first of a key wins, and the line's own fields come before
-// any pair. A msg not of that form is returned as it is.
+// to fields, after the line's own (see addField). A msg not of that form is
+// returned as it is.
 func klog(msg []byte, fields map[string]any) string {
 	end := quotedEnd(msg)
 	if end == 0 || (end < len(msg) && msg[end] != ' ') {
@@ -131,20 +131,17 @@ func klog(msg []byte, fields map[string]any) string {
 	if err != nil {
 		return string(msg)
 	}
-	pairs := map[string]any{}
 	rest := msg[end:]
 	// "key=<" opens a value on the lines that follow.
-	if bytes.HasSuffix(rest, []byte("=<")) || !scanPairs(rest, func(key string, v any) {
-		if _, seen := pairs[key]; !seen {
-			pairs[key] = v
-		}
-	}) {
+	if bytes.HasSuffix(rest, []byte("=<")) {
 		return string(msg)
 	}
-	for k, v := range pairs {
-		if _, seen := fields[k]; !seen {
-			fields[k] = v
-		}
+	pairs, ok := pairList(rest)
+	if !ok {
+		return string(msg)
+	}
+	for _, p := range pairs {
+		addField(fields, p.key, p.value)
 	}
 	return text
 }

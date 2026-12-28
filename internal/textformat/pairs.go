@@ -4,7 +4,41 @@ import (
 	"bytes"
 	"encoding/json"
 	"strconv"
+	"strings"
 )
+
+type pair struct {
+	key   string
+	value any
+}
+
+// pairList is the pairs of s in order, the first of each key, as scanPairs
+// reads them.
+func pairList(s []byte) ([]pair, bool) {
+	var pairs []pair
+	seen := map[string]bool{}
+	ok := scanPairs(s, func(key string, v any) {
+		if !seen[key] {
+			seen[key] = true
+			pairs = append(pairs, pair{key, v})
+		}
+	})
+	return pairs, ok
+}
+
+// addField adds a printed pair to fields. A printed line can't replace a
+// field of the record, or name a run or an artifact: such a key is stored as
+// "logfmt.<key>". The first of a name wins.
+func addField(fields map[string]any, key string, v any) {
+	_, taken := fields[key]
+	if taken || key == "timestamp" || key == "severity" || key == "message" ||
+		strings.HasPrefix(key, "loghorn.") || strings.HasPrefix(key, "otel.") || strings.HasPrefix(key, "gh.") {
+		key = "logfmt." + key
+	}
+	if _, ok := fields[key]; !ok {
+		fields[key] = v
+	}
+}
 
 // scanPairs calls add for each pair when the whole of s is space-separated
 // key=value, and reports whether it is; a blank s holds no pairs and is. A
