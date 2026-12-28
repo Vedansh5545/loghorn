@@ -1,6 +1,8 @@
 package query
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +46,21 @@ func toSQLBody(t *testing.T, q Query, r *Result) string {
 	return strings.TrimPrefix(got, SQLHeader)
 }
 
+// pageReadsOldestFirst is the comment line on logs with no sort chosen.
+const pageReadsOldestFirst = "-- The page shows these rows oldest first.\n"
+
+// LogPageLimit and the page's LOG_LIMIT are one number.
+func TestLogPageLimitMatchesPage(t *testing.T) {
+	b, err := os.ReadFile("../web/static/reading.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("\nexport const LOG_LIMIT = %d;", LogPageLimit)
+	if !strings.Contains(strings.ReplaceAll(string(b), "\r\n", "\n"), want) {
+		t.Errorf("reading.js has no line %q", want[1:])
+	}
+}
+
 func TestToSQLHeader(t *testing.T) {
 	got, err := ToSQL(Query{}, sqlSchema, samplesRes("message"))
 	if err != nil {
@@ -53,11 +70,11 @@ func TestToSQLHeader(t *testing.T) {
 	if strings.Count(SQLHeader, "\n") != 1 || !strings.Contains(SQLHeader, "'loghorn help query sql'") {
 		t.Errorf("header = %q; want one line that names the help topic", SQLHeader)
 	}
-	want := SQLHeader + `SELECT "message"
+	want := SQLHeader + pageReadsOldestFirst + `SELECT "message"
 FROM logs
 WHERE test = false
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
@@ -72,20 +89,20 @@ func TestToSQLSamples(t *testing.T) {
 		want string
 	}{
 		{"app", Query{App: "api"}, samplesRes("message", "code"),
-			`SELECT "message", "code"
+			pageReadsOldestFirst + `SELECT "message", "code"
 FROM logs
 WHERE
   app_key = 'api'
   AND test = false
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `},
 		{"all apps", Query{App: "*"}, samplesRes("message"),
-			`SELECT "message"
+			pageReadsOldestFirst + `SELECT "message"
 FROM logs
 WHERE test = false
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `},
 		{"spans all kinds", Query{Source: "otel"}, samplesRes("duration_ms"),
 			`SELECT "duration_ms"
@@ -102,18 +119,39 @@ ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
 		{"query columns without result", Query{Columns: []string{"ok"}}, nil,
-			`SELECT "ok"
+			pageReadsOldestFirst + `SELECT "ok"
 FROM logs
 WHERE test = false
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
+`},
+		{"log samples take the page's rows", Query{Source: "log"}, samplesRes("message"),
+			pageReadsOldestFirst + `SELECT "message"
+FROM logs
+WHERE test = false
+ORDER BY time DESC NULLS LAST, seq DESC
+LIMIT 2500;
+`},
+		{"log samples with a limit", Query{Source: "log", Limit: 40}, samplesRes("message"),
+			pageReadsOldestFirst + `SELECT "message"
+FROM logs
+WHERE test = false
+ORDER BY time DESC NULLS LAST, seq DESC
+LIMIT 40;
+`},
+		{"log samples, newest first chosen", Query{Source: "log", Sort: Sort{Field: "timestamp", Desc: true}}, samplesRes("message"),
+			`SELECT "message"
+FROM logs
+WHERE test = false
+ORDER BY time DESC NULLS LAST, seq DESC
+LIMIT 2500;
 `},
 		{"sort field asc offset", Query{Sort: Sort{Field: "code"}, Offset: 200}, samplesRes("code"),
 			`SELECT "code"
 FROM logs
 WHERE test = false
 ORDER BY "code" ASC NULLS LAST, seq ASC
-LIMIT 100
+LIMIT 2500
 OFFSET 200;
 `},
 		{"sort field desc limit capped", Query{Sort: Sort{Field: "code", Desc: true}, Limit: 50000}, samplesRes("code"),
@@ -131,25 +169,25 @@ ORDER BY time ASC NULLS FIRST, seq ASC
 LIMIT 5;
 `},
 		{"search", Query{Search: "Ab%"}, samplesRes("message"),
-			`SELECT "message"
+			pageReadsOldestFirst + `SELECT "message"
 FROM logs
 WHERE
   test = false
   AND raw ILIKE '%ab\%%' ESCAPE '\'
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `},
 		{"injection", Query{Filters: []Filter{{Field: "a\"b", Op: "=", Values: []string{"x' OR 1=1 --"}}}}, samplesRes("a\"b"),
-			`SELECT "a""b"
+			pageReadsOldestFirst + `SELECT "a""b"
 FROM logs
 WHERE
   test = false
   AND "a""b" = 'x'' OR 1=1 --'
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `},
 		{"long select list", Query{}, samplesRes("message", "code", "ratio", "latency", "ok", "at", "body", "duration_ms", "nope"),
-			`SELECT
+			pageReadsOldestFirst + `SELECT
   "message",
   "code",
   "ratio",
@@ -162,7 +200,7 @@ LIMIT 100;
 FROM logs
 WHERE test = false
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `},
 	}
 	for _, c := range cases {
@@ -178,6 +216,7 @@ LIMIT 100;
 func whereOf(t *testing.T, q Query) string {
 	t.Helper()
 	body := toSQLBody(t, q, samplesRes("message"))
+	body = strings.TrimPrefix(body, pageReadsOldestFirst)
 	body = strings.TrimPrefix(body, `SELECT "message"`+"\nFROM logs\n")
 	i := strings.Index(body, "ORDER BY")
 	if i < 0 {

@@ -20,6 +20,10 @@ import (
 const (
 	DefaultLimit = 100
 	MaxLimit     = 10000
+	// LogPageLimit is how many logs the page's Samples shows with no LIMIT,
+	// which SQL from a page URL takes too (ToSQL). The page's twin is
+	// LOG_LIMIT in internal/web/static/reading.js.
+	LogPageLimit = 2500
 )
 
 // Group limits (Top): how many groups the table shows and the graph draws

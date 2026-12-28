@@ -75,7 +75,7 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 	case "heatmap":
 		body, err = b.heatmapSQL(q, s, r, from, where)
 	default:
-		body, err = samplesSQL(q, s, r, from, where)
+		body, err = b.samplesSQL(q, s, r, from, where)
 	}
 	if err != nil {
 		return "", err
@@ -89,8 +89,9 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 	return out.String(), nil
 }
 
-// samplesSQL selects the sorted, limited rows of the samples view.
-func samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string) (string, error) {
+// samplesSQL selects the sorted, limited rows of the samples view. With no
+// LIMIT, logs take as many rows as the page does (LogPageLimit).
+func (b *sqlBuilder) samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string) (string, error) {
 	var err error
 	paths := q.Columns
 	if r != nil {
@@ -120,8 +121,20 @@ func samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string
 		return "", err
 	}
 	limit := q.Limit
+	logs := false
+	if src, _ := record.ParseSource(s.Source); src == record.SourceLog {
+		logs = true
+		// The page reads unsorted logs as a file (Query.Reading), which SQL
+		// that takes the newest rows can't say in its ORDER BY.
+		if q.Sort.Field == "" {
+			b.note("-- The page shows these rows oldest first.\n")
+		}
+	}
 	if limit <= 0 {
 		limit = DefaultLimit
+		if logs {
+			limit = LogPageLimit
+		}
 	}
 	if limit > MaxLimit {
 		limit = MaxLimit

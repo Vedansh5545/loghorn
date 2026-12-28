@@ -174,7 +174,9 @@ func TestToSQLFocus(t *testing.T) {
 // and the comment line cannot be ended by a value.
 func TestToSQLFocusQuoting(t *testing.T) {
 	evil := "x'); DROP TABLE logs; --\nSELECT 1; --"
-	q := Query{App: "shop", Range: Range{From: "all"}, Focus: &Focus{Constraints: map[Facet]*string{FacetBranch: sp(evil)}}}
+	// A chosen sort, so the focus comment is the only one.
+	q := Query{App: "shop", Range: Range{From: "all"}, Sort: Sort{Field: "timestamp", Desc: true},
+		Focus: &Focus{Constraints: map[Facet]*string{FacetBranch: sp(evil)}}}
 	got, err := ToSQL(q, duckLogSchema, &Result{})
 	if err != nil {
 		t.Fatal(err)

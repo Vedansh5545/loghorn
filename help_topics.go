@@ -277,6 +277,10 @@ page shows, with these notes:
   spanId). The page reads the log's own field of that name, so SQL made from
   a URL reads it from attributes: the column can select other rows.
 - Every sort breaks ties on seq.
+- With no LIMIT in the link, SQL of a log link takes the page's 2500 rows,
+  where 'loghorn query <url>' prints 100.
+- On logs with no sort chosen, the SQL is newest first where the page shows
+  the rows oldest first.
 - A query on a field named "host.name", "loghorn.run.id" or
   "vcs.ref.head.revision" (an identity column takes the name), or like one of
   the tables' own columns, is refused.
