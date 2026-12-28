@@ -5506,18 +5506,27 @@ function syncEvents() {
 
 // firstApp takes the app of the first records to arrive when Live was opened on
 // an empty store, which had none to choose.
-let findingApp = false;
+let findingApp = false, findAgain = false;
 
 async function firstApp() {
-  if (findingApp || !session) return;
+  if (!session) return;
+  // Data that comes while it looks, or soon after, may be the first there is.
+  if (findingApp) {
+    findAgain = true;
+    return;
+  }
   findingApp = true;
+  findAgain = false;
   try {
     await chooseApp();
     if (state.app) await refresh();
   } catch {
     // the next records try again
   } finally {
-    setTimeout(() => (findingApp = false), 1000);
+    setTimeout(() => {
+      findingApp = false;
+      if (findAgain && !state.app) firstApp();
+    }, 1000);
   }
 }
 
