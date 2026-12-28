@@ -30,9 +30,10 @@ func inList(list []string, s string) bool {
 	return false
 }
 
-// view returns the query's view, "samples" when unset.
+// view returns the view that records and SQL are built as: "samples" when
+// unset, and for the Live view, whose own rows come from /api/live.
 func (q Query) view() string {
-	if q.View == "" {
+	if q.View == "" || q.View == "live" {
 		return "samples"
 	}
 	return q.View

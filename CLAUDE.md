@@ -305,6 +305,18 @@
   `trace.js`); a focus on a span is its own entry, marked
   `history.state.traceFocus`. There is no view
   stack, breadcrumb or sidebar lock: Back is the browser's.
+- Live (`live.js`, `livefeed.js`, `livelist.js`; D-073) is the exception to
+  three rules above. Its Search runs in the page as you type and never marks
+  Apply. Its loaders drop stale answers by an AbortSignal per lane, checked
+  after every `await`, not by a sequence number. Its columns are
+  `state.liveColumns`, edited only through `pinEdit`: never write
+  `state.columns`, `hide` or `fill` for it.
+- Every Live row is `ROW_H` high and is never measured: no wrapping, nothing
+  opened inside the list. Check a change to the list with
+  `internal/web/demo/livebench.mjs` (headless by default): it takes pictures
+  of fast scrolls, because blank rows don't show in the frame times.
+- `document.getSelection()`'s properties force a layout in Chrome: read them
+  in a redraw only after `selectionchange` said there is a selection.
 - The demo loads spans with `-spans FILE` (one span JSON per line, as
   `loghorn run`'s incoming spool writes them).
 - Table and graph groups that tie order by count descending, then by the

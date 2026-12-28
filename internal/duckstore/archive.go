@@ -53,6 +53,12 @@ const DefaultKeepDays = 60
 // dayOf is the day number in an _id.
 func dayOf(id int) int { return id >> 32 }
 
+// DayNumber is the local date of t as days since 1970-01-01.
+func DayNumber(t time.Time) int {
+	y, m, d := t.Date()
+	return int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
+}
+
 // dayName is a day number's date, YYYY-MM-DD.
 func dayName(day int) string { return time.Unix(int64(day)*86400, 0).UTC().Format("2006-01-02") }
 

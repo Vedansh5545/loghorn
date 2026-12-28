@@ -8,9 +8,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -843,5 +845,33 @@ func TestQueryURLRefused(t *testing.T) {
 		if r := runCLI(t, opts{url: u}, nil, ""); r.code != 2 || !strings.Contains(r.stderr, part) {
 			t.Errorf("%s: exit %d; stderr %q; want %q", u, r.code, r.stderr, part)
 		}
+	}
+}
+
+// TestQueryLiveURL: a Live link is queried as Samples of all time, newest
+// first, and stderr says so.
+func TestQueryLiveURL(t *testing.T) {
+	testenv.SetHome(t, t.TempDir())
+	var got []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, _ = io.ReadAll(r.Body)
+		io.WriteString(w, "data\n")
+	}))
+	defer srv.Close()
+	url := srv.URL + "/app/shop/logs?env=local/dev&from=1h&view=live&q=" +
+		neturl.QueryEscape(`{"columns":["message"],"filters":[{"field":"severity","op":"=","values":["ERROR"]}],"limit":50,"search":"hi","sort":{"field":"message","desc":false}}`)
+	r := runCLI(t, opts{url: url}, nil, "")
+	const note = "loghorn: a Live link is printed as Samples: the newest records, search matched against the raw record\n"
+	if r.code != 0 || r.stdout != "data\n" || r.stderr != note {
+		t.Fatalf("exit %d; stdout %q; stderr %q", r.code, r.stdout, r.stderr)
+	}
+	var q query.Query
+	if err := json.Unmarshal(got, &q); err != nil {
+		t.Fatalf("%s: %v", got, err)
+	}
+	if q.View != "samples" || q.Range != (query.Range{From: "all", To: "now"}) || q.Sort != (query.Sort{Desc: true}) ||
+		q.Limit != 50 || q.Search != "hi" || !slices.Equal(q.Columns, []string{"message"}) ||
+		len(q.Filters) != 1 || q.Filters[0].Field != "severity" || q.Source != record.SourceLog || q.App != "shop" {
+		t.Errorf("sent %s", got)
 	}
 }

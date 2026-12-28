@@ -60,7 +60,7 @@ func Open(o Options) (*Store, error) {
 }
 
 func fileOptions(o Options) duckstore.FileOptions {
-	return duckstore.FileOptions{Dir: o.Dir, KeepDays: o.keepDays(), ArchiveCap: o.ArchiveCap, RunAttrs: o.RunAttrs}
+	return duckstore.FileOptions{Dir: o.Dir, KeepDays: o.keepDays(), ArchiveCap: o.ArchiveCap, RunAttrs: o.RunAttrs, Now: o.Now}
 }
 
 func newStore(e *duckstore.Engine, o Options) *Store {

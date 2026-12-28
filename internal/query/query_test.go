@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
@@ -139,6 +140,26 @@ func TestValidateFilterErrorLocates(t *testing.T) {
 		}
 		if fe.Index != c.index || fe.Alt != c.alt {
 			t.Errorf("%s: at %d/%d, want %d/%d", c.name, fe.Index, fe.Alt, c.index, c.alt)
+		}
+	}
+}
+
+// TestLiveViewValidates: a query of the Live view, of logs or spans, is
+// valid, and its SQL is the samples view's.
+func TestLiveViewValidates(t *testing.T) {
+	for _, src := range []string{record.SourceLog, record.SourceOtel} {
+		q := Query{Source: src, View: "live"}
+		if err := q.Validate(schema.Schema{}); err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		live, err := ToSQL(q, schema.Schema{}, &Result{})
+		if err != nil {
+			t.Fatalf("%s: %v", src, err)
+		}
+		q.View = "samples"
+		samples, err := ToSQL(q, schema.Schema{}, &Result{})
+		if err != nil || live != samples {
+			t.Errorf("%s: %v\nlive:\n%s\nsamples:\n%s", src, err, live, samples)
 		}
 	}
 }

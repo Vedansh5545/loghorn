@@ -59,6 +59,44 @@ export function unhide(hide, path) {
   return (hide || []).filter((p) => p !== path);
 }
 
+// ---- the Live view's own columns ----
+// Live has a list of columns apart from the other views' (state.liveColumns),
+// in full: no adaptive ones. Page URLs and favorites, whose shape has one list,
+// hold it as columns with fill false; the remembered state holds both.
+
+// pinEdit is what a column edit changes in state: Live's own list in Live, else
+// the pins, with hide when given, and fill as it was (see fillOn).
+export function pinEdit(state, columns, hide) {
+  if (state.view === "live") return { liveColumns: columns };
+  return { columns, ...(hide ? { hide } : {}), fill: fillOn(state) };
+}
+
+// pageQuery is state as a page URL or a favorite holds it.
+export function pageQuery(state) {
+  const { liveColumns, ...q } = state;
+  return q.view === "live" ? { ...q, columns: (liveColumns || []).slice(), hide: [], fill: false } : q;
+}
+
+// splitColumns reads both lists from q, to be shown in view. The list q doesn't
+// have comes from kept, the state's own before (null: none, as in a new
+// browser). A fill of undefined is unset.
+export function splitColumns(q, view, kept) {
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const own = (from) => ({
+    columns: list(from.columns), hide: list(from.hide), fill: typeof from.fill === "boolean" ? from.fill : undefined,
+  });
+  const live = (v) => (list(v).length ? v : null);
+  if (q.liveColumns !== undefined) return { ...own(q), liveColumns: live(q.liveColumns) };
+  if (view === "live") return { ...own(kept || {}), liveColumns: live(q.columns) };
+  return { ...own(q), liveColumns: live(kept && kept.liveColumns) };
+}
+
+// liveStart is Live's first list: the columns on show, else the pins, else the
+// default ones.
+export function liveStart(shown, pins, defaults) {
+  return [shown, pins, defaults].find((l) => l.length).slice();
+}
+
 // headings maps each path to its column heading. A path is shown whole when it
 // has at most AS_IS characters or two parts; a longer one keeps its first part
 // and its last, with "…" for what is between, so cicd.pipeline.run.id shows as

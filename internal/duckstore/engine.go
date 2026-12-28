@@ -117,6 +117,9 @@ type Engine struct {
 	// they read (archiving a day).
 	schemaMu sync.RWMutex
 	version  atomic.Uint64
+
+	written atomic.Int64 // see Written; stored only by the live writer
+	baseID  int64        // written as it was at open
 }
 
 // OpenMemory opens an engine holding everything in memory, for replays and
@@ -262,6 +265,21 @@ func (e *Engine) QueryContext(ctx context.Context, q string, args ...any) (*sql.
 // Version changes whenever written data changes.
 func (e *Engine) Version() uint64 { return e.version.Load() }
 
+// Written is the highest _id the live writer has finished with: committed,
+// or refused. At open it is the highest stored _id (see loadWritten). It
+// never falls, and imports don't move it.
+func (e *Engine) Written() int64 { return e.written.Load() }
+
+// BaseID is Written as it was at open.
+func (e *Engine) BaseID() int64 { return e.baseID }
+
+// Skipped is the number of records skipped, and so lost, this run.
+func (e *Engine) Skipped() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.skipped
+}
+
 // Add queues r for writing; r.Seq is its _id. It never blocks on DuckDB:
 // past the queue bound the record is skipped, and so lost, and counted (see
 // closeFiles). Input that must not be lost reserves its slot first
@@ -328,6 +346,9 @@ func (e *Engine) Unreserve() {
 // called (for tests, like SetMaxQueue). To park the writer: PauseWriter,
 // Add one record, wait for Queued() == 0; it then holds that batch on wmu
 // and takes nothing else.
+// A store's first import makes the import sink under wmu, so a test that
+// imports while the writer is paused must import once before pausing it, or
+// it deadlocks.
 func (e *Engine) PauseWriter() (resume func()) {
 	e.wmu.Lock()
 	return e.wmu.Unlock

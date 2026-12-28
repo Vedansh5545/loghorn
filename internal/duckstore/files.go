@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 )
@@ -27,6 +28,8 @@ type FileOptions struct {
 	// RunAttrs maps an app to the attribute that names its runs (see
 	// Engine.SetRunAttrs).
 	RunAttrs map[string]string
+	// Now is the clock that says which day today is at open (nil: time.Now).
+	Now func() time.Time
 }
 
 // FileName is the database file: the records table (logs and spans), the
@@ -48,8 +51,31 @@ func OpenFiles(in config.Input, warn func(string), o FileOptions) (*Engine, erro
 		e.closeDB()
 		return nil, err
 	}
+	if err := e.loadWritten(); err != nil {
+		e.closeDB()
+		return nil, fmt.Errorf("duckdb: reading the highest stored record id: %w", err)
+	}
 	e.start()
 	return e, nil
+}
+
+// loadWritten starts Written and BaseID at the highest stored _id of a day up
+// to today. Ids carry the local arrival day, so after the clock or time zone
+// steps back a later day's id would stay above every new one.
+func (e *Engine) loadWritten() error {
+	now := time.Now
+	if e.files.Now != nil {
+		now = e.files.Now
+	}
+	var id int64
+	err := e.db.QueryRow("SELECT coalesce(max(_id), 0) FROM "+sessionSchema+"all_records WHERE _id < ?",
+		int64(DayNumber(now())+1)<<32).Scan(&id)
+	if err != nil {
+		return err
+	}
+	e.baseID = id
+	e.written.Store(id)
+	return nil
 }
 
 // openFileEngine is OpenFiles without harden and start: the files attached,

@@ -277,6 +277,9 @@ func runQuery(o opts, env queryEnv) int {
 	if note != "" {
 		fmt.Fprintln(env.stderr, "loghorn:", note)
 	}
+	if page.Query.View == "live" {
+		fmt.Fprintln(env.stderr, "loghorn: a Live link is printed as Samples: the newest records, search matched against the raw record")
+	}
 	// No focus from the URL or -focus: inside a git repo, open on that
 	// checkout's workspace, as ui does.
 	// The focus belongs to the located app: a query for another app, or for
@@ -473,6 +476,9 @@ func pageQuery(p pageurl.Page) query.Query {
 	q := p.Query
 	q.App = p.App
 	switch q.View {
+	case "live": // serve has no Live view to print: the newest records, as Samples
+		q.View, q.Range, q.Sort = "samples", query.Range{From: "all", To: "now"}, query.Sort{Desc: true}
+		fallthrough
 	case "samples", "heatmap":
 		q.GroupBy, q.Aggregates, q.Plot, q.Order, q.Top = nil, nil, nil, nil, 0
 	case "aggregate": // the view has no search box

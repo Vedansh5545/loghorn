@@ -345,6 +345,30 @@ func TestRecordEventStackText(t *testing.T) {
 	}
 }
 
+// TestRecordFields: the answer names the record's fields, and the trace and
+// span it belongs to, for the Live view's pane.
+func TestRecordFields(t *testing.T) {
+	logf := filepath.Join(t.TempDir(), "app.log")
+	line := `{"severity":"INFO","time":"2026-11-17T17:00:01.000Z","message":"hi","http":{"status":200},"trace":"projects/p/traces/0000000000000000000000000000000A","spanId":"000000000000000a","logging.googleapis.com/labels":{"schema":"app"}}` + "\n"
+	if err := os.WriteFile(logf, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, logf)
+	var got struct {
+		Fields          []string
+		TraceID, SpanID string
+	}
+	f.getJSON(t, "/api/record?seq=1", &got)
+	for _, p := range []string{"http.status", "message", "severity"} {
+		if !slices.Contains(got.Fields, p) {
+			t.Errorf("fields = %q, want %s in them", got.Fields, p)
+		}
+	}
+	if !slices.IsSorted(got.Fields) || got.TraceID != "0000000000000000000000000000000a" || got.SpanID != "000000000000000a" {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestRecordSQLFormatted(t *testing.T) {
 	f := newFixture(t, pino)
 	sdir := f.svcDir("default")
@@ -1628,5 +1652,64 @@ func TestResolveTracesAPI(t *testing.T) {
 		if e.Error != tc.msg || e.Prefix != tc.prefix || e.Usage != tc.usage {
 			t.Errorf("%.60s: %+v; want %q prefix %q usage %v", tc.path, e, tc.msg, tc.prefix, tc.usage)
 		}
+	}
+}
+
+// TestEventsLive: with ?live=1 the event stream also says what the writer has
+// stored, at once and again when that changes.
+func TestEventsLive(t *testing.T) {
+	var st *store.Store
+	f := newFixtureWith(t, func(o *Options) { st = o.Store }, "../../testdata/web/aggregate.jsonl")
+	open := func(path string, wait time.Duration) (next func() (event, data string, ok bool)) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		t.Cleanup(cancel) // ends the stream before the fixture's server closes
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.srv.URL+path, nil)
+		resp, err := f.srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		sc := bufio.NewScanner(resp.Body)
+		return func() (string, string, bool) {
+			event := ""
+			for sc.Scan() {
+				if v, ok := strings.CutPrefix(sc.Text(), "event: "); ok {
+					event = v
+				}
+				if v, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+					return event, v, true
+				}
+			}
+			return "", "", false
+		}
+	}
+	type state struct{ Written, Skipped int64 }
+	next := open("/api/events?live=1", 10*time.Second)
+	data := func() state {
+		t.Helper()
+		event, d, ok := next()
+		var s state
+		if !ok || event != "data" || json.Unmarshal([]byte(d), &s) != nil {
+			t.Fatalf("event %q, data %q, ok %v: want a data event", event, d, ok)
+		}
+		return s
+	}
+	if event, _, ok := next(); !ok || event != "instance" {
+		t.Fatalf("first event %q, want instance", event)
+	}
+	first := data()
+	st.Add(record.Record{Time: time.Date(2026, 11, 17, 17, 0, 0, 0, time.UTC)}, time.Time{})
+	if got := data(); got.Written <= first.Written || got.Skipped != 0 {
+		t.Errorf("after a record: %+v, was %+v", got, first)
+	}
+
+	plain := open("/api/events", 600*time.Millisecond)
+	if event, _, ok := plain(); !ok || event != "instance" {
+		t.Fatalf("first event %q, want instance", event)
+	}
+	st.Add(record.Record{Time: time.Date(2026, 11, 17, 17, 0, 1, 0, time.UTC)}, time.Time{})
+	if event, d, ok := plain(); ok {
+		t.Errorf("without live=1: event %q %q", event, d)
 	}
 }
