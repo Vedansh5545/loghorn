@@ -1375,3 +1375,36 @@ or has not yet answered.
   browser lay out lines to find where any of them is. The cost is that a line shows a
   stack trace cut to one row; a click opens it whole.
 - **Evidence:** [the measurements in Chrome](reviews/2026-12-27-live-view-performance.md).
+
+## D-075 Logs in Samples read downward, from the newest
+
+- **Date:** 2026-12-28 · **Status:** Accepted · **Decided by:** the user (the order,
+  2,500 rows, the row above the first line, `-to-sql`'s rows), Claude (the rest)
+- **Decision:**
+  - *The order.* Samples of logs with no sort chosen shows the newest LIMIT matches
+    oldest first, and opens at the last. ORDER names it "latest, reading down", beside
+    "newest first" and "oldest first". It is the unset sort, so page URLs keep their
+    format, and one with an explicit sort keeps its meaning. Spans, the other views and
+    `loghorn query` keep their order.
+  - *The limits.* LIMIT is 2,500 for logs in Samples and 100 elsewhere. The page sends
+    its default, so `loghorn query <url>` still prints 100; `-to-sql` writes
+    `LIMIT 2500`, newest first, because a cut of its output must drop the oldest rows.
+  - *The cut at the top.* While earlier matches are left out, a row above the first line
+    says how many, loads older ones, or goes to the start of the range. Without it the
+    text looks as if it began there.
+  - *Load older.* It adds rows above, up to 10,000 in all (each is in the DOM), and
+    scrolls by how far the first visible row moved: the browser's own scroll anchoring
+    does nothing at the very top, where the button is. The request carries the oldest
+    row's `seq`, and serve reads its exact time; an offset would shift with every new
+    record and repeat a row. A relative From is fixed at the time it first resolved to.
+- **Why:** People read a log as a text file, and Live already runs downward.
+- **Rejected:** sorting ascending (the newest lines are below the fold, and past LIMIT
+  they aren't fetched); newest first with clearer markers (sequences still read
+  backwards); newest first with a line's neighbours in reading order (helps with one
+  error, not with reading a log; a record's context does it already).
+- **Evidence:** Headless Chrome, 8 columns, lines of about 800 bytes. A class set on the
+  table with every row in place made a query take 1.1 s for 1,500 rows, 11 s for 5,000
+  and 42 s for 10,000 (0.9 s and 40 s of it styles, for the first and the last). With
+  the rows out of the table during the switch it took 0.3, 0.9 and 1.8 s; the fix, which
+  lets the class restyle no cell, shows 2,500 rows in about 340 ms
+  (`internal/web/demo/samplesbench.mjs`).

@@ -27,3 +27,18 @@ export function orderChoices(view, source) {
     { value: "oldest", label: "oldest first", sort: { field: "timestamp", desc: false } },
   ];
 }
+
+// olderRequest asks for the matches before the oldest of rows (oldest first),
+// at most limit of them and no more than MAX_ROWS in all; null when none
+// remain (base.remaining, the matches left out) or the rows are at MAX_ROWS.
+export function olderRequest(base, rows, limit) {
+  const room = Math.min(limit, MAX_ROWS - rows.length);
+  if (!base.remaining || room <= 0 || !rows.length) return null;
+  return { cursor: { seq: rows[0].seq }, limit: room };
+}
+
+// shownRequest asks for rows (oldest first) again: as many records, from the
+// newest of them back.
+export function shownRequest(rows) {
+  return { cursor: { seq: rows[rows.length - 1].seq, include: true }, limit: rows.length };
+}

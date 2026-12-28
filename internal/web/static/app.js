@@ -9,7 +9,7 @@ import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, liveFrom, liveStart, normalizeFav, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
 import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
-import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, orderChoices } from "./reading.js";
+import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, olderRequest, orderChoices, shownRequest as shownRowsRequest } from "./reading.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
 import { hideLive, initLive, keepLive, layoutLive, liveEvents, liveValues, reformatLive, searchLive, setLiveColumns, showLive, stepLive } from "./live.js";
@@ -2268,18 +2268,23 @@ function cellCopyText(td) {
 // does, so the copy is the table on screen, not the first page of it.
 // In the Heatmap view that table is the span list (listQuery), not the
 // heatmap the CLI exports for the same URL: a deliberate exception (spec,
-// "Copy buttons in the page").
-function batchPart() {
+// "Copy buttons in the page"). Logs that read downward are asked for as
+// sent, not as the state is now: every loaded row, in the order shown.
+function shownQuery() {
   const base = lastResult;
-  if (!base || (base.view && base.view !== "samples") || groupedList() || !base.offset) return {};
-  return { columns: base.columns.map((c) => c.path), offset: base.offset };
+  if (readsDown() && base.rows.length) return Object.assign(downQuery(base), shownRowsRequest(base.rows));
+  const q = listQuery();
+  if (!base || (base.view && base.view !== "samples") || groupedList()) return q;
+  delete q.reading; // an order picked but not applied
+  if (base.offset) Object.assign(q, { columns: base.columns.map((c) => c.path), offset: base.offset });
+  return q;
 }
 
 async function fetchExport(format) {
   const resp = await fetch("/api/query", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(Object.assign({}, listQuery(), { format }, batchPart())),
+    body: JSON.stringify(Object.assign(shownQuery(), { format })),
   });
   noteInstance(resp.headers.get("X-Loghorn-Instance"));
   if (!resp.ok) {
@@ -2334,7 +2339,7 @@ function renderResult(result, place) {
   const view = result.view || "samples";
   $("more").hidden = true; // render shows it for a samples batch that has more
   $("cut-note").hidden = true; // shown when Top or Rows left rows out
-  $("end-line").hidden = true; // render shows it for logs that read downward
+  $("start-line").hidden = $("end-line").hidden = true; // render shows them for logs that read downward
   $("table").hidden = view === "graph";
   $("graph").hidden = view !== "graph";
   // A graph's answer is its series: it has no rows, even when records match.
@@ -2497,13 +2502,15 @@ function orderAdaptive(result) {
 }
 
 // asked is what the state asks for besides its columns. Two results whose key
-// is equal hold the same rows but for what arrived in between.
+// is equal hold the same rows but for what arrived in between. query is the
+// request itself, a copy: the state's parts are edited in place.
 function asked() {
   const { view, source, sort, filters, search, range } = state;
   return {
     reading: isReading(view, source, sort),
     toNow: !range.to || range.to === "now",
     key: JSON.stringify([resultKey(), view, sort, filters, search, range, rowLimit()]),
+    query: structuredClone(withKeep(request(state))),
   };
 }
 
@@ -2547,12 +2554,16 @@ function placeOnShow() {
   const page = scrollBox() !== $("results");
   const view = $("results").getBoundingClientRect();
   if (body.lastElementChild.getBoundingClientRect().bottom <= (page ? innerHeight : view.bottom) + 1) return { end: true };
+  const tr = firstVisibleRow();
+  return tr && { seq: tr.dataset.seq, top: tr.getBoundingClientRect().top };
+}
+
+// firstVisibleRow is the first record's row in view, or partly in view; null
+// with none.
+function firstVisibleRow() {
   // In a wide window the headings stay over the rows.
-  const from = page ? 0 : $("head").firstElementChild.getBoundingClientRect().bottom;
-  for (const tr of body.querySelectorAll("tr.row")) {
-    const r = tr.getBoundingClientRect();
-    if (r.bottom > from + 1) return { seq: tr.dataset.seq, top: r.top };
-  }
+  const from = scrollBox() !== $("results") ? 0 : $("head").firstElementChild.getBoundingClientRect().bottom;
+  for (const tr of $("body").querySelectorAll("tr.row")) if (tr.getBoundingClientRect().bottom > from + 1) return tr;
   return null;
 }
 
@@ -2630,7 +2641,8 @@ const noneStored = () => "No " + sourceNoun() + " stored for this selection";
 // inferred field the span records carry).
 const isSpanKind = (path) => path === "span.kind" || (path === "kind" && state.source === "otel");
 
-function appendRows(rows, columns) {
+// appendRows adds the rows of records before the row before, or at the end.
+function appendRows(rows, columns, before = null) {
   const body = $("body");
   for (const row of rows) {
     const tr = el("tr", "row");
@@ -2643,14 +2655,14 @@ function appendRows(rows, columns) {
       tr.append(td);
     });
     tr.addEventListener("click", () => toggleDetail(tr, columns.length));
-    body.append(tr);
+    body.insertBefore(tr, before);
   }
 }
 
 // renderSamplesFooter shows the counts, the note under the last row, and the
 // batch buttons: Load next while the sorted matches go on past this batch,
-// First after the first. Logs that read downward end in a line of their own
-// instead.
+// First after the first. Logs that read downward have a line of their own
+// above and below instead.
 function renderSamplesFooter(result) {
   const off = result.offset || 0;
   const shown = result.rows.length;
@@ -2660,6 +2672,7 @@ function renderSamplesFooter(result) {
   drawLimit();
   if (readsDown()) {
     $("more").hidden = $("cut-note").hidden = true;
+    drawStartLine(result);
     drawEndLine(shown > 0);
     return;
   }
@@ -2677,12 +2690,87 @@ function renderSamplesFooter(result) {
     (result.truncated ? " Raise Rows or load the next batch to see more." : "");
 }
 
+// drawStartLine shows the line above logs that read downward while earlier
+// matches are left out: without it the text looks as if it began there.
+function drawStartLine(result) {
+  const n = result.remaining || 0;
+  $("start-line").hidden = !n;
+  if (!n) return;
+  const more = olderRequest(result, result.rows, result.asked.query.limit);
+  $("start-text").textContent = "▲ " + n.toLocaleString() + " earlier " + (n === 1 ? "line" : "lines") + " not shown" +
+    (more ? "" : ". " + MAX_ROWS.toLocaleString() + " rows shown; narrow the time range to see older ones");
+  $("start-older").hidden = !more;
+  if (more) $("start-older").textContent = "Load " + Math.min(more.limit, n).toLocaleString() + " older";
+  $("start-older").disabled = olderFor === result;
+  $("start-first").textContent = allTime(result.asked.query.range) ? "Go to the oldest line" : "Go to the start of the range";
+}
+
+// allTime reports whether range has no start.
+const allTime = (range) => !range.from || range.from === "all";
+
+// downQuery is the request of base, logs that read downward, for more of the
+// same: its columns, and its From as the time it resolved to, so that a
+// relative range moving on leaves out no row on show. To stays as asked: a row
+// whose clock runs ahead is past serve's now.
+function downQuery(base) {
+  const q = structuredClone(base.asked.query);
+  if (!allTime(q.range)) q.range.from = exactRange(q.range, base, "").from || q.range.from;
+  return Object.assign(q, { columns: base.columns.map((c) => c.path), fill: false });
+}
+
+// olderFor is the result that a Load older on its way is for.
+let olderFor = null;
+
+// loadOlder adds the matches before the oldest line above it, without moving
+// the text on show. A new query drops its answer.
+async function loadOlder() {
+  const base = lastResult;
+  if (!readsDown() || olderFor === base || branchCarried()) return;
+  const more = olderRequest(base, base.rows, base.asked.query.limit);
+  if (!more) return;
+  const q0 = querySeq;
+  const l0 = listSeq;
+  const mine = ++moreSeq;
+  const live = () => q0 === querySeq && l0 === listSeq && mine === moreSeq && lastResult === base;
+  olderFor = base;
+  $("start-older").disabled = true;
+  try {
+    const res = await api("POST", "/api/query", Object.assign(downQuery(base), more));
+    if (!live()) return;
+    clearError();
+    const at = base.columns.map((c) => res.columns.findIndex((x) => x.path === c.path));
+    for (const row of res.rows) row.cells = at.map((i) => row.cells[i] || { v: null });
+    keepPlace(firstVisibleRow() || $("body").firstElementChild, () => {
+      appendRows(res.rows, base.columns, $("body").firstElementChild);
+      base.rows = res.rows.concat(base.rows);
+      base.remaining = res.remaining || 0;
+      renderSamplesFooter(base);
+      applyWidths();
+    });
+  } catch (err) {
+    if (live()) showError(err.message);
+  } finally {
+    if (olderFor === base) {
+      olderFor = null;
+      if (lastResult === base) $("start-older").disabled = false;
+    }
+  }
+}
+
+// goToStart shows the range from its oldest match on, as a history entry of
+// its own.
+function goToStart() {
+  pushEntry();
+  state.sort = orderChoices("samples", "log").find((c) => c.value === "oldest").sort;
+  runQuery();
+}
+
 // drawEndLine shows the line under logs that read downward, so that a still
 // list isn't taken for a quiet app.
 function drawEndLine(shown) {
   $("end-line").hidden = !shown;
   const { toNow } = lastResult.asked;
-  const t = new Date();
+  const t = lastResult.asked.at = lastResult.asked.at || new Date(); // Load older brings nothing newer
   $("end-text").textContent = toNow
     ? "newest as of " + pad(t.getHours()) + ":" + pad(t.getMinutes()) + ":" + pad(t.getSeconds())
     : "end of the range";
@@ -2747,6 +2835,8 @@ function wireLimit() {
   input.addEventListener("input", () => markPending());
   $("more-btn").addEventListener("click", () => loadBatch(true));
   $("more-first").addEventListener("click", () => loadBatch(false));
+  $("start-older").addEventListener("click", loadOlder);
+  $("start-first").addEventListener("click", goToStart);
 }
 
 // colName is a column's shown name: its label, else its heading (headings). The
@@ -3380,7 +3470,7 @@ async function runResultsIn(run) {
     const sent = JSON.stringify(request(state));
     const key = resultKey();
     const now = asked();
-    const result = await api("POST", "/api/query", withKeep(request(state)));
+    const result = await api("POST", "/api/query", now.query);
     if (mine !== querySeq) return; // a newer query superseded this one
     if (key !== resultKey()) return runResults(); // the focus changed meanwhile (loadLists adopted one)
     clearError();

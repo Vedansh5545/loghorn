@@ -10,8 +10,8 @@ that do not come from its own origin. The unix socket is reachable only by you
 
 ## The records
 
-It shows the records in a table, newest first, with typed filters, a time range and
-text search, and lists favorites — saved queries, each with its count in the range. Fields get types by inference (int, float, bool, string, timestamp,
+It shows the records in a table (logs reading downward to the newest, spans newest
+first), with typed filters, a time range and text search, and lists favorites — saved queries, each with its count in the range. Fields get types by inference (int, float, bool, string, timestamp,
 duration); a value that does not fit its type is shown raw and flagged, and is
 left out of comparisons. `serve` loads the stored days when it starts.
 
@@ -41,6 +41,7 @@ its own row and the other filters keep working). Three modes share it:
   `httpRequest.status`); *restore defaults* brings back the default
   columns. Drag a header's edge to set its width, which is saved in the
   schema too; double-click the edge to return to the natural width.
+  See [The order of the rows](#the-order-of-the-rows).
 - **Table** — one row per group. *Group by* takes one or more fields (records
   with an empty or bad value group as `(empty)`); *Metrics* always includes
   `count` and adds `sum`, `avg`, `min`, `max`, `p50`, `p95` or `p99` of a
@@ -57,6 +58,28 @@ its own row and the other filters keep working). Three modes share it:
   for each group's value in a bucket.
 
 The [URL](#page-urls) carries the query, and a favorite saves the mode with it.
+
+### The order of the rows
+
+In Samples, logs read downward as a text file does: the newest matches, oldest first,
+opened at the last line. Under it stands when it was the newest (with **Refresh** and
+**▶ Live**), or that the range ends there. With *timestamp* chosen, ORDER offers three
+orders for logs:
+
+- **latest, reading down** — the default.
+- **newest first** — from the newest match back.
+- **oldest first** — from the first match in the range on.
+
+The last two open at the top, with **Load next** below the rows, and so does an order by
+any other field. Spans are newest first unless you choose otherwise.
+
+LIMIT is 2,500 rows for logs in Samples and 100 everywhere else, unless you set it, and
+at most 10,000. While earlier matches are left out, a row above the first line says how
+many. **Load 2,500 older** there adds that many above without moving the text you are
+reading (as many as LIMIT, up to 10,000 rows in all; narrow the time range to see older
+ones), and **Go to the start of the range** (**Go to the oldest line** with no From)
+shows it oldest first from its first match; Back returns. Copying the table copies every
+loaded row, in the order shown.
 
 ## Live view
 

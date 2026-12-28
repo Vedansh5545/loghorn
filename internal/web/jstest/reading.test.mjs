@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { defaultLimit, isReading, orderChoices } from "../static/reading.js";
+import { defaultLimit, isReading, olderRequest, orderChoices, shownRequest } from "../static/reading.js";
 
 test("the default limit is 2500 for logs in Samples only", () => {
   assert.equal(defaultLimit("samples", "log"), 2500);
@@ -25,4 +25,18 @@ test("ORDER offers three time orders for logs in Samples only", () => {
   ]);
   assert.deepEqual(orderChoices("samples", "otel"), []);
   assert.deepEqual(orderChoices("heatmap", "log"), []);
+});
+
+test("older rows are asked for from the oldest one, up to 10,000 in all", () => {
+  const rows = [{ seq: 3 }, { seq: 4 }, { seq: 9 }]; // oldest first
+  assert.deepEqual(olderRequest({ remaining: 50 }, rows, 2500), { cursor: { seq: 3 }, limit: 2500 });
+  assert.equal(olderRequest({ remaining: 0 }, rows, 2500), null);
+  const many = Array.from({ length: 9000 }, (_, i) => ({ seq: i + 1 }));
+  assert.deepEqual(olderRequest({ remaining: 50 }, many, 2500), { cursor: { seq: 1 }, limit: 1000 });
+  assert.equal(olderRequest({ remaining: 50 }, many.concat(many).slice(0, 10000), 2500), null);
+});
+
+test("the rows on show are asked for from the newest one, itself included", () => {
+  const rows = [{ seq: 3 }, { seq: 4 }, { seq: 9 }];
+  assert.deepEqual(shownRequest(rows), { cursor: { seq: 9, include: true }, limit: 3 });
 });
