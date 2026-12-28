@@ -593,6 +593,39 @@ test("a refused query stops the feed, says so and keeps the lines", async () => 
   assert.equal(s.feed.buffer.length, 11);
 });
 
+test("after a refused query goBack goes on with the one before it", async () => {
+  const s = setup({ records: recs(1001, 31000) });
+  s.feed.open({ filters: ["old"] }, ["a"]);
+  await s.flush(); // the first answer; the older lines are still to come
+  const n = s.feed.buffer.length;
+  s.changes.length = 0;
+  s.serve.fail = Object.assign(new Error("bad filter"), { status: 400, data: { filter: 0 } });
+  s.feed.open({ filters: ["bad"] }, ["a"]);
+  s.feed.open({ filters: ["worse"] }, ["a"]); // before the first is answered
+  await s.tick(1000);
+  assert.equal(s.feed.status().state, "stopped");
+  s.serve.fail = null;
+  s.requests.length = 0;
+  assert.equal(s.feed.goBack(), true);
+  s.push(2);
+  await s.tick(5000);
+  assert.ok(s.requests.every((r) => r.query.filters[0] === "old"));
+  assert.ok(s.changes.every((c) => !c.replaced), "the lines were not loaded again");
+  assert.equal(n, 1000);
+  assert.equal(s.feed.buffer.length, 30002);
+  assert.ok(contiguous(ids(s.feed)));
+  assert.equal(s.feed.status().state, "live");
+  assert.equal(s.feed.goBack(), false);
+});
+
+test("goBack has nothing to go back to when the first query is refused", async () => {
+  const s = setup({ records: recs(1001, 1010) });
+  s.serve.fail = Object.assign(new Error("bad filter"), { status: 400, data: { filter: 0 } });
+  s.feed.open({}, ["a"]);
+  await s.tick(1000);
+  assert.equal(s.feed.goBack(), false);
+});
+
 test("an empty store shows its first lines, and keeps its notices", async () => {
   const s = await opened({ records: [] });
   s.serve.skipped = 2;

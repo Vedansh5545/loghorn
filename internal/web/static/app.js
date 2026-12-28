@@ -11,7 +11,7 @@ import { DEFAULT_FAV, appLabel, exactRange, fillOn, headings, isModified, liveFr
 import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
-import { hideLive, initLive, layoutLive, liveEvents, liveValues, reformatLive, searchLive, setLiveColumns, showLive, stepLive } from "./live.js";
+import { hideLive, initLive, keepLive, layoutLive, liveEvents, liveValues, reformatLive, searchLive, setLiveColumns, showLive, stepLive } from "./live.js";
 import { KEYS, lastPlace, memory } from "./lastused.js";
 import { isBranchPath } from "./branches.js";
 import { placeUnder } from "./branchrow.js";
@@ -3119,12 +3119,13 @@ function runLive(key, back) {
   $("summary").textContent = "";
   const owners = filterOwners();
   const { source, app, filters } = state;
-  showLive(withFocus({ source, app, filters }), state.liveColumns, {
+  const query = withFocus({ source, app, filters });
+  showLive(query, state.liveColumns, {
     // The one form a URL has, so an entry come back to compares equal.
     key: formatPageURL({ ...currentPage(), fav: undefined, query: { source, filters, view: "live" } }),
     search: state.search,
     back,
-    onRefused: (err) => filterRefused(err, owners),
+    onRefused: (err) => filterRefused(err, owners, () => keepLive(query)),
   });
   drawLiveColumns();
 }
@@ -3146,6 +3147,7 @@ function drawLiveColumns() {
 async function runResultsIn(run) {
   const back = liveBack;
   liveBack = false;
+  if (rowsWait) syncFilters();
   dropClearedFav();
   syncFavHead();
   const mineResolve = ++resolveSeq;
@@ -3218,13 +3220,19 @@ function filterOwners() {
   }));
 }
 
+// rowsWait: state.filters is what Live's lines were selected by, not what the
+// rows say; the next run takes the rows.
+let rowsWait = false;
+
 // filterRefused takes a query the server refused for one of its filters
 // (the error names its place): the row shows the message and its filter is
 // dropped, then the query runs again without it unless the results on
 // screen are already that query's (a new filter refused). A filter is validated only
-// this way, inside the query itself, so an edit costs one query. It reports
+// this way, inside the query itself, so an edit costs one query. Live instead
+// keeps the lines it had: keep goes on with them and returns their filters,
+// which stay the state's; rows that differ from them wait for Apply. It reports
 // whether err was such a refusal of a row still as it was sent.
-function filterRefused(err, owners) {
+function filterRefused(err, owners, keep) {
   const d = err && err.data;
   if (!d || !Number.isInteger(d.filter)) return false;
   const o = owners[d.filter];
@@ -3233,7 +3241,14 @@ function filterRefused(err, owners) {
   who.t.filter = null;
   syncFilters();
   setTripleError(who.t, d.error || err.detail);
-  if (!inLive() && JSON.stringify(request(state)) === shownRequest) saveURL();
+  const held = keep && keep();
+  if (held) {
+    rowsWait = JSON.stringify(state.filters) !== JSON.stringify(held);
+    state.filters = held;
+    if (rowsWait) markPending();
+    saveURL();
+    syncFavHead();
+  } else if (!inLive() && JSON.stringify(request(state)) === shownRequest) saveURL();
   else runQuery();
   return true;
 }
@@ -3645,6 +3660,7 @@ function clearTriples() {
 // filter, with its accepted alternatives as its or list. A group whose main
 // row isn't accepted stays out.
 function syncFilters() {
+  rowsWait = false;
   state.filters = triples.filter((t) => t.filter).map((t) => {
     const or = t.alts.filter((a) => a.filter).map((a) => a.filter);
     return or.length ? { ...t.filter, or } : t.filter;
@@ -3654,6 +3670,7 @@ function syncFilters() {
 // rebuildTriples redraws the rows from state.filters; call it once the
 // schema is loaded.
 function rebuildTriples() {
+  rowsWait = false;
   triples = state.filters.map((f) => {
     const t = newTriple(f);
     t.alts = (Array.isArray(f.or) ? f.or : []).map((a) => Object.assign(newTriple(a), { parent: t }));

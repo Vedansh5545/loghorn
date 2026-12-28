@@ -35,6 +35,7 @@ const skippedText = (n) => `serve skipped ${n.toLocaleString("en-US")} records`;
 export function createFeed({ post, format, changed, now, later, place, limits }) {
   const buffer = new LineBuffer([], limits);
   let query = null;
+  let kept = null; // what open left, until its first answer: see goBack
   let paused = false, reason = "";
   let closed = false; // out of view: no requests
   let stopped = false; // serve refused the query
@@ -264,7 +265,7 @@ export function createFeed({ post, format, changed, now, later, place, limits })
     const res = await ask({ limit: FIRST }, signal);
     if (signal.aborted) return false;
     const lines = linesOf(res);
-    load = null;
+    load = kept = null;
     after = res.written;
     instance = res.instance;
     catching = false;
@@ -582,6 +583,8 @@ export function createFeed({ post, format, changed, now, later, place, limits })
     // stay until the first answer, and for good when serve refuses q.
     open(q, columns) {
       halt();
+      // Until an open is answered, the lines are still the query's before it.
+      if (query && !load?.fresh) kept = { query, load, older, stale };
       query = q;
       closed = stopped = paused = false;
       waiting = skips = 0;
@@ -589,6 +592,21 @@ export function createFeed({ post, format, changed, now, later, place, limits })
       if (useColumns(columns)) research();
       reload({ fresh: true });
       tell({ rows: true });
+    },
+    // goBack goes on with the query that the lines held belong to, after serve
+    // refused open's: nothing of it has changed since. It reports whether
+    // there is one.
+    goBack() {
+      if (!stopped || !kept) return false;
+      const was = kept;
+      kept = null;
+      ({ query, load, older } = was);
+      stopped = false;
+      behind = catching = true;
+      if (was.stale) reload({ restart: true });
+      else go();
+      tell();
+      return true;
     },
     // close stops every request and keeps the lines; onVisible or resume goes on.
     close() {

@@ -19,7 +19,9 @@ let list = null;
 let split = null;
 
 let shown = false; // the view is on show
-let shownKey = ""; // the query the lines belong to
+let shownKey = ""; // the query the lines belong to, or are to belong to
+let asked = null; // the last query opened: { query, key }
+let followed = null; // the one the lines held are of
 let refused = null; // what takes a refused query (showLive)
 let find = false; // Find: every line shows; else Filter: the matches alone
 let current = 0; // the id of the match stepped to, 0 for none
@@ -106,6 +108,7 @@ export function showLive(query, paths, { key, search, back, onRefused }) {
     feed.onVisible();
   } else {
     shownKey = key;
+    asked = { query, key };
     closeLine();
     searchLive(search);
     away = false;
@@ -113,6 +116,17 @@ export function showLive(query, paths, { key, search, back, onRefused }) {
   }
   layoutLive();
   drawStatus();
+}
+
+// keepLive goes on with the lines held, after serve refused query for a filter,
+// and returns the filters they were selected by. It returns null when query was
+// for another place (app, mode, focus), whose lines these are not.
+export function keepLive(query) {
+  const place = (q) => JSON.stringify({ ...q, filters: null });
+  if (!followed || place(followed.query) !== place(query) || !feed.goBack()) return null;
+  asked = followed;
+  shownKey = followed.key;
+  return followed.query.filters;
 }
 
 // hideLive stops the requests; the lines and the place stay, paused, for a
@@ -153,6 +167,7 @@ function line(row) {
 function changed(what) {
   if (what.shifted) list.shift(what.shifted);
   if (what.replaced) {
+    followed = asked;
     current = 0;
     d.clearError();
   }
