@@ -1,6 +1,6 @@
 # Logs read downward in Samples: design
 
-Date: 2026-12-28. Status: draft, waiting for the user's approval.
+Date: 2026-12-28. Status: approved by the user 2026-12-28.
 
 "User" marks what the user decided. "Call" marks a choice made in writing
 this up, open to correction.
@@ -45,7 +45,7 @@ they aren't fetched at all.
 ## The screen
 
 ```text
-        ▲ Load 100 older                                  4,312 of 90,551 match
+        ▲ Load 2,500 older                                 4,312 of 90,551 match
  timestamp     severity  message
  11:42:07.113  INFO      request started
  11:42:07.342  WARN      retrying connection
@@ -72,6 +72,24 @@ they aren't fetched at all.
 - Any other sort field, and "newest first" and "oldest first", work as now:
   they open at the top, with Load next and First below.
 - With a fixed From and To, the default opens at the end of the range.
+
+### LIMIT
+
+- With no LIMIT chosen, Samples of logs shows 2,500 rows (user). Load older
+  adds as many at a time. The most that can be typed stays 10,000.
+- Spans, Table, Graph and the Heatmap's list keep 100: LIMIT is also how many
+  groups Table and Graph show.
+- Call: the page sends its default with the query. `loghorn query <url>` still
+  prints 100 rows for a link that sets no LIMIT, so a terminal or an LLM isn't
+  handed 2,500.
+- First, as a commit of its own: `applyWidths` (`app.js`) must stop costing the
+  square of the row count. It adds the `fixed` class to the table with every
+  row in place, and Chrome then spends 0.9 s on styles for 1,500 rows and 40 s
+  for 10,000. With the rows out of the table during that switch, the whole
+  query took 0.3 s for 1,500 rows, 0.9 s for 5,000 and 1.8 s for 10,000,
+  against 1.1 s, 11 s and 42 s (headless Chrome, 2026-12-28, 8 columns, lines
+  of about 800 bytes). Taking the rows out must not lose the scroll position,
+  an open detail or a text selection; if it does, find another way.
 
 ### Place
 
@@ -118,6 +136,8 @@ An export format fetched from serve (`fetchExport`) must match that too.
 - Server: loading older repeats and misses nothing across equal times, untimed
   records, and records arriving between two loads; it still reads only the
   archives it needs (`TestPageQueriesPushTimeDown`).
+- Speed, in headless Chrome: 2,500 rows of 8 columns show within 500 ms of
+  Apply, and four times the rows take no more than about five times as long.
 - Browser, wide and narrow: opens at the bottom; Load older doesn't move the
   text, with wrapped rows and an open detail; Refresh keeps the place.
 
