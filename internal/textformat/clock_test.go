@@ -76,3 +76,33 @@ func TestResolveClockChange(t *testing.T) {
 		}
 	}
 }
+
+// In the hour a clock change repeats, a line takes the latest of the two
+// instants that its reference allows, never the year or day before.
+func TestResolveRepeatedTime(t *testing.T) {
+	for _, tc := range []struct {
+		zone       string
+		month, day int
+		hour       int
+		first      time.Time // the first 30 minutes past the repeated hour
+	}{
+		{"Europe/Berlin", 10, 25, 2, time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC)},
+		{"Australia/Sydney", 4, 5, 2, time.Date(2026, 4, 4, 15, 30, 0, 0, time.UTC)},
+		{"America/Los_Angeles", 11, 1, 1, time.Date(2026, 11, 1, 8, 30, 0, 0, time.UTC)},
+	} {
+		loc, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		timeOnly := Clock{Hour: tc.hour, Min: 30, Set: true}
+		yearless := timeOnly
+		yearless.Month, yearless.Day = tc.month, tc.day
+		for _, want := range []time.Time{tc.first, tc.first.Add(time.Hour)} {
+			for _, c := range []Clock{timeOnly, yearless} {
+				if got := c.Resolve(Reference{Time: want}, loc); !got.Equal(want) {
+					t.Errorf("%s, %+v at %v: got %v", tc.zone, c, want.In(loc), got)
+				}
+			}
+		}
+	}
+}

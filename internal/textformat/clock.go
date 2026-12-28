@@ -47,7 +47,7 @@ func (c Clock) Resolve(ref Reference, loc *time.Location) time.Time {
 			if !dateExists(year, c.Month, c.Day) {
 				continue
 			}
-			if t := c.at(year, c.Month, c.Day, loc); !t.After(limit) {
+			if t, ok := c.notAfter(year, c.Month, c.Day, loc, limit); ok {
 				return t
 			}
 		}
@@ -55,7 +55,7 @@ func (c Clock) Resolve(ref Reference, loc *time.Location) time.Time {
 	}
 	for back := -1; back <= 2; back++ {
 		y, m, d := near.Date()
-		if t := c.at(y, int(m), d-back, loc); !t.After(limit) {
+		if t, ok := c.notAfter(y, int(m), d-back, loc, limit); ok {
 			return t
 		}
 	}
@@ -66,6 +66,27 @@ func (c Clock) Resolve(ref Reference, loc *time.Location) time.Time {
 // or repeats gives the time time.Date picks.
 func (c Clock) at(year, month, day int, loc *time.Location) time.Time {
 	return time.Date(year, time.Month(month), day, c.Hour, c.Min, c.Sec, c.Nsec, loc)
+}
+
+// notAfter is the latest instant, no later than limit, at which loc's clocks
+// show c's time of day on a date. A repeated time has two, and time.Date
+// returns only one of them.
+func (c Clock) notAfter(year, month, day int, loc *time.Location, limit time.Time) (time.Time, bool) {
+	t := c.at(year, month, day, loc)
+	var best time.Time
+	if !t.After(limit) {
+		best = t
+	}
+	_, offset := t.Zone()
+	for _, probe := range []time.Duration{-12 * time.Hour, 12 * time.Hour} {
+		_, other := t.Add(probe).Zone()
+		u := t.Add(time.Duration(offset-other) * time.Second)
+		if u.Day() == t.Day() && u.Hour() == t.Hour() && u.Minute() == t.Minute() &&
+			!u.After(limit) && (best.IsZero() || u.After(best)) {
+			best = u
+		}
+	}
+	return best, !best.IsZero()
 }
 
 // dateExists reports whether the calendar has the date.
