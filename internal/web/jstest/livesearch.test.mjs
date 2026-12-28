@@ -169,3 +169,12 @@ test("added, dropped and prepended agree with a fresh pass", () => {
     }
   }
 });
+
+test("before counts the matches above a line", () => {
+  const b = new LineBuffer(["a"]);
+  b.append([line(1, "x"), line(2, "hit"), line(3, "x"), line(4, "hit")]);
+  const s = new LineSearch(b);
+  s.set("hit");
+  drain(s);
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => s.before(i)), [0, 0, 1, 1, 2]);
+});

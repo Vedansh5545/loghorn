@@ -2,7 +2,7 @@
 // literally and ignoring case. No DOM and no globals.
 
 // lowerBound is the index of the first of a that is at least v.
-function lowerBound(a, v) {
+export function lowerBound(a, v) {
   let lo = 0, hi = a.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
@@ -100,6 +100,11 @@ export class LineSearch {
   matches(i) {
     const at = i + this.#base;
     return this.#matches[lowerBound(this.#matches, at)] === at;
+  }
+
+  // before is how many matches lie before buffer index i.
+  before(i) {
+    return lowerBound(this.#matches, i + this.#base);
   }
 
   // nth is the buffer index of the kth match, or -1.
