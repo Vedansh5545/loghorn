@@ -99,10 +99,6 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 	// it: a dotted key sorts after the nested spelling of its path, so it wins,
 	// and the fields computed below win over the line's. The others get their
 	// names at the end.
-	type lostValue struct {
-		path string
-		v    any
-	}
 	var lost []lostValue
 	set := func(path string, v any) {
 		if old, ok := fields[path]; ok {

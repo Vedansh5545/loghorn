@@ -97,6 +97,12 @@ func flowMap(prefix string, n int) string {
 // TestYAMLKeyPairsBounded: yaml.v3 compares every two keys of a mapping, so
 // 60,000 keys took seconds. A document with too many pairs is stored as text.
 func TestYAMLKeyPairsBounded(t *testing.T) {
+	// Aliases as keys: short to write, compared by the text they stand for.
+	var anchors, aliases strings.Builder
+	for i := range 3000 {
+		fmt.Fprintf(&anchors, "&a%d %s%05d,", i, strings.Repeat("p", 900), i)
+		fmt.Fprintf(&aliases, "*a%d : 1,", i)
+	}
 	for name, doc := range map[string]string{
 		"one map":    "m: " + flowMap("k", 10_000),
 		"root":       strings.NewReplacer("{", "", ",", "\n", "}", "").Replace(flowMap("k", 10_000)),
@@ -104,6 +110,7 @@ func TestYAMLKeyPairsBounded(t *testing.T) {
 		"aliases":    "a: &a " + flowMap("k", 6000) + "\nb: [*a, *a]",
 		"merges":     "a: &a " + flowMap("k", 6000) + "\nb: {<<: *a}\nc: {<<: [*a]}",
 		"long keys":  "m: " + flowMap(strings.Repeat("p", 900), 3000),
+		"alias keys": "l: [" + anchors.String() + "]\nm: {" + aliases.String() + "}",
 		"equal keys": "m: {" + strings.Repeat("k: ,", 3000) + "}",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -127,6 +134,27 @@ func TestYAMLListAsKey(t *testing.T) {
 		raw := "---\n" + doc
 		if r, _ := norm(t, raw, auto); r.Fields["message"] != raw {
 			t.Errorf("%q: fields = %v", raw, r.Fields)
+		}
+	}
+}
+
+// TestYAMLKeysAreText: a key that is no string is its text at any depth, and
+// making it one leaves alone what shares its node, or a merge.
+func TestYAMLKeysAreText(t *testing.T) {
+	for doc, want := range map[string]map[string]any{
+		"m: {&k 1: a}\nn: *k":                    {"m.1": "a", "n": json.Number("1")},
+		"n: &k 1\nm: {*k : a}":                   {"m.1": "a", "n": json.Number("1")},
+		"a: &a {1: x, 2: y}\nm: {<<: *a, 1: z}":  {"a.1": "x", "a.2": "y", "m.1": "z", "m.2": "y"},
+		"a: &a {1: x}\nm: {<<: [*a], 0x1: z}":    {"a.1": "x", "m.1": "x", "m.0x1": "z"},
+		"m: {\"<<\": {1: x}}":                    {"m.<<.1": "x"},
+		"m: {!!binary QUJD: 1}":                  {"m.ABC": json.Number("1")},
+		"m: {1: {true: {~: a}}}":                 {"m.1.true.~": "a"},
+		"labels: {1: a}\njsonPayload: {2: b}":    {"labels.1": "a", "2": "b"},
+		"timestamp: 2026-12-01T00:00:00Z\nm: &m": {"timestamp": "2026-12-01T00:00:00Z", "m": nil},
+	} {
+		r, ok := norm(t, "---\n"+doc, auto)
+		if !ok || !reflect.DeepEqual(r.Fields, want) {
+			t.Errorf("%s:\n got %v\nwant %v", doc, r.Fields, want)
 		}
 	}
 }

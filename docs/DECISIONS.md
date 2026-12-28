@@ -1257,6 +1257,8 @@ or has not yet answered.
   (`DecodeYAML`, `internal/adapter/yamlentry.go`), as is one that needs
   over 32 million key comparisons, or has a key twice (by its
   text) or one that isn't a scalar.
+  Every other key is its text, whatever its type: `1` and `0x1` are two
+  fields, as they are at the top of a document.
 - **Why:** A 73 KB line with one 10 KB name over 5,000 numbers made 50 MB of
   field names, growing with the square of the line. Job logs and artifacts
   are written by whoever opens a pull request. The limit is in the normalizer,
