@@ -1291,9 +1291,12 @@ or has not yet answered.
   hand-written scanners, chosen for each line by its first bytes
   (`internal/textformat`). A line that fits none stays plain text. A date
   with no year is within the past 12 months: the latest such date no more than
-  a minute after the reference (arrival, or the file's modification time), so
-  in January a November line is last year's. Spring Boot's process ID is
-  `pid`, not `process.pid`.
+  14 hours after the reference (arrival, or the file's modification time), so
+  in January a November line is last year's. The 14 hours (Claude) are the
+  largest difference from UTC, which containers print: with a minute, a live
+  line read west of UTC was dated a year ago. Spring Boot's process ID is
+  `pid`, not `process.pid`. `run -notify` ignores the time a text line prints,
+  which may be in whole seconds or another zone.
 - **Why:** A record is rebuilt from its line alone, and one stream may mix the
   formats of several programs. A `process.pid` column starts pid sessions,
   which would split a run's instance in two.

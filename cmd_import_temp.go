@@ -404,7 +404,7 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 		if !found.Empty() {
 			src = found
 		}
-		fi, err := os.Stat(o.src.value)
+		fi, err := f.Stat()
 		if err != nil {
 			fmt.Fprintln(env.stderr, "loghorn:", err)
 			return load, 1

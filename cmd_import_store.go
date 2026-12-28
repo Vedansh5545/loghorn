@@ -80,7 +80,7 @@ func storeLog(o importOpts, path string, sess sock.Session, cfg config.Config, e
 		if !src.Empty() {
 			return storeTelemetry(src, o, path, sess, cfg, env)
 		}
-		fi, err := os.Stat(o.src.value)
+		fi, err := f.Stat()
 		if err != nil {
 			fmt.Fprintln(env.stderr, "loghorn:", err)
 			return 1

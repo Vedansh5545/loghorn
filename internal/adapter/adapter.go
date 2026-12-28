@@ -74,14 +74,14 @@ func (p *Parser) ParseLine(line []byte) entry.Entry {
 // stored record, whose line lost its prefix when it was stored, so none is
 // looked for.
 func (p *Parser) ParseLineAt(line []byte, ref textformat.Reference) entry.Entry {
-	if ref.Exact {
-		// No prefix: what looks like one is the line's own text.
-	} else if rest, ts, ok := StripActionsPrefix(line); ok && p.logEntry.Detect(rest) {
-		if e, err := p.logEntry.Parse(rest); err == nil {
-			if e.Timestamp.IsZero() {
-				e.Timestamp = ts
+	if !ref.Exact {
+		if rest, ts, ok := StripActionsPrefix(line); ok && p.logEntry.Detect(rest) {
+			if e, err := p.logEntry.Parse(rest); err == nil {
+				if e.Timestamp.IsZero() {
+					e.Timestamp = ts
+				}
+				return e
 			}
-			return e
 		}
 	}
 	switch {

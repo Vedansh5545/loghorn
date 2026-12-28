@@ -215,7 +215,9 @@ running; never start it). To investigate a bug or a slow request:
 ## Reference
 
 loghorn reads GCP `LogEntry` JSON, gcloud's YAML and JSON output, OpenTelemetry
-logs and traces, and plain text, deciding per stream which it is.
+logs and traces, and plain text, deciding per stream which it is. A text line
+in a common format (glog/klog, logfmt, Java's console defaults) is read into
+fields, whatever the lines around it are.
 
 
 <!-- loghorn help -->

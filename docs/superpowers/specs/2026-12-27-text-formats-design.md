@@ -100,8 +100,11 @@ resolved in local time against a reference:
 - **No year** (glog): the user's rule: the date is within the past 12 months. In
   January, a November line is last year's.
 - **No date** (Logback, Log4j 2): the same idea within the past day.
-- Both take the latest matching time that is no more than one minute after the
-  reference; the minute allows for clocks that differ.
+- Without a date, the latest matching time is no more than one minute after the
+  reference; the minute allows for clocks that differ. Without a year, it is no
+  more than 14 hours after it, the largest difference from UTC: a line names no
+  zone, and containers print UTC, so on a machine west of UTC a live line is
+  ahead of its arrival. With a minute it would be dated a year ago.
 - **Date but no zone:** local time, with no reference needed.
 
 | Input | Reference |
@@ -115,8 +118,17 @@ With no reference, a line that needs one has no time of its own and inherits
 one, as plain text does today. Taking the stored time as it is keeps a rebuild
 right after a change of time zone.
 
-Known limit: a time-only file that covers several days puts every line within
-a day of the file's modification time.
+Known limits:
+
+- A time-only file that covers several days puts every line within a day of the
+  file's modification time.
+- A line printed in another zone, and not saying so, is off by the difference
+  between the zones; one with only a time of day may be off by up to a day.
+- A line without a year that is within 14 hours of a full year old is dated this
+  year.
+
+`run -notify` skips errors whose own time is old. It doesn't apply that to a text
+line, whose printed time may be in whole seconds or in another zone.
 
 ### Traces
 

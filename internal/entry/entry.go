@@ -91,7 +91,7 @@ type Entry struct {
 	CorrelationID string // first of trace/requestId/…; captured in v0, correlated view is v1
 	JSON          map[string]any
 	Text          map[string]any
-	Unprefixed    bool // raw text: Raw has no GitHub Actions prefix, though it may start like one
+	Unprefixed    bool // raw text: Raw has no GitHub Actions prefix, so none may be looked for or cut, even if it starts like one
 	Malformed     bool
 	Important     bool
 }

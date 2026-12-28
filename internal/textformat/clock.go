@@ -6,6 +6,11 @@ import "time"
 // of the program and of the reference may differ.
 const slack = time.Minute
 
+// zoneSlack is the same for a date without a year, which a program may print
+// in another zone, as containers print UTC. It is the largest difference
+// from UTC: such a line is then some hours off, not a year.
+const zoneSlack = 14 * time.Hour
+
 // Clock is the time a line prints, as far as it says.
 type Clock struct {
 	Year, Month, Day     int // 0 = the line doesn't say
@@ -16,9 +21,9 @@ type Clock struct {
 
 // Resolve completes c. A date with a zone is the line's own time. Anything
 // less takes an exact reference as it is. Otherwise it is read in loc (or
-// its own zone): without a year or without a date, as the latest such time
-// no more than a minute after the reference. It is zero when that can't be
-// known.
+// its own zone): without a year, as the latest such time no more than
+// zoneSlack after the reference, and without a date, no more than slack
+// after it. It is zero when that can't be known.
 func (c Clock) Resolve(ref Reference, loc *time.Location) time.Time {
 	if !c.Set {
 		return time.Time{}
@@ -47,8 +52,12 @@ func (c Clock) Resolve(ref Reference, loc *time.Location) time.Time {
 			if !dateExists(year, c.Month, c.Day) {
 				continue
 			}
-			if t, ok := c.notAfter(year, c.Month, c.Day, loc, limit); ok {
-				return t
+			// Of a repeated time's two instants, the one that needs no
+			// zoneSlack comes first.
+			for _, limit := range []time.Time{limit, near.Add(zoneSlack)} {
+				if t, ok := c.notAfter(year, c.Month, c.Day, loc, limit); ok {
+					return t
+				}
 			}
 		}
 		return time.Time{}

@@ -340,7 +340,9 @@ func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 
 // Rebuild is the record a stored row stands for: its line normalized again,
 // with the row's id, time and app key, and its stored run id (runIDSQL; ""
-// for none) when the line doesn't give one. A zero t means no time. A line
+// for none) when the line doesn't give one. A zero t means no time. Unless
+// inherited, t is also what a time the line prints only in part, or without
+// a zone, resolves to, so that the record equals the one first stored. A line
 // that no longer normalizes, or normalizes as another source (the input
 // config changed, or a record made by hand), keeps the row's source with no
 // fields but the run id.
