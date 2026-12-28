@@ -48,11 +48,12 @@ const (
 	pythonEnded           // after the exception line; blanks held in tail
 	pythonChain           // after a chaining sentence, before the next Traceback
 	inGo                  // Go panic; blanks held in tail
+	inNative              // C++ stack printed by glog
 )
 
 // Joiner joins the lines of a plain-text stack trace (Python, Java/JVM,
-// Node, Go, glog's fatal stacks) into one record. Other records pass through one by one, in
-// order. See docs/superpowers/specs/2026-12-03-multiline-join-design.md.
+// Node, Go, glog's fatal and C++ stacks) into one record. Other records pass
+// through one by one, in order. See docs/superpowers/specs/2026-12-03-multiline-join-design.md.
 type Joiner struct {
 	mu     sync.Mutex
 	emit   func(rec []byte)
@@ -227,6 +228,12 @@ func (j *Joiner) line(rec, k []byte) {
 			j.extend(j.takeTail(rec)...)
 			return
 		}
+	case inNative:
+		// A signal's stack too: a failed check aborts once it has printed its own.
+		if n := textformat.Native(k); n != textformat.NotNative && n != textformat.NativeCheck {
+			j.extend(rec)
+			return
+		}
 	}
 	if j.state != idle {
 		// Not a continuation: end the trace, then replay the held
@@ -243,7 +250,23 @@ func (j *Joiner) line(rec, k []byte) {
 
 // idleLine handles a line when no trace is being built.
 func (j *Joiner) idleLine(rec, k []byte) {
-	switch {
+	switch native := textformat.Native(k); {
+	case native == textformat.NativeCheck:
+		// The fatal line's message may have a second line.
+		if n := len(j.held); n == 2 && !j.fatalAt(1) && j.fatalAt(0) {
+			lead := j.held
+			j.held = nil
+			j.state = inNative
+			j.extend(lead[0], lead[1], rec)
+			return
+		}
+		j.startTrace(inNative, rec)
+	case native == textformat.NativeSignal:
+		// A signal comes at any time: the line before it says nothing of it.
+		j.flushHeld()
+		j.startTrace(inNative, rec)
+	case native == textformat.NativeFrame:
+		j.startTrace(inNative, rec)
 	case bytes.Equal(k, pyTraceback):
 		j.startTrace(inPython, rec)
 	case isGoStart(k):
@@ -274,8 +297,11 @@ func (j *Joiner) idleLine(rec, k []byte) {
 // afterGlogFatal reports whether the newest held line is a glog fatal line,
 // whose stacks come with no "panic:" line before them.
 func (j *Joiner) afterGlogFatal() bool {
-	n := len(j.held)
-	return n > 0 && textformat.GlogFatal(joinKey(j.held[n-1]))
+	return j.fatalAt(len(j.held) - 1)
+}
+
+func (j *Joiner) fatalAt(i int) bool {
+	return i >= 0 && textformat.GlogFatal(joinKey(j.held[i]))
 }
 
 // startTrace begins a trace of state s from recs (the header, and for

@@ -59,7 +59,7 @@ configuration.
 | anything else | none: plain text, as today |
 
 Only the first line of a joined record is matched; the lines after it are
-appended to the message. logfmt needs the whole first line to be pairs, at
+appended to the message (a stack trace is not: D-074). logfmt needs the whole first line to be pairs, at
 least two of them, one a level, message or time key. JSON and YAML records are
 detected first, as today. A GitHub Actions prefix is removed before matching.
 
@@ -135,6 +135,9 @@ line, whose printed time may be in whole seconds or in another zone.
 The joiner already keeps a Java, Python or Go trace with the line before it.
 One rule is added: after a glog `F` line, `goroutine N [` starts a Go trace that
 takes that line as its first.
+
+Since D-074 the joiner also keeps glog's C++ stacks, and a trace's lines go to
+`exception.stacktrace` rather than the message.
 
 ### Cost
 

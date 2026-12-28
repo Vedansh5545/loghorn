@@ -69,7 +69,7 @@ func (p *Parser) ParseLine(line []byte) entry.Entry {
 // prefix in Raw.
 //
 // A raw text line in a format textformat knows gets its severity, time and
-// fields (Text). ref completes a time the line prints only in part; behind an
+// fields (Text), and a stack trace of several lines its exception.* fields. ref completes a time the line prints only in part; behind an
 // Actions prefix, the prefix's time does. An exact ref is the time of a
 // stored record, whose line lost its prefix when it was stored, so none is
 // looked for.
@@ -101,12 +101,25 @@ func (p *Parser) ParseLineAt(line []byte, ref textformat.Reference) entry.Entry 
 	return e
 }
 
+// unprefixRest is rec without the Actions prefix of each line after the
+// first: a joined record keeps them, also once it is stored.
+func unprefixRest(rec []byte) []byte {
+	if bytes.IndexByte(rec, '\n') < 0 {
+		return rec
+	}
+	lines := bytes.Split(rec, []byte("\n"))
+	for i, l := range lines[1:] {
+		lines[i+1], _, _ = StripActionsPrefix(l)
+	}
+	return bytes.Join(lines, []byte("\n"))
+}
+
 // text is the entry of a line that is neither JSON nor YAML.
 func (p *Parser) text(line []byte, ref textformat.Reference) entry.Entry {
 	e, _ := p.rawText.Parse(line)
 	// A plain-text record is stored without the blanks around it, and must
 	// read the same from there.
-	body := bytes.TrimSpace(line)
+	body := unprefixRest(bytes.TrimSpace(line))
 	e.Unprefixed = ref.Exact
 	// The whole line first: Spring Boot's time, in UTC, looks like a prefix.
 	r, ok := textformat.Parse(body)
@@ -115,8 +128,12 @@ func (p *Parser) text(line []byte, ref textformat.Reference) entry.Entry {
 	} else if !ref.Exact {
 		if rest, ts, cut := StripActionsPrefix(body); cut {
 			ref = textformat.Reference{Time: ts, Exact: true}
-			r, ok = textformat.Parse(bytes.TrimSpace(rest))
+			body = bytes.TrimSpace(rest)
+			r, ok = textformat.Parse(body)
 		}
+	}
+	if !ok {
+		r, ok = textformat.ParseStack(body)
 	}
 	if ok {
 		e.Severity = r.Severity

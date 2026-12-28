@@ -52,7 +52,12 @@ func TestJava(t *testing.T) {
 		{"15:59:01.123 [main] INFO com.example.App -- ", Record{entry.SevInfo, "", java("main"), at}},
 		{"15:59:01.123 [main] INFO com.example.App -", Record{entry.SevInfo, "", java("main"), at}},
 		{"15:59:01.123 [main] ERROR com.example.App - failed\njava.lang.IllegalStateException: no\n\tat com.example.App.run(App.java:5)",
-			Record{entry.SevError, "failed\njava.lang.IllegalStateException: no\n\tat com.example.App.run(App.java:5)", java("main"), at}},
+			Record{entry.SevError, "failed", func() map[string]any {
+				f := java("main")
+				f["exception.type"], f["exception.message"] = "java.lang.IllegalStateException", "no"
+				f["exception.stacktrace"] = "java.lang.IllegalStateException: no\n\tat com.example.App.run(App.java:5)"
+				return f
+			}(), at}},
 	} {
 		got, ok := Parse([]byte(tc.line))
 		if !ok || !reflect.DeepEqual(got, tc.want) {
