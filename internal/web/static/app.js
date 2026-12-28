@@ -2271,10 +2271,11 @@ function cellCopyText(td) {
 // "Copy buttons in the page"). Logs that read downward are asked for as
 // sent, not as the state is now: every loaded row, in the order shown.
 function shownQuery() {
-  const base = lastResult;
-  if (readsDown() && base.rows.length) return Object.assign(downQuery(base), shownRowsRequest(base.rows));
+  // lastResult is the last Samples result, also while a table shows groups.
+  const base = shownView === "samples" ? lastResult : null;
+  if (base && readsDown() && base.rows.length) return Object.assign(downQuery(base), shownRowsRequest(base.rows));
   const q = listQuery();
-  if (!base || (base.view && base.view !== "samples") || groupedList()) return q;
+  if (!base || q.view !== "samples") return q;
   delete q.reading; // an order picked but not applied
   if (base.offset) Object.assign(q, { columns: base.columns.map((c) => c.path), offset: base.offset });
   return q;
@@ -2330,6 +2331,9 @@ async function recheckStore() {
   }
 }
 
+// shownView is the view of the result that renderResult showed last.
+let shownView = "";
+
 // downShown: the last result shown read downward (readsDown).
 let downShown = false;
 
@@ -2337,6 +2341,7 @@ let downShown = false;
 function renderResult(result, place) {
   if (storeEmpty(session)) recheckStore();
   const view = result.view || "samples";
+  shownView = view;
   $("more").hidden = true; // render shows it for a samples batch that has more
   $("cut-note").hidden = true; // shown when Top or Rows left rows out
   $("start-line").hidden = $("end-line").hidden = true; // render shows them for logs that read downward
