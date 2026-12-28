@@ -17,8 +17,9 @@ function cutAt(s, n) {
 }
 
 // cellText is s as one line of inert text, at most MAX_CELL characters and then
-// "…". The cut is decided from s as it came: serve marks a cut cell only by
-// sending one character too many, which collapsing CRLF could hide.
+// "…". A tab, which indents stack traces, becomes one space. The cut is decided
+// from s as it came: serve marks a cut cell only by sending one character too
+// many, which collapsing CRLF could hide.
 export function cellText(s) {
   let tail = "";
   if (s.length > MAX_CELL) {
@@ -28,7 +29,7 @@ export function cellText(s) {
       tail = "…";
     }
   }
-  return s.replace(UNSAFE, (m) => (BREAK.test(m) ? "⏎" : "\ufffd")) + tail;
+  return s.replace(UNSAFE, (m) => (m === "\t" ? " " : BREAK.test(m) ? "⏎" : "\ufffd")) + tail;
 }
 
 const WIDE = /[^\x00-\xff]/;

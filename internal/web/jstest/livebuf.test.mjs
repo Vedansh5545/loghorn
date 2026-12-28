@@ -209,9 +209,14 @@ test("cellText shows line breaks as a mark", () => {
   assert.equal(cellText("a\u2028b\u2029c"), "a⏎b⏎c");
 });
 
+test("cellText shows a tab as one space, as in a stack trace", () => {
+  assert.equal(cellText("a\n\tat b"), "a⏎ at b");
+  assert.equal(cellText("\t".repeat(2049)), " ".repeat(2048) + "…");
+});
+
 test("cellText makes control characters and bidi marks inert", () => {
   assert.equal(cellText("\u001b[31m"), "\ufffd[31m");
-  assert.equal(cellText("a\tb\u0000c\u007f\u0085"), "a\ufffdb\ufffdc\ufffd\ufffd");
+  assert.equal(cellText("a\tb\u0000c\u007f\u0085"), "a b\ufffdc\ufffd\ufffd");
   for (const mark of ["\u061c", "\u200e", "\u200f", "\u202a", "\u202e", "\u2066", "\u2069"]) {
     assert.equal(cellText(mark), "\ufffd");
   }
