@@ -346,6 +346,9 @@ func (e *Engine) Unreserve() {
 // called (for tests, like SetMaxQueue). To park the writer: PauseWriter,
 // Add one record, wait for Queued() == 0; it then holds that batch on wmu
 // and takes nothing else.
+// A store's first import makes the import sink under wmu, so a test that
+// imports while the writer is paused must import once before pausing it, or
+// it deadlocks.
 func (e *Engine) PauseWriter() (resume func()) {
 	e.wmu.Lock()
 	return e.wmu.Unlock
