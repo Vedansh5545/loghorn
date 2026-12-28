@@ -175,9 +175,9 @@ th { position: relative; text-align: left; vertical-align: bottom; font-weight: 
 table.fixed { table-layout: fixed; }
 table.fixed th { overflow: hidden; }
 table.fixed .th-label { overflow-wrap: anywhere; }
-/* A row's cells crop in every layout, not only under .fixed, where alone it
-   shows: a rule that restyled each cell when applyWidths adds .fixed cost
-   Chrome the square of the row count. */
+/* Cells crop in every layout, though it shows only under .fixed. Don't write
+   this as `table.fixed tr.row td`: applyWidths adds .fixed with every row in
+   place, and restyling each cell then cost the square of the row count. */
 tr.row td { overflow: hidden; text-overflow: ellipsis; }
 .col-sort { flex: none; display: inline-flex; flex-direction: column; }
 .sort-btn { padding: 0 2px; border: none; background: transparent; color: var(--muted); opacity: 0.35; font-size: 8px; line-height: 1; }

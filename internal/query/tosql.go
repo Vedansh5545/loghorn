@@ -46,7 +46,8 @@ var modelColumns = []string{"seq", "time", "app_key", "env_key", "test", "raw", 
 var sqlZone = localZoneName
 
 // ToSQL translates q into a DuckDB statement over the table model (sqlHelp in
-// help_topics.go) that selects the same rows RunSQL does. r is the result of RunSQL
+// help_topics.go) that selects the same rows RunSQL does, but for samples of logs
+// with no limit, where it takes as many as the page (LogPageLimit). r is the result of RunSQL
 // or of Edges (which reads no rows); it supplies what exists only after
 // resolving (the samples column list, the graph and heatmap bucket, the
 // heatmap bands). Anything

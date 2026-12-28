@@ -73,6 +73,8 @@ let openFav = null;
 let hiddenOpen = false; // the favorites list's Hidden is expanded
 
 const SIDEBAR_KEY = "loghorn.sidebar"; // localStorage: "closed" when the controls are hidden
+// lastResult is the last Samples result. It stays set while Table or Graph is
+// on show: check shownView before taking it for what is on screen.
 let lastResult = null;
 let lastResultKey = ""; // the resultKey() lastResult belongs to
 let urlFocus = null; // the page URL's focus, until the app takes it (see syncFocusApp)
