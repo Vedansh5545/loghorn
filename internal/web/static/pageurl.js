@@ -15,7 +15,7 @@
 // built-in is open; "" is none); branch: undefined, null or a name, as in
 // branches.js; span and focus: the Trace view's; bare: no parameters at all.
 
-import { DEFAULT_FAV, fillOn, nameRow, stable } from "./columns.js";
+import { DEFAULT_FAV, canonOp, fillOn, nameRow, stable } from "./columns.js";
 import { normTrace } from "./viewstate.js";
 
 const COLUMNS = { otel: ["timestamp", "name", "duration_ms", "service.name"], log: ["timestamp", "severity", "message"] };
@@ -248,7 +248,7 @@ const count = (empty) => (v) => {
 
 function filter(v) {
   const o = object(v);
-  const out = { field: text(o.field), op: text(o.op), values: listOf(text)(o.values) };
+  const out = { field: text(o.field), op: canonOp(text(o.op)), values: listOf(text)(o.values) };
   const or = listOf(filter)(o.or);
   if (or.length) out.or = or;
   return out;

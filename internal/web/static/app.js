@@ -7,7 +7,7 @@ import { makeSplit } from "./split.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, liveFrom, liveStart, normalizeFav, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
+import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, liveFrom, liveStart, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
 import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
 import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, olderRequest, orderChoices, shownRequest as shownRowsRequest } from "./reading.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
@@ -542,7 +542,7 @@ function applyQuery(q, app = "") {
   state.range = Object.assign({ from: DEFAULT_FROM, to: "now" }, q.range || {});
   state.range.from = liveFrom(state.range.from);
   state.sort = Object.assign({ field: "", desc: true }, q.sort || {});
-  state.filters = Array.isArray(q.filters) ? q.filters : [];
+  state.filters = normFilters(q.filters);
   state.view = VIEWS.includes(q.view) && !(q.view === "live" && noLive()) ? q.view : "samples";
   if ((state.view === "heatmap" || state.view === "aggregate") && state.source !== "otel") state.view = "samples"; // logs have no durations or root spans
   const place = placeKey(state.app || app, state.source);
