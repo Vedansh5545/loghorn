@@ -235,6 +235,12 @@
   a field save must send only what the user changed. Send `type` and
   `visualizer` only when the user set them; otherwise a label edit
   freezes the type inferred now for every record.
+  Any loaded `schemaData` can be stale after a save, also one made under
+  another app, and a save sends the whole field: build it from a schema that
+  includes the earlier saves, or it undoes them.
+- A new way for a Samples or Heatmap list query to fail must call
+  `dropToggles()` (`app.js`), or the Columns tab keeps showing clicks that
+  never took effect.
 - Every async loader in `app.js` (`loadLists`, `loadSchema`,
   `runQuery`) takes a sequence number and drops its answer when a newer call
   superseded it, and its callers bail out on a superseded load. A new loader
