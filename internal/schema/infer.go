@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -145,10 +146,10 @@ func FromTallies(source string, tallies map[string]Tally) Schema {
 // lead and in this order, however many there are; then, for spans, kind;
 // then every attribute by path (otel.attributes.* for logs, each field from
 // the span's attributes for spans).
-var alwaysColumns = []string{"timestamp", "severity", "message", "latency", "duration_ms", "span_id"}
+var alwaysColumns = []string{"timestamp", "severity_text", "message", "latency", "duration_ms", "span_id"}
 
 // DefaultColumns picks the columns shown when a query names none: the
-// source's lead fields that are present (timestamp, severity, message for
+// source's lead fields that are present (timestamp, severity_text, message for
 // log; timestamp, name, duration_ms for otel), then the always-shown fields
 // (alwaysColumns, for spans kind, then attributes by path), then the rest by Count
 // descending while fewer than maxDefaultColumns are picked. Hidden, labels.*
@@ -201,9 +202,40 @@ type rankedField struct {
 	tier  int
 }
 
+// LevelCounts is counts (records holding each field path) as columns are
+// picked in source: a log with a level number and no text shows the number's
+// name in the severity_text column, so it holds that column too. counts itself
+// is not changed.
+func LevelCounts(source string, counts map[string]int) map[string]int {
+	src, _ := record.ParseSource(source)
+	n := counts["severity_number"]
+	if src == record.SourceOtel || n <= counts["severity_text"] {
+		return counts
+	}
+	out := maps.Clone(counts)
+	out["severity_text"] = n
+	return out
+}
+
+// levelText is byPath's severity_text field counted as LevelCounts does, made
+// up when only severity_number is there; ok is false when that changes nothing.
+func levelText(source string, byPath map[string]Field) (Field, bool) {
+	n := byPath["severity_number"].Count
+	f, ok := byPath["severity_text"]
+	held := LevelCounts(source, map[string]int{"severity_text": f.Count, "severity_number": n})["severity_text"]
+	if held == f.Count {
+		return Field{}, false
+	}
+	if !ok {
+		f = Field{Path: "severity_text", Type: TString, Visualizer: VSeverity}
+	}
+	f.Count = held
+	return f, true
+}
+
 // rankFields is DefaultColumns' order over every field it could show.
 func rankFields(source string, fields []Field) []rankedField {
-	lead := []string{"timestamp", "severity", "message"}
+	lead := []string{"timestamp", "severity_text", "message"}
 	otel := false
 	if src, _ := record.ParseSource(source); src == record.SourceOtel {
 		lead = []string{"timestamp", "name", "duration_ms"}
@@ -211,6 +243,9 @@ func rankFields(source string, fields []Field) []rankedField {
 	}
 	byPath := map[string]Field{}
 	for _, f := range fields {
+		byPath[f.Path] = f
+	}
+	if f, ok := levelText(source, byPath); ok {
 		byPath[f.Path] = f
 	}
 	shown := func(f Field) bool {
@@ -293,7 +328,7 @@ func DefaultVisualizer(path string, t Type) string {
 		return VRaw
 	case path == "timestamp", path == "receiveTimestamp":
 		return VLocalTime
-	case path == "severity":
+	case path == "severity_text":
 		return VSeverity
 	case path == "httpRequest.latency":
 		return VDuration

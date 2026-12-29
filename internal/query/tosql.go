@@ -12,6 +12,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
 
 // SQLHeader is the comment line that opens every ToSQL answer. It only points
@@ -26,16 +27,24 @@ const percentileNote = `-- pNN is loghorn's nearest-rank percentile: the value a
 -- values, and quantile_disc ranks differently, so neither matches.
 `
 
-// errorRateNote spells out the severity set of error_rate.
-const errorRateNote = `-- error_rate is the fraction of rows whose severity, trimmed of white space
--- and upper-cased, is ERROR, CRITICAL, ALERT, EMERGENCY or FATAL.
+// errorRateNote and spanErrorRateNote say what error_rate counts as an error,
+// for logs and for spans.
+const (
+	errorRateNote = `-- error_rate is the fraction of rows whose severity_number is 17 (ERROR)
+-- or higher.
 `
+	spanErrorRateNote = `-- error_rate is the fraction of rows whose status is 'error'.
+`
+)
 
-// errorSeverityRE matches an error severity (ERROR or higher) once
-// upper-cased, as RunSQL's error_rate counts it: the set, trimmed of
-// Unicode white space (\t-\r, U+0085 and \p{Z} are exactly
-// unicode.IsSpace).
-const errorSeverityRE = `'[\t-\r\x{85}\p{Z}]*(ERROR|CRITICAL|ALERT|EMERGENCY|FATAL)[\t-\r\x{85}\p{Z}]*'`
+// errorField is the field error_rate reads in the records of source: a span
+// is judged by its status, a log by its level's number.
+func errorField(source string) schema.Field {
+	if src, _ := record.ParseSource(source); src == record.SourceOtel {
+		return schema.Field{Path: "status", Type: schema.TString}
+	}
+	return schema.Field{Path: "severity_number", Type: schema.TInt}
+}
 
 // modelColumns are the table model's own columns; a field path equal to one
 // of them (DuckDB identifiers are case-insensitive) has no column.
@@ -199,18 +208,19 @@ func groupCols(paths []string, s schema.Schema) ([]sqlGroup, error) {
 }
 
 // aggInput is the column aggregate a reads and its type: none for count;
-// for error_rate the severity column, or "" when the schema has no string
-// severity (no record then counts as an error).
+// for error_rate the errorField's, or "" when a span schema types status as
+// something but a string (no span then counts as an error).
 func aggInput(a Aggregate, s schema.Schema) (string, schema.Type, error) {
 	switch a.Op {
 	case "count":
 		return "", "", nil
 	case "error_rate":
-		if f, ok := s.Field("severity"); !ok || (f.Type != "" && f.Type != schema.TString) {
-			return "", schema.TString, nil
+		f := errorField(s.Source)
+		if f.Type == schema.TString && fieldType(s, f.Path) != schema.TString {
+			return "", f.Type, nil
 		}
-		id, err := fieldIdent("severity")
-		return id, schema.TString, err
+		id, err := fieldIdent(f.Path)
+		return id, f.Type, err
 	}
 	id, err := fieldIdent(a.Field)
 	return id, fieldType(s, a.Field), err
@@ -224,10 +234,15 @@ func (b *sqlBuilder) aggSQL(a Aggregate, id string, t schema.Type) string {
 	case "count":
 		return "count(*)"
 	case "error_rate":
-		b.note(errorRateNote)
+		// t tells the sources apart (errorField).
+		note, test := errorRateNote, " >= "+strconv.Itoa(severity.Error)
+		if t == schema.TString {
+			note, test = spanErrorRateNote, " = 'error'"
+		}
+		b.note(note)
 		match := "false"
 		if id != "" {
-			match = "regexp_full_match(upper(" + id + "), " + errorSeverityRE + ")"
+			match = id + test
 		}
 		return round15SQL("CAST(count(*) FILTER (WHERE " + match + ") AS DOUBLE) / nullif(count(*), 0)")
 	case "sum":

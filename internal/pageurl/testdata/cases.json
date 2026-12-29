@@ -1,7 +1,7 @@
 {
   "defaults": {
     "otel": {"source": "otel", "range": {"from": "all", "to": "now"}, "view": "samples", "filters": [], "search": "", "columns": ["timestamp", "name", "duration_ms", "service.name"], "hide": [], "fill": true, "sort": {"field": "", "desc": true}, "limit": 0, "groupBy": [], "aggregates": [], "bucket": "auto", "plot": {"op": "count"}, "order": {"op": "count"}, "chart": "line", "top": 10},
-    "log": {"source": "log", "range": {"from": "all", "to": "now"}, "view": "samples", "filters": [], "search": "", "columns": ["timestamp", "severity", "message"], "hide": [], "fill": true, "sort": {"field": "", "desc": true}, "limit": 0, "groupBy": [], "aggregates": [], "bucket": "auto", "plot": {"op": "count"}, "order": {"op": "count"}, "chart": "line", "top": 10}
+    "log": {"source": "log", "range": {"from": "all", "to": "now"}, "view": "samples", "filters": [], "search": "", "columns": ["timestamp", "severity_text", "message"], "hide": [], "fill": true, "sort": {"field": "", "desc": true}, "limit": 0, "groupBy": [], "aggregates": [], "bucket": "auto", "plot": {"op": "count"}, "order": {"op": "count"}, "chart": "line", "top": 10}
   },
   "cases": [
     {"name": "the last place", "url": "/", "page": {"last": true}},
@@ -226,9 +226,9 @@
     {"name": "pins with fill on", "page": {"app": "shop", "query": {"source": "otel", "columns": ["a"], "fill": true}}, "url": "/app/shop?q=%7B%22columns%22:%5B%22a%22%5D%7D"},
     {"name": "Go's zero values", "page": {"app": "shop", "query": {"source": "otel", "columns": ["a"], "fill": true, "filters": [{"field": "x", "op": "empty", "values": null}], "sort": {"field": "", "desc": false}, "range": {"from": "", "to": ""}, "view": "", "search": "", "limit": 0}}, "url": "/app/shop?q=%7B%22columns%22:%5B%22a%22%5D,%22filters%22:%5B%7B%22field%22:%22x%22,%22op%22:%22empty%22,%22values%22:%5B%5D%7D%5D%7D"},
     {"name": "this-run is all", "page": {"app": "shop", "query": {"source": "otel", "columns": ["a"], "fill": true, "filters": null, "sort": {"field": "", "desc": false}, "range": {"from": "this-run", "to": "2026-12-26T11:00:00Z"}, "view": "", "search": "", "limit": 0}}, "url": "/app/shop?to=2026-12-26T11:00:00Z&q=%7B%22columns%22:%5B%22a%22%5D%7D"},
-    {"name": "a view logs don't have", "page": {"app": "shop", "query": {"source": "log", "view": "heatmap", "columns": ["timestamp", "severity", "message"], "fill": true}}, "url": "/app/shop/logs"},
+    {"name": "a view logs don't have", "page": {"app": "shop", "query": {"source": "log", "view": "heatmap", "columns": ["timestamp", "severity_text", "message"], "fill": true}}, "url": "/app/shop/logs"},
     {"name": "a value out of range", "page": {"app": "shop", "query": {"source": "otel", "columns": ["a"], "fill": true, "limit": 20000, "top": -1, "chart": "pie", "bucket": "2h"}}, "url": "/app/shop?q=%7B%22columns%22:%5B%22a%22%5D%7D"},
-    {"name": "a global log favorite's link", "page": {"fav": "global:log_errors", "query": {"source": "log", "columns": ["timestamp", "severity", "message"], "fill": true, "filters": [{"field": "severity", "op": "in", "values": ["ERROR", "FATAL"]}]}}, "url": "/app?fav=global:log_errors&q=%7B%22filters%22:%5B%7B%22field%22:%22severity%22,%22op%22:%22%3D%22,%22values%22:%5B%22ERROR%22,%22FATAL%22%5D%7D%5D,%22source%22:%22log%22%7D"},
+    {"name": "a global log favorite's link", "page": {"fav": "global:log_errors", "query": {"source": "log", "columns": ["timestamp", "severity_text", "message"], "fill": true, "filters": [{"field": "severity", "op": "in", "values": ["ERROR", "FATAL"]}]}}, "url": "/app?fav=global:log_errors&q=%7B%22filters%22:%5B%7B%22field%22:%22severity%22,%22op%22:%22%3D%22,%22values%22:%5B%22ERROR%22,%22FATAL%22%5D%7D%5D,%22source%22:%22log%22%7D"},
     {"name": "the default favorite, named", "page": {"app": "shop", "fav": "global:all_spans"}, "url": "/app/shop"},
     {"name": "no app, not bare", "page": {"tests": true}, "url": "/tests?fav=global:all_spans"},
     {"name": "no app, bare", "page": {"tests": true, "bare": true}, "url": "/tests"},

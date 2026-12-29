@@ -196,18 +196,33 @@ func TestSamplesUnchangedWhenViewEmpty(t *testing.T) {
 	}
 }
 
-// TestErrorRate: error_rate is the share of records whose severity is an
-// error, in any case; a record with no severity counts as not an error.
+// TestErrorRate: error_rate is the share of all records that are errors: a
+// log with severity_number 17 or higher, a span with status error. The text
+// of a level is never read.
 func TestErrorRate(t *testing.T) {
 	var recs []record.Record
-	for i, sev := range []any{"ERROR", "error", "INFO", nil} {
+	for i, num := range []string{"13", "17", "21", ""} {
 		r := rec(i+1, t0, "x")
-		if sev != nil {
-			r.Fields["severity"] = sev
+		r.Fields["severity_text"] = "ERROR"
+		if num != "" {
+			r.Fields["severity_number"] = json.Number(num)
 		}
 		recs = append(recs, r)
 	}
-	res := run(t, recs, sch(), Query{View: "table", Aggregates: []Aggregate{{Op: "error_rate"}}})
+	for i, status := range []string{"error", "ok", ""} {
+		r := rec(i+5, t0, "x")
+		r.Source = record.SourceOtel
+		if status != "" {
+			r.Fields["status"] = status
+		}
+		recs = append(recs, r)
+	}
+	er := []Aggregate{{Op: "error_rate"}}
+	spans := run(t, recs, schema.Schema{Source: record.SourceOtel}, Query{Source: record.SourceOtel, View: "table", Aggregates: er})
+	if len(spans.Rows) != 1 || fmt.Sprint(cellsOf(spans, 0)) != "[3 0.333333333333333]" {
+		t.Errorf("span error_rate rows = %+v, want one row [3 1/3]", spans.Rows)
+	}
+	res := run(t, recs, sch(), Query{View: "table", Aggregates: er})
 	if len(res.Rows) != 1 || fmt.Sprint(cellsOf(res, 0)) != "[4 0.5]" {
 		t.Errorf("error_rate rows = %+v, want one row [4 0.5]", res.Rows)
 	}

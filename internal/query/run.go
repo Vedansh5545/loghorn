@@ -134,6 +134,7 @@ var droppedWhenAbsent = map[string]bool{
 	"db.system.name": true, "db.system": true,
 	"db.query.text": true, "db.statement": true,
 	"exception.type": true, "status_message": true, "service.name": true,
+	"error.type":        true,
 	"exception.message": true, "test.case.name": true, "test.suite.name": true,
 }
 
@@ -172,6 +173,7 @@ func asPicked(paths []string, adaptive bool) []pickedColumn {
 // default columns without any, so the table keeps its headings.
 func samplesColumns(counts map[string]int, tallied, matched int, s schema.Schema, q Query, constant constantFunc) ([]pickedColumn, error) {
 	none := matched == 0 || len(counts) == 0
+	counts = schema.LevelCounts(s.Source, counts)
 	keep := map[string]bool{}
 	for _, p := range q.Keep {
 		keep[p] = true

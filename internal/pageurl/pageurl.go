@@ -85,7 +85,7 @@ func NewLogs(app string, tests bool) Page {
 func defaultQuery(source string) query.Query {
 	q := normal(query.Query{Source: source})
 	if source == record.SourceLog {
-		q.Columns = []string{"timestamp", "severity", "message"}
+		q.Columns = []string{"timestamp", "severity_text", "message"}
 	} else {
 		q.Columns = []string{"timestamp", "name", "duration_ms", "service.name"}
 	}

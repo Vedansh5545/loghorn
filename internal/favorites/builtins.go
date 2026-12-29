@@ -1,11 +1,12 @@
 package favorites
 
 import (
+	"strconv"
 	"strings"
 
-	"github.com/jimbeveridge/loghorn/internal/entry"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
 
 // StackHeader matches the first line of a stack trace from Go, Python, Java
@@ -40,9 +41,11 @@ func present(fields ...string) query.Filter {
 	return f
 }
 
+// severe is a log at ERROR or above; failed is a span whose status says so.
 func severe() query.Filter {
-	return query.Filter{Field: "severity", Op: "=", Values: entry.SevereNames()}
+	return query.Filter{Field: "severity_number", Op: ">=", Values: []string{strconv.Itoa(severity.Error)}}
 }
+func failed() query.Filter { return eq("status", "error") }
 
 // httpFilters are the HTTP built-ins' filters after span.kind: an HTTP
 // method is present, and no gen_ai key is (a gen_ai call over HTTP is Gen AI).
@@ -103,7 +106,9 @@ func Builtins() []Builtin {
 	httpClient := []string{"timestamp", "http.request.method", "http.method", "server.address", "url.full", "http.url", "http.response.status_code", "http.status_code", "duration_ms"}
 	dbCols := []string{"timestamp", "db.system.name", "db.system", "db.query.text", "db.statement", "duration_ms"}
 	spanErr := []string{"timestamp", "name", "service.name", "exception.type", "status_message"}
-	logCols := []string{"timestamp", "severity", "message"}
+	// error.type is OTel's short failure class.
+	errCols := []string{"timestamp", "name", "service.name", "error.type", "exception.type", "status_message"}
+	logCols := []string{"timestamp", "severity_text", "message"}
 	out := []Builtin{
 		builtin("all_spans", "All spans", "Every span.", otel, true).
 			pins("timestamp", "name", "duration_ms", "service.name").everyMode(),
@@ -136,9 +141,9 @@ func Builtins() []Builtin {
 		builtin("gen_ai", "Gen AI", "Spans of generative AI calls.", otel, false,
 			present("gen_ai.operation.name", "gen_ai.system", "gen_ai.provider.name")).
 			pins(),
-		builtin("span_errors", "Errors", "Spans with error severity (error status included).", otel, true,
-			severe()).
-			pins(spanErr...).everyMode(),
+		builtin("span_errors", "Errors", "Spans with status error.", otel, true,
+			failed()).
+			pins(errCols...).everyMode(),
 		// Exporters put exception.stacktrace on an exception event (the
 		// OTel convention) or straight on the span's attributes.
 		builtin("span_stack_dumps", "Stack dumps", "Spans carrying a stack trace, as an attribute or on an exception event.", otel, true,
@@ -148,7 +153,7 @@ func Builtins() []Builtin {
 				return f
 			}()).
 			pins(spanErr...).everyMode(),
-		builtin("log_errors", "Errors", "Logs at ERROR severity or above.", log, true,
+		builtin("log_errors", "Errors", "Logs at ERROR (severity_number 17) or above.", log, true,
 			severe()).
 			pins(logCols...).everyMode(),
 		builtin("log_stack_dumps", "Stack dumps", "Logs carrying a stack trace.", log, true,
@@ -159,12 +164,12 @@ func Builtins() []Builtin {
 			}()).
 			pins(logCols...).everyMode(),
 		// The test built-ins read test.case.* where the test framework sets
-		// it, and fall back to the span's own name and severity, so a test
+		// it, and fall back to the span's own name and status, so a test
 		// traced without the test semantic conventions still shows.
-		builtin("test_failures", "Test failures", "Test spans that failed: a fail result, or error severity.", otel, true,
+		builtin("test_failures", "Test failures", "Test spans that failed: a fail result, or status error.", otel, true,
 			func() query.Filter {
 				f := eq("test.case.result.status", "fail")
-				f.Or = append(f.Or, severe())
+				f.Or = append(f.Or, failed())
 				return f
 			}()).
 			pins("timestamp", "test.case.name", "name", "test.suite.name", "status_message", "exception.message", "duration_ms").testOnly(),

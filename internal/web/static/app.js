@@ -5333,7 +5333,7 @@ function defaultVisualizer(path, type) {
   if (path === "pid" || path === "httpRequest.status") return "plain";
   if (["insertId", "trace", "spanId", "hostname"].includes(path) || path.startsWith("labels.")) return "raw";
   if (path === "timestamp" || path === "receiveTimestamp") return "local-time";
-  if (path === "severity") return "severity";
+  if (path === "severity_text") return "severity";
   if (path === "httpRequest.latency") return "duration";
   if (path === "httpRequest.requestUrl") return "link";
   if (path === "db.query.text" || path === "db.statement") return "sql";
