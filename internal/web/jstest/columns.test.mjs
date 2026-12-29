@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, askedApp, firstChoice, storeEmpty, DEFAULT_FAV, exactRange, nameRow, shareText, canonOp, normFilters } from "../static/columns.js";
+import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, askedApp, firstChoice, storeEmpty, DEFAULT_FAV, exactRange, nameRow, shareText, canonOp, normFilters, ORIGINAL, isOriginal, pickedPath } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -233,4 +233,20 @@ test("isModified: a favorite saved with in is not modified against =", () => {
   const fav = { ...builtin(), filters: [{ field: "name", op: "in", values: ["a"] }, { field: "s", op: "=", values: ["1"], or: [{ field: "t", op: "not-in", values: ["2"] }] }] };
   const st = { ...opened(), filters: [{ field: "name", op: "=", values: ["a"] }, { field: "s", op: "=", values: ["1"], or: [{ field: "t", op: "!=", values: ["2"] }] }] };
   assert.equal(isModified(st, fav, defaults), false);
+});
+
+test("pickedPath: raw typed means a log's original line", () => {
+  const logs = [{ path: ORIGINAL }, { path: "message" }];
+  assert.equal(pickedPath("raw", logs), ORIGINAL);
+  assert.equal(pickedPath("message", logs), "message");
+  assert.equal(pickedPath("", logs), "");
+  assert.equal(pickedPath("raw", [...logs, { path: "raw" }]), "raw");
+  assert.equal(pickedPath("raw", [{ path: "name" }]), "raw"); // spans
+});
+
+test("isOriginal: a log's field only", () => {
+  assert.equal(isOriginal("log", ORIGINAL), true);
+  assert.equal(isOriginal("", ORIGINAL), true);
+  assert.equal(isOriginal("otel", ORIGINAL), false);
+  assert.equal(isOriginal("log", "raw"), false);
 });

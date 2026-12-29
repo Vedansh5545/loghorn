@@ -433,22 +433,56 @@ func (s *server) apps(w http.ResponseWriter, r *http.Request) {
 
 // effective returns the effective schema of source's records within app:
 // the inferred schema (cached by the store until the data changes) with the
-// app's saved field settings applied. For allApps it infers over every app
-// and applies no saved settings. source must already be
-// parsed (record.ParseSource).
+// app's saved field settings applied, and for logs schema.OriginalPath, which
+// a record holds only when the log carries the field itself. For allApps it infers over every app and applies no saved
+// settings. source must already be parsed (record.ParseSource).
 func (s *server) effective(app, source string) (schema.Schema, error) {
 	inferred, err := s.o.Store.Schema(app, source)
 	if err != nil {
 		return schema.Schema{}, err
 	}
-	if app == allApps {
-		return schema.Effective(inferred, nil), nil
+	var saved []schema.Field
+	if app != allApps {
+		saved, err = schema.LoadFields(s.appDir(app), source)
+		if err != nil {
+			return schema.Schema{}, err
+		}
 	}
-	saved, err := schema.LoadFields(s.appDir(app), source)
-	if err != nil {
-		return schema.Schema{}, err
+	if !schema.IsOriginal(source, schema.OriginalPath) {
+		return schema.Effective(inferred, saved), nil
 	}
-	return schema.Effective(inferred, saved), nil
+	sch := schema.Effective(withOriginal(inferred), saved)
+	// It is text whatever a log's own values or a saved type say: that is how
+	// it is read. A type saved for it also saved that type's visualizer
+	// (schema.MergeFields), which stays.
+	i := slices.IndexFunc(sch.Fields, isOriginalField)
+	f := &sch.Fields[i]
+	f.Type = schema.TString
+	if !schema.ValidUnit(f.Type, f.Unit) {
+		f.Unit = ""
+	}
+	if f.Label == "" {
+		f.Label = schema.OriginalLabel
+	}
+	return sch, nil
+}
+
+func isOriginalField(f schema.Field) bool { return f.Path == schema.OriginalPath }
+
+// withOriginal is a log schema with schema.OriginalPath as a string field,
+// shown as message is by default. The store's schema is cached, so its fields
+// are copied, not changed.
+func withOriginal(sch schema.Schema) schema.Schema {
+	sch.Fields = slices.Clone(sch.Fields)
+	i := slices.IndexFunc(sch.Fields, isOriginalField)
+	if i < 0 {
+		i = len(sch.Fields)
+		sch.Fields = append(sch.Fields, schema.Field{Path: schema.OriginalPath})
+	}
+	f := &sch.Fields[i]
+	f.Type, f.Inferred = schema.TString, schema.TString
+	f.Visualizer = schema.DefaultVisualizer("message", schema.TString)
+	return sch
 }
 
 var allTypes = []schema.Type{schema.TInt, schema.TFloat, schema.TBool, schema.TString, schema.TDuration, schema.TTimestamp, schema.TJSON}

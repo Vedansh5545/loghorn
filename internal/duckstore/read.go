@@ -79,6 +79,13 @@ func relation(source, app string, tests bool, cols []schema.Field, cond string, 
 			ptrs = append(ptrs, lit(jsonPointer(f.Path)))
 			mids[i] = "js[" + itoa(len(ptrs)) + "] AS " + j
 		}
+		// A log's line as emitted is read from the line itself, whatever
+		// type the schema gives it; it is never bad.
+		if schema.IsOriginal(source, f.Path) {
+			mids[i] = schema.OriginalSQL("_text", "attributes") + " AS " + c
+			out[i] = c + " AS v" + n + ", false AS x" + n
+			continue
+		}
 		col, form := readOf(source, f)
 		if form != readJSON {
 			ref := ident(col)
@@ -119,7 +126,7 @@ func relation(source, app string, tests bool, cols []schema.Field, cond string, 
 	if len(ptrs) > 0 {
 		inner = append(inner, "json_extract(attributes, ["+strings.Join(ptrs, ", ")+"]) AS js")
 	}
-	in := "SELECT " + text + ", " + strings.Join(inner, ", ") + " FROM " + from + where
+	in := "SELECT " + strings.Join(append([]string{text}, inner...), ", ") + " FROM " + from + where
 	mid := "SELECT " + base + ", " + strings.Join(mids, ", ") + " FROM (" + in + ")"
 	return "SELECT " + base + ", " + strings.Join(out, ", ") + " FROM (" + mid + ")"
 }

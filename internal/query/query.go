@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -266,6 +267,10 @@ func hasOp(t schema.Type, op string) bool {
 }
 
 func fieldType(s schema.Schema, path string) schema.Type {
+	// Read as text, whatever a log's own values made the schema infer.
+	if schema.IsOriginal(s.Source, path) {
+		return schema.TString
+	}
 	if f, ok := s.Field(path); ok && f.Type != "" {
 		return f.Type
 	}
@@ -438,6 +443,9 @@ func (q Query) validateExplore(s schema.Schema) error {
 			return err
 		}
 	}
+	if err := q.refuseOriginal(s); err != nil {
+		return err
+	}
 	for _, g := range q.GroupBy {
 		if g == "" {
 			return fmt.Errorf("group-by field is empty")
@@ -498,6 +506,22 @@ func (q Query) validateExplore(s schema.Schema) error {
 		}
 		if !found {
 			return fmt.Errorf("order %s(%s) must be count or one of the aggregates", o.Op, o.Field)
+		}
+	}
+	return nil
+}
+
+// refuseOriginal refuses a log's line as emitted (schema.OriginalPath) as a
+// group, a sort or a metric's field: nearly every value is unique.
+func (q Query) refuseOriginal(s schema.Schema) error {
+	source := orSource(q.Source, s.Source)
+	paths := append(slices.Clone(q.GroupBy), q.Sort.Field)
+	for _, a := range q.Aggregates {
+		paths = append(paths, a.Field)
+	}
+	for _, p := range paths {
+		if schema.IsOriginal(source, p) {
+			return fmt.Errorf("%s (%s) can only be a column or a filter", schema.OriginalLabel, schema.OriginalPath)
 		}
 	}
 	return nil

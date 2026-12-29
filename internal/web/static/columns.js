@@ -311,3 +311,19 @@ export function shareText(v, total) {
   if (share < 1 && share >= 0.9995) return ">" + pct(99.9);
   return pct(share * 100);
 }
+
+// ORIGINAL is a log's line as it was emitted (schema.OriginalPath), which the
+// page calls raw. It can be a column or a filter, nothing else.
+export const ORIGINAL = "log.record.original";
+
+// isOriginal reports whether path of source ("" is log) is that field. A
+// span's attribute of the name is an ordinary field.
+export const isOriginal = (source, path) => path === ORIGINAL && source !== "otel";
+
+// pickedPath is the path a typed field name means, among the schema's fields:
+// a field of exactly that path, else ORIGINAL for its label raw, else the
+// text. Spans' fields don't hold ORIGINAL.
+export function pickedPath(text, fields) {
+  const has = (p) => fields.some((f) => f.path === p);
+  return !has(text) && text === "raw" && has(ORIGINAL) ? ORIGINAL : text;
+}

@@ -248,8 +248,10 @@ func rankFields(source string, fields []Field) []rankedField {
 	if f, ok := levelText(source, byPath); ok {
 		byPath[f.Path] = f
 	}
+	// A log's line as emitted is never picked, also when logs carry the
+	// field themselves.
 	shown := func(f Field) bool {
-		return !f.Hidden && !strings.HasPrefix(f.Path, "labels.") && f.Type != TJSON
+		return !f.Hidden && !strings.HasPrefix(f.Path, "labels.") && f.Type != TJSON && !IsOriginal(source, f.Path)
 	}
 	var out []rankedField
 	used := map[string]bool{}
