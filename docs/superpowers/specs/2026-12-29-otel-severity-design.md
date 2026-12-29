@@ -98,6 +98,10 @@ what the source said, plus OTel's normalized number (user).
 - `records` has `severity_text VARCHAR` and `severity_number INTEGER` in place
   of `severity`. Both are fixed columns of `logs` and `spans`, NULL on spans, so
   a query across both binds. Both are fast columns, read as stored.
+- `records` also has `status VARCHAR`: a span's `status` when it is a string, NULL
+  otherwise and on logs. The field stays in `attributes` too. On spans it is a
+  fast column, so the test for an error doesn't parse the attributes, as
+  `severity` didn't. A log's own `status` is read from its attributes.
 - The schema version becomes 6. The released code has no way from an older
   version: serve refuses such a store with a message naming the data folder and
   saying to delete it and import again. It never deletes anything itself.

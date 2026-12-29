@@ -217,7 +217,7 @@ func testCaseSelect(source string, tests bool) string {
 	name, failed := "NULL", "severity_number >= "+itoa(severity.Error)
 	cond := "(" + result + " IS NOT NULL AND " + caseName + " IS NOT NULL)"
 	if source == record.SourceOtel {
-		name, failed = attr("name"), attr("status")+" = 'error'"
+		name, failed = attr("name"), "status = 'error'"
 		cond = "(" + result + " IS NOT NULL OR " + name + " = " + caseName + ")"
 	}
 	return `  SELECT _ts AS "time", trace_id, span_id, ` + failed + ` AS failed, ` + attr("status_message") + ` AS status_message,

@@ -351,7 +351,7 @@ func TestColumnsView(t *testing.T) {
 	const vcs = `"vcs.ref.head.name", "vcs.repository.url.full"`
 	for tbl, want := range map[string]string{
 		"logs":  promoted + vcs + `, app_key, env_key, seq, severity_number, severity_text, span_id, test, "time", trace_id`,
-		"spans": promoted + `"span.kind", ` + vcs + `, app_key, duration_ms, env_key, parent_span_id, seq, severity_number, severity_text, span_id, test, "time", trace_id`,
+		"spans": promoted + `"span.kind", ` + vcs + `, app_key, duration_ms, env_key, parent_span_id, seq, severity_number, severity_text, span_id, status, test, "time", trace_id`,
 	} {
 		got := fmt.Sprint(sqlRows(t, s, `SELECT string_agg(sql_name, ', ' ORDER BY trim(sql_name, '"') <> sql_name AND sql_name LIKE '%.%' DESC, trim(sql_name, '"')) FROM loghorn.columns WHERE fast AND source = '`+tbl+`'`, 1).Rows[0][0])
 		if got != want {

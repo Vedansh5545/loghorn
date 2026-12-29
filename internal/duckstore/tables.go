@@ -24,6 +24,9 @@ var columns = []struct{ name, typ string }{
 	{`"span.kind"`, "VARCHAR"},
 	// A log's level (record's setLevel); NULL on spans, which have none.
 	{"severity_text", "VARCHAR"}, {"severity_number", "INTEGER"},
+	// A span's status, when it is a string; NULL on logs, whose own field of
+	// that name (often an HTTP status) stays in attributes.
+	{"status", "VARCHAR"},
 	{"message", "VARCHAR"}, {"duration_ms", "DOUBLE"},
 	{"attributes", "JSON"}, {"_raw", "BLOB"},
 	// _ts is _time as the model shows it, CAST(timezone('UTC', _time) AS

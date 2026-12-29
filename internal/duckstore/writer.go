@@ -251,13 +251,15 @@ func row(r record.Record, test bool) []driver.Value {
 		pid = *pr.ProcessPID
 	}
 	tid, sid := record.TraceRef(r.Fields)
-	var parent, sevText, sevNumber, msg, dur any
+	var parent, sevText, sevNumber, status, msg, dur any
 	if src == record.SourceOtel {
 		tid, sid = record.SpanIDs(r.Fields)
 		p, _ := r.Fields["parent_span_id"].(string)
 		parent = nullStr(record.NormalizeSpanID(p))
 		n, _ := r.Fields["name"].(string)
 		msg = nullStr(n)
+		st, _ := r.Fields["status"].(string)
+		status = nullStr(st)
 		// The field as a float, as schema.Convert reads it, so relation can
 		// read the column in its place (durationField). A hex float, which
 		// Go reads and DuckDB's cast doesn't, stays out of the column.
@@ -287,7 +289,7 @@ func row(r record.Record, test bool) []driver.Value {
 		nullStr(pr.ServiceName), nullStr(pr.ServiceNamespace), nullStr(pr.ServiceInstanceID),
 		nullStr(pr.DeploymentEnvironmentName), pid, nullStr(pr.OtelScopeName),
 		nullStr(tid), nullStr(sid), parent, nullStr(pr.SpanKind),
-		sevText, sevNumber, msg, dur, json.RawMessage(attributes(r.Fields)), raw, ts,
+		sevText, sevNumber, status, msg, dur, json.RawMessage(attributes(r.Fields)), raw, ts,
 		nullStr(pr.VCSRepositoryURLFull), nullStr(pr.VCSRefHeadName), envOf(r), test}
 }
 

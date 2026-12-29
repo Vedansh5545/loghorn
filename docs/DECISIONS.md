@@ -1473,7 +1473,10 @@ or has not yet answered.
     exception is Go's own failure lines (`--- FAIL:`, `panic:`) in a failed GitHub job:
     they have no level, but get the number 17, and no text.
   - *Spans.* They have no severity. `status = 'error'` is the only test for a failed one;
-    `ok` and unset both count as not failed.
+    `ok` and unset both count as not failed. A span's status is a stored column
+    (`status`, NULL on logs, whose own `status` field stays in the attributes): read from
+    the JSON, a count of the failed among 10.7 million spans took 12.4 s, past the 10 s
+    limit of a query, where `severity`, a stored column, took 1.6 s.
   - *Errors.* On logs an error is `severity_number >= 17`, never a test of the text:
     `error_rate`, the built-in favorites, `loghorn.test_cases` and `run -filter` agree.
   - *Shown.* A log with a number and no text shows the number's short name (`INFO`,

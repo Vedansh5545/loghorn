@@ -519,6 +519,9 @@ float64 math.
   on spans: never test the text, and never give a record a level its source
   didn't. The one exception: Go's failure lines in a failed GitHub job get
   the number 17 and no text (`ghjob.GoFailure`).
+- The `status` column is a span's status, stored so that the error test reads
+  no `attributes`; a value that isn't a string reads as NULL. On logs it is
+  NULL: a log's own `status` (an HTTP status, say) is read from JSON.
 - `loghorn.columns` (`columnsView`) marks a column `fast` when `storedRead`
   or `isLogID` reads it from a stored column; the help and the out-of-memory
   hint send callers there, so never hand-write that list elsewhere.

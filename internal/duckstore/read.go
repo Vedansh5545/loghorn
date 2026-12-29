@@ -136,8 +136,8 @@ const (
 	// readJSON: from the attributes JSON.
 	readJSON = iota
 	// readColumn: the column is the value, never bad. For a promoted column
-	// that is every value the field can hold; for a level and a span's IDs,
-	// every one the writer makes (storedRead).
+	// that is every value the field can hold; for a level and a span's
+	// status and IDs, every one the writer makes (storedRead).
 	readColumn
 	// readPromotedJSON: the column as JSON, converted as the attribute
 	// would be: a promoted column whose type is not the field's.
@@ -171,6 +171,11 @@ var durationField = schema.Field{Path: "duration_ms", Type: schema.TFloat}
 //     span has either. The text is read bare and the number through a cast to
 //     BIGINT (relation); a filter on either reaches the scan. A value of
 //     another kind would be NULL.
+//   - a span's status is a string ("error", "ok") or missing, and is read
+//     bare too, so a query for errors reads no attributes. A value of another
+//     kind (a span attribute named status, on a span with none of its own)
+//     leaves the column, and so the field, NULL; attributes still hold it. A
+//     log's status is a field of its own (an HTTP status, say): read from JSON.
 //   - a span's IDs (record.SpanIDs; NormalizeSpan writes them normalized)
 //     hold the field when it is a string, and are read bare too. A value of
 //     another kind, or an ID that doesn't normalize (all zeros, as some tools
@@ -205,6 +210,10 @@ func storedRead(source string, f schema.Field) (string, int) {
 		}
 	case "severity_number":
 		if t == schema.TInt {
+			return f.Path, readColumn
+		}
+	case "status":
+		if text && spans {
 			return f.Path, readColumn
 		}
 	case "message":

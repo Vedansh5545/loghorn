@@ -299,11 +299,11 @@ Fast columns: a few columns are stored on their own, and a query that filters,
 sorts or groups on them alone reads millions of records in under a second:
 time, seq, app_key, env_key, "service.name" and other well-known
 OpenTelemetry attributes, trace_id, span_id, on logs severity_text and
-severity_number, and on spans "span.kind" and duration_ms.
+severity_number, and on spans "span.kind", status and duration_ms.
 List them all:
   loghorn query -sql 'SELECT source, sql_name, sql_type FROM loghorn.columns WHERE fast'
 Every other column is parsed from each record's JSON, 5 to 40 times slower:
-the app's own attributes, but also name, status, start, "host.name" and
+the app's own attributes, but also name, start, "host.name" and
 "http.route". So filter on fast columns first: the rest are then parsed only
 for the rows that match. Use time for start.
 
