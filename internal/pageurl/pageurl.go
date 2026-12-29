@@ -82,6 +82,8 @@ func NewLogs(app string, tests bool) Page {
 
 // defaultQuery is the default built-in's query of source as the page opens
 // it. TestDefaultsMatchBuiltins ties it to the built-ins.
+// testdata/web/page_bodies.json at the repo's root holds these columns too
+// (TestQuerySendsPageBody).
 func defaultQuery(source string) query.Query {
 	q := normal(query.Query{Source: source})
 	if source == record.SourceLog {

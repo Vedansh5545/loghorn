@@ -147,7 +147,8 @@ type Level struct {
 // written, a gcloud code as its name, any other number as written. Without
 // such a severity_number the number is the text's (severity.Number), unless
 // the text is a severity that mode refuses. A key whose value isn't taken is
-// not in Keys. obj's numbers may be float64 or json.Number.
+// not in Keys. obj's numbers may be float64 (the adapter's) or json.Number
+// (record.Normalize's); a literal such as 1e400 differs between them.
 func LevelOf(obj map[string]any, mode config.SeverityMode) Level {
 	var l Level
 	if s, _ := obj["severity_text"].(string); s != "" {
