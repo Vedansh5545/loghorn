@@ -446,8 +446,8 @@ func TestGHJobTemp(t *testing.T) {
 		"2026-11-16T20:02:59.6000000Z ##[warning]cache not saved\n"
 	env, _ := withStubGH(t, map[string]string{"log12.txt": log})
 	r := ghTemp(t, env, `SELECT count(*) AS n,
-	count(*) FILTER (WHERE severity = 'ERROR') AS e,
-	count(*) FILTER (WHERE severity = 'WARNING') AS w,
+	count(*) FILTER (WHERE severity_number = 17) AS e,
+	count(*) FILTER (WHERE severity_number = 13) AS w,
 	count(*) FILTER (WHERE loghorn.attr(attributes, 'gh.group') = 'Run go test ./...') AS g,
 	count(*) FILTER (WHERE loghorn.attr(attributes, 'labels.schema') = 'github-actions') AS s,
 	count(*) FILTER (WHERE loghorn.attr(attributes, 'gh.job_id') = '12') AS j,

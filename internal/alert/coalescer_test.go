@@ -20,7 +20,7 @@ func TestCoalescerOnePerBurst(t *testing.T) {
 
 	// Fresh error = its own timestamp is within maxAge of now.
 	fresh := func() entry.Entry {
-		return entry.Entry{Severity: entry.SevError, Message: "boom", Timestamp: now}
+		return entry.Entry{SeverityText: "ERROR", SeverityNumber: 17, Message: "boom", Timestamp: now}
 	}
 
 	if fire, _, _ := c.Observe(fresh()); !fire {
@@ -53,7 +53,7 @@ func TestCoalescerSteadyStreamStaysOneBurst(t *testing.T) {
 
 	fires := 0
 	for i := 0; i < 20; i++ {
-		if fire, _, _ := c.Observe(entry.Entry{Severity: entry.SevError, Timestamp: now}); fire {
+		if fire, _, _ := c.Observe(entry.Entry{SeverityText: "ERROR", SeverityNumber: 17, Timestamp: now}); fire {
 			fires++
 		}
 		now = now.Add(10 * time.Second) // always < 15s apart
@@ -70,12 +70,12 @@ func TestCoalescerGatesStaleErrors(t *testing.T) {
 	clock := func() time.Time { return now }
 	c := NewCoalescer(1*time.Second, 15*time.Second, clock)
 
-	old := entry.Entry{Format: entry.FormatLogEntry, Severity: entry.SevError, Message: "old", Timestamp: now.Add(-1 * time.Hour)}
+	old := entry.Entry{Format: entry.FormatLogEntry, SeverityText: "ERROR", SeverityNumber: 17, Message: "old", Timestamp: now.Add(-1 * time.Hour)}
 	if fire, _, _ := c.Observe(old); fire {
 		t.Fatalf("an error older than maxAge should not fire")
 	}
 	// A subsequently fresh error still counts as the first of its burst.
-	if fire, _, _ := c.Observe(entry.Entry{Format: entry.FormatLogEntry, Severity: entry.SevError, Timestamp: now}); !fire {
+	if fire, _, _ := c.Observe(entry.Entry{Format: entry.FormatLogEntry, SeverityText: "ERROR", SeverityNumber: 17, Timestamp: now}); !fire {
 		t.Fatalf("a fresh error should fire even after gated stale ones")
 	}
 }
@@ -84,7 +84,7 @@ func TestCoalescerGatesStaleErrors(t *testing.T) {
 func TestCoalescerNoTimestampIsLive(t *testing.T) {
 	now := time.Unix(1000, 0)
 	c := NewCoalescer(1*time.Second, 15*time.Second, func() time.Time { return now })
-	if fire, _, _ := c.Observe(entry.Entry{Severity: entry.SevError, Message: "x"}); !fire {
+	if fire, _, _ := c.Observe(entry.Entry{SeverityText: "ERROR", SeverityNumber: 17, Message: "x"}); !fire {
 		t.Fatalf("an error with no timestamp should fire (treated as live)")
 	}
 }

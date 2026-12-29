@@ -274,6 +274,11 @@ func fieldType(s schema.Schema, path string) schema.Type {
 	if f, ok := s.Field(path); ok && f.Type != "" {
 		return f.Type
 	}
+	// A log's level number is a number in a store that holds none too: the
+	// Errors built-in compares it.
+	if path == "severity_number" {
+		return schema.TInt
+	}
 	return schema.TString
 }
 

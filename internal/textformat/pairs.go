@@ -27,11 +27,15 @@ func pairList(s []byte) ([]pair, bool) {
 }
 
 // addField adds a printed pair to fields. A printed line can't replace a
-// field of the record, or name a run or an artifact: such a key is stored as
-// "logfmt.<key>". The first of a name wins.
+// field of the record, pass for its level (as severity would), or name a run or an
+// artifact: such a key is stored as "logfmt.<key>". The first of a name wins.
 func addField(fields map[string]any, key string, v any) {
 	_, taken := fields[key]
-	if taken || key == "timestamp" || key == "severity" || key == "message" ||
+	switch key {
+	case "timestamp", "severity", "severity_text", "severity_number", "message":
+		taken = true
+	}
+	if taken ||
 		strings.HasPrefix(key, "loghorn.") || strings.HasPrefix(key, "otel.") || strings.HasPrefix(key, "gh.") {
 		key = "logfmt." + key
 	}

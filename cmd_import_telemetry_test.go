@@ -119,7 +119,7 @@ func (e serveEnv) telCounts(t *testing.T, tests bool) string {
 		(SELECT count(*) FROM logs WHERE "otel.scope.name" = 'loghorn.import') AS n`), "\n")[1]
 }
 
-const finishSQL = `SELECT severity, message, attributes ->> '/loghorn.import.logs' AS logs, attributes ->> '/loghorn.import.spans' AS spans,
+const finishSQL = `SELECT severity_number, message, attributes ->> '/loghorn.import.logs' AS logs, attributes ->> '/loghorn.import.spans' AS spans,
 	attributes ->> '/loghorn.import.metrics_skipped' AS metrics, attributes ->> '/loghorn.import.run_ids' AS ids
 	FROM logs WHERE attributes ->> '/event.name' = 'loghorn.import.finished' ORDER BY seq`
 
@@ -146,7 +146,7 @@ func TestImportDir(t *testing.T) {
 	if got := e.sql(t, false, `SELECT message, "service.name" AS s, "loghorn.run.id" AS r FROM logs WHERE "otel.scope.name" = 'lib' ORDER BY seq`); got != "message\ts\tr\none\tmyapp\tr1\ntwo\tnamed\tr1\n" {
 		t.Errorf("the logs' apps and runs:\n%s", got)
 	}
-	want := "INFO\timported " + dir + ": 2 logs, 1 span; 3 metric points skipped\t2\t1\t3\t[\"r1\"]\n"
+	want := "9\timported " + dir + ": 2 logs, 1 span; 3 metric points skipped\t2\t1\t3\t[\"r1\"]\n"
 	if got := e.sql(t, false, finishSQL); !strings.HasSuffix(strings.ReplaceAll(got, `\\`, `\`), "ids\n"+want) {
 		t.Errorf("finish record:\n%swant\n%s", got, want)
 	}
@@ -279,7 +279,7 @@ func TestImportDirCutOffCapture(t *testing.T) {
 	}
 	const why = "capture r1 is incomplete: the command was cut off, 2 requests refused"
 	wantStderr(t, e.importRun(t, 0, dir), "loghorn: stored 2 logs and 1 span", "loghorn: warning: "+why+"\n")
-	if got := e.sql(t, false, finishSQL); !strings.Contains(got, "\nWARNING\timported ") || !strings.Contains(got, "2 logs, 1 span; "+why+"\t") {
+	if got := e.sql(t, false, finishSQL); !strings.Contains(got, "\n13\timported ") || !strings.Contains(got, "2 logs, 1 span; "+why+"\t") {
 		t.Errorf("finish record:\n%s", got)
 	}
 }
@@ -361,10 +361,10 @@ func TestSendTelemetryArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(x.started) != 2 || len(x.finished) != 2 || !x.finished["1"] || !x.finished["2"] || !x.runs[odd] {
+	if len(x.started) != 2 || len(x.finished) != 2 || !x.finished["1"] || !x.finished["2"] || len(x.empty) != 1 || !x.empty["2"] || !x.runs[odd] {
 		t.Errorf("index %+v", x)
 	}
-	if got := e.sql(t, true, finishSQL); !strings.Contains(got, "\nDEBUG\tno telemetry in artifact 2\t0\t0\t0\t[]\n") {
+	if got := e.sql(t, true, finishSQL); !strings.Contains(got, "\n5\tno telemetry in artifact 2\t0\t0\t0\t[]\n") {
 		t.Errorf("finish records:\n%s", got)
 	}
 }

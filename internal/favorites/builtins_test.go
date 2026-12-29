@@ -78,7 +78,7 @@ func TestBuiltinsDefaultsFirst(t *testing.T) {
 		cols       []string
 	}{
 		{"all_spans", record.SourceOtel, []string{"timestamp", "name", "duration_ms", "service.name"}},
-		{"all_logs", record.SourceLog, []string{"timestamp", "severity", "message"}},
+		{"all_logs", record.SourceLog, []string{"timestamp", "severity_text", "message"}},
 	} {
 		b := bs[i]
 		if b.ID != want.id || b.Query.Source != want.source || len(b.Query.Filters) != 0 || !b.ShowEmpty {
@@ -95,10 +95,11 @@ func TestBuiltinColumns(t *testing.T) {
 	httpClient := []string{"timestamp", "http.request.method", "http.method", "server.address", "url.full", "http.url", "http.response.status_code", "http.status_code", "duration_ms"}
 	db := []string{"timestamp", "db.system.name", "db.system", "db.query.text", "db.statement", "duration_ms"}
 	spanErr := []string{"timestamp", "name", "service.name", "exception.type", "status_message"}
-	logCols := []string{"timestamp", "severity", "message"}
+	errCols := []string{"timestamp", "name", "service.name", "error.type", "exception.type", "status_message"}
+	logCols := []string{"timestamp", "severity_text", "message"}
 	want := map[string][]string{
 		"server_http": httpServer, "client_http": httpClient, "client_db": db,
-		"span_errors": spanErr, "span_stack_dumps": spanErr,
+		"span_errors": errCols, "span_stack_dumps": spanErr,
 		"log_errors": logCols, "log_stack_dumps": logCols,
 		"all_spans": {"timestamp", "name", "duration_ms", "service.name"}, "all_logs": logCols,
 		"test_failures": {"timestamp", "test.case.name", "name", "test.suite.name", "status_message", "exception.message", "duration_ms"},
@@ -124,7 +125,7 @@ func fixturePaths(t *testing.T) (spans, logs map[string]bool) {
 	spanLine := func(attrs string) string {
 		return `{"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000001","name":"GET /x","kind":"server",` +
 			`"start":"2026-11-17T17:01:08.000Z","end":"2026-11-17T17:01:08.200Z","duration_ms":200,"status":"error","status_message":"boom",` +
-			`"service.name":"svc","attributes":{` + attrs + `,"http.route":"/x","server.address":"h","exception.type":"E","exception.message":"boom","test.case.name":"TestX","test.suite.name":"pkg"},"events":[]}`
+			`"service.name":"svc","attributes":{` + attrs + `,"http.route":"/x","server.address":"h","exception.type":"E","error.type":"E","exception.message":"boom","test.case.name":"TestX","test.suite.name":"pkg"},"events":[]}`
 	}
 	spans = map[string]bool{}
 	for _, attrs := range []string{
@@ -189,7 +190,7 @@ func TestBuiltinShownPinsWithinLimit(t *testing.T) {
 // TestBuiltinPinsDropWhenAbsent: a built-in's pin that not every record holds
 // must be left out when absent, or both names of a renamed attribute show.
 func TestBuiltinPinsDropWhenAbsent(t *testing.T) {
-	basic := map[string]bool{"timestamp": true, "name": true, "duration_ms": true, "severity": true, "message": true}
+	basic := map[string]bool{"timestamp": true, "name": true, "duration_ms": true, "severity_text": true, "message": true}
 	for _, b := range Builtins() {
 		for _, c := range b.Query.Columns {
 			if !basic[c] && !query.DroppedWhenAbsent(c) {
@@ -263,7 +264,7 @@ func TestTestBuiltins(t *testing.T) {
 	}
 	f, _ := builtinByID("test_failures")
 	if fl := f.Query.Filters; len(fl) != 1 || fl[0].Field != "test.case.result.status" || fl[0].Op != "=" ||
-		len(fl[0].Or) != 1 || fl[0].Or[0].Field != "severity" {
+		len(fl[0].Or) != 1 || fl[0].Or[0].Field != "status" {
 		t.Errorf("test_failures filters = %+v", fl)
 	}
 	s, _ := builtinByID("test_slowest")

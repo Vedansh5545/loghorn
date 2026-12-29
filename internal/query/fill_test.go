@@ -92,9 +92,9 @@ func TestSamplesAbsentPinDropped(t *testing.T) {
 		spans = append(spans, r)
 	}
 	s := inferred(t, spans, record.SourceOtel)
-	pins := []string{"timestamp", "http.status_code", "http.response.status_code", "duration_ms", "name", "severity"}
+	pins := []string{"timestamp", "http.status_code", "http.response.status_code", "duration_ms", "name", "kind"}
 	res := run(t, spans, s, Query{Source: record.SourceOtel, Range: allTime, Columns: pins})
-	want := []string{"timestamp", "http.response.status_code", "duration_ms", "name", "severity"}
+	want := []string{"timestamp", "http.response.status_code", "duration_ms", "name", "kind"}
 	if got := colPaths(res); !reflect.DeepEqual(got, want) {
 		t.Fatalf("span columns = %v, want %v", got, want)
 	}
@@ -110,9 +110,9 @@ func TestSamplesAbsentPinDropped(t *testing.T) {
 		logs = append(logs, r)
 	}
 	s = inferred(t, logs, record.SourceLog)
-	res = run(t, logs, s, Query{Range: allTime, Columns: []string{"timestamp", "severity", "message", "http.status_code"}})
-	if got := colPaths(res); !reflect.DeepEqual(got, []string{"timestamp", "severity", "message"}) {
-		t.Fatalf("log columns = %v, want [timestamp severity message]", got)
+	res = run(t, logs, s, Query{Range: allTime, Columns: []string{"timestamp", "severity_text", "message", "http.status_code"}})
+	if got := colPaths(res); !reflect.DeepEqual(got, []string{"timestamp", "severity_text", "message"}) {
+		t.Fatalf("log columns = %v, want [timestamp severity_text message]", got)
 	}
 }
 

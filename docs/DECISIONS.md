@@ -521,7 +521,8 @@ or has not yet answered.
 
 ## D-034 Schema v2: versioned migrations, no stored stream, promoted OTel columns
 
-- **Date:** 2026-12-03 · **Status:** Accepted · **Decided by:** Jim, in
+- **Date:** 2026-12-03 · **Status:** Accepted; the migrations were removed with
+  D-078 (another version is refused) · **Decided by:** Jim, in
   the schema v2 design (`docs/superpowers/specs/2026-12-03-schema-v2-favorites-design.md`)
 - **Decision:** The stored records carry a schema version (the DuckDB
   file's `_meta` row, each archive's Parquet key-value metadata), and
@@ -586,7 +587,7 @@ or has not yet answered.
   `loghorn.traces.jsonl`: every record goes to the store only. serve still
   takes the data folder's lock, refuses a folder in loghorn's source tree
   and writes its `.gitignore` (`logfile.LockDir`). Every `store.Open` runs
-  `duckstore.Migrate` (a no-op on current files), then opens, archives and
+  `duckstore.Migrate` (`duckstore.CheckVersions` since D-078), then opens, archives and
   indexes; there is no text import and no import mark. A folder an earlier
   serve left text logs in is upgraded once (`store.upgradeText`): marked
   imported, the text is deleted; unmarked, it is imported one last time
@@ -1456,3 +1457,38 @@ or has not yet answered.
   twice, and existing logs need a migration); a column without the filter (Live could
   not find raw text in a large log).
 - **Spec:** [a raw column and filter](superpowers/specs/2026-12-29-raw-log-column-design.md).
+
+## D-078 Severity is OpenTelemetry's two fields
+
+- **Date:** 2026-12-29 · **Status:** Accepted · **Decided by:** the user (the two fields,
+  spans judged by status, no aliases), Claude (the rest)
+- **Decision:**
+  - *Two fields.* A log has `severity_text`, the level as the source wrote it, and
+    `severity_number`, OpenTelemetry's 1 to 24. They replace `severity`, which rewrote
+    the source's level. The text is never normalized, but a glog letter or a gcloud code
+    is stored as the name it stands for.
+  - *The number.* Taken from the source, else derived from the text by one table for
+    every source. A name the table doesn't know keeps its text and has no number. A log
+    with no level has neither field, a GitHub log's unmarked lines included. The one
+    exception is Go's own failure lines (`--- FAIL:`, `panic:`) in a failed GitHub job:
+    they have no level, but get the number 17, and no text.
+  - *Spans.* They have no severity. `status = 'error'` is the only test for a failed one;
+    `ok` and unset both count as not failed. A span's status is a stored column
+    (`status`, NULL on logs, whose own `status` field stays in the attributes): read from
+    the JSON, a count of the failed among 10.7 million spans took 12.4 s, past the 10 s
+    limit of a query, where `severity`, a stored column, took 1.6 s.
+  - *Errors.* On logs an error is `severity_number >= 17`, never a test of the text:
+    `error_rate`, the built-in favorites, `loghorn.test_cases` and `run -filter` agree.
+  - *Shown.* A log with a number and no text shows the number's short name (`INFO`,
+    `WARN2`). It is not stored, so filters and SQL see no text. `severity_number` is a
+    column only when asked for: `severity_text` already shows the level.
+- **Why:** `severity` isn't an OpenTelemetry field, and filling it lost what the source
+  said: `WARN` became `WARNING` from OTLP and `DEFAULT` from JSON, and OTLP's number was
+  dropped. The names follow `trace_id` and `span_id`.
+- **Cost:** Queries, links and favorites on `severity` must be rewritten: there is no
+  alias. A store of an earlier version isn't converted: serve refuses to start on it,
+  changes nothing in it, and says to delete the folder and import again.
+- **Rejected:** an invented `severity_number` on spans (one error test for logs and
+  spans, but a field OpenTelemetry doesn't define for spans); keeping `severity` beside
+  the two fields (nothing breaks, but three fields can disagree).
+- **Spec:** [severity as OpenTelemetry defines it](superpowers/specs/2026-12-29-otel-severity-design.md).

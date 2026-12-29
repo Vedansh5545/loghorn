@@ -359,7 +359,7 @@ func TestRecordFields(t *testing.T) {
 		TraceID, SpanID string
 	}
 	f.getJSON(t, "/api/record?seq=1", &got)
-	for _, p := range []string{"http.status", "message", "severity"} {
+	for _, p := range []string{"http.status", "message", "severity_text"} {
 		if !slices.Contains(got.Fields, p) {
 			t.Errorf("fields = %q, want %s in them", got.Fields, p)
 		}
@@ -1218,14 +1218,14 @@ func TestQueryFormatCSV(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp, string(b)
 	}
-	resp, body := post(`{"filters":[{"field":"databaseContext.metadata.operation","op":"not-empty"}],"range":{"from":"all"},"columns":["severity","message"],"format":"csv"}`)
+	resp, body := post(`{"filters":[{"field":"databaseContext.metadata.operation","op":"not-empty"}],"range":{"from":"all"},"columns":["severity_text","message"],"format":"csv"}`)
 	if resp.StatusCode != 200 {
 		t.Fatalf("csv = %d %s", resp.StatusCode, body)
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "text/csv; charset=utf-8" {
 		t.Errorf("Content-Type = %q", ct)
 	}
-	if !strings.HasPrefix(body, "severity,message\nWARNING,slow query\n") {
+	if !strings.HasPrefix(body, "severity_text,message\nWARNING,slow query\n") {
 		t.Errorf("body = %q", body)
 	}
 	if n := resp.Header.Get("X-Loghorn-Note"); n != "" {

@@ -380,7 +380,7 @@ func TestReadCleans(t *testing.T) {
 	const clean = "boom\n at f\n  at g"
 	f := logFields(t, got.logs[0])
 	for k, want := range map[string]any{"message": clean, "key": "value", "otel.resource.res": "r", "otel.scope.name": "lib",
-		"severity": "INFO", "bytes": "G1szMW0="} {
+		"severity_text": "INFO", "bytes": "G1szMW0="} {
 		if f[k] != want {
 			t.Errorf("%s = %q, want %q", k, f[k], want)
 		}

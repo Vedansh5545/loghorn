@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { liveCell } from "../static/celltext.js";
 import { createFeed, GAP, RESTARTED } from "../static/livefeed.js";
 import { LineSearch } from "../static/livesearch.js";
 
@@ -39,7 +40,8 @@ function setup({ records = [], place, limits } = {}) {
       res.cursor = res.more ? rows[0].id : 0;
     }
     res.columns = cols.map((path) => ({ path }));
-    res.rows = rows.map((r) => ({ id: r.id, t: 0, c: cols.map((p) => r[p] ?? null), ...(r.bad ? { bad: r.bad } : {}) }));
+    res.rows = rows.map((r) => ({ id: r.id, t: 0, c: cols.map((p) => r[p] ?? null), ...(r.bad ? { bad: r.bad } : {}),
+      ...(r.sev && cols.includes("severity_text") ? { sev: r.sev } : {}) }));
     return res;
   }
   const requests = [], signals = [], changes = [];
@@ -53,7 +55,7 @@ function setup({ records = [], place, limits } = {}) {
       const hold = typeof serve.hold === "function" ? serve.hold(body) : serve.hold;
       return hold ? new Promise((resolve) => held.push(() => resolve(res))) : Promise.resolve(res);
     },
-    format: (col, v) => (v === null ? "" : String(v)),
+    format: liveCell,
     changed: (what) => changes.push({ ...what, at: time }),
     now: () => time,
     later(fn, ms) {
@@ -819,6 +821,21 @@ test("bad cells keep their raw text", async () => {
   const s = await opened({ records: [{ id: 1001, a: "4x\n", bad: [0] }] });
   assert.deepEqual(s.feed.buffer.at(0).cells, ["4x⏎"]);
   assert.deepEqual(s.feed.buffer.at(0).bad, [0]);
+});
+
+test("a line whose level is only a number holds and finds the number's name", async () => {
+  const s = await opened({ records: [{ id: 1001, a: "one", severity_text: null, sev: 13 }, { id: 1002, a: "two", severity_text: "info", sev: 9 }, { id: 1003, a: "three" }] });
+  const levels = () => [0, 1, 2].map((i) => [s.feed.buffer.at(i).cells.at(-1), s.feed.buffer.at(i).sev]);
+  assert.deepEqual(levels(), [["one", 0], ["two", 0], ["three", 0]]);
+  s.feed.setColumns(["a", "severity_text"]);
+  await s.tick(1000);
+  assert.deepEqual(levels(), [["WARN", 13], ["info", 9], ["", 0]]);
+  s.feed.setSearch("warn");
+  await s.tick(1000);
+  assert.deepEqual([s.feed.search.count, s.feed.search.matches(0)], [1, true]);
+  s.push(1, (id) => ({ id, a: "four", severity_text: null, sev: 14 }));
+  await s.tick(1000);
+  assert.deepEqual([s.feed.buffer.at(3).cells[1], s.feed.buffer.at(3).sev, s.feed.search.count], ["WARN2", 14, 2]);
 });
 
 test("any order of events leaves no hole, no blank cell and no wrong match", async () => {
