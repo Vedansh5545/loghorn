@@ -489,6 +489,8 @@ td .muted { color: var(--muted); }
 .col-menu > .menu-title { color: var(--fg); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 3px; padding: 4px 6px; margin-bottom: 2px; }
 .menu-row { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); align-items: center; gap: 6px; color: var(--muted); padding: 1px 4px; }
 .menu-row select, .menu-row input { min-width: 0; }
+.menu-row select:disabled, .menu-row input:disabled { opacity: 0.6; cursor: default; }
+.menu-why { max-width: 260px; padding: 1px 4px; color: var(--muted); font-size: 12px; }
 .menu-icons { position: relative; display: flex; align-items: center; gap: 2px; padding: 2px 0 4px; }
 .menu-icons-gap { width: 10px; }
 .menu-icon { display: inline-flex; padding: 4px 6px; border-color: transparent; background: transparent; color: var(--fg); }

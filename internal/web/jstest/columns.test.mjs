@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, askedApp, firstChoice, storeEmpty, DEFAULT_FAV, exactRange, nameRow, shareText, canonOp, normFilters, ORIGINAL, isOriginal, pickedPath, fieldBox, listMove, withToggles, canHide } from "../static/columns.js";
+import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, askedApp, firstChoice, storeEmpty, DEFAULT_FAV, exactRange, nameRow, shareText, canonOp, normFilters, ORIGINAL, isOriginal, pickedPath, fieldBox, listMove, withToggles, canHide, noFormatWhy } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -298,6 +298,14 @@ test("withToggles: a toggle taken back counts no more", () => {
 test("withToggles: without toggles, absent pins and hidden columns stay as the result has them", () => {
   const cols = [{ path: "a" }];
   assert.deepEqual(withToggles(cols, new Set(), ["a", "gone"], ["a"]), cols);
+});
+
+test("noFormatWhy: only a field of the schema can be formatted", () => {
+  assert.equal(noFormatWhy({ path: "a" }, true, "shop"), "");
+  assert.match(noFormatWhy(undefined, true, "shop"), /^no record of this service holds/);
+  assert.match(noFormatWhy(undefined, true, "*"), /^no record holds/);
+  assert.match(noFormatWhy(undefined, true, ""), /^no record holds/); // no app chosen yet is All
+  assert.match(noFormatWhy(undefined, false, "shop"), /not loaded/);
 });
 
 test("canHide: some other column must stay", () => {

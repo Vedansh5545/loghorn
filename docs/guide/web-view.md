@@ -38,9 +38,11 @@ its own row and the other filters keep working). Three modes share it:
   below a line. By keyboard, Tab enters the list, ↑ ↓ Home End move, Space
   shows or hides, → goes to the field's `⋯` and ← back.
   `⋯` beside a column on show, or a click on the column's heading, opens its
-  options: hide, move to the start, left, right or to the end, fit width, wrap
-  or crop, visualizer, unit and label (saved at once, for that column name in
-  every service), Sort ascending/descending, and Copy values. Esc closes them.
+  options: hide, move to the start, left, right or to the end, fit width, Sort
+  ascending/descending, Copy values, and the column's format: wrap or crop,
+  visualizer, unit and label. The format is saved at once, for that column name
+  in every service; a field that none of the service's records hold has none to
+  set. Esc closes the options.
   *A→Z* orders the columns by the last part of their path (`status` for
   `httpRequest.status`); *restore defaults* brings back the default
   columns. Drag a heading's edge to set its width, which lasts for the

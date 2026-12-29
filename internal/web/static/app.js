@@ -8,7 +8,7 @@ import { carryValues, filterWords, opLabel, takesMany, withPending } from "./fil
 import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, canHide, exactRange, fieldBox, fillOn, firstChoice, headings, isModified, isOriginal, ORIGINAL, pickedPath, listMove, liveFrom, liveStart, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide, withToggles } from "./columns.js";
+import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, canHide, exactRange, fieldBox, fillOn, firstChoice, headings, isModified, isOriginal, ORIGINAL, pickedPath, listMove, liveFrom, liveStart, noFormatWhy, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide, withToggles } from "./columns.js";
 import { asText, cellString, formatDuration, localTime, pad, rowSeverity, severityClass, severityName, toDate } from "./celltext.js";
 import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, olderRequest, orderChoices, shownRequest as shownRowsRequest } from "./reading.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
@@ -5066,6 +5066,25 @@ function openColumnMenu(path, anchorEl) {
   menuAnchor = anchorEl;
   drawColumnMenu();
   placeMenu($("col-menu"), anchorEl);
+  if (schemaData && !fieldByPath(path)) lookForField(path);
+}
+
+// lookForField asks for the schema again when the open menu's column isn't in
+// it: records that came since it was loaded (in Live, say) may hold the field,
+// and then it can be formatted. An answer overtaken by a schema load, a save
+// or another menu is dropped.
+async function lookForField(path) {
+  const app = state.app, source = state.source, seq = schemaSeq, saves = fieldSaves;
+  let fresh;
+  try {
+    fresh = await api("GET", schemaURL(source));
+  } catch {
+    return; // the menu keeps its reason
+  }
+  if (seq !== schemaSeq || saves !== fieldSaves || state.app !== app || state.source !== source) return;
+  if (menuPath !== path || fieldByPath(path)) return;
+  schemaData = fresh;
+  if (fieldByPath(path)) refreshColumnMenu();
 }
 
 // syncMenuAnchor finds the open menu's anchor again after a redraw of the
@@ -5114,14 +5133,20 @@ function drawColumnMenu(draft) {
   const menu = $("col-menu");
   menu.replaceChildren();
   const f = colInfo(path);
+  const why = noFormatWhy(fieldByPath(path), !!(schemaData && schemaData.schema), state.app);
+  const row = (name, control) => {
+    control.disabled = !!why;
+    if (why) control.setAttribute("aria-describedby", "col-menu-why");
+    menu.append(menuRow(name, control));
+  };
   const shown = currentColumns();
   const title = el("div", "menu-title fpath");
   title.append(breakable(path));
   menu.append(title, columnIcons(path, shown));
   const vis = selectOf(VISUALIZERS, f.visualizer || defaultVisualizer(path, f.type), (v) => saveFieldFormat(path, { visualizer: v }));
-  menu.append(menuRow("visualizer", vis));
+  row("visualizer", vis);
   if (UNIT_TYPES.has(f.type)) {
-    menu.append(menuRow("unit", selectOf(UNITS, f.unit || "", (v) => saveFieldFormat(path, { unit: v }))));
+    row("unit", selectOf(UNITS, f.unit || "", (v) => saveFieldFormat(path, { unit: v })));
   }
   const label = el("input");
   label.type = "text";
@@ -5142,7 +5167,12 @@ function drawColumnMenu(draft) {
     }
   });
   label.addEventListener("blur", () => labelCommit && labelCommit());
-  menu.append(menuRow("label", label));
+  row("label", label);
+  if (why) {
+    const note = el("div", "menu-why", why);
+    note.id = "col-menu-why";
+    menu.append(note);
+  }
   menu.append(el("hr"));
   // Live's order is the lines' arrival.
   for (const [text, d] of inLive() || isOriginal(state.source, path) ? [] : [["Sort ascending", false], ["Sort descending", true]]) {
@@ -5253,18 +5283,13 @@ let formatSaves = Promise.resolve();
 async function saveFieldFormat(path, patch) {
   const source = state.source;
   const loaded = () => schemaData && schemaData.schema && (schemaData.schema.source || "log") === source;
-  if (!loaded()) return;
-  if (!fieldByPath(path) && Object.keys(patch).length === 1 && patch.wrap === false) return;
+  // A field the schema lacks would be sent blank, over what is saved for its
+  // name (noFormatWhy).
+  if (!loaded() || !fieldByPath(path)) return;
   // Apply locally first so the page shows the change before the reload, and
   // again when the save runs: an earlier save's reload replaces schemaData.
   const apply = () => {
-    const fields = schemaData.schema.fields || (schemaData.schema.fields = []);
-    let f = fields.find((x) => x.path === path);
-    if (!f) {
-      f = { path, type: "string", visualizer: defaultVisualizer(path, "string") };
-      fields.push(f);
-    }
-    Object.assign(f, patch);
+    const f = Object.assign(fieldByPath(path), patch);
     if (!UNIT_TYPES.has(f.type)) f.unit = "";
     return f;
   };
@@ -5284,8 +5309,9 @@ async function saveFieldFormat(path, patch) {
   const current = () => state.app === app && state.source === source;
   const run = async () => {
     // The edit is saved even when the user has left its app or source: the
-    // schema is then another's, and the body made at the edit is sent.
-    const body = current() && loaded() ? bodyOf() : made;
+    // schema is then another's, and the body made at the edit is sent. So it
+    // is when a reload no longer has the field.
+    const body = current() && loaded() && fieldByPath(path) ? bodyOf() : made;
     try {
       await api("PUT", schemaURL(source), body);
       fieldSaves++;

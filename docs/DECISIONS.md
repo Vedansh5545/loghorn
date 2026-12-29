@@ -1497,9 +1497,9 @@ or has not yet answered.
 
 - **Date:** 2026-12-29 · **Status:** Accepted · **Decided by:** the user
 - **Decision:**
-  - *One file per source.* A column's type, visualizer, unit, label and wrap are saved in
-    `~/.config/loghorn/fields-log.toml` and `fields-otel.toml` and apply to that column
-    name in every app. They can be changed under All services too.
+  - *One file per source.* A column's type, visualizer, unit, label, wrap and whether it is
+    hidden are saved in `~/.config/loghorn/fields-log.toml` and `fields-otel.toml` and
+    apply to that column name in every app. They can be changed under All services too.
   - *No app layer.* Per-app `fields-*.toml` files of earlier versions are neither read,
     changed nor deleted; there is no migration.
   - *Width.* A dragged width depends on the screen and window, so it is the tab's, not a

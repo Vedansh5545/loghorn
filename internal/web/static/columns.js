@@ -104,6 +104,17 @@ export function canHide(path, shown, pins, hide) {
   return shown.some((p) => p !== path && (pins.includes(p) || !hide.includes(p)));
 }
 
+// noFormatWhy says why a column's visualizer, unit and label can't be set, or is
+// "" when they can. field is its schema field, loaded whether the schema is
+// there. A save sends the whole field, so one the schema lacks (a default
+// column or a pin that no record holds) would be sent blank and erase what is
+// saved for that name for every app.
+export function noFormatWhy(field, loaded, app) {
+  if (field) return "";
+  if (!loaded) return "the field settings are not loaded";
+  return "no record" + (askedApp(app) === ALL_APPS ? "" : " of this service") + " holds this field, so it has no format to set";
+}
+
 // ---- the Live view's own columns ----
 // Live has a list of columns apart from the other views' (state.liveColumns),
 // in full: no adaptive ones. Page URLs and favorites, whose shape has one list,
