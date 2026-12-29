@@ -52,8 +52,8 @@ func TestParseLineActionsPrefixedJSON(t *testing.T) {
 	if e.Format != entry.FormatLogEntry {
 		t.Fatalf("Format = %v, want FormatLogEntry", e.Format)
 	}
-	if e.Severity != entry.SevError || e.Message != "boom" {
-		t.Fatalf("Severity=%v Message=%q", e.Severity, e.Message)
+	if e.SeverityText != "ERROR" || e.Message != "boom" {
+		t.Fatalf("SeverityText=%q Message=%q", e.SeverityText, e.Message)
 	}
 	want, _ := time.Parse(time.RFC3339, "2026-11-17T17:00:30.382Z")
 	if !e.Timestamp.Equal(want) {

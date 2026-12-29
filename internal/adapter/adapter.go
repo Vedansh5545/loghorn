@@ -7,7 +7,6 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
-	"github.com/jimbeveridge/loghorn/internal/severity"
 	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
@@ -139,7 +138,6 @@ func (p *Parser) text(line []byte, ref textformat.Reference) entry.Entry {
 		r, ok = textformat.ParseStack(body)
 	}
 	if ok {
-		e.Severity = textSeverity(r.SeverityNumber)
 		e.SeverityText, e.SeverityNumber = r.SeverityText, r.SeverityNumber
 		e.Timestamp = r.Clock.Resolve(ref, p.loc)
 		e.Text = r.Fields
@@ -149,25 +147,4 @@ func (p *Parser) text(line []byte, ref textformat.Reference) entry.Entry {
 		e.Timestamp = ref.Time
 	}
 	return e
-}
-
-// textSeverity is the entry.Severity of a text line's severity number.
-func textSeverity(n int) entry.Severity {
-	switch {
-	case n == 0:
-		return entry.SevDefault
-	case n < 9:
-		return entry.SevDebug
-	case n == 10:
-		return entry.SevNotice
-	case n < 13:
-		return entry.SevInfo
-	case n < severity.Error:
-		return entry.SevWarning
-	case n == severity.Error:
-		return entry.SevError
-	case n == 19:
-		return entry.SevAlert
-	}
-	return entry.SevCritical
 }

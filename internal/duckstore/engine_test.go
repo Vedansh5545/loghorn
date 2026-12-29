@@ -140,7 +140,7 @@ func TestTallies(t *testing.T) {
 		src, svc string
 		want     map[string]tally
 	}{
-		{record.SourceLog, "*", map[string]tally{"n": {3, schema.TString}, "x": {1, schema.TString}, "w": {1, schema.TInt}, "severity": {4, schema.TString}, "duration_ms": none}},
+		{record.SourceLog, "*", map[string]tally{"n": {3, schema.TString}, "x": {1, schema.TString}, "w": {1, schema.TInt}, "severity_text": {4, schema.TString}, "severity_number": {4, schema.TInt}, "duration_ms": none}},
 		{record.SourceLog, "", map[string]tally{"n": {3, schema.TString}, "w": {1, schema.TInt}}},
 		{record.SourceLog, "s1", map[string]tally{"n": {2, schema.TFloat}, "x": {1, schema.TString}, "w": {1, schema.TInt}}},
 		{record.SourceLog, "s2", map[string]tally{"n": {1, schema.TString}, "x": none, "w": none}},

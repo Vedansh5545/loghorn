@@ -27,7 +27,7 @@ var duckLogSchema = schema.Schema{Fields: []schema.Field{
 	{Path: "latency", Type: schema.TDuration},
 	{Path: "method", Type: schema.TString},
 	{Path: "ok", Type: schema.TBool},
-	{Path: "severity", Type: schema.TString},
+	{Path: "severity_text", Type: schema.TString},
 	{Path: "severity_number", Type: schema.TInt},
 }}
 
@@ -52,11 +52,11 @@ func duckRecords() []record.Record {
 	for i := 0; i < 64; i++ {
 		seq++
 		f := map[string]any{
-			"method":   methods[i%len(methods)],
-			"severity": sevs[i%len(sevs)],
-			"code":     codes[(i/2)%len(codes)],
-			"ok":       i%3 == 0,
-			"latency":  fmt.Sprintf("%dms", (i*17)%40+1),
+			"method":        methods[i%len(methods)],
+			"severity_text": sevs[i%len(sevs)],
+			"code":          codes[(i/2)%len(codes)],
+			"ok":            i%3 == 0,
+			"latency":       fmt.Sprintf("%dms", (i*17)%40+1),
 		}
 		if n := nums[i%len(nums)]; n != nil {
 			f["severity_number"] = n
@@ -321,7 +321,7 @@ func duckCases() []duckCase {
 		{"table or", Query{Range: all, View: "table", GroupBy: []string{"method"},
 			Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}}, Top: 10,
 			Filters: []Filter{{Field: "method", Op: "=", Values: []string{"GET"}, Or: []Filter{{Field: "code", Op: ">=", Values: []string{"500"}}, {Field: "ok", Op: "=", Values: []string{"true"}}}},
-				{Field: "severity", Op: "not-empty"}}}},
+				{Field: "severity_text", Op: "not-empty"}}}},
 		{"table = two", two("method", "=", "GET", "get")},
 		{"table != two", two("method", "!=", "GET", "PUT")},
 		{"table int = two", two("code", "=", "200", "404")},

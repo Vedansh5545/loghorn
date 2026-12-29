@@ -859,7 +859,7 @@ func TestQueryLiveURL(t *testing.T) {
 	}))
 	defer srv.Close()
 	url := srv.URL + "/app/shop/logs?env=local/dev&from=1h&view=live&q=" +
-		neturl.QueryEscape(`{"columns":["message"],"filters":[{"field":"severity","op":"=","values":["ERROR"]}],"limit":50,"search":"hi","sort":{"field":"message","desc":false}}`)
+		neturl.QueryEscape(`{"columns":["message"],"filters":[{"field":"severity_text","op":"=","values":["ERROR"]}],"limit":50,"search":"hi","sort":{"field":"message","desc":false}}`)
 	r := runCLI(t, opts{url: url}, nil, "")
 	const note = "loghorn: a Live link is printed as Samples: the newest records, search matched against the raw record\n"
 	if r.code != 0 || r.stdout != "data\n" || r.stderr != note {
@@ -871,7 +871,7 @@ func TestQueryLiveURL(t *testing.T) {
 	}
 	if q.View != "samples" || q.Range != (query.Range{From: "all", To: "now"}) || q.Sort != (query.Sort{Desc: true}) ||
 		q.Limit != 50 || q.Search != "hi" || !slices.Equal(q.Columns, []string{"message"}) ||
-		len(q.Filters) != 1 || q.Filters[0].Field != "severity" || q.Source != record.SourceLog || q.App != "shop" {
+		len(q.Filters) != 1 || q.Filters[0].Field != "severity_text" || q.Source != record.SourceLog || q.App != "shop" {
 		t.Errorf("sent %s", got)
 	}
 }

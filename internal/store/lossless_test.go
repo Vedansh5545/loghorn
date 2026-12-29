@@ -45,17 +45,17 @@ func TestOddLinesAreStored(t *testing.T) {
 		{"---\nmessage: x\n~: 1", map[string]any{"message": "x", "~": num("1")}},
 		{"---\nmessage: x\nm: {true: a, \"true\": b}", map[string]any{"message": "---\nmessage: x\nm: {true: a, \"true\": b}"}},
 
-		{"I1227 15:59:01.000250 0042 s\xe9rver.go:0010] caf\xe9 \x00", map[string]any{"severity": "INFO", "severity_text": "INFO", "severity_number": num("9"), "message": "caf\uFFFD \x00",
+		{"I1227 15:59:01.000250 0042 s\xe9rver.go:0010] caf\xe9 \x00", map[string]any{"severity_text": "INFO", "severity_number": num("9"), "message": "caf\uFFFD \x00",
 			"thread.id": num("42"), "code.file.path": "s\uFFFDrver.go", "code.line.number": num("10")}},
-		{"I1227 15:59:01.000250 42 server.go:10] \"caf\\xe9\" k=\"\\xff\" n=007", map[string]any{"severity": "INFO", "severity_text": "INFO", "severity_number": num("9"), "message": "caf\uFFFD",
+		{"I1227 15:59:01.000250 42 server.go:10] \"caf\\xe9\" k=\"\\xff\" n=007", map[string]any{"severity_text": "INFO", "severity_number": num("9"), "message": "caf\uFFFD",
 			"thread.id": num("42"), "code.file.path": "server.go", "code.line.number": num("10"), "k": "\uFFFD", "n": "007"}},
-		{"level=info msg=\"\\xff\" a=\xe9 b=-0 c=1e999 d=NaN loghorn.run.id=x", map[string]any{"severity": "INFO", "severity_text": "info", "severity_number": num("9"), "message": "\uFFFD",
+		{"level=info msg=\"\\xff\" a=\xe9 b=-0 c=1e999 d=NaN loghorn.run.id=x", map[string]any{"severity_text": "info", "severity_number": num("9"), "message": "\uFFFD",
 			"a": "\uFFFD", "b": num("-0"), "c": "1e999", "d": "NaN", "logfmt.loghorn.run.id": "x"}},
-		{"level=info msg=\"\" a=1 a.b=2", map[string]any{"severity": "INFO", "severity_text": "info", "severity_number": num("9"), "message": "", "a": num("1"), "a.b": num("2")}},
-		{"12:30:00.123 [m\xe9in] WARN c.\xe9.App -- caf\xe9", map[string]any{"severity": "WARNING", "severity_text": "WARN", "severity_number": num("13"), "message": "caf\uFFFD",
+		{"level=info msg=\"\" a=1 a.b=2", map[string]any{"severity_text": "info", "severity_number": num("9"), "message": "", "a": num("1"), "a.b": num("2")}},
+		{"12:30:00.123 [m\xe9in] WARN c.\xe9.App -- caf\xe9", map[string]any{"severity_text": "WARN", "severity_number": num("13"), "message": "caf\uFFFD",
 			"thread.name": "m\uFFFDin", "logger": "c.\uFFFD.App"}},
 		{"2026-12-27T15:59:01.123Z  INFO 0012 --- [m\xe9in] c.\xe9.App : caf\xe9", map[string]any{"timestamp": "2026-12-27T15:59:01.123Z",
-			"severity": "INFO", "severity_text": "INFO", "severity_number": num("9"), "message": "caf\uFFFD", "pid": num("12"), "thread.name": "m\uFFFDin", "logger": "c.\uFFFD.App"}},
+			"severity_text": "INFO", "severity_number": num("9"), "message": "caf\uFFFD", "pid": num("12"), "thread.name": "m\uFFFDin", "logger": "c.\uFFFD.App"}},
 
 		{`{"message":"m","labels":{"a":{"b":1},"a.b":2}}`, map[string]any{"message": "m", "labels.a.b": num("2"), "_nested.labels.a.b": num("1")}},
 	} {

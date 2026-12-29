@@ -33,7 +33,7 @@ func BenchmarkRunSQLSmall(b *testing.B) {
 	now := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 	for _, q := range []Query{
 		{Source: "log"},
-		{Source: "log", View: "table", GroupBy: []string{"severity"}},
+		{Source: "log", View: "table", GroupBy: []string{"severity_text"}},
 	} {
 		b.Run(q.View, func(b *testing.B) {
 			for b.Loop() {

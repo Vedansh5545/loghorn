@@ -1440,3 +1440,31 @@ or has not yet answered.
   "none of them" can't be said with alternatives); removing alternatives from the
   engine too (the four built-ins would have to be split or match less).
 - **Spec:** [several values in a filter row](superpowers/specs/2026-12-29-filter-values-design.md).
+
+## D-078 Severity is OpenTelemetry's two fields
+
+- **Date:** 2026-12-29 · **Status:** Accepted · **Decided by:** the user (the two fields,
+  spans judged by status, no aliases), Claude (the rest)
+- **Decision:**
+  - *Two fields.* A log has `severity_text`, the level as the source wrote it, and
+    `severity_number`, OpenTelemetry's 1 to 24. They replace `severity`, which rewrote
+    the source's level. The text is never normalized, but a glog letter or a gcloud code
+    is stored as the name it stands for.
+  - *The number.* Taken from the source, else derived from the text by one table for
+    every source. A name the table doesn't know keeps its text and has no number. A log
+    with no level has neither field, a GitHub log's unmarked lines included.
+  - *Spans.* They have no severity. `status = 'error'` is the only test for a failed one;
+    `ok` and unset both count as not failed.
+  - *Errors.* On logs an error is `severity_number >= 17`, never a test of the text:
+    `error_rate`, the built-in favorites, `loghorn.test_cases` and `run -filter` agree.
+  - *Shown.* A log with a number and no text shows the number's short name (`INFO`,
+    `WARN2`). It is not stored, so filters and SQL see no text.
+- **Why:** `severity` isn't an OpenTelemetry field, and filling it lost what the source
+  said: `WARN` became `WARNING` from OTLP and `DEFAULT` from JSON, and OTLP's number was
+  dropped. The names follow `trace_id` and `span_id`.
+- **Cost:** Queries, links and favorites on `severity` must be rewritten: there is no
+  alias. A store of an earlier version isn't read.
+- **Rejected:** an invented `severity_number` on spans (one error test for logs and
+  spans, but a field OpenTelemetry doesn't define for spans); keeping `severity` beside
+  the two fields (nothing breaks, but three fields can disagree).
+- **Spec:** [severity as OpenTelemetry defines it](superpowers/specs/2026-12-29-otel-severity-design.md).

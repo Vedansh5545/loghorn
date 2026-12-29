@@ -123,11 +123,6 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 	evs, _ := obj["events"].([]any)
 	set("span.event_count", json.Number(strconv.Itoa(len(evs))))
 	set("timestamp", start)
-	if s, _ := obj["status"].(string); s == "error" {
-		set("severity", "ERROR")
-	} else {
-		set("severity", "INFO")
-	}
 	if !isMap {
 		if v, ok := obj["attributes"]; ok {
 			fields["attributes"] = v
@@ -232,7 +227,7 @@ var spanOwnFields = map[string]bool{
 	"trace_id": true, "span_id": true, "parent_span_id": true, "name": true, "kind": true,
 	"start": true, "end": true, "duration_ms": true, "status": true, "status_message": true,
 	"events": true, "links": true, "service.name": true, "loghorn.run.id": true,
-	"span.event_count": true, "timestamp": true, "severity": true, "attributes": true,
+	"span.event_count": true, "timestamp": true, "attributes": true,
 	severityText: true, severityNumber: true,
 }
 

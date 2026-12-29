@@ -58,8 +58,8 @@ func TestNormalizeSpanFields(t *testing.T) {
 	if f["db.response.returned_rows"] != json.Number("3") || f["duration_ms"] != json.Number("8") {
 		t.Errorf("numbers: %v %v", f["db.response.returned_rows"], f["duration_ms"])
 	}
-	if f["timestamp"] != "2026-11-17T17:01:05.000Z" || f["severity"] != "INFO" {
-		t.Errorf("timestamp/severity: %v %v", f["timestamp"], f["severity"])
+	if f["timestamp"] != "2026-11-17T17:01:05.000Z" {
+		t.Errorf("timestamp: %v", f["timestamp"])
 	}
 	if !r.Time.Equal(time.Date(2026, 11, 17, 17, 1, 5, 0, time.UTC)) {
 		t.Errorf("Time = %v", r.Time)
@@ -72,9 +72,6 @@ func TestNormalizeSpanFields(t *testing.T) {
 		t.Errorf("line 1 fields: %v", r1.Fields)
 	}
 	r8, _ := NormalizeSpan(lines[7])
-	if r8.Fields["severity"] != "ERROR" {
-		t.Errorf("severity = %v", r8.Fields["severity"])
-	}
 	if ev, ok := r8.Fields["events"].([]any); !ok || len(ev) != 1 {
 		t.Errorf("events = %#v", r8.Fields["events"])
 	}
@@ -88,17 +85,33 @@ func TestNormalizeSpanAttributeCollision(t *testing.T) {
 	if r.Fields["name"] != "job.run" || r.Fields["attributes.name"] != "collide" {
 		t.Errorf("name=%v attributes.name=%v", r.Fields["name"], r.Fields["attributes.name"])
 	}
-	line := `{"span_id":"s1","start":"2026-11-17T17:01:00Z","service.name":"svc","attributes":{"service.name":"x","timestamp":"t","severity":"s"}}`
+	line := `{"span_id":"s1","start":"2026-11-17T17:01:00Z","service.name":"svc","attributes":{"service.name":"x","timestamp":"t"}}`
 	r, ok := NormalizeSpan([]byte(line))
 	if !ok {
 		t.Fatal("not a span")
 	}
 	f := r.Fields
-	if f["service.name"] != "svc" || f["timestamp"] != "2026-11-17T17:01:00Z" || f["severity"] != "INFO" {
+	if f["service.name"] != "svc" || f["timestamp"] != "2026-11-17T17:01:00Z" {
 		t.Errorf("top-level overwritten: %v", f)
 	}
-	if f["attributes.service.name"] != "x" || f["attributes.timestamp"] != "t" || f["attributes.severity"] != "s" {
+	if f["attributes.service.name"] != "x" || f["attributes.timestamp"] != "t" {
 		t.Errorf("attributes not kept: %v", f)
+	}
+}
+
+// TestSpansHaveNoSeverity: loghorn gives a span no level of its own, failed or
+// not; its status says whether it failed.
+func TestSpansHaveNoSeverity(t *testing.T) {
+	for _, status := range []string{"error", "ok", "unset"} {
+		r, ok := NormalizeSpan([]byte(`{"span_id":"s1","start":"2026-11-17T17:01:00Z","status":"` + status + `"}`))
+		if !ok || r.Fields["status"] != status {
+			t.Fatalf("ok=%v fields %v", ok, r.Fields)
+		}
+		for _, k := range []string{"severity", "severity_text", "severity_number"} {
+			if v, ok := r.Fields[k]; ok {
+				t.Errorf("status %s: %s = %v", status, k, v)
+			}
+		}
 	}
 }
 
@@ -224,8 +237,8 @@ func TestNormalizeSpanOwnFieldsClash(t *testing.T) {
 		"timestamp": {`"timestamp":"t"`,
 			map[string]any{"_nested.timestamp": "t"}},
 		"timestamp equal to start": {`"timestamp":"2026-12-01T00:00:00Z"`, map[string]any{}},
-		"severity": {`"severity":"WARN"`,
-			map[string]any{"_nested.severity": "WARN"}},
+		"severity is an ordinary name": {`"severity":"WARN"`,
+			map[string]any{"severity": "WARN"}},
 		"event count": {`"span":{"event_count":5},"span.event_count":7`,
 			map[string]any{"_nested.span.event_count": n("5"), "_nested._nested.span.event_count": n("7")}},
 		"service.name": {`"service":{"name":"nested"},"service.name":"dotted"`,
@@ -257,7 +270,7 @@ func TestNormalizeSpanOwnFieldsClash(t *testing.T) {
 				t.Fatal("not a span")
 			}
 			want := map[string]any{"span_id": r.Fields["span_id"], "start": "2026-12-01T00:00:00Z", "name": "n",
-				"timestamp": "2026-12-01T00:00:00Z", "severity": "INFO", "span.event_count": n("0")}
+				"timestamp": "2026-12-01T00:00:00Z", "span.event_count": n("0")}
 			for k, v := range c.want {
 				want[k] = v
 			}

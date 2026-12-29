@@ -55,8 +55,8 @@ func TestNormalizePinoDB(t *testing.T) {
 	if _, ok := r.Fields["time"]; ok {
 		t.Error("time key should be promoted to timestamp")
 	}
-	if r.Fields["labels.schema"] != "db" || r.Fields["severity"] != "INFO" {
-		t.Errorf("labels.schema=%v severity=%v", r.Fields["labels.schema"], r.Fields["severity"])
+	if r.Fields["labels.schema"] != "db" || r.Fields["severity_text"] != "INFO" {
+		t.Errorf("labels.schema=%v severity_text=%v", r.Fields["labels.schema"], r.Fields["severity_text"])
 	}
 	if !r.Time.Equal(time.Date(2026, 11, 17, 17, 0, 1, 123e6, time.UTC)) {
 		t.Errorf("Time = %v", r.Time)
@@ -87,7 +87,7 @@ func TestNormalizeGcloudSameFieldsAsPino(t *testing.T) {
 	if !ok {
 		t.Fatal("gcloud not ok")
 	}
-	for _, k := range paths(pino, "labels.schema", "severity", "timestamp") {
+	for _, k := range paths(pino, "labels.schema", "timestamp") {
 		if !reflect.DeepEqual(pino.Fields[k], gc.Fields[k]) {
 			t.Errorf("field %q: pino %v, gcloud %v", k, pino.Fields[k], gc.Fields[k])
 		}
@@ -166,8 +166,8 @@ func TestNormalizeActionsPrefix(t *testing.T) {
 	if !r.Time.Equal(time.Date(2026, 11, 17, 17, 0, 32, 400000000, time.UTC)) {
 		t.Errorf("Time = %v, want the prefix time", r.Time)
 	}
-	if r.Fields["severity"] != "WARNING" {
-		t.Errorf("severity = %v (recomputed from stripped bytes)", r.Fields["severity"])
+	if r.Fields["severity_text"] != "WARNING" {
+		t.Errorf("severity_text = %v (recomputed from stripped bytes)", r.Fields["severity_text"])
 	}
 	for _, i := range []int{0, 1, 2, 6} {
 		if r, ok := norm(t, lines[i], auto); !ok || r.Fields["labels.schema"] != nil {
@@ -180,8 +180,8 @@ func TestNormalizeActionsSeverityNumeric(t *testing.T) {
 	in := auto
 	in.Severity = config.SeverityNumeric
 	r, ok := norm(t, `2026-11-17T17:00:30.1234567Z {"severity":500,"labels":{"schema":"x"}}`, in)
-	if !ok || r.Fields["severity"] != "ERROR" {
-		t.Errorf("ok=%v severity=%v", ok, r.Fields["severity"])
+	if !ok || r.Fields["severity_text"] != "ERROR" {
+		t.Errorf("ok=%v severity_text=%v", ok, r.Fields["severity_text"])
 	}
 }
 
@@ -225,8 +225,8 @@ func TestNormalizeCollision(t *testing.T) {
 	if !ok {
 		t.Fatal("not ok")
 	}
-	if r.Fields["severity"] != "ERROR" || r.Fields["jsonPayload.severity"] != "high" {
-		t.Errorf("severity=%v jsonPayload.severity=%v", r.Fields["severity"], r.Fields["jsonPayload.severity"])
+	if r.Fields["severity_text"] != "ERROR" || r.Fields["severity"] != nil || r.Fields["jsonPayload.severity"] != "high" {
+		t.Errorf("severity_text=%v severity=%v jsonPayload.severity=%v", r.Fields["severity_text"], r.Fields["severity"], r.Fields["jsonPayload.severity"])
 	}
 	if r.Fields["jsonPayload.labels.x"] != json.Number("1") || r.Fields["k"] != json.Number("2") {
 		t.Errorf("fields = %v", r.Fields)
@@ -304,15 +304,15 @@ func TestNormalizePlainText(t *testing.T) {
 	if !ok || r.Source != SourceLog || r.Fields["message"] != "panic: boom" || string(r.Raw) != "panic: boom" {
 		t.Fatalf("got %+v ok=%v", r, ok)
 	}
-	if _, has := r.Fields["severity"]; has {
-		t.Errorf("severity set without detection: %v", r.Fields)
+	if text, n := Level(r.Fields); text != "" || n != 0 {
+		t.Errorf("level set without detection: %v", r.Fields)
 	}
 	ts := time.Date(2026, 11, 17, 16, 59, 3, 0, time.UTC)
 	ent.Timestamp = ts
-	ent.Severity = entry.SevError
+	ent.SeverityText, ent.SeverityNumber = "ERROR", 17
 	r, _ = Normalize(ent, auto)
-	if !r.Time.Equal(ts) || r.Fields["severity"] != "ERROR" || r.Fields["timestamp"] == nil {
-		t.Errorf("time/severity: %+v", r)
+	if !r.Time.Equal(ts) || r.Fields["severity_text"] != "ERROR" || r.Fields["timestamp"] == nil {
+		t.Errorf("time/level: %+v", r)
 	}
 }
 

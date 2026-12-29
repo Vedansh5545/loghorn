@@ -712,8 +712,8 @@ func TestFallbackStoreUsesTheInputConfig(t *testing.T) {
 	s := start(t, o)
 	ship(s, "api", "r1", `{"labels":{"schema":"web"},"severity":"ERROR","message":"m"}`)
 	waitFor(t, "the record", func() bool { return len(records(s)) == 1 })
-	if sev := records(s)[0].Fields["severity"]; sev != "DEFAULT" {
-		t.Errorf("severity %v; with severity = numeric the text ERROR is DEFAULT", sev)
+	if text, n := record.Level(records(s)[0].Fields); text != "ERROR" || n != 0 {
+		t.Errorf("level %q, %d; with severity = numeric the text ERROR has no number", text, n)
 	}
 }
 

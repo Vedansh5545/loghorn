@@ -117,7 +117,7 @@ loghorn run -filter -- go test ./...
 
 A line is a **failure** if any of these holds:
 
-- its severity is `ERROR` or above
+- its level is an error's: `severity_number` 17 (`ERROR`) or above
 - its HTTP status is 500 or above
 - its message matches `panic`, `fatal`, `exception` or `traceback`, case-insensitively
 
@@ -275,9 +275,9 @@ or not at all; one larger than the whole limit is left out every time until you 
 limit.
 
 A GitHub log's lines are records of the `github-actions` stream: GitHub's
-`##[error]`, `##[warning]`, `##[notice]` and `##[debug]` markers become their severity,
+`##[error]`, `##[warning]`, `##[notice]` and `##[debug]` markers become the line's level,
 `gh.group` names the step's `##[group]`, and in a failed job Go's own failure lines
-(`--- FAIL:`, `FAIL<tab>package`, a bare `FAIL`, `panic:`, `fatal error:`) are errors.
+(`--- FAIL:`, `FAIL<tab>package`, a bare `FAIL`, `panic:`, `fatal error:`) are errors. Other lines have no level.
 Escape sequences, control characters and bidi marks the workflow printed are removed
 before anything is stored or shown. An old per-project day from earlier versions
 (`.loghorn/loghorn-2026-11-20.log`) imports the same way.

@@ -241,7 +241,9 @@ Span columns: name (the span's name; message is NULL on spans), kind (as
 (DOUBLE, milliseconds), status ('error', 'ok', or NULL when unset: use
 status IS DISTINCT FROM 'error' for the rest), status_message, trace_id, span_id,
 parent_span_id (NULL at the root), events (JSON array) and
-"span.event_count". timestamp is a copy of start, as logs have their own timestamp;
+"span.event_count". A failed span is status = 'error', as spans have no severity:
+  loghorn query -sql "SELECT time, name, status_message FROM spans WHERE status = 'error' ORDER BY seq DESC LIMIT 20"
+timestamp is a copy of start, as logs have their own timestamp;
 use the time column to line up logs and spans and to bound a range: a range
 on time skips archived records outside it unread, where start, end and timestamp
 are read from every record. A log written inside a span carries
@@ -573,7 +575,8 @@ start. Columns: depth, name, kind (span, log, event or missing), app,
 offset_ms (from the trace's start), start, end, duration_ms, self_ms,
 wait_ms, critical (on the path that set the trace's length), serial (the
 number of its run of queries one after another, as in the serial runs of
-json and md; empty outside one), error, severity, message, skew_ms (a clock
+json and md; empty outside one), error, severity_text and
+severity_number (a log's level), message, skew_ms (a clock
 correction moved the span), span_id, parent_id and trace_id. wait_ms is the
 time a span waited in its parent: its start minus the latest of its parent's
 start and the end of every earlier sibling, never below 0; it is 0 while a

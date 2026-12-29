@@ -199,7 +199,7 @@ tidy` raises the `go` directive automatically.
   root structural alias, then `jsonPayload.<key>`, then `root.<key>` — not with a second data
   structure. `Entry.JSON` already holds the root LogEntry and stays the one copy.
   **Partly done**: gcloud's snake_case spellings (`json_payload`, `http_request`, …) and
-  numeric severities are aliased already (`field`, `severityOf` in `internal/adapter`), and
+  numeric severities are aliased already (`field`, `LevelOf` in `internal/adapter`), and
   `correlationID` already searches root candidates before payload ones. Generalizing that order
   into JSONPath resolution for the query grid is what remains, together with aliasing variants
   such as `time`→`timestamp` (already done for the timestamp itself, in

@@ -3,6 +3,7 @@ package ghjob
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -37,33 +38,33 @@ func TestLogEntries(t *testing.T) {
 	if lines[2] != `2026-11-17T17:00:30.4000000Z {"severity":"INFO","message":"json","labels":{"schema":"app"}}` {
 		t.Errorf("a JSON line was changed: %q", lines[2])
 	}
-	check := func(i int, ts, sev, msg, group string) {
-		t.Helper()
+	// A marker writes its word and number, a Go failure line the number alone,
+	// and any other line neither. got has no entry for the JSON line.
+	for i, w := range []struct {
+		ts, msg, group string
+		text, number   any
+	}{
+		{"2026-11-17T17:00:30.1Z", "Current runner version: '2.329.0'", "", nil, nil},
+		{"2026-11-17T17:00:30.3Z", "> app@1.0.0 test", "Run npm test", nil, nil},
+		{"2026-11-17T17:00:30.5Z", "Process completed with exit code 1.", "Run npm test", "ERROR", 17.0},
+		{"2026-11-17T17:00:30.7Z", "disk almost full", "", "WARNING", 13.0},
+		{"2026-11-17T17:00:30.8Z", "no prefix here", "", nil, nil},
+		{"2026-11-17T17:00:31Z", "FAIL github.com/o/r/pkg 0.012s", "", nil, 17.0},
+	} {
 		m := got[i]
 		labels, _ := m["labels"].(map[string]any)
 		g, _ := m["gh.group"].(string)
-		mts, _ := m["timestamp"].(string)
-		if mts != ts || m["severity"] != sev || m["message"] != msg || g != group || labels["schema"] != EntriesStream {
-			t.Errorf("entry %d = %v, want %s %s %q group %q", i, m, ts, sev, msg, group)
+		if m["timestamp"] != w.ts || m["message"] != w.msg || g != w.group || labels["schema"] != EntriesStream {
+			t.Errorf("entry %d = %v, want %s %q group %q", i, m, w.ts, w.msg, w.group)
+		}
+		if m["severity_text"] != w.text || m["severity_number"] != w.number || m["severity"] != nil {
+			t.Errorf("entry %d = %v, want the level %v, %v", i, m, w.text, w.number)
 		}
 	}
-	// A marker writes its word and number, a Go failure line the number alone,
-	// and any other line neither. got has no entry for the JSON line.
-	for i, w := range [][2]any{{nil, nil}, {nil, nil}, {"ERROR", 17.0}, {"WARNING", 13.0}, {nil, nil}, {nil, 17.0}} {
-		if l := [2]any{got[i]["severity_text"], got[i]["severity_number"]}; l != w {
-			t.Errorf("entry %d level = %v, want %v", i, l, w)
-		}
-	}
-	check(0, "2026-11-17T17:00:30.1Z", "INFO", "Current runner version: '2.329.0'", "")
-	check(1, "2026-11-17T17:00:30.3Z", "INFO", "> app@1.0.0 test", "Run npm test")
-	check(2, "2026-11-17T17:00:30.5Z", "ERROR", "Process completed with exit code 1.", "Run npm test")
-	check(3, "2026-11-17T17:00:30.7Z", "WARNING", "disk almost full", "")
-	check(4, "2026-11-17T17:00:30.8Z", "INFO", "no prefix here", "")
-	check(5, "2026-11-17T17:00:31Z", "ERROR", "FAIL github.com/o/r/pkg 0.012s", "")
 }
 
-// In a failed job Go's failure lines are ERROR; lines that only look like
-// them stay INFO. In a job that passed, every one of them stays INFO.
+// In a failed job Go's failure lines have an error's number, and no text; lines
+// that only look like them have no level. In a job that passed, none has one.
 func TestLogEntriesGoFailures(t *testing.T) {
 	log := "2026-11-17T17:00:30Z --- FAIL: TestX (0.01s)\n" +
 		"2026-11-17T17:00:31Z panic: test timed out after 10m0s\n" +
@@ -72,22 +73,25 @@ func TestLogEntriesGoFailures(t *testing.T) {
 		"2026-11-17T17:00:33Z   FAILED: expected failure\n" +
 		"2026-11-17T17:00:34Z parser panic: index out of range\n" +
 		"2026-11-17T17:00:35Z FAIL src/app.test.js\n"
-	severities := func(failed bool) string {
-		var sev []string
+	numbers := func(failed bool) string {
+		var out []string
 		for _, l := range strings.Split(strings.TrimSpace(string(LogEntries([]byte(log), EntryOptions{Failed: failed}))), "\n") {
 			var m map[string]any
 			if err := json.Unmarshal([]byte(l), &m); err != nil {
 				t.Fatal(err)
 			}
-			sev = append(sev, m["severity"].(string))
+			if m["severity"] != nil || m["severity_text"] != nil {
+				t.Errorf("a level's name in %s", l)
+			}
+			out = append(out, fmt.Sprint(m["severity_number"]))
 		}
-		return strings.Join(sev, " ")
+		return strings.Join(out, " ")
 	}
-	if got := severities(true); got != "ERROR ERROR ERROR INFO INFO INFO INFO" {
-		t.Errorf("failed job: severities = %s", got)
+	if got := numbers(true); got != "17 17 17 <nil> <nil> <nil> <nil>" {
+		t.Errorf("failed job: numbers = %s", got)
 	}
-	if got := severities(false); got != "INFO INFO INFO INFO INFO INFO INFO" {
-		t.Errorf("passed job: severities = %s", got)
+	if got := numbers(false); got != "<nil> <nil> <nil> <nil> <nil> <nil> <nil>" {
+		t.Errorf("passed job: numbers = %s", got)
 	}
 }
 
@@ -171,13 +175,13 @@ func TestLogEntriesMarkers(t *testing.T) {
 		}
 		got = append(got, m)
 	}
-	want := [][2]string{{"NOTICE", "heads up"}, {"DEBUG", "details"}, {"INFO", "/usr/bin/git version"}}
+	want := []string{"heads up", "details", "/usr/bin/git version"}
 	levels := [][2]any{{"NOTICE", 10.0}, {"DEBUG", 5.0}, {nil, nil}}
 	if len(got) != len(want) {
 		t.Fatalf("got %d entries", len(got))
 	}
 	for i, w := range want {
-		if got[i]["severity"] != w[0] || got[i]["message"] != w[1] {
+		if got[i]["severity"] != nil || got[i]["message"] != w {
 			t.Errorf("entry %d = %v, want %v", i, got[i], w)
 		}
 		if l := [2]any{got[i]["severity_text"], got[i]["severity_number"]}; l != levels[i] {

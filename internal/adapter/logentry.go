@@ -42,7 +42,6 @@ func fromLogEntryObject(raw []byte, obj map[string]any, in config.Input) entry.E
 		Format: entry.FormatLogEntry,
 		JSON:   obj,
 	}
-	e.Severity = severityOf(obj, in.Severity)
 	l := LevelOf(obj, in.Severity)
 	e.SeverityText, e.SeverityNumber = l.Text, l.Number
 	if hr, ok := fieldMap(obj, "httpRequest", in.FieldNaming); ok {
@@ -110,60 +109,29 @@ func snakeCase(camel string) string {
 	return b.String()
 }
 
-// severityOf reads the entry's severity. The canonical LogEntry carries a
-// string name; gcloud's --json and --format=yaml emit the numeric LogSeverity
-// code instead. Under auto either is accepted.
-func severityOf(obj map[string]any, mode config.SeverityMode) entry.Severity {
-	v, ok := obj["severity"] // spelled the same in both conventions
-	if !ok {
-		return entry.SevDefault
+// gcloudName is the name of a code of Google's LogSeverity enum, which gcloud
+// writes in place of the name. A code between two of the enum's takes the lower
+// one, so a new code still gets a level; one below 100 is DEFAULT.
+func gcloudName(code int) string {
+	switch {
+	case code >= 800:
+		return "EMERGENCY"
+	case code >= 700:
+		return "ALERT"
+	case code >= 600:
+		return "CRITICAL"
+	case code >= 500:
+		return "ERROR"
+	case code >= 400:
+		return "WARNING"
+	case code >= 300:
+		return "NOTICE"
+	case code >= 200:
+		return "INFO"
+	case code >= 100:
+		return "DEBUG"
 	}
-	if mode != config.SeverityNumeric {
-		if s, ok := v.(string); ok {
-			return entry.ParseSeverity(s)
-		}
-		if mode == config.SeverityString {
-			return entry.SevDefault
-		}
-	}
-	if n, ok := v.(float64); ok {
-		return numericSeverity(n)
-	}
-	return entry.SevDefault
-}
-
-// severityLadder is GCP's LogSeverity enum, highest first so the first code at
-// or below a value wins.
-var severityLadder = []struct {
-	code int
-	sev  entry.Severity
-}{
-	{800, entry.SevEmergency}, {700, entry.SevAlert}, {600, entry.SevCritical},
-	{500, entry.SevError}, {400, entry.SevWarning}, {300, entry.SevNotice},
-	{200, entry.SevInfo}, {100, entry.SevDebug},
-}
-
-// numericSeverity maps a LogSeverity code. A value not exactly on the ladder
-// takes the nearest one at or below it, so a future intermediate code degrades
-// sensibly instead of becoming DEFAULT. A negative or fractional value is no
-// LogSeverity code at all, so it is DEFAULT.
-//
-// The comparison stays in float space rather than converting to int: a
-// converted float too large for an int is implementation-dependent in Go, and
-// {"severity":1e19} parses cleanly and is integral, so it reaches here. On
-// arm64 int(n) saturates high and the entry became EMERGENCY; on amd64 it
-// wraps and the same entry became DEFAULT. Comparing the float keeps the
-// ladder's own answer — 1e19 is above 800, so EMERGENCY — on every machine.
-func numericSeverity(n float64) entry.Severity {
-	if n < 0 || n != math.Trunc(n) {
-		return entry.SevDefault
-	}
-	for _, l := range severityLadder {
-		if n >= float64(l.code) {
-			return l.sev
-		}
-	}
-	return entry.SevDefault
+	return "DEFAULT"
 }
 
 // Level is the level a LogEntry's root keys give.
@@ -197,7 +165,7 @@ func LevelOf(obj map[string]any, mode config.SeverityMode) Level {
 			n, ok := wholeNumber(v)
 			refused = mode == config.SeverityString
 			if ok && !refused && (n == 0 || n >= 100 && n <= 899) {
-				l.Text = numericSeverity(float64(n)).String()
+				l.Text = gcloudName(n)
 			} else {
 				l.Text = numberText(v)
 			}

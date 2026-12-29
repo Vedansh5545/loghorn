@@ -25,10 +25,10 @@ func TestJSONLevel(t *testing.T) {
 		want       fields // all but the message
 	}{
 		{"none", `{"message":"m"}`, fields{}},
-		{"a name", `{"severity":"WARN","message":"m"}`, fields{"severity": "DEFAULT", "severity_text": "WARN", "severity_number": num("13")}},
-		{"DEFAULT", `{"severity":"DEFAULT","message":"m"}`, fields{"severity": "DEFAULT", "severity_text": "DEFAULT"}},
-		{"a gcloud code", `{"severity":200,"message":"m"}`, fields{"severity": "INFO", "severity_text": "INFO", "severity_number": num("9")}},
-		{"a gcloud code, YAML", "---\nseverity: 200\nmessage: m", fields{"severity": "INFO", "severity_text": "INFO", "severity_number": num("9")}},
+		{"a name", `{"severity":"WARN","message":"m"}`, fields{"severity_text": "WARN", "severity_number": num("13")}},
+		{"DEFAULT", `{"severity":"DEFAULT","message":"m"}`, fields{"severity_text": "DEFAULT"}},
+		{"a gcloud code", `{"severity":200,"message":"m"}`, fields{"severity_text": "INFO", "severity_number": num("9")}},
+		{"a gcloud code, YAML", "---\nseverity: 200\nmessage: m", fields{"severity_text": "INFO", "severity_number": num("9")}},
 		{"empty", `{"severity":"","message":"m"}`, fields{"severity": ""}},
 
 		{"severity_text", `{"severity_text":"warn","message":"m"}`, fields{"severity_text": "warn", "severity_number": num("13")}},
@@ -36,17 +36,17 @@ func TestJSONLevel(t *testing.T) {
 		{"both, YAML", "---\nseverity_text: x\nseverity_number: 18\nmessage: m", fields{"severity_text": "x", "severity_number": num("18")}},
 		{"a number alone", `{"severity_number":18.0,"message":"m"}`, fields{"severity_number": num("18")}},
 		{"a number and severity", `{"severity_number":18,"severity":"INFO","message":"m"}`,
-			fields{"severity": "INFO", "severity_text": "INFO", "severity_number": num("18")}},
+			fields{"severity_text": "INFO", "severity_number": num("18")}},
 		{"severity_text and severity", `{"severity_text":"warn","severity":"ERROR","message":"m"}`,
 			fields{"severity": "ERROR", "severity_text": "warn", "severity_number": num("13")}},
 
 		// Values that are no level: kept, and none takes a level's name.
 		{"severity is an object", `{"severity":{"a":"ERROR","b":17},"message":"m"}`, fields{"severity.a": "ERROR", "severity.b": num("17")}},
-		{"severity is a fraction", `{"severity":17.5,"message":"m"}`, fields{"severity": "DEFAULT", "severity_text": "17.5"}},
-		{"severity is 1e19", `{"severity":1e19,"message":"m"}`, fields{"severity": "EMERGENCY", "severity_text": "1e19"}},
-		{"severity is 1e400", `{"severity":1e400,"message":"m"}`, fields{"severity": "DEFAULT", "severity_text": "1e400"}},
+		{"severity is a fraction", `{"severity":17.5,"message":"m"}`, fields{"severity_text": "17.5"}},
+		{"severity is 1e19", `{"severity":1e19,"message":"m"}`, fields{"severity_text": "1e19"}},
+		{"severity is 1e400", `{"severity":1e400,"message":"m"}`, fields{"severity_text": "1e400"}},
 		{"severity_text is an object", `{"severity_text":{"a":1},"severity":"ERROR","message":"m"}`,
-			fields{"severity": "ERROR", "severity_text": "ERROR", "severity_number": num("17"), "jsonPayload.severity_text.a": num("1")}},
+			fields{"severity_text": "ERROR", "severity_number": num("17"), "jsonPayload.severity_text.a": num("1")}},
 		{"severity_text is a fraction", `{"severity_text":1.5,"message":"m"}`, fields{"jsonPayload.severity_text": num("1.5")}},
 		{"severity_number is an object", `{"severity_text":"warn","severity_number":{"a":1},"message":"m"}`,
 			fields{"severity_text": "warn", "severity_number": num("13"), "jsonPayload.severity_number.a": num("1")}},
@@ -87,7 +87,7 @@ func TestRefusedSeverity(t *testing.T) {
 		in := auto
 		in.Severity = c.mode
 		r, _ := norm(t, c.line, in)
-		want := map[string]any{"severity": "DEFAULT", "severity_text": c.text}
+		want := map[string]any{"severity_text": c.text}
 		if got := levelFields(r); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s under %s: fields %v, want %v", c.line, c.mode, got, want)
 		}

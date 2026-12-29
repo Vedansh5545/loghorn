@@ -656,8 +656,7 @@ func TestEdgeInferredSchemas(t *testing.T) {
 				fld("empty", str, "raw", 27), fld("f", schema.TFloat, "number", 80), fld("labels.schema", str, "raw", 80),
 				fld("latency", num, "number", 80), fld("message", str, "raw", 80), fld("mixed", num, "number", 80),
 				fld("n", num, "number", 72), fld("nul", str, "raw", 27), fld("receiveTimestamp", ts, "local-time", 13),
-				fld("service.name", str, "raw", 80), fld("severity", str, "raw", 80),
-				fld("severity_number", num, "number", 80), fld("severity_text", str, "severity", 80), fld("tags", schema.TJSON, "json", 40),
+				fld("service.name", str, "raw", 80), fld("severity_number", num, "number", 80), fld("severity_text", str, "severity", 80), fld("tags", schema.TJSON, "json", 40),
 				fld("timestamp", ts, "local-time", 74), fld("userID", str, "raw", 16), fld("userId", num, "number", 16),
 			}}},
 		// shop's spans of every kind (53): duration_ms merges numbers with
@@ -669,7 +668,7 @@ func TestEdgeInferredSchemas(t *testing.T) {
 				fld("end", ts, "local-time", 53), fld("events", schema.TJSON, "json", 8), fld("http.request.method", str, "raw", 13),
 				fld("http.route", str, "raw", 13), fld("job", str, "raw", 14), fld("kind", str, "raw", 53),
 				fld("name", str, "raw", 53), fld("parent_span_id", str, "raw", 40), fld("service.name", str, "raw", 53),
-				fld("severity", str, "raw", 53), fld("span.event_count", num, "number", 53),
+				fld("span.event_count", num, "number", 53),
 				fld("span_id", str, "raw", 53), fld("start", ts, "local-time", 53), fld("status", str, "raw", 53),
 				fld("timestamp", ts, "local-time", 53), fld("trace_id", str, "raw", 53),
 			}}},

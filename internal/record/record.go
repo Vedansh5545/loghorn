@@ -84,7 +84,7 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 	}
 
 	n := normalizer{obj: obj, naming: in.FieldNaming, fields: map[string]any{}, prefixes: newPrefixBudget(raw), used: map[string]bool{}, top: map[string]bool{}}
-	n.promote(e.Severity, adapter.LevelOf(obj, in.Severity))
+	n.promote(adapter.LevelOf(obj, in.Severity))
 	n.w = newPathWriter(n.fields, n.prefixes)
 	n.w.protected = map[string]bool{}
 	for k := range n.fields {
@@ -139,9 +139,6 @@ func plainText(e entry.Entry, raw []byte) (Record, bool) {
 	}
 	if e.Text == nil {
 		fields["message"] = validText(string(raw))
-	}
-	if e.Severity != entry.SevDefault {
-		fields["severity"] = e.Severity.String()
 	}
 	setLevel(fields, validText(e.SeverityText), e.SeverityNumber)
 	if !ts.IsZero() {
@@ -255,7 +252,7 @@ func Level(fields map[string]any) (text string, number int) {
 	return text, number
 }
 
-func (n *normalizer) promote(sev entry.Severity, level adapter.Level) {
+func (n *normalizer) promote(level adapter.Level) {
 	// timestamp <- timestamp | time
 	for _, k := range []string{"timestamp", "time"} {
 		if v, ok := n.obj[k]; ok {
@@ -268,9 +265,8 @@ func (n *normalizer) promote(sev entry.Severity, level adapter.Level) {
 		n.used[k] = true
 	}
 	setLevel(n.fields, level.Text, level.Number)
-	if n.used["severity"] {
-		n.set("severity", sev.String())
-	}
+	// The payload's own severity, if any, keeps its prefix beside a root one.
+	n.top["severity"] = n.used["severity"]
 	// labels <- labels | logging.googleapis.com/labels
 	for _, k := range []string{"labels", "logging.googleapis.com/labels"} {
 		if v, ok := n.obj[k]; ok {

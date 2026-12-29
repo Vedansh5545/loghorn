@@ -514,6 +514,13 @@ float64 math.
   archives (`timeBound` in `internal/query/sqlrun.go`). A test of it must
   not wrap the query in `count(*)`: that drops the wide columns, and it
   looks fast.
+- A log's level is `severity_text` (as the source wrote it) and
+  `severity_number` (OpenTelemetry's 1 to 24); a span has neither (D-078).
+  `adapter.LevelOf` and `textformat` read it, `internal/severity` is the one
+  table of names, and `reservedLevel` keeps other values off both names. An
+  error is `severity_number >= severity.Error` on logs and `status = 'error'`
+  on spans: never test the text, and never give a record a level its source
+  didn't.
 - `loghorn.columns` (`columnsView`) marks a column `fast` when `storedRead`
   or `isLogID` reads it from a stored column; the help and the out-of-memory
   hint send callers there, so never hand-write that list elsewhere.

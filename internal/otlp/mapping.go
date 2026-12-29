@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jimbeveridge/loghorn/internal/entry"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/severity"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
@@ -83,9 +82,6 @@ func mapRecord(lr *logspb.LogRecord, resAttrs []*commonpb.KeyValue, scope *commo
 	}
 	m["timestamp"] = t.UTC().Format(time.RFC3339Nano)
 
-	if s, ok := severityName(lr); ok {
-		m["severity"] = s
-	}
 	// The level as OpenTelemetry has it: the text as sent, and the number as
 	// sent or, when it is none, the text's.
 	text, num := lr.GetSeverityText(), int(lr.GetSeverityNumber())
@@ -167,32 +163,6 @@ func body(m map[string]any, b *commonpb.AnyValue) {
 	default:
 		m["otel.body"] = anyValue(b)
 	}
-}
-
-func severityName(lr *logspb.LogRecord) (string, bool) {
-	text := lr.GetSeverityText()
-	if s := entry.ParseSeverity(text); s != entry.SevDefault {
-		return s.String(), true
-	}
-	if strings.EqualFold(strings.TrimSpace(text), "DEFAULT") {
-		return entry.SevDefault.String(), true
-	}
-	switch n := int32(lr.GetSeverityNumber()); {
-	case n >= 1 && n <= 8:
-		return "DEBUG", true
-	case n >= 9 && n <= 12:
-		return "INFO", true
-	case n >= 13 && n <= 16:
-		return "WARNING", true
-	case n >= 17 && n <= 20:
-		return "ERROR", true
-	case n >= 21 && n <= 24:
-		return "CRITICAL", true
-	}
-	if text != "" {
-		return text, true
-	}
-	return "", false
 }
 
 func nonZero(b []byte) bool {
