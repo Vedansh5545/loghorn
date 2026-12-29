@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, askedApp, firstChoice, storeEmpty, DEFAULT_FAV, exactRange, nameRow, shareText, canonOp, normFilters, ORIGINAL, isOriginal, pickedPath } from "../static/columns.js";
+import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, askedApp, firstChoice, storeEmpty, DEFAULT_FAV, exactRange, nameRow, shareText, canonOp, normFilters, ORIGINAL, isOriginal, pickedPath, fieldBox, listMove, withToggles, canHide, noFormatWhy } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -249,4 +249,69 @@ test("isOriginal: a log's field only", () => {
   assert.equal(isOriginal("", ORIGINAL), true);
   assert.equal(isOriginal("otel", ORIGINAL), false);
   assert.equal(isOriginal("log", "raw"), false);
+});
+
+test("fieldBox: what the Columns tab's checkbox shows", () => {
+  const cols = [{ path: "message" }, { path: "module", adaptive: true }];
+  const box = (path, over) => fieldBox({ path, cols, pins: ["message", "gone"], hide: ["old"], live: false, ...over });
+  assert.deepEqual(box("message"), { checked: true, mark: "pin", tip: "pinned" });
+  assert.deepEqual(box("module"), { checked: true, mark: "auto", tip: "adaptive: added automatically" });
+  assert.deepEqual(box("gone"), { checked: true, mark: "pin", tip: "pinned, but in none of these results" });
+  assert.deepEqual(box("old"), { checked: false, mark: "", tip: "hidden" });
+  assert.deepEqual(box("other"), { checked: false, mark: "", tip: "" });
+});
+
+test("fieldBox: in Live only its own columns count", () => {
+  const box = (path) => fieldBox({ path, cols: [{ path: "a" }], pins: ["b"], hide: ["a", "c"], live: true });
+  assert.deepEqual(box("a"), { checked: true, mark: "pin", tip: "a column of the Live view" });
+  for (const p of ["b", "c", "d"]) assert.deepEqual(box(p), { checked: false, mark: "", tip: "" });
+});
+
+test("listMove: arrows, Home and End, without wrapping", () => {
+  assert.equal(listMove("ArrowDown", 0, 3), 1);
+  assert.equal(listMove("ArrowDown", 2, 3), 2);
+  assert.equal(listMove("ArrowUp", 2, 3), 1);
+  assert.equal(listMove("ArrowUp", 0, 3), 0);
+  assert.equal(listMove("Home", 2, 3), 0);
+  assert.equal(listMove("End", 0, 3), 2);
+  assert.equal(listMove("a", 1, 3), -1);
+  assert.equal(listMove("ArrowDown", 0, 0), -1);
+});
+
+const paths = (cols) => cols.map((c) => c.path);
+
+test("withToggles: a hide and a show count before their answer", () => {
+  const cols = [{ path: "a" }, { path: "b" }, { path: "x", adaptive: true }];
+  // b and x unchecked, then c and d checked.
+  const got = withToggles(cols, new Set(["b", "x", "c", "d"]), ["a", "c", "d"], ["x", "b"]);
+  assert.deepEqual(got, [{ path: "a" }, { path: "c" }, { path: "d" }]);
+  assert.deepEqual(paths(withToggles(cols, new Set(["c"]), ["a", "b", "c"], [])), ["a", "b", "c", "x"]); // before the adaptive ones
+});
+
+test("withToggles: a toggle taken back counts no more", () => {
+  const cols = [{ path: "a" }, { path: "x", adaptive: true }];
+  assert.deepEqual(withToggles(cols, new Set(["a", "c"]), ["a"], ["c"]), cols);
+  assert.deepEqual(withToggles(cols, new Set(["x"]), ["a", "x"], []), [{ path: "a" }, { path: "x" }]); // now a pin
+  assert.deepEqual(withToggles(cols, new Set(["a"]), [], []), cols); // Restore defaults
+});
+
+test("withToggles: without toggles, absent pins and hidden columns stay as the result has them", () => {
+  const cols = [{ path: "a" }];
+  assert.deepEqual(withToggles(cols, new Set(), ["a", "gone"], ["a"]), cols);
+});
+
+test("noFormatWhy: only a field of the schema can be formatted", () => {
+  assert.equal(noFormatWhy({ path: "a" }, true, "shop"), "");
+  assert.match(noFormatWhy(undefined, true, "shop"), /^no record of this service holds/);
+  assert.match(noFormatWhy(undefined, true, "*"), /^no record holds/);
+  assert.match(noFormatWhy(undefined, true, ""), /^no record holds/); // no app chosen yet is All
+  assert.match(noFormatWhy(undefined, false, "shop"), /not loaded/);
+});
+
+test("canHide: some other column must stay", () => {
+  assert.equal(canHide("a", ["a", "b"], ["a", "b"], []), true);
+  assert.equal(canHide("a", ["a"], ["a", "gone"], []), false);
+  assert.equal(canHide("gone", ["a"], ["a", "gone"], []), true);
+  assert.equal(canHide("a", ["a", "b"], ["a"], ["b"]), false); // b's hide failed: still on show, but the next answer drops it
+  assert.equal(canHide("a", ["a", "b"], ["b"], ["b"]), true); // a pin wins over hide
 });

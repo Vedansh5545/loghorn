@@ -86,9 +86,23 @@ func TestFindConfigDirOutsideGitIgnoresAncestors(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsNegativeWidth(t *testing.T) {
-	if _, err := MergeFields(evalDir(t), "log", []Field{{Path: "a", Type: TInt, Visualizer: VNumber, Width: -1}}); err == nil {
-		t.Fatal("negative width accepted")
+// A file from an earlier version may hold widths: it loads, its other settings
+// apply, and the next save drops them.
+func TestLoadFieldsIgnoresWidth(t *testing.T) {
+	dir := evalDir(t)
+	p := filepath.Join(dir, "fields-log.toml")
+	if err := os.WriteFile(p, []byte("[[field]]\npath = \"a\"\nlabel = \"A\"\nwidth = 120\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadFields(dir, "log")
+	if err != nil || len(got) != 1 || got[0].Label != "A" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if _, err := MergeFields(dir, "log", []Field{{Path: "b", Wrap: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if text := readFile(t, p); strings.Contains(text, "width") || !strings.Contains(text, `label = "A"`) {
+		t.Errorf("file after merge:\n%s", text)
 	}
 }
 
@@ -116,7 +130,7 @@ func TestMergeFieldsKeepsOthers(t *testing.T) {
 	if _, err := MergeFields(dir, "otel", []Field{{Path: "status", Type: TInt, Visualizer: VPlain}}); err != nil {
 		t.Fatal(err)
 	}
-	path, err := MergeFields(dir, "otel", []Field{{Path: "latency", Type: TDuration, Unit: UnitMs, Visualizer: VDuration, Width: 120}})
+	path, err := MergeFields(dir, "otel", []Field{{Path: "latency", Type: TDuration, Unit: UnitMs, Visualizer: VDuration, Wrap: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,14 +138,14 @@ func TestMergeFieldsKeepsOthers(t *testing.T) {
 	if err != nil || len(got) != 2 || got[0].Path != "latency" || got[1].Path != "status" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	if !got[0].Saved || got[0].Width != 120 {
+	if !got[0].Saved || !got[0].Wrap {
 		t.Errorf("latency = %+v", got[0])
 	}
 	if _, err := MergeFields(dir, "otel", []Field{{Path: "status", Type: TInt, Visualizer: VPlain, Label: "code"}}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = LoadFields(dir, "otel")
-	if len(got) != 2 || got[1].Label != "code" || got[0].Label != "" || got[0].Width != 120 {
+	if len(got) != 2 || got[1].Label != "code" || got[0].Label != "" || !got[0].Wrap {
 		t.Fatalf("after re-merge: %+v", got)
 	}
 	if filepath.Base(path) != "fields-otel.toml" {
@@ -139,9 +153,6 @@ func TestMergeFieldsKeepsOthers(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "fields-log.toml")); !os.IsNotExist(err) {
 		t.Errorf("log file touched: %v", err)
-	}
-	if strings.Contains(readFile(t, path), "width = 0") {
-		t.Error("zero width written")
 	}
 	if got, err := LoadFields(dir, "log"); err != nil || got != nil {
 		t.Errorf("log fields = %v, %v", got, err)
@@ -216,10 +227,10 @@ func TestEffectiveSourceWide(t *testing.T) {
 	}
 }
 
-// A width-only save in one kind must not retype the same path in another.
-func TestWidthOnlySaveKeepsInferredTypePerKind(t *testing.T) {
+// A label-only save in one kind must not retype the same path in another.
+func TestLabelOnlySaveKeepsInferredTypePerKind(t *testing.T) {
 	dir := evalDir(t)
-	if _, err := MergeFields(dir, "otel", []Field{{Path: "status", Width: 90}}); err != nil {
+	if _, err := MergeFields(dir, "otel", []Field{{Path: "status", Label: "s"}}); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := LoadFields(dir, "otel")
@@ -230,19 +241,19 @@ func TestWidthOnlySaveKeepsInferredTypePerKind(t *testing.T) {
 	kindB := Schema{Fields: []Field{{Path: "status", Type: TString, Visualizer: VPlain}}}
 	for i, k := range []Schema{kindA, kindB} {
 		f, _ := Effective(k, saved).Field("status")
-		if f.Type != k.Fields[0].Type || f.Visualizer != k.Fields[0].Visualizer || f.Width != 90 || !f.Saved {
+		if f.Type != k.Fields[0].Type || f.Visualizer != k.Fields[0].Visualizer || f.Label != "s" || !f.Saved {
 			t.Errorf("kind %d: %+v", i, f)
 		}
 	}
-	// An explicit type edit is kept by a later width-only edit.
-	if _, err := MergeFields(dir, "otel", []Field{{Path: "status", Type: TInt, Visualizer: VNumber, Width: 90}}); err != nil {
+	// An explicit type edit is kept by a later label-only edit.
+	if _, err := MergeFields(dir, "otel", []Field{{Path: "status", Type: TInt, Visualizer: VNumber}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := MergeFields(dir, "otel", []Field{{Path: "status", Width: 100}}); err != nil {
+	if _, err := MergeFields(dir, "otel", []Field{{Path: "status", Label: "code"}}); err != nil {
 		t.Fatal(err)
 	}
 	saved, _ = LoadFields(dir, "otel")
-	if saved[0].Type != TInt || saved[0].Visualizer != VNumber || saved[0].Width != 100 {
+	if saved[0].Type != TInt || saved[0].Visualizer != VNumber || saved[0].Label != "code" {
 		t.Errorf("after merge: %+v", saved[0])
 	}
 }

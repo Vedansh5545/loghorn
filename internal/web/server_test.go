@@ -76,11 +76,17 @@ func (f *fixture) logged() []string {
 // svcDir is the config dir of app key under the fixture's base.
 func (f *fixture) svcDir(key string) string { return svcconf.Dir(f.base, key) }
 
-// noServices fails when a refused write created any app config.
+// noServices fails when a refused write created any app config or field
+// settings.
 func (f *fixture) noServices(t *testing.T) {
 	t.Helper()
 	if _, err := os.Stat(filepath.Join(f.base, "services")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused write created config: %v", err)
+	}
+	for _, name := range []string{"fields-log.toml", "fields-otel.toml"} {
+		if _, err := os.Stat(filepath.Join(f.base, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a refused write created %s: %v", name, err)
+		}
 	}
 }
 
@@ -159,9 +165,9 @@ type schemaResp struct {
 	Schema struct {
 		Columns []string
 		Fields  []struct {
-			Path, Type, Visualizer, Inferred string
-			Count                            int
-			Saved                            bool
+			Path, Type, Visualizer, Inferred, Label string
+			Count                                   int
+			Saved                                   bool
 		}
 	}
 	Ops map[string][]string
@@ -266,7 +272,7 @@ func TestSchemaPutWritesFile(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("PUT = %d %s", code, b)
 	}
-	want := filepath.Join(f.svcDir("default"), "fields-log.toml")
+	want := filepath.Join(f.base, "fields-log.toml")
 	var res struct{ Path string }
 	if err := json.Unmarshal(b, &res); err != nil || res.Path != want {
 		t.Fatalf("response %s; want path %s", b, want)
@@ -371,12 +377,8 @@ func TestRecordFields(t *testing.T) {
 
 func TestRecordSQLFormatted(t *testing.T) {
 	f := newFixture(t, pino)
-	sdir := f.svcDir("default")
-	if err := os.MkdirAll(sdir, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	toml := "[[field]]\npath = \"databaseContext.metadata.query\"\ntype = \"string\"\nvisualizer = \"sql\"\n"
-	if err := os.WriteFile(filepath.Join(sdir, "fields-log.toml"), []byte(toml), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(f.base, "fields-log.toml"), []byte(toml), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var got struct {
@@ -750,7 +752,7 @@ func TestSchemaPutOtelWritesOtelDir(t *testing.T) {
 	if err := json.Unmarshal(b, &res); err != nil || !strings.HasSuffix(res.Path, "fields-otel.toml") {
 		t.Fatalf("response %s", b)
 	}
-	if _, err := os.Stat(filepath.Join(f.svcDir("demo-svc"), "fields-log.toml")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(f.base, "fields-log.toml")); !os.IsNotExist(err) {
 		t.Fatalf("log schema file written: %v", err)
 	}
 	var got schemaResp
@@ -855,7 +857,7 @@ func TestSchemaPutMergesBySource(t *testing.T) {
 		t.Fatalf("PUT = %d %s", code, b)
 	}
 	var res struct{ Path string }
-	want := filepath.Join(f.svcDir("shop-api"), "fields-otel.toml")
+	want := filepath.Join(f.base, "fields-otel.toml")
 	if json.Unmarshal(b, &res) != nil || res.Path != want {
 		t.Fatalf("response %s; want %s", b, want)
 	}
@@ -870,27 +872,70 @@ func TestSchemaPutMergesBySource(t *testing.T) {
 			t.Errorf("%s: duration_ms not saved: %+v", kind, got.Schema.Fields)
 		}
 	}
-	// Another app and the all-apps view apply nothing.
-	for _, svc := range []string{"mail", url.QueryEscape("*")} {
+	// The settings are every app's, all apps together too.
+	for _, app := range []string{"shop-api", "*"} {
 		var got schemaResp
-		f.getJSON(t, "/api/schema?stream="+url.QueryEscape("send email")+"&source=otel&app="+svc, &got)
+		f.getJSON(t, "/api/schema?source=otel&app="+url.QueryEscape(app), &got)
+		ok := false
 		for _, fl := range got.Schema.Fields {
-			if fl.Saved {
-				t.Errorf("%s: field saved: %+v", svc, fl)
-			}
+			ok = ok || (fl.Path == "duration_ms" && fl.Saved && fl.Type == "duration")
+		}
+		if !ok {
+			t.Errorf("%s: duration_ms not saved: %+v", app, got.Schema.Fields)
 		}
 	}
-	data, err := os.ReadFile(want)
-	if err != nil || strings.Count(string(data), "[[field]]") != 1 {
-		t.Fatalf("file: %v\n%s", err, data)
+	// A save under All goes to the same file.
+	code, b = f.do(t, http.MethodPut, "/api/schema?source=otel&app=*", `{"fields":[{"path":"name","label":"op"}]}`, "")
+	res.Path = ""
+	if code != 200 || json.Unmarshal(b, &res) != nil || res.Path != want {
+		t.Fatalf("PUT * = %d %s; want path %s", code, b, want)
 	}
-	code, b = f.do(t, http.MethodPut, "/api/schema?source=otel&app=*", body, "")
-	wantError(t, code, 400, b)
-	if !strings.Contains(string(b), "Choose an app to save") {
-		t.Errorf("PUT * = %s", b)
+	var got schemaResp
+	f.getJSON(t, "/api/schema?source=otel&app=shop-api", &got)
+	label := ""
+	for _, fl := range got.Schema.Fields {
+		if fl.Path == "name" {
+			label = fl.Label
+		}
+	}
+	if label != "op" {
+		t.Errorf("name's label = %q; want op", label)
+	}
+	data, err := os.ReadFile(want)
+	if err != nil || strings.Count(string(data), "[[field]]") != 2 {
+		t.Fatalf("file: %v\n%s", err, data)
 	}
 	code, b = f.do(t, http.MethodPut, "/api/schema?source=bogus&app=shop-api", body, "")
 	wantError(t, code, 400, b)
+}
+
+// TestSchemaIgnoresAppFile: an app's own field settings, as earlier versions
+// wrote them, are neither applied nor changed.
+func TestSchemaIgnoresAppFile(t *testing.T) {
+	f := newFixture(t, services)
+	dir := f.svcDir("shop-api")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := []byte("[[field]]\npath = \"name\"\nlabel = \"old\"\n")
+	file := filepath.Join(dir, "fields-otel.toml")
+	if err := os.WriteFile(file, old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var got schemaResp
+	f.getJSON(t, "/api/schema?source=otel&app=shop-api", &got)
+	for _, fl := range got.Schema.Fields {
+		if fl.Path == "name" && (fl.Label != "" || fl.Saved) {
+			t.Errorf("the app's file was applied: %+v", fl)
+		}
+	}
+	body := `{"fields":[{"path":"duration_ms","type":"duration","visualizer":"duration","unit":"ms"}]}`
+	if code, b := f.do(t, http.MethodPut, "/api/schema?source=otel&app=shop-api", body, ""); code != 200 {
+		t.Fatalf("PUT = %d %s", code, b)
+	}
+	if data, err := os.ReadFile(file); err != nil || !bytes.Equal(data, old) {
+		t.Errorf("the app's file changed: %v\n%s", err, data)
+	}
 }
 
 func TestSchemaPutConcurrentMerge(t *testing.T) {
@@ -900,7 +945,11 @@ func TestSchemaPutConcurrentMerge(t *testing.T) {
 	for i := 0; i < n; i++ {
 		go func(i int) {
 			body := fmt.Sprintf(`{"fields":[{"path":"f%02d","type":"string","visualizer":"plain"}]}`, i)
-			req, _ := http.NewRequest(http.MethodPut, f.srv.URL+"/api/schema?source=otel&app=shop-api", strings.NewReader(body))
+			app := "shop-api"
+			if i%2 == 1 {
+				app = "*"
+			}
+			req, _ := http.NewRequest(http.MethodPut, f.srv.URL+"/api/schema?source=otel&app="+app, strings.NewReader(body))
 			req.Header.Set("Origin", f.srv.URL)
 			resp, err := f.srv.Client().Do(req)
 			if err == nil {
@@ -917,7 +966,7 @@ func TestSchemaPutConcurrentMerge(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	data, err := os.ReadFile(filepath.Join(f.svcDir("shop-api"), "fields-otel.toml"))
+	data, err := os.ReadFile(filepath.Join(f.base, "fields-otel.toml"))
 	if err != nil || strings.Count(string(data), "[[field]]") != n {
 		t.Fatalf("file: %v\n%s", err, data)
 	}
@@ -1291,7 +1340,7 @@ func TestAppParamAlias(t *testing.T) {
 		t.Fatalf("?app= %d and ?service= %d schemas differ or lack the saved field:\n%s\n%s", code1, code2, byApp, bySvc)
 	}
 	code, b := f.do(t, http.MethodPut, "/api/schema?source=otel&service=*", body, "")
-	if code != 400 || !strings.Contains(string(b), "Choose an app to save") {
+	if code != 200 || !strings.Contains(string(b), "fields-otel.toml") {
 		t.Errorf("PUT ?service=* = %d %s", code, b)
 	}
 

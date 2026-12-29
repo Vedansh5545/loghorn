@@ -226,14 +226,21 @@
   "address already in use" while the browser keeps showing the old build.
   Find it with `lsof -nP -iTCP:<port> -sTCP:LISTEN` and kill it by PID.
 - Saved TOML: BurntSushi/toml's `omitempty` keeps a zero int; add `omitzero`
-  to any optional int field (see `schema.Field.Width`).
+  to any optional int field.
 - Schema edits from the page queue one after another; each must re-apply its
   patch when it runs, because the previous save's reload replaces
   `schemaData` (see `saveFieldFormat`).
-- Field settings in `fields-<source>.toml` apply to every record of that
-  source, so a field save must send only what the user changed. Send `type`
-  and `visualizer` only when the user set them; otherwise a width or label
-  edit freezes the type inferred now for every record.
+- Field settings in `<config base>/fields-<source>.toml` are per column
+  name: they apply to every record of that source, in every app (D-079), so
+  a field save must send only what the user changed. Send `type` and
+  `visualizer` only when the user set them; otherwise a label edit
+  freezes the type inferred now for every record.
+  Any loaded `schemaData` can be stale after a save, also one made under
+  another app, and a save sends the whole field: build it from a schema that
+  includes the earlier saves, or it undoes them.
+- A new way for a Samples or Heatmap list query to fail must call
+  `dropToggles()` (`app.js`), or the Columns tab keeps showing clicks that
+  never took effect.
 - Every async loader in `app.js` (`loadLists`, `loadSchema`,
   `runQuery`) takes a sequence number and drops its answer when a newer call
   superseded it, and its callers bail out on a superseded load. A new loader
@@ -244,10 +251,11 @@
 - A column edit that pins must write `fill` explicitly (see `fillOn` in
   `columns.js`). `columns.js` holds the page's pure column logic; its tests
   (`internal/web/jstest/`) run under `go test` as `TestColumnsJS`.
-- App favorites and field settings belong to the selected app. Read and
-  write them for `state.app` only. Under All (`*`) the favorites list shows
-  every app's favorites, but writes to app favorites (and field settings)
-  stay refused; global favorites can be written under any app.
+- App favorites belong to the selected app. Read and write them for
+  `state.app` only. Under All (`*`) the favorites list shows every app's
+  favorites, but writes to app favorites stay refused; global favorites can be
+  written under any app. Field settings are every app's and are saved under
+  any app, All included.
 - Page URLs (`/<app|tests>/<app>[/logs | /<span name>]?…`, D-062) are built
   and read only by `pageurl.js` and `internal/pageurl`, which share
   `internal/pageurl/testdata/cases.json`: add a case there with any change. A

@@ -1492,3 +1492,24 @@ or has not yet answered.
   spans, but a field OpenTelemetry doesn't define for spans); keeping `severity` beside
   the two fields (nothing breaks, but three fields can disagree).
 - **Spec:** [severity as OpenTelemetry defines it](superpowers/specs/2026-12-29-otel-severity-design.md).
+
+## D-079 Field settings are per column name, for every app
+
+- **Date:** 2026-12-29 · **Status:** Accepted · **Decided by:** the user
+- **Decision:**
+  - *One file per source.* A column's type, visualizer, unit, label, wrap and whether it is
+    hidden are saved in `~/.config/loghorn/fields-log.toml` and `fields-otel.toml` and
+    apply to that column name in every app. They can be changed under All services too.
+  - *No app layer.* Per-app `fields-*.toml` files of earlier versions are neither read,
+    changed nor deleted; there is no migration.
+  - *Width.* A dragged width depends on the screen and window, so it is the tab's, not a
+    saved setting.
+- **Why:** under All services no app's settings could be saved, so the column panel's
+  controls did nothing. An app's own columns generally have names of their own, so a
+  global setting rarely reaches a column it wasn't meant for.
+- **Cost:** two apps can't format one column name differently.
+- **Rejected:** formatting as part of the view, saved only with a favorite (the same
+  change would be needed again in every view); temporary formatting (a label or unit
+  could not be kept at all); global settings with a layer per app (useful only when two
+  apps use one name for different things, and each save would have to ask where it goes).
+- **Spec:** [Columns tab and global field settings](superpowers/specs/2026-12-29-columns-tab-design.md).
