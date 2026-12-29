@@ -1,9 +1,9 @@
 # A raw column and filter for unstructured logs
 
 - **Date:** 2026-12-29
-- **Status:** Draft, for review
-- **Builds on:** the `filter-values` branch (several values in a filter row).
-  Start once it is on `main`.
+- **Status:** Approved 2026-12-29, without the speed check first proposed
+- **Builds on:** `filter-values` (several values in a filter row, D-076), on
+  `main` since `6088fbd`.
 
 ## Why
 
@@ -33,8 +33,6 @@ ERROR     dial timed out  E1229 10:02:11.123456 4121 conn.go:88] dial timed out
 
 - See and filter the original line of an unstructured log in both views.
 - The column, the filter and the SQL that `-to-sql` writes agree on every row.
-- A raw filter costs about what Samples' Search costs for the same text, since
-  both read every matching record's line.
 
 ## Non-goals
 
@@ -42,7 +40,9 @@ ERROR     dial timed out  E1229 10:02:11.123456 4121 conn.go:88] dial timed out
 - Spans. The field is not offered for them.
 - Grouping, sorting or metrics on raw: nearly every value is unique.
 - Changing what Search matches, in either view.
-- An index for text search.
+- An index for text search, or a speed target for a raw filter: it reads the
+  line of every log it looks at, so it is slow on a large store, and that is
+  accepted.
 
 **It fails if** raw appears in a table nobody added it to, or if queries that
 don't use raw get slower.
@@ -129,10 +129,6 @@ says raw can only be a column or a filter. The page doesn't offer it there.
 
 - Tests for the parity list above, the refusals, `-to-sql` against the page's
   answer, and raw never being picked automatically.
-- On a store of at least a million plain-text logs, time a raw `contains`
-  filter and Search for the same text, in Samples, and the filter in Live. The
-  project's target is 500 ms. If the filter is clearly slower than Search, or
-  misses the target where Search meets it, stop and report before going on.
 - In a browser: add the column in both views, filter for text that is only in
   the raw line and older than what Live holds, and open a stack trace.
 
