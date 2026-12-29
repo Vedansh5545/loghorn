@@ -35,6 +35,9 @@
 - Every unchecked field's name is slightly dimmed and every checked one's is not, so
   the shown columns stand out in a quick look down the list. Today only hidden
   fields and those in none of the results are dimmed.
+- Fields at 0% stay at the end, below a plain divider in place of the heading "Not in
+  these results": the percentage says it, and on a large result, where only the
+  newest matches are counted, the heading could be wrong.
 - The last shown column's checkbox is disabled.
 - *Add / Move* leaves the panel, with its submenu.
 - The *filter by* and *group by* icons leave the panel: they changed the Query tab,
