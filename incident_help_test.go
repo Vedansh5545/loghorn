@@ -502,6 +502,102 @@ func TestIncidentHelpSharedDependency(t *testing.T) {
 	wantCells(t, "fast for another", where(t, callers, "caller", "cart"), "5 5", "callers_p95_before", "callers_p95_after")
 }
 
+// The noise that a percentage ranks first: 45 operations, each called once in
+// each period, whose one call after the start failed, slow and unanswered.
+func (a *incidentApp) noise() {
+	for i := range 45 {
+		for _, bad := range []bool{false, true} {
+			at, tr, ms, e := incidentStart.Add(10*time.Minute), a.id(32), 20.0, ""
+			if bad {
+				at, ms, e = at.Add(30*time.Minute), 9000, "boom"
+			}
+			p := a.add(incidentSpan{svc: "admin", name: fmt.Sprintf("GET /admin/%d", i), kind: "server", trace: tr, at: at, ms: ms, err: e})
+			x := a.add(incidentSpan{svc: "admin", name: fmt.Sprintf("GET /tool/%d", i), kind: "client", trace: tr, parent: p, at: at, ms: 1, to: "tools"})
+			if !bad {
+				a.add(incidentSpan{svc: "tools", name: "GET /tool", kind: "server", trace: tr, parent: x, at: at, ms: 1})
+			}
+		}
+	}
+}
+
+// Rare failures of a busy operation, a slowdown, and one that lost most of its
+// calls each stay in sight beside the noise.
+func TestIncidentHelpNoiseCompare(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.noise()
+	for i := range 6000 { // 3000 before, 3000 after
+		at, ms, e := incidentStart.Add(time.Duration(i)*600*time.Millisecond), 50.0, ""
+		if i >= 3000 {
+			ms = 400
+			if i%250 == 0 {
+				e = "declined"
+			}
+		}
+		a.add(incidentSpan{svc: "checkout", name: "POST /checkout", kind: "server", trace: a.id(32), at: at, ms: 50, err: e})
+		if i%5 == 0 {
+			a.add(incidentSpan{svc: "cart", name: "GET /cart", kind: "server", trace: a.id(32), at: at, ms: ms})
+		}
+		if i < 3000 && i%5 == 0 || i%500 == 0 {
+			a.add(incidentSpan{svc: "feed", name: "GET /feed", kind: "server", trace: a.id(32), at: at, ms: 50})
+		}
+	}
+	ops := a.serve()("err_pct_before")
+	wantCells(t, "rare failures", ops[0], "checkout 0 0.4 12", "service", "err_pct_before", "err_pct_after", "extra_failures")
+	wantCells(t, "slower", where(t, ops, "service", "cart"), "50 400 210", "p95_before", "p95_after", "extra_seconds")
+	wantCells(t, "fewer calls", where(t, ops, "service", "feed"), "600 6", "n_before", "n_after")
+	if len(ops) > 40 {
+		t.Errorf("%d rows", len(ops))
+	}
+}
+
+// Failures that only follow the traffic are no change, and a new operation's
+// failures are all extra.
+func TestIncidentHelpMoreTraffic(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		n := 1
+		if bad {
+			n = 3
+		}
+		for q := range n {
+			e := ""
+			if k == 0 {
+				e = "404"
+			}
+			a.add(incidentSpan{svc: "web", name: "GET /", kind: "server", trace: a.id(32), at: at.Add(time.Duration(q) * time.Second), ms: 10, err: e})
+		}
+		if bad && k == 1 {
+			a.add(incidentSpan{svc: "web", name: "GET /new", kind: "server", trace: a.id(32), at: at, ms: 10, err: "boom"})
+		}
+	})
+	ops := a.serve()("err_pct_before")
+	wantCells(t, "a new operation", ops[0], "GET /new 0 30 30", "name", "n_before", "n_after", "extra_failures")
+	wantCells(t, "more traffic", where(t, ops, "name", "GET /"), "25 25 0", "err_pct_before", "err_pct_after", "extra_failures")
+}
+
+// The steps that follow the calls rank by what the change adds up to as well.
+func TestIncidentHelpNoiseCalls(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.noise()
+	a.requests(func(at time.Time, m, k int, bad bool) {
+		tr := a.id(32)
+		// report's own work slows down, and one in two of its calls to stock
+		// goes silent.
+		ms := 100.0
+		if bad {
+			ms = 5000
+		}
+		p := a.add(incidentSpan{svc: "report", name: "GET /report", kind: "server", trace: tr, at: at, ms: ms})
+		x := a.add(incidentSpan{svc: "report", name: "GET /stock", kind: "client", trace: tr, parent: p, at: at, ms: 5, to: "stock"})
+		if !bad || k%2 == 0 {
+			a.add(incidentSpan{svc: "stock", name: "GET /stock", kind: "server", trace: tr, parent: x, at: at, ms: 4})
+		}
+	})
+	ask := a.serve()
+	wantCells(t, "own time", ask("own_p95_before")[0], "report GET /report", "service", "name")
+	wantCells(t, "new silence", ask("silent_pct_before")[0], "report stock 0 50", "caller", "callee", "silent_pct_before", "silent_pct_after")
+}
+
 // Text of the help that was read in the wrong encoding.
 func TestHelpIsUTF8(t *testing.T) {
 	for _, text := range append(helpTexts(), mcpUsage, mcpInstructions) {

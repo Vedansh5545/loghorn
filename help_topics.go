@@ -436,19 +436,32 @@ are fewer healthy records. With none, take the same time a day earlier.
 2. Compare the trouble with the healthy period, for each operation. Only a
 change is evidence: equal numbers before and after are noise. An empty
 before is a new operation, not a slower one; n_after 0 is one that stopped.
+extra_failures is how many calls failed beyond the share that failed before,
+and extra_seconds how much longer all calls took together. Go by these: one
+failed call of one is 100 percent, 80 of 20000 are 0.4. The rows are those
+with the most extra failures, the most extra seconds or the most calls lost,
+so read down both columns, not only the first rows.
   loghorn query -sql @- <<'SQL'
   WITH s AS (
     SELECT "service.name" AS service, name, duration_ms AS ms, severity = 'ERROR' AS failed,
       time >= TIMESTAMPTZ '2026-01-31 14:00:00Z' AS after
     FROM spans
     WHERE time >= TIMESTAMPTZ '2026-01-31 13:30:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
-      AND app_key = 'shop' AND "span.kind" IN ('server', 'consumer'))
-  SELECT service, name, count(*) FILTER (NOT after) AS n_before, count(*) FILTER (after) AS n_after,
-    round(100.0 * count(*) FILTER (failed AND NOT after) / nullif(count(*) FILTER (NOT after), 0)) AS err_pct_before,
-    round(100.0 * count(*) FILTER (failed AND after) / nullif(count(*) FILTER (after), 0)) AS err_pct_after,
-    round(quantile_cont(ms, 0.95) FILTER (NOT after)) AS p95_before, round(quantile_cont(ms, 0.95) FILTER (after)) AS p95_after
-  FROM s GROUP BY ALL
-  ORDER BY coalesce(err_pct_after, 0) - coalesce(err_pct_before, 0) DESC, n_after = 0 DESC, p95_after - p95_before DESC NULLS LAST LIMIT 40
+      AND app_key = 'shop' AND "span.kind" IN ('server', 'consumer')),
+  o AS (
+    SELECT service, name, count(*) FILTER (NOT after) AS n_before, count(*) FILTER (after) AS n_after,
+      count(*) FILTER (failed AND NOT after) AS f_before, count(*) FILTER (failed AND after) AS f_after,
+      quantile_cont(ms, 0.95) FILTER (NOT after) AS p_before, quantile_cont(ms, 0.95) FILTER (after) AS p_after,
+      round(f_after - coalesce(f_before * n_after / nullif(n_before, 0), 0), 1) AS extra_failures,
+      round(n_after * (avg(ms) FILTER (after) - avg(ms) FILTER (NOT after)) / 1000, 1) AS extra_seconds
+    FROM s GROUP BY service, name)
+  SELECT service, name, n_before, n_after,
+    round(100.0 * f_before / nullif(n_before, 0), 1) AS err_pct_before, round(100.0 * f_after / nullif(n_after, 0), 1) AS err_pct_after,
+    extra_failures, round(p_before) AS p95_before, round(p_after) AS p95_after, extra_seconds
+  FROM o
+  QUALIFY row_number() OVER (ORDER BY extra_failures DESC) <= 15 OR row_number() OVER (ORDER BY extra_seconds DESC NULLS LAST) <= 15
+    OR row_number() OVER (ORDER BY n_before - n_after DESC) <= 10
+  ORDER BY extra_failures DESC, n_after = 0 DESC, extra_seconds DESC NULLS LAST
   SQL
 
 3. Follow the calls down. For errors: which failures rose, the deepest of
@@ -475,7 +488,8 @@ listened there, so look at its instances (step 5).
 For slowness, own time: the part of a span that no span under it covers. A
 client span's own time is its callee's, when the callee sends no spans. When
 p95 rose and p50 didn't, only some requests are slow: find what they share
-(an instance, a route, a customer).
+(an instance, a route, a customer). The most time added to all calls together
+comes first.
   loghorn query -sql @- <<'SQL'
   WITH s AS (
     SELECT trace_id, span_id, parent_span_id, "service.name" AS service, name, "span.kind" AS kind,
@@ -494,8 +508,9 @@ p95 rose and p50 didn't, only some requests are slow: find what they share
     FROM s LEFT JOIN below ON below.trace_id = s.trace_id AND below.span_id = s.span_id)
   SELECT service, name, kind, count(*) FILTER (after) AS n_after,
     round(quantile_cont(ms, 0.95) FILTER (NOT after)) AS own_p95_before, round(quantile_cont(ms, 0.95) FILTER (after)) AS own_p95_after,
-    round(median(ms) FILTER (NOT after)) AS own_p50_before, round(median(ms) FILTER (after)) AS own_p50_after
-  FROM own GROUP BY ALL ORDER BY own_p95_after - own_p95_before DESC NULLS LAST LIMIT 20
+    round(median(ms) FILTER (NOT after)) AS own_p50_before, round(median(ms) FILTER (after)) AS own_p50_after,
+    round(count(*) FILTER (after) * (avg(ms) FILTER (after) - avg(ms) FILTER (NOT after)) / 1000, 1) AS extra_own_seconds
+  FROM own GROUP BY ALL ORDER BY extra_own_seconds DESC NULLS LAST LIMIT 20
   SQL
 Read one bad trace whole, here the first that failed after the start:
   loghorn query -sql @- <<'SQL'
@@ -542,7 +557,8 @@ the message that it read.
 4. Look for silence that is new. A crashed service sends no error, it stops.
 The share of calls that no span of the callee answers: 100 before and after
 is a callee that never sends spans, so this can't tell whether it is up; an
-even share is sampling. On one computer every callee may be localhost: go by
+even share is sampling. extra_silent is how many calls went unanswered beyond
+the share before. On one computer every callee may be localhost: go by
 name, or add loghorn.attr(attributes, 'server.port').
   loghorn query -sql @- <<'SQL'
   WITH s AS (
@@ -556,9 +572,11 @@ name, or add loghorn.attr(attributes, 'server.port').
         AND (a.kind = 'server' OR a.service <> s.service)) AS answered
     FROM s WHERE kind = 'client')
   SELECT caller, name, callee, count(*) FILTER (NOT after) AS calls_before, count(*) FILTER (after) AS calls_after,
-    round(100.0 * count(*) FILTER (NOT answered AND NOT after) / nullif(count(*) FILTER (NOT after), 0)) AS silent_pct_before,
-    round(100.0 * count(*) FILTER (NOT answered AND after) / nullif(count(*) FILTER (after), 0)) AS silent_pct_after
-  FROM c GROUP BY ALL ORDER BY silent_pct_after - silent_pct_before DESC NULLS LAST, calls_after DESC LIMIT 20
+    round(100.0 * count(*) FILTER (NOT answered AND NOT after) / nullif(count(*) FILTER (NOT after), 0), 1) AS silent_pct_before,
+    round(100.0 * count(*) FILTER (NOT answered AND after) / nullif(count(*) FILTER (after), 0), 1) AS silent_pct_after,
+    round(count(*) FILTER (NOT answered AND after)
+      - count(*) FILTER (NOT answered AND NOT after) * count(*) FILTER (after) / nullif(count(*) FILTER (NOT after), 0), 1) AS extra_silent
+  FROM c GROUP BY ALL ORDER BY extra_silent DESC NULLS LAST, calls_after DESC LIMIT 20
   SQL
 If everything goes silent at once, suspect the telemetry before the services.
 
@@ -673,7 +691,9 @@ If the evidence ends at a service that sends nothing, name the last call seen
 and stop there: don't claim that it crashed.
 With loghorn's MCP server, also show the user the one or two results that
 carry the case, with show_sql: a line for a rate by minute, a timeline of
-the first and last records, bars for a comparison.
+the first and last records, bars for a comparison. Give a line and a timeline
+the query's range as from and to: without it a service that stopped for good
+looks like a line that merely ends.
 `
 
 const testsHelp = `loghorn help tests: test data, a mode apart from app data

@@ -975,7 +975,9 @@ or has not yet answered.
   refuses it, so that the model mends it. A line breaks at a missing time
   bucket: `GROUP BY minute` has no row for a silent minute, and a line across it
   would hide the outage. The bucket is inferred, as the smallest step between two
-  times, so a note always names it.
+  times, so a note always names it. The rows can't tell that a service
+  stopped for good, so a chart over time takes the range that its query read
+  (`from`, `to`), and says so when it has none (2026-12-29).
 - **Investigating is a method, not a tool.** A model has to read one answer to
   choose the next question, so `loghorn help query incident` leads it through
   `loghorn query -sql`, and says that those rows go to its provider. It is
