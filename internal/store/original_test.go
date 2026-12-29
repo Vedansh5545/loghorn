@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -243,5 +245,52 @@ func TestOriginalOwnKinds(t *testing.T) {
 			t.Errorf("%s: %d rows", own, len(res.Rows))
 		}
 		s.Close()
+	}
+}
+
+// sqlSpy is a query.Backend that keeps the statements run.
+type sqlSpy struct {
+	query.Backend
+	ran []string
+}
+
+func (b *sqlSpy) QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+	b.ran = append(b.ran, q)
+	return b.Backend.QueryContext(ctx, q, args...)
+}
+
+// TestOriginalUnnamedSQL: a query that doesn't name the field reads its page
+// with no SQL for it.
+func TestOriginalUnnamedSQL(t *testing.T) {
+	s := New(ModeLive)
+	t.Cleanup(func() { s.Close() })
+	s.Add(logRecord(t, "plain words"), time.Time{})
+	s.Flush()
+	for _, c := range []struct {
+		source, column string
+		named          bool
+	}{
+		{"log", "message", false},
+		{"otel", schema.OriginalPath, false},
+		{"log", schema.OriginalPath, true},
+	} {
+		var spy *sqlSpy
+		q := query.Query{Source: c.source, Range: query.Range{From: "all"}, Columns: []string{c.column}}
+		_, err := s.run(context.Background(), q, func(b query.Backend, q query.Query) (query.Result, error) {
+			spy = &sqlSpy{Backend: b}
+			return query.RunSQL(context.Background(), spy, schema.Schema{Source: c.source}, q, time.Now())
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The page read is the statement with the run id.
+		i := slices.IndexFunc(spy.ran, func(q string) bool { return strings.Contains(q, "_source, _raw, json_extract_string") })
+		if i < 0 {
+			t.Fatalf("%s %s: no page read in %q", c.source, c.column, spy.ran)
+		}
+		plain := strings.Contains(spy.ran[i], "'/"+record.RunIDField+"') FROM (SELECT * FROM m")
+		if plain == c.named {
+			t.Errorf("%s %s: page read %s", c.source, c.column, spy.ran[i])
+		}
 	}
 }
