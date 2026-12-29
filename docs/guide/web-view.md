@@ -143,7 +143,7 @@ a new line. `loghorn help query sql` lists the tables and columns.
   times as the bucket and says which it took; when most buckets are empty that can be too wide.
   **From** and **To** are the range that the query reads, as `2026-01-31T14:00:00Z`, for a line over
   time and a timeline. The axis then covers it all, and a note says when nothing came at its start or
-  end. Without them a service that stopped for good looks like a line that merely ends.
+  end, or when some times lie outside it. Without them a service that stopped for good looks like a line that merely ends.
   Two times alone, or uneven ones, are drawn as points. Times are local, as in the page's graph; the table's are UTC. A result that was cut
   isn't drawn.
 
