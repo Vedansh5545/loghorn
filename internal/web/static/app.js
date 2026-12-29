@@ -3554,6 +3554,7 @@ async function refresh() {
 // ---- schema of the mode and app ----
 
 let schemaSeq = 0;
+let fieldSaves = 0; // saves of field settings the server has taken
 
 // loadSchema loads the schema of the mode and app. It returns false,
 // dropping the answer, when a newer call (another favorite, mode or app)
@@ -3563,7 +3564,12 @@ async function loadSchema() {
   schemaData = null;
   let data = null;
   try {
-    data = await api("GET", schemaURL(state.source));
+    // A save that lands while this is out may not be in the answer: ask again.
+    let saves;
+    do {
+      saves = fieldSaves;
+      data = await api("GET", schemaURL(state.source));
+    } while (saves !== fieldSaves && mine === schemaSeq);
   } catch (err) {
     if (mine === schemaSeq) showError(err.message);
   }
@@ -5264,9 +5270,14 @@ async function saveFieldFormat(path, patch) {
     const body = current() && loaded() ? bodyOf() : made;
     try {
       await api("PUT", schemaURL(source), body);
-      if (!current()) return;
+      fieldSaves++;
+      // The app shown now may be another than the edit's: the setting is its
+      // too, and an edit made from its stale schema would erase it. A load
+      // still out (not loaded) asks again itself.
+      if (state.source !== source || !loaded()) return;
+      const shown = state.app, seq = schemaSeq;
       const fresh = await api("GET", schemaURL(source));
-      if (!current()) return;
+      if (seq !== schemaSeq || state.app !== shown || state.source !== source) return;
       schemaData = fresh;
       if (visual && inLive()) {
         rebuildExplore();

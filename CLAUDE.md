@@ -230,10 +230,11 @@
 - Schema edits from the page queue one after another; each must re-apply its
   patch when it runs, because the previous save's reload replaces
   `schemaData` (see `saveFieldFormat`).
-- Field settings in `<config base>/fields-<source>.toml` are per column name:
-  they apply to every record of that source, in every app (D-079), so a field save must send only what the user changed. Send `type`
-  and `visualizer` only when the user set them; otherwise a width or label
-  edit freezes the type inferred now for every record.
+- Field settings in `<config base>/fields-<source>.toml` are per column
+  name: they apply to every record of that source, in every app (D-079), so
+  a field save must send only what the user changed. Send `type` and
+  `visualizer` only when the user set them; otherwise a width or label edit
+  freezes the type inferred now for every record.
 - Every async loader in `app.js` (`loadLists`, `loadSchema`,
   `runQuery`) takes a sequence number and drops its answer when a newer call
   superseded it, and its callers bail out on a superseded load. A new loader
