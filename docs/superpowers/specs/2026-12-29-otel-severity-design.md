@@ -63,6 +63,8 @@ what the source said, plus OTel's normalized number (user).
 | ALERT | 19 |
 | FATAL, PANIC, DPANIC, EMERGENCY | 21 |
 
+- A log that has a level but no number gets the number from this table, whatever
+  its source (user). A log with no level at all gets neither field.
 - One table serves every source (call). A name not in it, `DEFAULT` included,
   keeps its text and has no number.
 - slog's offsets add to the number, kept within 1 to 24: `INFO+2` is 11, and its
