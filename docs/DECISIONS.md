@@ -1415,3 +1415,28 @@ or has not yet answered.
   the rows out of the table during the switch it took 0.3, 0.9 and 1.8 s; the fix, which
   lets the class restyle no cell, shows 2,500 rows in about 340 ms
   (`internal/web/demo/samplesbench.mjs`).
+
+## D-076 Rows are ANDed, a row's values are ORed
+
+- **Date:** 2026-12-29 · **Status:** Accepted · **Decided by:** the user (the rule,
+  `starts-with`, `like`), Claude (the rest)
+- **Decision:**
+  - *Several values.* `=`, `contains`, `starts-with` and `like` match any of a row's
+    values; `!=`, `not-contains` and `not-like` match none of them, and still match an
+    empty field. A boolean or timestamp takes one value in `=` and `!=`; `<`, `<=`,
+    `>`, `>=` and `regex` take one everywhere.
+  - *New operators.* `starts-with` ignores case, as `contains` does. `like` and
+    `not-like` are SQL's `LIKE`, case-sensitive over the whole value; a pattern ending
+    in a lone `\` is refused on its row.
+  - *Old names.* `in` and `not-in` are read as `=` and `!=` in links, saved favorites,
+    remembered queries and the API, and never written.
+  - *"+ or" is gone.* A filter with alternatives on other fields (four built-in
+    favorites, and saved ones) keeps working. Its "or" rows show as text and can be
+    removed, not edited.
+- **Why:** One sentence covers every filter. Before, several values needed `in`, or a
+  second row with the field and operator picked again, which was the only way for
+  `contains`.
+- **Rejected:** the page expanding several values into alternatives (clumsy URLs, and
+  "none of them" can't be said with alternatives); removing alternatives from the
+  engine too (the four built-ins would have to be split or match less).
+- **Spec:** [several values in a filter row](superpowers/specs/2026-12-29-filter-values-design.md).
