@@ -1,6 +1,7 @@
 # Severity as OpenTelemetry defines it: design
 
-Date: 2026-12-29. Status: awaiting the user's approval.
+Date: 2026-12-29. Status: approved by the user 2026-12-29,
+with a one-time migration of the current store added.
 
 "User" marks what the user decided or agreed to. "Call" marks a choice made in
 writing this up, open to correction.
@@ -25,8 +26,10 @@ what the source said, plus OTel's normalized number (user).
 
 ## Non-goals
 
-- Backwards compatibility: no conversion of stored records, no `severity`
-  alias, no rewriting of old URLs, filters or remembered page state (user).
+- Backwards compatibility for queries: no `severity` alias, no rewriting of old
+  URLs, filters or remembered page state (user).
+- A migration that ships. The one existing store is converted once, by code that
+  is then deleted (user).
 - An exceptions table, or counting HTTP 4xx as errors. Both stay reachable
   through `events` and `http.response.status_code`.
 - Reading a level from a JSON log's `level` key (pino, slog JSON). It isn't
@@ -93,14 +96,34 @@ what the source said, plus OTel's normalized number (user).
 - `records` has `severity_text VARCHAR` and `severity_number INTEGER` in place
   of `severity`. Both are fixed columns of `logs` and `spans`, NULL on spans, so
   a query across both binds. Both are fast columns, read as stored.
-- The schema version becomes 6. serve refuses an older store with a message
-  naming the data folder and saying to delete it and import again. It never
-  deletes anything itself.
+- The schema version becomes 6. The released code has no way from an older
+  version: serve refuses such a store with a message naming the data folder and
+  saying to delete it and import again. It never deletes anything itself.
 - The migrations from versions 1 to 5 can't reach version 6, so they and their
   tests are removed (call). The refusal of a newer store stays.
 
-**On landing:** serve restarts by itself when main changes, and will then refuse
-the current store. Recorded OTLP history can't be imported again.
+## The one-time migration
+
+The user's store is converted from version 5 to 6, then the code that did it is
+deleted before the branch lands (user).
+
+- Every record is normalized again from its stored `_raw`, in the DuckDB file and
+  in every Parquet archive, which are written anew. What `_raw` can't give is
+  carried over: `_id`, `_time`, `_time_inherited`, `_source`, `_test`, the app
+  key and the run id.
+- Plain text and JSON logs get their original level back. OTLP logs don't: their
+  stored line already holds the rewritten name, so `WARN` stays `WARNING`, with
+  number 13.
+- The `INFO` that loghorn gave unmarked GitHub lines is dropped (call).
+- The field tallies are made again, so `severity` leaves the field list.
+- Order: rehearse on a copy of the store; stop serve; keep a full copy of the
+  data folder; migrate; check; delete the migration code; land. serve must not
+  restart on the new code before the store is converted.
+- Checks, before against after: the record count by source, mode and day; the
+  same `_id`s; `_raw`, `_time` and `_test` unchanged; no span with a severity; no
+  `severity` column or loghorn-made attribute left; the count of each old
+  severity against the new number.
+- The copy stays until the user says to delete it.
 
 ## Error tests
 
@@ -135,7 +158,8 @@ empty import reads the number.
   an OTLP number of 18 kept.
 - No span from OTLP or a GitHub trace has either field.
 - `error_rate` agrees between the page's query and `-to-sql`, for both sources.
-- A version 5 store is refused, and its files are unchanged.
+- A version 5 store is refused by the final code, and its files are unchanged.
+- The migration's checks above, on the rehearsal copy and on the real store.
 - In a browser: text, substituted short name and color, in Samples, Live and a
   trace.
 
