@@ -32,15 +32,18 @@ its own row and the other filters keep working). Three modes share it:
   stack trace (`exception.stacktrace`) under it.
   The detail also lists the records around it from the same run (or service),
   ignoring the filters, with a button for more.
-  Click a column name (in the header or under *Columns*) for its
-  menu: visualizer, unit and label (saved at once, for that column name in every
-  service),
-  Hide, Sort ascending/descending, *Add / Move* (put a field not shown, or
-  another column, right of this one; columns hidden in this query come
-  first), and Move to start. The trash icon in a header hides the column.
+  Under *Columns* every field has a checkbox, checked while the field is a
+  column: click it or the name to show or hide the column. The last column
+  on show can't be hidden. Fields that none of the results hold (0%) come last,
+  below a line. By keyboard, Tab enters the list, ↑ ↓ Home End move, Space
+  shows or hides, → goes to the field's `⋯` and ← back.
+  `⋯` beside a column on show, or a click on the column's heading, opens its
+  options: hide, move to the start, left, right or to the end, fit width, wrap
+  or crop, visualizer, unit and label (saved at once, for that column name in
+  every service), Sort ascending/descending, and Copy values. Esc closes them.
   *A→Z* orders the columns by the last part of their path (`status` for
   `httpRequest.status`); *restore defaults* brings back the default
-  columns. Drag a header's edge to set its width, which lasts for the
+  columns. Drag a heading's edge to set its width, which lasts for the
   browser tab; double-click the edge to return to the natural width.
   See [The order of the rows](#the-order-of-the-rows).
 - **Table** — one row per group. *Group by* takes one or more fields (records

@@ -59,6 +59,51 @@ export function unhide(hide, path) {
   return (hide || []).filter((p) => p !== path);
 }
 
+// fieldBox is a field's entry in the Columns tab: whether its box is checked,
+// its mark ("pin", "auto" for a column the interval added, "" for none) and
+// what its tooltip says of it. cols is the columns on show ({path, adaptive});
+// in Live they alone count, for pins and hide are the other views'.
+export function fieldBox({ path, cols, pins, hide, live }) {
+  const c = cols.find((x) => x.path === path);
+  if (c && live) return { checked: true, mark: "pin", tip: "a column of the Live view" };
+  if (c && c.adaptive) return { checked: true, mark: "auto", tip: "adaptive: added automatically" };
+  if (c) return { checked: true, mark: "pin", tip: "pinned" };
+  if (!live && pins.includes(path)) return { checked: true, mark: "pin", tip: "pinned, but in none of these results" };
+  return { checked: false, mark: "", tip: !live && hide.includes(path) ? "hidden" : "" };
+}
+
+// listMove is where key goes from index i in a list of n; -1 when it is no key
+// that moves, or the list is empty.
+export function listMove(key, i, n) {
+  if (!n) return -1;
+  switch (key) {
+    case "ArrowDown": return Math.min(i + 1, n - 1);
+    case "ArrowUp": return Math.max(i - 1, 0);
+    case "Home": return 0;
+    case "End": return n - 1;
+  }
+  return -1;
+}
+
+// withToggles is a result's columns as they will be once the toggled paths,
+// shown or hidden since that result, are answered. pins and hide say which way
+// each went, so one taken back by a later edit doesn't count. New pins go after
+// the pinned columns, before the adaptive ones.
+export function withToggles(cols, toggled, pins, hide) {
+  const kept = cols.filter((c) => !toggled.has(c.path) || (pins.includes(c.path) ? !c.adaptive : !hide.includes(c.path)));
+  const added = pins.filter((p) => toggled.has(p) && !kept.some((c) => c.path === p)).map((path) => ({ path }));
+  const at = kept.findIndex((c) => c.adaptive);
+  kept.splice(at < 0 ? kept.length : at, 0, ...added);
+  return kept;
+}
+
+// canHide reports whether a column stays when path goes. A column on show that
+// is hidden in the state (the query of its hide failed) goes with the next
+// answer, so it doesn't count.
+export function canHide(path, shown, pins, hide) {
+  return shown.some((p) => p !== path && (pins.includes(p) || !hide.includes(p)));
+}
+
 // ---- the Live view's own columns ----
 // Live has a list of columns apart from the other views' (state.liveColumns),
 // in full: no adaptive ones. Page URLs and favorites, whose shape has one list,
