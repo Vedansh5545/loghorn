@@ -252,3 +252,39 @@ func TestLiveViewValidates(t *testing.T) {
 		}
 	}
 }
+
+// TestOriginalRefused: a log's line as emitted can be a column or a filter,
+// and nothing else; a span's attribute of the name is an ordinary field.
+func TestOriginalRefused(t *testing.T) {
+	const path = schema.OriginalPath
+	const want = "raw (log.record.original) can only be a column or a filter"
+	logs, spans := schema.Schema{Source: "log"}, schema.Schema{Source: "otel"}
+	refused := map[string]Query{
+		"group by":       {View: "table", GroupBy: []string{path}},
+		"sort":           {Sort: Sort{Field: path}},
+		"metric":         {View: "table", Aggregates: []Aggregate{{Op: "count_distinct", Field: path}}},
+		"numeric metric": {View: "table", Aggregates: []Aggregate{{Op: "max", Field: path}}},
+	}
+	for name, q := range refused {
+		if err := q.Validate(logs); err == nil || err.Error() != want {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err := q.Validate(spans); err != nil && err.Error() == want {
+			t.Errorf("%s of spans: %v", name, err)
+		}
+		// The query's source wins over the schema's.
+		q.Source = "otel"
+		if err := q.Validate(logs); err != nil && err.Error() == want {
+			t.Errorf("%s, source otel: %v", name, err)
+		}
+	}
+	ok := Query{Columns: []string{path}, Filters: []Filter{{Field: path, Op: "contains", Values: []string{"x"}}}}
+	if err := ok.Validate(logs); err != nil {
+		t.Errorf("column and filter: %v", err)
+	}
+	// Its own values don't give it another type.
+	typed := schema.Schema{Source: "log", Fields: []schema.Field{{Path: path, Type: schema.TInt}}}
+	if err := ok.Validate(typed); err != nil {
+		t.Errorf("typed int: %v", err)
+	}
+}

@@ -265,6 +265,8 @@ func TestToSQLFilters(t *testing.T) {
 		q    Query
 		want string
 	}{
+		// a log's line as emitted
+		{"raw contains", f("log.record.original", "contains", "conn.go:88"), `coalesce(nullif(json_extract_string(attributes, '/log.record.original'), ''), CASE WHEN NOT starts_with(raw, '{') OR NOT json_valid(raw) THEN raw END) ILIKE '%conn.go:88%' ESCAPE '\'`},
 		// string
 		{"string =", f("message", "=", "hi"), `"message" = 'hi'`},
 		{"string !=", f("message", "!=", "hi"), `("message" IS NULL OR "message" <> 'hi')`},

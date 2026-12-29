@@ -979,8 +979,12 @@ var logIDs = []string{"trace_id", "span_id"}
 // trace and span ID, normalized, whatever key the line gave them with (such
 // as trace and spanId), so a log's own field of that name, which can have
 // other values and another type, is read from attributes. Its value depends
-// on the row alone, so Store.SQL can still split a top-N that uses it.
+// on the row alone, so Store.SQL can still split a top-N that uses it. So
+// does a log's line as emitted (schema.OriginalSQL), over the model's raw.
 func fieldSQL(path string, s schema.Schema) (string, error) {
+	if schema.IsOriginal(s.Source, path) {
+		return schema.OriginalSQL("raw", "attributes"), nil
+	}
 	src, _ := record.ParseSource(s.Source)
 	if !slices.Contains(logIDs, path) || src == record.SourceOtel {
 		return fieldIdent(path)
