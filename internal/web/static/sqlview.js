@@ -91,7 +91,8 @@ function drawControls() {
     box.title = "the " + (role === "from" ? "start" : "end") + " of the range that the query reads: the chart covers it all, so silence there shows";
     box.addEventListener("change", () => {
       const { [role]: _, ...rest } = chart;
-      setChart(box.value.trim() ? { ...rest, [role]: box.value.trim() } : rest);
+      chart = box.value.trim() ? { ...rest, [role]: box.value.trim() } : rest;
+      d.onChart(chart); // not setChart: a redraw would take the focus from the next field
     });
     row(label, box);
   };

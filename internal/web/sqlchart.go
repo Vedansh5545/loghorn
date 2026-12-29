@@ -130,17 +130,48 @@ func (c chartSpec) checkRange() error {
 	return nil
 }
 
-// rangeTime reads a From or To, with a T or, as SQL writes it, a space before
-// the clock; zoned is whether it names a zone.
+// rangeTime reads a From or To as an ISO time or as DuckDB prints one, with a
+// space before the clock and "+00" for a zone; zoned is whether it names one.
 func rangeTime(s string) (at float64, zoned, ok bool) {
-	s = strings.Replace(s, " ", "T", 1)
-	at, ok = place(s, kindTime)
-	_, err := time.Parse(time.RFC3339Nano, s)
-	return at, err == nil, ok
+	s = strings.Replace(strings.TrimSpace(s), " ", "T", 1)
+	for _, zone := range []string{"Z07:00", "Z07", ""} {
+		for _, clock := range []string{"2006-01-02T15:04:05.999999999", "2006-01-02T15:04"} {
+			if t, err := time.Parse(clock+zone, s); err == nil {
+				return float64(t.UnixMicro()) / 1e3, zone != "", true
+			}
+		}
+	}
+	t, err := time.Parse(time.DateOnly, s)
+	return float64(t.UnixMilli()), false, err == nil
 }
 
-// noRangeNote tells what a chart over time can't show without its range.
-const noRangeNote = "silence before the first time or after the last doesn't show: give the chart from and to, the range that the query reads"
+// rangeNotes tells what the ends of c's range show about the times first to
+// last of the column names, which are first and last in it. lead and tail are
+// whether the range reaches past them there; step is 0 when the bucket isn't
+// known, so that room may be no silence. The notes hold no time: they reach a
+// model.
+func (c chartSpec) rangeNotes(from, to, first, last, step float64, lead, tail bool, firstOf, lastOf string) []string {
+	var notes []string
+	if first < from-step || last > to {
+		notes = append(notes, "some times lie outside the chart's from and to: check the range and its time zone")
+	}
+	if lead && first < to {
+		notes = append(notes, fmt.Sprintf("the chart's range begins earlier: the result has nothing before the first %q", firstOf))
+	}
+	if tail && last >= from {
+		notes = append(notes, fmt.Sprintf("the chart's range goes on: the result has nothing after the last %q", lastOf))
+	}
+	const advice = " doesn't show: give the chart "
+	switch {
+	case c.From == "" && c.To == "":
+		notes = append(notes, fmt.Sprintf("silence before the first %q or after the last %q"+advice+"from and to, the range that the query reads", firstOf, lastOf))
+	case c.From == "":
+		notes = append(notes, fmt.Sprintf("silence before the first %q"+advice+"from too", firstOf))
+	case c.To == "":
+		notes = append(notes, fmt.Sprintf("silence after the last %q"+advice+"to too", lastOf))
+	}
+	return notes
+}
 
 // timeRange is the range asked for, for the time column name of DuckDB type
 // typ: an infinity where there is none.
@@ -431,20 +462,16 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 			step = 0 // unknown
 		}
 		first, last := times[0], times[len(times)-1]
-		if !math.IsInf(from, 0) && missesBucket(first-step-from, step) {
+		if missesBucket(first-step-from, step) && !math.IsInf(from, 0) {
 			lead = &from
-			if step > 0 {
-				notes = append(notes, fmt.Sprintf("the chart's range begins earlier: the result has nothing before the first %q", c.X))
-			}
 		}
-		if !math.IsInf(to, 0) && missesBucket(to-last-2*step, step) {
+		if missesBucket(to-last-2*step, step) && !math.IsInf(to, 0) {
 			tail = &to
-			if step > 0 {
-				notes = append(notes, fmt.Sprintf("the chart's range goes on: the result has nothing after the last %q", c.X))
-			}
 		}
-		if c.From == "" || c.To == "" {
-			notes = append(notes, noRangeNote)
+		known := step > 0
+		notes = append(notes, c.rangeNotes(from, to, first, last, step, known && lead != nil, known && tail != nil, c.X, c.X)...)
+		if !known && (lead != nil || tail != nil) {
+			notes = append(notes, fmt.Sprintf("the chart's range reaches past the times in %q, but the step isn't known, so that may be silence or only a pause", c.X))
 		}
 	}
 	out.Series = make([]chartSeries, n)
@@ -639,15 +666,20 @@ func (r chartResult) timeline(c chartSpec, truncated bool) (*sqlChart, []string,
 			out.To = max(out.To, *cr.End)
 		}
 	}
-	if !math.IsInf(from, 0) {
-		out.From = min(out.From, from)
+	endOf := c.Start
+	if c.End != "" {
+		endOf = c.End
 	}
-	if !math.IsInf(to, 0) {
-		out.To = max(out.To, to)
+	open := slices.ContainsFunc(out.Rows, func(r chartRow) bool { return r.End == nil })
+	first, last := out.From, out.To
+	out.From, out.To = min(first, from), max(last, to)
+	if math.IsInf(from, 0) {
+		out.From = first
 	}
-	if c.From == "" || c.To == "" {
-		notes = append(notes, noRangeNote)
+	if math.IsInf(to, 0) {
+		out.To = last
 	}
+	notes = append(notes, c.rangeNotes(from, to, first, last, 0, out.From < first, out.To > last && !open, c.Start, endOf)...)
 	return out, notes, nil
 }
 

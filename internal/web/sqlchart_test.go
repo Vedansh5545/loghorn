@@ -111,7 +111,7 @@ func TestChartLine(t *testing.T) {
 // so only the range that the query read can show the silence.
 func TestChartRange(t *testing.T) {
 	f := newFixture(t, pino)
-	const missing, after, before = "give the chart from and to", "nothing after the last", "nothing before the first"
+	const missing, after, before = "before the first \"t\" or after", "nothing after the last", "nothing before the first"
 	at := func(c *sqlChart, i int) float64 { return (c.X[i].(float64) - 1767261600000) / 60000 } // minutes past 10:00Z
 	for name, c := range map[string]struct {
 		rows, from, to string
@@ -127,11 +127,11 @@ func TestChartRange(t *testing.T) {
 		"a range as SQL writes it":    {`(0,1),(1,2),(2,3)`, "2026-01-01 10:00:00Z", "2026-01-01 11:00:00Z", "n: 1 2 3 -", 0, 60, after, before},
 		"another zone":                {`(0,1),(1,2),(2,3)`, "2026-01-01T04:00:00-06:00", "2026-01-01T05:00:00-06:00", "n: 1 2 3 -", 0, 60, after, before},
 		// One or two times have no known bucket: the axis shows the room, and no note claims silence.
-		"one time":               {`(0,1)`, "2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", "n: 1 -", 0, 60, "", "nothing"},
-		"two times":              {`(0,1),(1,2)`, "2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", "n: 1 2 -", 0, 60, "not joined", "nothing"},
-		"rows outside the range": {`(0,1),(1,2),(2,3)`, "2026-01-01T10:01:00Z", "2026-01-01T10:02:00Z", "n: 1 2 3", 0, 2, "", "nothing"},
+		"one time":               {`(0,1)`, "2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", "n: 1 -", 0, 60, "the step isn't known", "nothing"},
+		"two times":              {`(0,1),(1,2)`, "2026-01-01T10:00:00Z", "2026-01-01T11:00:00Z", "n: 1 2 -", 0, 60, "the step isn't known", "nothing"},
+		"rows outside the range": {`(0,1),(1,2),(2,3)`, "2026-01-01T10:00:00Z", "2026-01-01T10:01:00Z", "n: 1 2 3", 0, 2, "outside", "nothing"},
 		"no range":               {`(0,1),(1,2),(2,3)`, "", "", "n: 1 2 3", 0, 2, missing, "nothing"},
-		"no end":                 {`(0,1),(1,2),(2,3)`, "2026-01-01T10:00:00Z", "", "n: 1 2 3", 0, 2, missing, "nothing"},
+		"no end":                 {`(0,1),(1,2),(2,3)`, "2026-01-01T10:00:00Z", "", "n: 1 2 3", 0, 2, "silence after the last \"t\" doesn't show: give the chart to", "before the first"},
 	} {
 		got, ans := f.chartOf(t, minutes(c.rows)+`v(m,n)`, chartSpec{Type: "line", X: "t", Y: []string{"n"}, From: c.from, To: c.to})
 		if got == nil {
@@ -147,14 +147,31 @@ func TestChartRange(t *testing.T) {
 		}
 	}
 
+	// Data that lies wholly past the range, as after a slip of the zone.
+	if _, ans := f.chartOf(t, minutes(`(0,1),(1,2),(2,3)`)+`v(m,n)`, chartSpec{Type: "line", X: "t", Y: []string{"n"}, From: "2026-01-01T04:00:00Z", To: "2026-01-01T05:00:00Z"}); !strings.Contains(strings.Join(ans.Notes, " "), "outside") || strings.Contains(strings.Join(ans.Notes, " "), "nothing") {
+		t.Errorf("a range that misses the data: notes %q", ans.Notes)
+	}
+	// Times as DuckDB prints them, and without seconds.
+	for _, from := range []string{"2026-01-01 10:00:00+00", "2026-01-01T10:00Z", "2026-01-01 05:30:00-04:30"} {
+		if got, ans := f.chartOf(t, minutes(`(5,1),(6,2),(7,3)`)+`v(m,n)`, chartSpec{Type: "line", X: "t", Y: []string{"n"}, From: from, To: "2026-01-01 10:08:00+00"}); got == nil || at(got, 0) != 0 {
+			t.Errorf("from %s: %+v %q", from, got, ans.ChartError)
+		}
+	}
+
 	// A timeline's bars end inside the range, and an open one runs to its end.
 	tl := chartSpec{Type: "timeline", Label: "l", Start: "a", End: "b", From: "2026-01-01T10:00:00Z", To: "2026-01-01T11:00:00Z"}
 	const text = `SELECT 'pay' AS l, TIMESTAMPTZ '2026-01-01 10:05:00Z' AS a, TIMESTAMPTZ '2026-01-01 10:10:00Z' AS b`
 	if got, ans := f.chartOf(t, text, tl); got == nil || got.From != 1767261600000 || got.To != 1767265200000 || strings.Contains(strings.Join(ans.Notes, " "), missing) {
 		t.Errorf("a timeline's range: %+v %q %q", got, ans.ChartError, ans.Notes)
 	}
+	if _, ans := f.chartOf(t, text, tl); !strings.Contains(strings.Join(ans.Notes, " "), after) || !strings.Contains(strings.Join(ans.Notes, " "), before) {
+		t.Errorf("a timeline's silent ends: notes %q", ans.Notes)
+	}
+	if _, ans := f.chartOf(t, `SELECT 'pay' AS l, TIMESTAMPTZ '2026-01-01 10:00:00Z' AS a, NULL::TIMESTAMPTZ AS b`, tl); strings.Contains(strings.Join(ans.Notes, " "), "nothing") {
+		t.Errorf("an open row runs to the end: notes %q", ans.Notes)
+	}
 	tl.From, tl.To = "", ""
-	if _, ans := f.chartOf(t, text, tl); !strings.Contains(strings.Join(ans.Notes, " "), missing) {
+	if _, ans := f.chartOf(t, text, tl); !strings.Contains(strings.Join(ans.Notes, " "), "give the chart from and to") {
 		t.Errorf("a timeline without a range: notes %q", ans.Notes)
 	}
 	// A time without a zone has a range without one.
