@@ -25,33 +25,16 @@ var columns = []struct{ name, typ string }{
 	{"severity", "VARCHAR"}, {"message", "VARCHAR"}, {"duration_ms", "DOUBLE"},
 	{"attributes", "JSON"}, {"_raw", "BLOB"},
 	// _ts is _time as the model shows it (tsExpr), stored so a filter on
-	// the model's "time" prunes: on the cast, nothing does. Last, so a
-	// DuckDB file migrated by ALTER TABLE ... ADD COLUMN has this order.
+	// the model's "time" prunes: on the cast, nothing does.
 	{"_ts", "TIMESTAMPTZ"},
 	// The worktree's repo and branch (record.Identity: resource first,
-	// strings only) and the record's environment (envSQL), stored so the
-	// focus filters on columns. Last, in the order the version 4 ALTER adds
-	// them.
+	// strings only) and the record's environment (envOf), stored so the
+	// focus filters on columns.
 	{`"vcs.repository.url.full"`, "VARCHAR"}, {`"vcs.ref.head.name"`, "VARCHAR"}, {"_env", "VARCHAR"},
-	// _test: the record marks a test (markSQL, isTestMark). Last, as the
-	// version 5 ALTER adds it.
+	// _test: the record, or another of its process, marks a test
+	// (isTestMark, indexer.assign).
 	{"_test", "BOOLEAN"},
 }
-
-// testKeysSQL is isTestRecord over the attributes column: the one SQL form
-// (its key list is testMarkKeys).
-const testKeysSQL = `coalesce(len(list_filter(json_keys(attributes), lambda k: starts_with(k, 'test.') OR starts_with(k, 'otel.resource.test.') OR k IN ('gh.job_id', 'otel.resource.gh.job_id', 'gh.run_attempt', 'otel.resource.gh.run_attempt', 'gh.artifact_id', 'otel.resource.gh.artifact_id', 'loghorn.test', 'otel.resource.loghorn.test'))) > 0, false)`
-
-// envSQL is _env as SQL computes it (envOf is the Go form):
-// "<cloud.provider or local>/<deployment.environment.name or dev>". The
-// provider is read from attributes, resource first, strings only
-// (attrIdentitySQL); the environment from its promoted column. Both are used
-// as received.
-var envSQL = "coalesce(" + attrIdentitySQL(record.AttrCloudProvider) + `, 'local') || '/' || coalesce(nullif("deployment.environment.name", ''), 'dev')`
-
-// markSQL is isTestMark over the stored columns: a test.* key, or the
-// environment named test. It is the record's own mark (_test).
-const markSQL = "(" + testKeysSQL + ` OR coalesce("deployment.environment.name" = 'test', false))`
 
 // tsExpr is _ts as SQL computes it from _time: the model's "time". Every
 // writer of _time writes _ts too; in an UPDATE, from the new value, not the

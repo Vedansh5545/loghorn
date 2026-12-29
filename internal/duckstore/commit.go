@@ -25,7 +25,7 @@ import (
 // any gen in the folder then, so a name is never reused. Every file a
 // commit writes is tagged; an untagged file (no tag, or an earlier
 // version's 12 hex digit producer key) holds both kinds of rows: a mixed
-// file, which only the v5 split replaces.
+// file, which no commit writes or merges.
 
 // Archive tags: which rows a file holds.
 const (

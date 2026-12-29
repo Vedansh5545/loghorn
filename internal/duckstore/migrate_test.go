@@ -25,15 +25,9 @@ const (
 	toV   = SchemaVersion + 1
 )
 
-// writeV1Folder fills dir as the store leaves it at SchemaVersion: three
-// archived days and today's rows in the DuckDB file, three records each.
-// It returns the archives' paths, in listing order (oldest first).
-func writeV1Folder(t *testing.T, dir string) []string {
-	t.Helper()
-	return writeFolder(t, dir)
-}
-
-// writeFolder is writeV1Folder with extra records added too.
+// writeFolder fills dir as the store leaves it at SchemaVersion: three
+// archived days and today's rows in the DuckDB file, three records each, and
+// extra. It returns the archives' paths, in listing order (oldest first).
 func writeFolder(t *testing.T, dir string, extra ...record.Record) []string {
 	t.Helper()
 	// No merge: one file per archived day.
@@ -67,30 +61,26 @@ func writeFolder(t *testing.T, dir string, extra ...record.Record) []string {
 	return paths
 }
 
-// upperStep takes fromV to toV: every message upper case, all else kept.
-// before, when set, runs before each batch's put and may fail it.
-func upperStep(before func(batch int) error) step {
-	return step{from: fromV, apply: func(e *Engine, oldRows string, put func([]record.Record) error) error {
+// identityStep takes fromV to toV: every row is written back as it is read.
+// each, when set, runs before each batch's put; it may change the records or
+// fail the batch.
+func identityStep(each func(batch int, recs []record.Record) error) step {
+	return step{from: fromV, apply: func(e *Engine, oldRows string, put func([]record.Record, []bool) error) error {
 		n := 0
-		return e.recordBatches(oldRows, func(recs []record.Record) error {
+		return e.recordBatches(oldRows, func(recs []record.Record, test []bool) error {
 			n++
-			if before != nil {
-				if err := before(n); err != nil {
+			if each != nil {
+				if err := each(n, recs); err != nil {
 					return err
 				}
 			}
-			for _, r := range recs {
-				if m, ok := r.Fields["message"].(string); ok {
-					r.Fields["message"] = strings.ToUpper(m)
-				}
-			}
-			return put(recs)
+			return put(recs, test)
 		})
 	}}
 }
 
-func testMigrator(before func(int) error) migrator {
-	return migrator{target: toV, steps: []step{upperStep(before)}}
+func testMigrator(each func(batch int, recs []record.Record) error) migrator {
+	return migrator{target: toV, steps: []step{identityStep(each)}}
 }
 
 func migrateOpts(dir string, out *bytes.Buffer) MigrateOptions {
@@ -213,7 +203,7 @@ func noTmp(t *testing.T, dir string) {
 
 func TestMigrateNothingToDo(t *testing.T) {
 	dir := t.TempDir()
-	writeV1Folder(t, dir)
+	writeFolder(t, dir)
 	before := snapshot(t, dir)
 	var out bytes.Buffer
 	if err := Migrate(config.Input{}, nil, migrateOpts(dir, &out)); err != nil {
@@ -238,9 +228,18 @@ func TestMigrateNothingToDo(t *testing.T) {
 
 func TestMigrateUpgradesEveryFile(t *testing.T) {
 	dir := t.TempDir()
-	archives := writeV1Folder(t, dir)
+	archives := writeFolder(t, dir)
 	before := storedRows(t, dir, archives)
-	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, nil)); err != nil {
+	// What the step changes is what is stored.
+	upper := func(_ int, recs []record.Record) error {
+		for _, r := range recs {
+			if m, ok := r.Fields["message"].(string); ok {
+				r.Fields["message"] = strings.ToUpper(m)
+			}
+		}
+		return nil
+	}
+	if err := testMigrator(upper).run(config.Input{}, nil, migrateOpts(dir, nil)); err != nil {
 		t.Fatal(err)
 	}
 	for name, v := range versions(t, dir) {
@@ -286,7 +285,7 @@ func TestMigrateUpgradesEveryFile(t *testing.T) {
 
 func TestMigrateRefusesNewer(t *testing.T) {
 	dir := t.TempDir()
-	archives := writeV1Folder(t, dir)
+	archives := writeFolder(t, dir)
 	setArchiveVersion(t, archives[1], toV+1)
 	before := snapshot(t, dir)
 	var out bytes.Buffer
@@ -318,7 +317,8 @@ func TestMigrateRefusesNewer(t *testing.T) {
 
 func TestMigrateResumesAfterFailure(t *testing.T) {
 	dir := t.TempDir()
-	archives := writeV1Folder(t, dir)
+	archives := writeFolder(t, dir)
+	before := storedRows(t, dir, archives)
 	m := testMigrator(nil)
 	m.failAfterFiles = 1
 	err := m.run(config.Input{}, nil, migrateOpts(dir, nil))
@@ -351,12 +351,8 @@ func TestMigrateResumesAfterFailure(t *testing.T) {
 	if strings.Contains(out.String(), filepath.Base(archives[0])) || !strings.Contains(out.String(), " 1/3 ") {
 		t.Errorf("resumed run's progress:\n%s", out.String())
 	}
-	for name, rows := range storedRows(t, dir, archives) {
-		for id, m := range rows {
-			if m != strings.ToUpper(m) || len(rows) != 3 {
-				t.Errorf("%s row %d: %q (%d rows)", name, id, m, len(rows))
-			}
-		}
+	if after := storedRows(t, dir, archives); !reflect.DeepEqual(after, before) {
+		t.Errorf("rows %v, want %v", after, before)
 	}
 }
 
@@ -367,7 +363,7 @@ func TestMigrateFailureLeavesFileIntact(t *testing.T) {
 	for _, which := range []string{"archive", "file"} {
 		t.Run(which, func(t *testing.T) {
 			dir := t.TempDir()
-			archives := writeV1Folder(t, dir)
+			archives := writeFolder(t, dir)
 			failing := archives[0]
 			if which == "file" {
 				// Only the DuckDB file left to migrate.
@@ -378,7 +374,7 @@ func TestMigrateFailureLeavesFileIntact(t *testing.T) {
 			}
 			before := snapshot(t, dir)
 			disk := errors.New("no space left on device")
-			m := testMigrator(func(batch int) error {
+			m := testMigrator(func(batch int, _ []record.Record) error {
 				if batch == 2 {
 					return disk
 				}
@@ -403,7 +399,7 @@ func TestMigrateFailureLeavesFileIntact(t *testing.T) {
 
 func TestMigrateProgress(t *testing.T) {
 	dir := t.TempDir()
-	archives := writeV1Folder(t, dir)
+	archives := writeFolder(t, dir)
 	var out bytes.Buffer
 	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, &out)); err != nil {
 		t.Fatal(err)
@@ -434,7 +430,7 @@ func TestMigrateProgress(t *testing.T) {
 	migrateBatch, liveEvery = 2, 2
 	t.Cleanup(func() { migrateBatch, liveEvery = oldBatch, oldEvery })
 	dir = t.TempDir()
-	archives = writeV1Folder(t, dir)
+	archives = writeFolder(t, dir)
 	out.Reset()
 	o := migrateOpts(dir, &out)
 	o.Live = true
@@ -456,9 +452,9 @@ func TestMigrateProgress(t *testing.T) {
 
 func TestReadMigrating(t *testing.T) {
 	dir := t.TempDir()
-	archives := writeV1Folder(t, dir)
+	archives := writeFolder(t, dir)
 	var seen []MigrationStatus
-	m := testMigrator(func(batch int) error {
+	m := testMigrator(func(int, []record.Record) error {
 		st, ok := ReadMigrating(dir, time.Now())
 		if !ok {
 			return errors.New("no status during the migration")
@@ -549,7 +545,245 @@ func TestMigrateReadsFileWithLog(t *testing.T) {
 	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if rows := storedRows(t, dir, nil)[FileName]; len(rows) != 1 || rows[archDay<<32+1] != "M" {
+	if rows := storedRows(t, dir, nil)[FileName]; len(rows) != 1 || rows[archDay<<32+1] != "m" {
 		t.Errorf("rows %v", rows)
+	}
+}
+
+// The migration has a step from the version before its target only: a store
+// with a file at an older one is refused with every file as it was, also when
+// other files could be migrated.
+func TestMigrateRefusesTooOld(t *testing.T) {
+	dir := t.TempDir()
+	archives := writeFolder(t, dir)
+	setArchiveVersion(t, archives[1], fromV-1)
+	before := snapshot(t, dir)
+	for name, m := range map[string]migrator{
+		"no step for one file": testMigrator(nil),
+		"no steps":             {target: SchemaVersion},
+	} {
+		var out bytes.Buffer
+		err := m.run(config.Input{}, nil, migrateOpts(dir, &out))
+		var me *MigrationError
+		if !errors.As(err, &me) || me.File != archives[1] || !strings.Contains(err.Error(), fmt.Sprintf("no migration from schema %d", fromV-1)) {
+			t.Errorf("%s: error %v, want a MigrationError for %s", name, err, archives[1])
+		}
+		if out.Len() > 0 {
+			t.Errorf("%s: printed %q", name, out.String())
+		}
+		if after := snapshot(t, dir); !reflect.DeepEqual(after, before) {
+			t.Errorf("%s: files changed", name)
+		}
+	}
+}
+
+// rawEngineAttached is a raw engine with dir's DuckDB file attached
+// read-only as f.
+func rawEngineAttached(t *testing.T, dir string) *Engine {
+	t.Helper()
+	e := rawEngine(t)
+	attachRO(t, e, dir, "f")
+	return e
+}
+
+// storedSrcs reads each stored file of dir: every archive (superseded ones
+// too), then the DuckDB file's records as f.main.records.
+func storedSrcs(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	archives, _, err := listArchives(filepath.Join(dir, ArchiveDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{FileName: "SELECT * FROM f.main.records"}
+	for _, a := range archives {
+		out[filepath.Base(a.path)] = "SELECT * FROM read_parquet(" + lit(a.path) + ")"
+	}
+	return out
+}
+
+// flagsOf is each stored row's _test, by file and _id.
+func flagsOf(t *testing.T, dir string) map[string]map[int64]bool {
+	t.Helper()
+	e := rawEngineAttached(t, dir)
+	defer detach(t, e, "f")
+	out := map[string]map[int64]bool{}
+	for name, src := range storedSrcs(t, dir) {
+		rows, err := e.wc.QueryContext(bg, "SELECT _id, _test FROM ("+src+")")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[name] = map[int64]bool{}
+		for rows.Next() {
+			var id int64
+			var test bool
+			if err := rows.Scan(&id, &test); err != nil {
+				t.Fatal(err)
+			}
+			out[name][id] = test
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// TestMigrateCarriesTestFlag: a row of a test process that has no test mark
+// of its own is stored with _test true, which its line can't give back; the
+// migration keeps it, in an archive and in the DuckDB file.
+func TestMigrateCarriesTestFlag(t *testing.T) {
+	old := migrateBatch
+	migrateBatch = 2
+	t.Cleanup(func() { migrateBatch = old })
+	dir := t.TempDir()
+	var recs []record.Record
+	var children []int64
+	for _, day := range []int{archDay - 2, archDay} {
+		const inst = `,"otel.resource.service.instance.id":"T"`
+		marked := withSeq(logRec(t, "shop-api", "api", inst+`,"test.case.name":"TestCart"`), day<<32+100)
+		child := withSeq(logRec(t, "shop-api", "api", inst), day<<32+101)
+		if !isTestMark(marked) || isTestMark(child) {
+			t.Fatal("want a test mark on the first record only")
+		}
+		recs = append(recs, marked, child)
+		children = append(children, int64(child.Seq))
+	}
+	writeFolder(t, dir, recs...)
+	before := flagsOf(t, dir)
+	for _, id := range children {
+		found := false
+		for _, rows := range before {
+			found = found || rows[id]
+		}
+		if !found {
+			t.Fatalf("row %d isn't stored as test: %v", id, before)
+		}
+	}
+	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if after := flagsOf(t, dir); !reflect.DeepEqual(after, before) {
+		t.Errorf("_test after the migration %v, want %v", after, before)
+	}
+	for name, v := range versions(t, dir) {
+		if v != toV {
+			t.Errorf("%s at version %d, want %d", name, v, toV)
+		}
+	}
+}
+
+// A step that gives no _test flags fails, rather than having each record's
+// own mark stored.
+func TestMigrateNeedsTestFlags(t *testing.T) {
+	dir := t.TempDir()
+	archives := writeFolder(t, dir)
+	m := migrator{target: toV, steps: []step{{from: fromV, apply: func(e *Engine, oldRows string, put func([]record.Record, []bool) error) error {
+		return e.recordBatches(oldRows, func(recs []record.Record, _ []bool) error { return put(recs, nil) })
+	}}}}
+	err := m.run(config.Input{}, nil, migrateOpts(dir, nil))
+	var me *MigrationError
+	if !errors.As(err, &me) || me.File != archives[0] || !strings.Contains(err.Error(), "test flags") {
+		t.Errorf("error %v, want a MigrationError about the test flags", err)
+	}
+}
+
+// TestMigrateKeepsArchiveNames: a merged archive and a superseded one keep
+// their names (which the journal and superseded marking read) and their
+// commits.
+func TestMigrateKeepsArchiveNames(t *testing.T) {
+	dir := t.TempDir()
+	var r warnRig
+	e := r.open(t, FileOptions{Dir: dir, KeepDays: 60})
+	_, name, data := mergedWithCopy(t, e)
+	e.Close()
+	if err := os.WriteFile(filepath.Join(dir, ArchiveDir, name), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := func() map[string]string {
+		archives, _, err := listArchives(filepath.Join(dir, ArchiveDir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		re := rawEngine(t)
+		out := map[string]string{}
+		for _, a := range archives {
+			kv, err := re.archiveKV(a.path, kvCommitKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[filepath.Base(a.path)] = fmt.Sprint(a.superseded, kv, rowsOf(t, re, "SELECT * FROM read_parquet("+lit(a.path)+")"))
+		}
+		return out
+	}
+	before := state()
+	if len(before) != 2 || !strings.HasPrefix(before[name], "true [") {
+		t.Fatalf("archives %v, want the merged file and %s, superseded", before, name)
+	}
+	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if after := state(); !reflect.DeepEqual(after, before) {
+		t.Errorf("after the migration:\n%v\nwant\n%v", after, before)
+	}
+}
+
+// A day both archived and still in the DuckDB file (a crash between
+// publishing its archive and deleting its rows): both copies migrate, and
+// the tallies count each record once.
+func TestMigrateDayInBothTableAndArchive(t *testing.T) {
+	dir := t.TempDir()
+	archives := writeFolder(t, dir)
+	e := rawEngine(t)
+	for _, q := range []string{
+		"ATTACH " + lit(filepath.Join(dir, FileName)) + " AS s",
+		"INSERT INTO s.main.records SELECT " + columnList() + " FROM read_parquet(" + lit(archives[2]) + ")",
+		"DETACH s",
+	} {
+		if err := e.exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := storedRows(t, dir, archives)
+	if n := len(before[FileName]); n != 6 {
+		t.Fatalf("%d rows in the DuckDB file, want 6", n)
+	}
+	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if after := storedRows(t, dir, archives); !reflect.DeepEqual(after, before) {
+		t.Errorf("rows %v, want %v", after, before)
+	}
+	e = rawEngineAttached(t, dir)
+	var n int
+	if err := e.wc.QueryRowContext(bg, "SELECT CAST(sum(n) AS BIGINT) FROM f.main._fields WHERE path = 'message'").Scan(&n); err != nil || n != 12 {
+		t.Errorf("message tallied %d times (%v), want 12", n, err)
+	}
+}
+
+// A row whose _raw doesn't normalize, or normalizes as another source, is
+// kept, with its carried values and empty attributes.
+func TestMigrateKeepsUnparseableRow(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2025, 11, 20, 3, 0, 0, 0, time.UTC)
+	bad := []record.Record{
+		{Seq: archDay<<32 + 100, AppKey: "shop-api", Time: at, TimeInherited: true, Source: record.SourceOtel, Raw: []byte("not json at all")},
+		{Seq: archDay<<32 + 101, AppKey: "mail-worker", Time: at, Source: record.SourceLog, Raw: []byte(`{"span_id":"s","start":"2025-11-23T03:00:00Z"}`)},
+	}
+	writeFolder(t, dir, bad...)
+	if err := testMigrator(nil).run(config.Input{}, nil, migrateOpts(dir, nil)); err != nil {
+		t.Fatal(err)
+	}
+	e := rawEngineAttached(t, dir)
+	for _, w := range bad {
+		var tm time.Time
+		var inherited bool
+		var source, app, attrs, raw string
+		if err := e.wc.QueryRowContext(bg, "SELECT _time, _time_inherited, _source, _app_key, CAST(attributes AS VARCHAR), decode(_raw) FROM f.main.records WHERE _id = ?", w.Seq).
+			Scan(&tm, &inherited, &source, &app, &attrs, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if !tm.Equal(w.Time) || inherited != w.TimeInherited || source != w.SourceOrLog() || app != w.AppKey || attrs != "{}" || raw != string(w.Raw) {
+			t.Errorf("row %d: %v %v %s %s %s %q", w.Seq, tm, inherited, source, app, attrs, raw)
+		}
 	}
 }

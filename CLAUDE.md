@@ -14,10 +14,8 @@
   clients see no socket until it ends.
 - `store.Open` (`openWriter`): `upgradeText` (one-time: deletes text logs
   an earlier serve left, importing them first when the store isn't marked
-  imported) → `duckstore.Migrate` (always; progress on serve's log: the
-  per-file steps, then the v5 finish, `finishSplit` in `split.go`, while
-  `splitPending`: the test-process rule over stored rows and the split of
-  mixed archives into app and test files, one commit per group) →
+  imported) → `duckstore.Migrate` (always; progress on serve's log, one step
+  per file; a file with no step to the current schema is refused) →
   `OpenFiles` → `Archive` → `ensureInstances` → `ready`. A newer-schema file
   or a failed migration (`store.SchemaFailure`) fails serve's start, so the
   next start resumes; any other store failure keeps the memory fallback (an
@@ -457,8 +455,7 @@ float64 math.
   (`.app.`: `_test` false, `.test.`: true; `archiveName`), and `commit`
   refuses an untagged name; untagged (mixed) files come only from earlier
   versions and are superseded once a higher-gen tagged file contains their
-  range (rule 4). A current mixed file blocks its week's merges until the
-  v5 finish splits it.
+  range (rule 4). A current mixed file blocks its week's merges.
 - Stored rows are deleted one by one only by `Engine.RemoveReplaced`
   (`remove.go`, `import -replace`), after their newer copy is stored. It
   rewrites whole archive groups through `commit`, the groups

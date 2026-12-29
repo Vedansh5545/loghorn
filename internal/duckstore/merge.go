@@ -26,7 +26,7 @@ func (e *Engine) mergeBytes() int64 {
 // days. Candidates are the tagged files whose days have no hot rows and end
 // before yesterday (yesterday's file stays alone, so late rows rarely land
 // on a merged day); a bucket holding a current mixed (untagged) file merges
-// nothing, of either tag, until the split replaces it. Within a tag's
+// nothing, of either tag, while that file is current. Within a tag's
 // bucket they merge oldest first while the running total of their bytes
 // stays within MergeBytes; a group of one is left alone. A group never
 // leaves out a current file of its tag whose days overlap its range

@@ -658,7 +658,7 @@ func TestRebuildKeepsStoredRunID(t *testing.T) {
 		t.Errorf("Records run ids %v, want %v", got, want)
 	}
 	got = nil
-	if err := g.e.recordBatches("SELECT * FROM "+sessionSchema+"all_records", func(recs []record.Record) error {
+	if err := g.e.recordBatches("SELECT * FROM "+sessionSchema+"all_records", func(recs []record.Record, _ []bool) error {
 		for _, r := range recs {
 			got = append(got, r.Fields[record.RunIDField])
 		}

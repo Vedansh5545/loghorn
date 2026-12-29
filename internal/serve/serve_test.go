@@ -768,16 +768,14 @@ func TestFailedStartClosesTheStore(t *testing.T) {
 // nothing, so a supervisor's restart (once loghorn is upgraded) can take it.
 func TestStartFailsOnNewerSchema(t *testing.T) {
 	o := testOpts(t)
-	day := time.Now().AddDate(0, 0, -1)
-	row := duckstoretest.V1Row{Time: day, Source: "log", Service: "default", Stream: "api", Raw: `{"message":"m"}`}
-	if err := duckstoretest.WriteV1(o.DataDir, nil, map[time.Time][]duckstoretest.V1Row{day: {row}}); err != nil {
+	arch, err := duckstoretest.WriteStore(o.DataDir, time.Now())
+	if err != nil {
 		t.Fatal(err)
 	}
-	arch := duckstoretest.ArchivePath(o.DataDir, day)
 	if err := duckstoretest.StampArchive(arch, duckstore.SchemaVersion+1); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Start(o)
+	_, err = Start(o)
 	var newer *duckstore.NewerSchemaError
 	if !errors.As(err, &newer) {
 		t.Fatalf("Start = %v, want a *NewerSchemaError", err)

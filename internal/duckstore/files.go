@@ -43,8 +43,34 @@ const fileAlias = "loghorn_db"
 // version but SchemaVersion (a *NewerSchemaError for a newer one; an older
 // one is Migrate's), so no query or write ever sees two versions.
 func OpenFiles(in config.Input, warn func(string), o FileOptions) (*Engine, error) {
-	e, err := openFileEngine(in, warn, o)
+	e, err := open(in, warn)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.checkVersions(o.Dir); err != nil {
+		e.closeDB()
+		return nil, err
+	}
+	e.files = &o
+	e.ix.runAttrs = o.RunAttrs
+	if err := e.attachFiles(); err != nil {
+		e.closeDB()
+		return nil, err
+	}
+	if err := e.attachImports(); err != nil {
+		e.closeDB()
+		return nil, err
+	}
+	if err := e.loadArchives(); err != nil {
+		e.closeDB()
+		return nil, err
+	}
+	if err := e.pendImports(); err != nil {
+		e.closeDB()
+		return nil, err
+	}
+	if err := e.rebuildViews(); err != nil {
+		e.closeDB()
 		return nil, err
 	}
 	if err := e.harden(); err != nil {
@@ -76,44 +102,6 @@ func (e *Engine) loadWritten() error {
 	e.baseID = id
 	e.written.Store(id)
 	return nil
-}
-
-// openFileEngine is OpenFiles without harden and start: the files attached,
-// the archives listed and the views built, the configuration not locked and
-// no writer running. The v5 finish (finishSplit) works on such an engine,
-// calling the writer's methods itself; Close closes it.
-func openFileEngine(in config.Input, warn func(string), o FileOptions) (*Engine, error) {
-	e, err := open(in, warn)
-	if err != nil {
-		return nil, err
-	}
-	if err := e.checkVersions(o.Dir); err != nil {
-		e.closeDB()
-		return nil, err
-	}
-	e.files = &o
-	e.ix.runAttrs = o.RunAttrs
-	if err := e.attachFiles(); err != nil {
-		e.closeDB()
-		return nil, err
-	}
-	if err := e.attachImports(); err != nil {
-		e.closeDB()
-		return nil, err
-	}
-	if err := e.loadArchives(); err != nil {
-		e.closeDB()
-		return nil, err
-	}
-	if err := e.pendImports(); err != nil {
-		e.closeDB()
-		return nil, err
-	}
-	if err := e.rebuildViews(); err != nil {
-		e.closeDB()
-		return nil, err
-	}
-	return e, nil
 }
 
 // checkVersions fails unless every stored file in dir is at SchemaVersion.

@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -115,6 +116,41 @@ func TestTsMatchesTime(t *testing.T) {
 			t.Errorf("%d rows with _ts not the cast of _time; count(_ts) %d, count(_time) %d (want 7)", bad, ts, tm)
 		}
 	})
+}
+
+// envCase is a record's attributes and the _env and vcs columns stored for it
+// (no case names an environment).
+type envCase struct {
+	name         string
+	fields       map[string]any
+	env          string
+	repo, branch any // string, or nil for NULL
+}
+
+// envCases are the shapes the stored columns must agree on.
+func envCases() []envCase {
+	return []envCase{
+		{"r1", map[string]any{"test.case.name": "TestX"}, record.EnvDefault, nil, nil},
+		{"r2", map[string]any{"otel.resource.test.suite.name": "s"}, record.EnvDefault, nil, nil},
+		{"r3", map[string]any{"shop.test.file": "x"}, record.EnvDefault, nil, nil},
+		{"r4", map[string]any{"otel.resource.vcs.ref.head.name": "main", "vcs.ref.head.name": "other"}, record.EnvDefault, nil, "main"},
+		{"r5", map[string]any{"vcs.ref.head.name": "feat"}, record.EnvDefault, nil, "feat"},
+		{"r6", map[string]any{"vcs.ref.head.name": json.Number("7")}, record.EnvDefault, nil, nil},
+		{"r6b", map[string]any{"vcs.ref.head.name": ""}, record.EnvDefault, nil, nil},
+		{"r7", map[string]any{"otel.resource.vcs.repository.url.full": "https://example.com/shop"}, record.EnvDefault, "https://example.com/shop", nil},
+	}
+}
+
+// envRecs are the cases as records of app shop, from seq base+1, timed.
+func envRecs(base int) []record.Record {
+	var out []record.Record
+	for i, c := range envCases() {
+		out = append(out, record.Record{
+			Seq: base + i + 1, AppKey: "shop", Time: time.Date(2025, 11, 20, 10, 0, i, 0, time.UTC),
+			Fields: c.fields, Raw: []byte(fmt.Sprintf("line %s", c.name)),
+		})
+	}
+	return out
 }
 
 // TestPromotedVcsColumns: rows written through row() hold, per record, the
