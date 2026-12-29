@@ -47,6 +47,13 @@ func TestLogEntries(t *testing.T) {
 			t.Errorf("entry %d = %v, want %s %s %q group %q", i, m, ts, sev, msg, group)
 		}
 	}
+	// A marker writes its word and number, a Go failure line the number alone,
+	// and any other line neither. got has no entry for the JSON line.
+	for i, w := range [][2]any{{nil, nil}, {nil, nil}, {"ERROR", 17.0}, {"WARNING", 13.0}, {nil, nil}, {nil, 17.0}} {
+		if l := [2]any{got[i]["severity_text"], got[i]["severity_number"]}; l != w {
+			t.Errorf("entry %d level = %v, want %v", i, l, w)
+		}
+	}
 	check(0, "2026-11-17T17:00:30.1Z", "INFO", "Current runner version: '2.329.0'", "")
 	check(1, "2026-11-17T17:00:30.3Z", "INFO", "> app@1.0.0 test", "Run npm test")
 	check(2, "2026-11-17T17:00:30.5Z", "ERROR", "Process completed with exit code 1.", "Run npm test")
@@ -165,12 +172,16 @@ func TestLogEntriesMarkers(t *testing.T) {
 		got = append(got, m)
 	}
 	want := [][2]string{{"NOTICE", "heads up"}, {"DEBUG", "details"}, {"INFO", "/usr/bin/git version"}}
+	levels := [][2]any{{"NOTICE", 10.0}, {"DEBUG", 5.0}, {nil, nil}}
 	if len(got) != len(want) {
 		t.Fatalf("got %d entries", len(got))
 	}
 	for i, w := range want {
 		if got[i]["severity"] != w[0] || got[i]["message"] != w[1] {
 			t.Errorf("entry %d = %v, want %v", i, got[i], w)
+		}
+		if l := [2]any{got[i]["severity_text"], got[i]["severity_number"]}; l != levels[i] {
+			t.Errorf("entry %d level = %v, want %v", i, l, levels[i])
 		}
 	}
 }
@@ -303,5 +314,15 @@ func TestLogEntriesAttrs(t *testing.T) {
 	}
 	if m["gh.job"] != "j" || m["gh.job_id"] != "7" {
 		t.Errorf("job fields = %v", m)
+	}
+}
+
+// An attribute named like the level doesn't write it.
+func TestLogEntriesLevelAttrs(t *testing.T) {
+	out := LogEntries([]byte("2026-11-17T17:00:30Z hello\n"), EntryOptions{Attrs: map[string]string{
+		"severity": "forged", "severity_text": "forged", "severity_number": "forged", "k": "v",
+	}})
+	if bytes.Contains(out, []byte("forged")) || !bytes.Contains(out, []byte(`"k":"v"`)) {
+		t.Fatalf("entry = %s", out)
 	}
 }

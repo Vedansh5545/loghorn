@@ -78,7 +78,7 @@ func LogEntries(log []byte, o EntryOptions) []byte {
 			out.WriteByte('\n')
 			return
 		}
-		severity := "INFO"
+		severity, text, number := "INFO", "", 0
 		switch {
 		case strings.HasPrefix(line, "##[group]"):
 			group = CleanText(strings.TrimSpace(line[len("##[group]"):]))
@@ -87,17 +87,20 @@ func LogEntries(log []byte, o EntryOptions) []byte {
 			group = ""
 			return
 		case strings.HasPrefix(line, "##[error]"):
-			severity, line = "ERROR", line[len("##[error]"):]
+			text, number, line = "ERROR", 17, line[len("##[error]"):]
 		case strings.HasPrefix(line, "##[warning]"):
-			severity, line = "WARNING", line[len("##[warning]"):]
+			text, number, line = "WARNING", 13, line[len("##[warning]"):]
 		case strings.HasPrefix(line, "##[notice]"):
-			severity, line = "NOTICE", line[len("##[notice]"):]
+			text, number, line = "NOTICE", 10, line[len("##[notice]"):]
 		case strings.HasPrefix(line, "##[debug]"):
-			severity, line = "DEBUG", line[len("##[debug]"):]
+			text, number, line = "DEBUG", 5, line[len("##[debug]"):]
 		case strings.HasPrefix(line, "##[command]"):
 			line = line[len("##[command]"):]
 		case o.Failed && GoFailure(line): // raw, before CleanText turns its tab into a space
-			severity = "ERROR"
+			severity, number = "ERROR", 17 // an error, with no level of its own
+		}
+		if text != "" {
+			severity = text
 		}
 		if ts == "" {
 			ts = last // a line GitHub didn't stamp belongs with the one before
@@ -106,7 +109,7 @@ func LogEntries(log []byte, o EntryOptions) []byte {
 		if strings.TrimSpace(msg) == "" {
 			return
 		}
-		e := entry{Severity: severity, Message: msg, Group: group, Job: o.Job, JobID: o.JobID}
+		e := entry{Severity: severity, SeverityText: text, SeverityNumber: number, Message: msg, Group: group, Job: o.Job, JobID: o.JobID}
 		e.Timestamp = ts
 		e.Labels.Schema = EntriesStream
 		b, err := json.Marshal(e)
@@ -121,13 +124,15 @@ func LogEntries(log []byte, o EntryOptions) []byte {
 }
 
 type entry struct {
-	Timestamp string `json:"timestamp,omitempty"`
-	Severity  string `json:"severity"`
-	Message   string `json:"message"`
-	Group     string `json:"gh.group,omitempty"`
-	Job       string `json:"gh.job,omitempty"`
-	JobID     string `json:"gh.job_id,omitempty"`
-	Labels    struct {
+	Timestamp      string `json:"timestamp,omitempty"`
+	Severity       string `json:"severity"`
+	SeverityText   string `json:"severity_text,omitempty"`
+	SeverityNumber int    `json:"severity_number,omitempty"`
+	Message        string `json:"message"`
+	Group          string `json:"gh.group,omitempty"`
+	Job            string `json:"gh.job,omitempty"`
+	JobID          string `json:"gh.job_id,omitempty"`
+	Labels         struct {
 		Schema string `json:"schema"`
 	} `json:"labels"`
 }
@@ -188,7 +193,7 @@ func appendAttrs(b []byte, e entry, attrs map[string]string) []byte {
 	b = bytes.TrimSuffix(b, []byte("}"))
 	for _, k := range slices.Sorted(maps.Keys(attrs)) {
 		switch k {
-		case "timestamp", "severity", "message", "labels", "gh.group":
+		case "timestamp", "severity", "severity_text", "severity_number", "message", "labels", "gh.group":
 			continue
 		case "gh.job":
 			if e.Job != "" {

@@ -310,6 +310,56 @@ func TestEventNameStoredOnce(t *testing.T) {
 	}
 }
 
+func TestSeverityFields(t *testing.T) {
+	cases := []struct {
+		text     string
+		num      logspb.SeverityNumber
+		wantText string // "" = absent
+		wantNum  string // "" = absent
+	}{
+		{"WARN", 0, "WARN", "13"},
+		{"WARN", 14, "WARN", "14"},
+		{"", 18, "", "18"},
+		{"custom", 0, "custom", ""},
+		{"", 0, "", ""},
+		{"x", 99, "x", ""},
+	}
+	for _, c := range cases {
+		m := one(t, rec(&logspb.LogRecord{SeverityText: c.text, SeverityNumber: c.num}))
+		for k, want := range map[string]any{"severity_text": c.wantText, "severity_number": json.Number(c.wantNum)} {
+			got, ok := m[k]
+			if want == "" || want == json.Number("") {
+				if ok {
+					t.Errorf("%q/%d: %s present: %v", c.text, c.num, k, got)
+				}
+			} else if got != want {
+				t.Errorf("%q/%d: %s = %#v, want %#v", c.text, c.num, k, got, want)
+			}
+		}
+	}
+}
+
+// An attribute or body key named like the level is kept aside: it never takes
+// the record's own.
+func TestSeverityNamesReserved(t *testing.T) {
+	var kvs []*commonpb.KeyValue
+	names := []string{"severity", "severity_text", "severity_number"}
+	for _, k := range names {
+		kvs = append(kvs, kv(k, sv("forged "+k)))
+	}
+	m := one(t, rec(&logspb.LogRecord{Attributes: kvs, Body: kvl(kvs...)}))
+	for _, k := range names {
+		if v, ok := m[k]; ok {
+			t.Errorf("%s = %v, want absent", k, v)
+		}
+		for _, p := range []string{"otel.attributes.", "otel.body."} {
+			if m[p+k] != "forged "+k {
+				t.Errorf("%s%s = %v", p, k, m[p+k])
+			}
+		}
+	}
+}
+
 func TestMappedLineNormalizes(t *testing.T) {
 	ts := uint64(1763584812123456789)
 	lr := &logspb.LogRecord{
