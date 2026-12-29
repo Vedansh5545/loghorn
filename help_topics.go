@@ -438,9 +438,10 @@ change is evidence: equal numbers before and after are noise. An empty
 before is a new operation, not a slower one; n_after 0 is one that stopped.
 extra_failures is how many calls failed beyond the share that failed before,
 and extra_seconds how much longer all calls took together. Go by these: one
-failed call of one is 100 percent, 80 of 20000 are 0.4. The rows are those
-with the most extra failures, the most extra seconds or the most calls lost,
-so read down both columns, not only the first rows.
+failed call of one is 100 percent, 80 of 20000 are 0.4. The rows, up to 55,
+are those that lead in extra failures or seconds, those with many failures or
+lost calls for their size, and the slowest new ones. So read every row, not
+only the first: a small operation that stopped can be the cause.
   loghorn query -sql @- <<'SQL'
   WITH s AS (
     SELECT "service.name" AS service, name, duration_ms AS ms, severity = 'ERROR' AS failed,
@@ -460,7 +461,9 @@ so read down both columns, not only the first rows.
     extra_failures, round(p_before) AS p95_before, round(p_after) AS p95_after, extra_seconds
   FROM o
   QUALIFY row_number() OVER (ORDER BY extra_failures DESC) <= 15 OR row_number() OVER (ORDER BY extra_seconds DESC NULLS LAST) <= 15
-    OR row_number() OVER (ORDER BY n_before - n_after DESC) <= 10
+    OR row_number() OVER (ORDER BY extra_failures / sqrt(greatest(n_after, 1)) DESC) <= 10
+    OR row_number() OVER (ORDER BY (n_before - n_after) / sqrt(greatest(n_before, 1)) DESC) <= 10
+    OR row_number() OVER (ORDER BY n_before = 0 DESC, n_after * p_after DESC NULLS LAST) <= 5
   ORDER BY extra_failures DESC, n_after = 0 DESC, extra_seconds DESC NULLS LAST
   SQL
 

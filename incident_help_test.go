@@ -396,6 +396,11 @@ func TestIncidentHelpNothingWrong(t *testing.T) {
 			if fmt.Sprint(r[column]) != fmt.Sprint(r[after]) {
 				t.Errorf("a change where there is none: %v", r)
 			}
+			for _, extra := range []string{"extra_failures", "extra_seconds", "extra_own_seconds", "extra_silent"} {
+				if v, ok := r[extra]; ok && fmt.Sprint(v) != "0" {
+					t.Errorf("%s where nothing changed: %v", extra, r)
+				}
+			}
 		}
 	}
 }
@@ -545,9 +550,6 @@ func TestIncidentHelpNoiseCompare(t *testing.T) {
 	wantCells(t, "rare failures", ops[0], "checkout 0 0.4 12", "service", "err_pct_before", "err_pct_after", "extra_failures")
 	wantCells(t, "slower", where(t, ops, "service", "cart"), "50 400 210", "p95_before", "p95_after", "extra_seconds")
 	wantCells(t, "fewer calls", where(t, ops, "service", "feed"), "600 6", "n_before", "n_after")
-	if len(ops) > 40 {
-		t.Errorf("%d rows", len(ops))
-	}
 }
 
 // Failures that only follow the traffic are no change, and a new operation's
@@ -573,6 +575,38 @@ func TestIncidentHelpMoreTraffic(t *testing.T) {
 	ops := a.serve()("err_pct_before")
 	wantCells(t, "a new operation", ops[0], "GET /new 0 30 30", "name", "n_before", "n_after", "extra_failures")
 	wantCells(t, "more traffic", where(t, ops, "name", "GET /"), "25 25 0", "err_pct_before", "err_pct_after", "extra_failures")
+}
+
+// Small operations whose change is total stay in sight beside busy ones that
+// only drift: one that stopped, one that always fails now, and a new slow one.
+func TestIncidentHelpSmallButTotal(t *testing.T) {
+	a := &incidentApp{t: t}
+	a.noise()
+	before, after := incidentStart.Add(5*time.Minute), incidentStart.Add(35*time.Minute)
+	add := func(name string, at time.Time, n, failed int, ms float64) {
+		for i := range n {
+			e := ""
+			if i < failed {
+				e = "boom"
+			}
+			a.add(incidentSpan{svc: "shop", name: name, kind: "server", trace: a.id(32), at: at.Add(time.Duration(i) * time.Second), ms: ms, err: e})
+		}
+	}
+	for i := range 16 { // busy ones: a few calls fewer, a few failures more
+		add(fmt.Sprintf("GET /busy/%d", i), before, 505, 25, 20)
+		add(fmt.Sprintf("GET /busy/%d", i), after, 495, 32, 21)
+	}
+	add("POST /invoice", before, 8, 0, 20)
+	add("POST /refund", before, 12, 0, 20)
+	add("POST /refund", after, 12, 12, 20)
+	add("GET /export", after, 10, 0, 30000)
+	ops := a.serve()("err_pct_before")
+	wantCells(t, "stopped", where(t, ops, "name", "POST /invoice"), "8 0", "n_before", "n_after")
+	wantCells(t, "always fails", where(t, ops, "name", "POST /refund"), "0 100 12", "err_pct_before", "err_pct_after", "extra_failures")
+	wantCells(t, "new and slow", where(t, ops, "name", "GET /export"), "0 10 30000", "n_before", "n_after", "p95_after")
+	if len(ops) > 55 {
+		t.Errorf("%d rows", len(ops))
+	}
 }
 
 // The steps that follow the calls rank by what the change adds up to as well.
