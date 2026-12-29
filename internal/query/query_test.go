@@ -3,6 +3,7 @@ package query
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,6 +52,94 @@ func TestValidateOpTypeMismatch(t *testing.T) {
 	}
 	if err := (Query{Range: Range{From: "bogus"}}).Validate(s); err == nil {
 		t.Error("bad range accepted")
+	}
+}
+
+func TestValidateSeveralValues(t *testing.T) {
+	s := schema.Schema{Fields: []schema.Field{
+		{Path: "b", Type: schema.TBool}, {Path: "d", Type: schema.TDuration},
+		{Path: "f", Type: schema.TFloat}, {Path: "j", Type: schema.TJSON},
+		{Path: "n", Type: schema.TInt}, {Path: "s", Type: schema.TString},
+		{Path: "t", Type: schema.TTimestamp},
+	}}
+	f := func(field, op string, vals ...string) Filter {
+		return Filter{Field: field, Op: op, Values: vals}
+	}
+	check := func(x Filter) error { return (Query{Filters: []Filter{x}}).Validate(s) }
+	ab := []string{"a", "b"}
+	good := []Filter{
+		f("n", "=", "5", "6"), f("n", "!=", "5", "6"),
+		f("f", "=", "1.5", "2"), f("f", "!=", "1.5", "2"),
+		f("d", "=", "1ms", "2s"), f("d", "!=", "1ms", "2s"),
+		f("j", "contains", ab...),
+		f("s", "in", "a"), f("s", "in", ab...), f("s", "not-in", "a"), f("s", "not-in", ab...),
+		f("n", "in", "5"), f("n", "in", "5", "6"), f("n", "not-in", "5"), f("n", "not-in", "5", "6"),
+		f("s", "like", `abc\\`),
+	}
+	for _, op := range []string{"=", "!=", "contains", "not-contains", "starts-with", "like", "not-like"} {
+		good = append(good, f("s", op, ab...))
+	}
+	for _, x := range good {
+		if err := check(x); err != nil {
+			t.Errorf("%+v rejected: %v", x, err)
+		}
+	}
+	bad := []Filter{
+		f("n", "<", "5", "6"), f("s", "regex", ab...), f("b", "=", "true", "false"),
+		f("t", "=", "2026-11-17T10:00:00Z", "2026-11-17T11:00:00Z"),
+		f("b", "in", "true", "false"),
+		f("n", "=", "5", "abc"), f("n", "like", "5"), f("j", "like", "a"),
+		f("n", "starts-with", "5"), f("j", "not-like", "a"),
+	}
+	for _, op := range []string{"=", "!=", "contains", "not-contains", "starts-with", "like", "not-like", "in", "not-in"} {
+		bad = append(bad, f("s", op))
+	}
+	for _, x := range bad {
+		if err := check(x); err == nil {
+			t.Errorf("%+v accepted", x)
+		}
+	}
+	const lone = `field "s": the pattern ends in a single \ (write \\ for a backslash)`
+	for _, x := range []Filter{
+		f("s", "like", `abc\`), f("s", "not-like", `abc\`), f("s", "like", "a", `b\\\`),
+	} {
+		if err := check(x); err == nil || err.Error() != lone {
+			t.Errorf("%+v: error %v, want %s", x, err, lone)
+		}
+	}
+}
+
+func TestCanonOp(t *testing.T) {
+	for op, want := range map[string]string{"in": "=", "not-in": "!=", "=": "=", "!=": "!=", "like": "like", "": ""} {
+		if got := CanonOp(op); got != want {
+			t.Errorf("CanonOp(%q) = %q, want %q", op, got, want)
+		}
+	}
+}
+
+func TestMultiValue(t *testing.T) {
+	types := []schema.Type{schema.TString, schema.TInt, schema.TFloat, schema.TDuration, schema.TTimestamp, schema.TBool, schema.TJSON}
+	for _, typ := range types {
+		for _, op := range []string{"=", "!="} {
+			want := typ != schema.TBool && typ != schema.TTimestamp
+			if got := MultiValue(typ, op); got != want {
+				t.Errorf("MultiValue(%s, %s) = %v", typ, op, got)
+			}
+		}
+		for _, op := range []string{"contains", "not-contains", "starts-with", "like", "not-like"} {
+			if !MultiValue(typ, op) {
+				t.Errorf("MultiValue(%s, %s) = false", typ, op)
+			}
+		}
+		for _, op := range []string{"<", "<=", ">", ">=", "regex", "empty", "not-empty"} {
+			if MultiValue(typ, op) {
+				t.Errorf("MultiValue(%s, %s) = true", typ, op)
+			}
+		}
+	}
+	want := []string{"=", "!=", "contains", "not-contains", "starts-with", "like", "not-like", "regex", "empty", "not-empty"}
+	if got := OpsFor(schema.TString); !slices.Equal(got, want) {
+		t.Errorf("string ops = %v", got)
 	}
 }
 

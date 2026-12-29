@@ -268,7 +268,7 @@ in any case) has no column; read it with loghorn.attr.
 SQL from a page URL ('loghorn query -to-sql <url>') selects the rows that the
 page shows, with these notes:
 - A bad value matches only not-empty on the page. In SQL it is NULL: it fails
-  not-empty and matches empty, !=, not-in and not-contains.
+  not-empty and matches empty, !=, not-contains and not-like.
 - Durations are milliseconds rounded to 15 significant digits, and so is the
   value that a filter compares with, so one within rounding of a filter's
   edge can fall on the other side.

@@ -96,11 +96,12 @@ func compileFilters(s schema.Schema, fs []Filter) []compiled {
 		if !ok {
 			sf = schema.Field{Path: f.Field, Type: t}
 		}
-		c := compiled{field: f.Field, typ: t, sfield: sf, op: f.Op}
+		c := compiled{field: f.Field, typ: t, sfield: sf, op: CanonOp(f.Op)}
 		for _, v := range f.Values {
 			tg, _ := parseOperand(t, v) // Validate has checked
 			if t == schema.TString || t == schema.TJSON {
-				if f.Op == "contains" || f.Op == "not-contains" {
+				switch c.op {
+				case "contains", "not-contains", "starts-with":
 					tg.s = strings.ToLower(v)
 				}
 			}

@@ -39,7 +39,9 @@ type Range struct {
 	To   string `json:"to" toml:"to"`
 }
 
-// Filter is one field condition; filters combine with AND.
+// Filter is one field condition; filters combine with AND. Several values are
+// alternatives: any of them matches, or for !=, not-contains and not-like none
+// may. MultiValue says which operators take more than one.
 type Filter struct {
 	Field  string   `json:"field" toml:"field"`
 	Op     string   `json:"op" toml:"op"`
@@ -213,13 +215,45 @@ func OpsFor(t schema.Type) []string {
 	case schema.TInt, schema.TFloat, schema.TDuration, schema.TTimestamp:
 		ops = []string{"=", "!=", "<", "<=", ">", ">="}
 	case schema.TString:
-		ops = []string{"=", "!=", "in", "not-in", "contains", "not-contains", "regex"}
+		ops = []string{"=", "!=", "contains", "not-contains", "starts-with", "like", "not-like", "regex"}
 	case schema.TBool:
 		ops = []string{"="}
 	case schema.TJSON:
 		ops = []string{"contains", "not-contains", "regex"}
 	}
 	return append(ops, "empty", "not-empty")
+}
+
+// CanonOp is op under its current name: "in" is "=" and "not-in" is "!=",
+// which take several values. Old links, saved favorites and clients still send
+// them.
+func CanonOp(op string) string {
+	switch op {
+	case "in":
+		return "="
+	case "not-in":
+		return "!="
+	}
+	return op
+}
+
+// MultiValue reports whether op, under its current name (CanonOp), takes
+// several values on a field of type t. It doesn't say that op is valid for t:
+// OpsFor does.
+func MultiValue(t schema.Type, op string) bool {
+	switch op {
+	case "=", "!=":
+		return t != schema.TBool && t != schema.TTimestamp
+	case "contains", "not-contains", "starts-with", "like", "not-like":
+		return true
+	}
+	return false
+}
+
+// endsInLoneBackslash reports whether a LIKE pattern ends in an escape
+// character with nothing to escape, which DuckDB fails a query on.
+func endsInLoneBackslash(v string) bool {
+	return (len(v)-len(strings.TrimRight(v, `\`)))%2 == 1
 }
 
 func hasOp(t schema.Type, op string) bool {
@@ -343,6 +377,7 @@ func validateFilters(s schema.Schema, filters []Filter) error {
 
 // validateFilter checks one filter's operator and values against its field.
 func validateFilter(s schema.Schema, f Filter) error {
+	f.Op = CanonOp(f.Op)
 	t := fieldType(s, f.Field)
 	if !hasOp(t, f.Op) {
 		return fmt.Errorf("operator %q is not valid for %s field %q", f.Op, t, f.Field)
@@ -353,18 +388,20 @@ func validateFilter(s schema.Schema, f Filter) error {
 			return fmt.Errorf("operator %q takes no value", f.Op)
 		}
 		return nil
-	case "in", "not-in":
+	}
+	if MultiValue(t, f.Op) {
 		if len(f.Values) == 0 {
 			return fmt.Errorf("operator %q needs at least one value", f.Op)
 		}
-	default:
-		if len(f.Values) != 1 {
-			return fmt.Errorf("operator %q on %q needs exactly one value", f.Op, f.Field)
-		}
+	} else if len(f.Values) != 1 {
+		return fmt.Errorf("operator %q on %q needs exactly one value", f.Op, f.Field)
 	}
 	for _, v := range f.Values {
 		if _, err := parseOperand(t, v); err != nil {
 			return fmt.Errorf("field %q: %w", f.Field, err)
+		}
+		if (f.Op == "like" || f.Op == "not-like") && endsInLoneBackslash(v) {
+			return fmt.Errorf(`field %q: the pattern ends in a single \ (write \\ for a backslash)`, f.Field)
 		}
 	}
 	if f.Op == "regex" {

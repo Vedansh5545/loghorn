@@ -302,37 +302,56 @@ func (x *sqlRun) filterOne(c compiled) string {
 		return "?"
 	}
 	switch c.op {
-	case "contains":
-		return "contains(lower(" + val + "), " + operand(c.targets[0]) + ")"
-	case "not-contains":
-		return "(NOT " + bad + " AND (" + val + " IS NULL OR NOT contains(lower(" + val + "), " + operand(c.targets[0]) + ")))"
+	case "contains", "not-contains", "starts-with", "like", "not-like":
+		match := func(t target) string {
+			switch c.op {
+			case "starts-with":
+				return "starts_with(lower(" + val + "), " + operand(t) + ")"
+			case "like", "not-like":
+				return val + " LIKE " + operand(t) + ` ESCAPE '\'`
+			}
+			return "contains(lower(" + val + "), " + operand(t) + ")"
+		}
+		ms := make([]string, len(c.targets))
+		for j, t := range c.targets {
+			ms[j] = match(t)
+		}
+		anyOf := strings.Join(ms, " OR ")
+		if len(ms) > 1 {
+			anyOf = "(" + anyOf + ")"
+		}
+		if c.op == "not-contains" || c.op == "not-like" {
+			return "(NOT " + bad + " AND (" + val + " IS NULL OR NOT " + anyOf + "))"
+		}
+		return anyOf
 	case "regex":
 		return "regexp_matches(" + val + ", " + operand(c.targets[0]) + ")"
+	case "=", "!=":
+		if c.typ == schema.TBool { // one value, and no != (OpsFor)
+			break
+		}
+		ps := make([]string, len(c.targets))
+		for j, t := range c.targets {
+			ps[j] = operand(t)
+		}
+		one, list := " = ", " IN "
+		if c.op == "!=" {
+			one, list = " <> ", " NOT IN "
+		}
+		cmp := val + one + ps[0]
+		if len(ps) > 1 {
+			cmp = val + list + "(" + strings.Join(ps, ", ") + ")"
+		}
+		if c.op == "!=" {
+			return "(NOT " + bad + " AND (" + val + " IS NULL OR " + cmp + "))"
+		}
+		return "(" + cmp + ")"
 	}
 	switch c.typ {
 	case schema.TBool:
 		return "(" + val + " = " + operand(c.targets[0]) + ")"
 	case schema.TInt, schema.TFloat, schema.TDuration, schema.TTimestamp:
-		if c.op == "!=" {
-			return "(NOT " + bad + " AND (" + val + " IS NULL OR " + val + " <> " + operand(c.targets[0]) + "))"
-		}
 		return "(" + val + " " + c.op + " " + operand(c.targets[0]) + ")"
-	}
-	switch c.op {
-	case "=":
-		return "(" + val + " = " + operand(c.targets[0]) + ")"
-	case "!=":
-		return "(NOT " + bad + " AND (" + val + " IS NULL OR " + val + " <> " + operand(c.targets[0]) + "))"
-	case "in", "not-in":
-		ps := make([]string, len(c.targets))
-		for j, t := range c.targets {
-			ps[j] = operand(t)
-		}
-		in := val + " IN (" + strings.Join(ps, ", ") + ")"
-		if c.op == "in" {
-			return "(" + in + ")"
-		}
-		return "(NOT " + bad + " AND (" + val + " IS NULL OR NOT (" + in + ")))"
 	}
 	return "false"
 }
