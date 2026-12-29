@@ -806,12 +806,15 @@ func TestOlderStoreIsRefused(t *testing.T) {
 	}
 	read := func() map[string]string {
 		files := map[string]string{}
-		for _, p := range []string{arch, filepath.Join(o.DataDir, duckstore.FileName)} {
-			b, err := os.ReadFile(p)
-			if err != nil {
-				t.Fatal(err)
+		if err := filepath.WalkDir(o.DataDir, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
 			}
+			b, err := os.ReadFile(p)
 			files[p] = string(b)
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
 		return files
 	}
@@ -825,7 +828,12 @@ func TestOlderStoreIsRefused(t *testing.T) {
 	if err.Error() != want {
 		t.Errorf("Start = %q, want %q", err, want)
 	}
-	if !maps.Equal(read(), before) {
+	after := read()
+	maps.DeleteFunc(after, func(p, _ string) bool { // the lock's own files
+		_, was := before[p]
+		return !was && filepath.Dir(p) == o.DataDir && !strings.HasPrefix(filepath.Base(p), duckstore.FileName)
+	})
+	if !maps.Equal(after, before) {
 		t.Error("the refused files changed")
 	}
 	if _, err := os.Stat(o.Socket); !os.IsNotExist(err) {

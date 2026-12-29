@@ -26,8 +26,10 @@ var columns = []struct{ name, typ string }{
 	{"severity_text", "VARCHAR"}, {"severity_number", "INTEGER"},
 	{"message", "VARCHAR"}, {"duration_ms", "DOUBLE"},
 	{"attributes", "JSON"}, {"_raw", "BLOB"},
-	// _ts is _time as the model shows it (CAST(timezone('UTC', _time) AS TIMESTAMPTZ)), stored so a filter on
-	// the model's "time" prunes: on the cast, nothing does.
+	// _ts is _time as the model shows it, CAST(timezone('UTC', _time) AS
+	// TIMESTAMPTZ), stored so a filter on the model's "time" prunes: on the
+	// cast, nothing does. Every writer of _time writes _ts too; in an
+	// UPDATE, from the new value, not the column.
 	{"_ts", "TIMESTAMPTZ"},
 	// The worktree's repo and branch (record.Identity: resource first,
 	// strings only) and the record's environment (envOf), stored so the

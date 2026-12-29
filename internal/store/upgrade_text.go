@@ -89,7 +89,8 @@ func textLogs(dir string) ([]string, error) {
 
 // importText fills the store again from the retained days' text, each day
 // with its own ids, then closes it. The stored files are at the current
-// schema (openWriter checked). Closed days are first archived; then the
+// schema (openWriter checked); if they can't be opened, nothing is removed.
+// Closed days are first archived; then the
 // database file and the archive files of the days the text has are removed,
 // since they came from that text. Archived days the text no longer has stay.
 func importText(o Options, today int) error {
@@ -97,10 +98,12 @@ func importText(o Options, today int) error {
 	// clearFiles, and its rows would be read twice after the import.
 	fo := fileOptions(o)
 	fo.NoMerge = true
-	if e, err := duckstore.OpenFiles(o.Input, o.Warn, fo); err == nil {
-		e.Archive(today) // the database file then holds only today
-		e.Close()
+	e, err := duckstore.OpenFiles(o.Input, o.Warn, fo)
+	if err != nil {
+		return err // before clearFiles: a store that can't be read is kept
 	}
+	e.Archive(today) // the database file then holds only today
+	e.Close()
 	var days []int
 	for d := today - o.keepDays(); d <= today; d++ {
 		if textBytes(dayText(o.Dir, d)) > 0 {
@@ -108,7 +111,7 @@ func importText(o Options, today int) error {
 		}
 	}
 	clearFiles(o.Dir, days)
-	e, err := duckstore.OpenFiles(o.Input, o.Warn, fileOptions(o))
+	e, err = duckstore.OpenFiles(o.Input, o.Warn, fileOptions(o))
 	if err != nil {
 		return err
 	}

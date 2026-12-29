@@ -407,6 +407,28 @@ func TestOpenRefusesOtherSchemas(t *testing.T) {
 	}
 }
 
+// TestUpgradeTextKeepsUnreadableStore: stored files that can't be opened (here
+// a damaged commit journal) fail the open and stay, with the text beside them.
+func TestUpgradeTextKeepsUnreadableStore(t *testing.T) {
+	dir := textDir(t)
+	arch, err := duckstoretest.WriteStore(dir, dayNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(arch), "commit-9.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := fileBytes(t, dir)
+	s, err := Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow }, Warn: func(string) {}})
+	if err == nil {
+		s.Close()
+		t.Fatal("opened over a damaged journal")
+	}
+	if after := fileBytes(t, dir); !reflect.DeepEqual(after, before) {
+		t.Errorf("files changed: %v, were %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
+	}
+}
+
 // fileBytes is every file under dir.
 func fileBytes(t *testing.T, dir string) map[string]string {
 	t.Helper()
