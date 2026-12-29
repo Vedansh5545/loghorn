@@ -34,6 +34,8 @@
   added again. A pinned column that none of the results hold is checked.
 - The last shown column's checkbox is disabled.
 - *Add / Move* leaves the panel, with its submenu.
+- The *filter by* and *group by* icons leave the panel: they changed the Query tab,
+  which is not on show while the Columns tab is.
 
 **Field settings**
 
