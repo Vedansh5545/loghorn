@@ -366,7 +366,7 @@ func identityColumn(attr string) string {
 
 // attrIdentitySQL is attribute attr's identity value over the attributes
 // column: JSON, resource first, strings only, "" as NULL (record.Identity).
-// The vcs columns are stored from it, and checkStored holds them to it.
+// The vcs columns are stored from it, and TestPromotedVcsColumns holds them to it.
 func attrIdentitySQL(attr string) string {
 	one := func(key string) string {
 		p := lit(jsonPointer(key))
@@ -474,7 +474,7 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 // modelSelect is the body of t's view, of the records of one mode: that
 // mode's records view, with _test equal to tests (a literal in the
 // relation's innermost WHERE). Its "time"
-// is the stored _ts (tsExpr), not a cast of _time, so a filter on it
+// is the stored _ts, not a cast of _time, so a filter on it
 // reaches the scans and prunes.
 func modelSelect(t ModelTable, tests bool) string {
 	cols := modelColumnsOf(t)

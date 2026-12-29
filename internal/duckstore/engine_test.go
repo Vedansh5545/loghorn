@@ -634,9 +634,8 @@ func TestRelationReadsPromotedColumn(t *testing.T) {
 }
 
 // TestRebuildKeepsStoredRunID: a plain-text record's run id, which the
-// recorder adds and its line can't carry, reads back from Records, from the
-// migration's batches and from a row whose line no longer normalizes; a JSON
-// record's own run id still comes from its line.
+// recorder adds and its line can't carry, reads back from Records and from a
+// row whose line no longer normalizes; a JSON record's own run id still comes from its line.
 func TestRebuildKeepsStoredRunID(t *testing.T) {
 	g := newRig(t)
 	plain, ok := record.Normalize(adapter.New(config.Input{}).ParseLine([]byte("plain text line")), config.Input{})
@@ -658,21 +657,31 @@ func TestRebuildKeepsStoredRunID(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Records run ids %v, want %v", got, want)
 	}
-	got = nil
-	if err := g.e.recordBatches("SELECT * FROM "+sessionSchema+"all_records", func(recs []record.Record, _ []bool) error {
-		for _, r := range recs {
-			got = append(got, r.Fields[record.RunIDField])
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("recordBatches run ids %v, want %v", got, want)
-	}
 	r := g.e.Rebuild(1, time.Time{}, false, "shop-api", record.SourceOtel, "not a span", "r1")
 	if !reflect.DeepEqual(r.Fields, map[string]any{record.RunIDField: "r1"}) {
 		t.Errorf("unnormalized row fields %v", r.Fields)
+	}
+}
+
+// TestRebuildDropsMadeUpLevel: a job log line that an earlier loghorn gave an
+// INFO of its own reads back with no level; a marked line, and a line of
+// another stream, keep theirs.
+func TestRebuildDropsMadeUpLevel(t *testing.T) {
+	g := newRig(t)
+	for _, c := range []struct {
+		line   string
+		text   any
+		number any
+	}{
+		{`{"severity":"INFO","message":"ok","labels":{"schema":"github-actions"}}`, nil, nil},
+		{`{"severity":"ERROR","message":"bad","labels":{"schema":"github-actions"}}`, "ERROR", json.Number("17")},
+		{`{"severity_text":"INFO","message":"ok","labels":{"schema":"github-actions"}}`, "INFO", json.Number("9")},
+		{`{"severity":"INFO","message":"ok","labels":{"schema":"shop"}}`, "INFO", json.Number("9")},
+	} {
+		r := g.e.Rebuild(1, time.Time{}, false, "shop-api", record.SourceLog, c.line, "")
+		if r.Fields["message"] == nil || fmt.Sprint(r.Fields["severity_text"], r.Fields["severity_number"]) != fmt.Sprint(c.text, c.number) {
+			t.Errorf("%s: level %v %v, want %v %v", c.line, r.Fields["severity_text"], r.Fields["severity_number"], c.text, c.number)
+		}
 	}
 }
 

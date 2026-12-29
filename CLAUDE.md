@@ -10,20 +10,17 @@
 - `serve` (`internal/serve`): take the data folder's lock
   (`logfile.LockDir`; serve writes no text logs), then open the store, then
   bind the socket and both ports, and only then serve. Consequence: serve
-  is unreachable while the store opens (an upgrade can take a while), so
-  clients see no socket until it ends.
-- `store.Open` (`openWriter`): `upgradeText` (one-time: deletes text logs
-  an earlier serve left, importing them first when the store isn't marked
-  imported) → `duckstore.Migrate` (always; progress on serve's log, one step
-  per file; a file with no step to the current schema is refused) →
-  `OpenFiles` → `Archive` → `ensureInstances` → `ready`. A newer-schema file
-  or a failed migration (`store.SchemaFailure`) fails serve's start, so the
-  next start resumes; any other store failure keeps the memory fallback (an
-  empty store, for that session only). In `run -serve` this all happens in
-  `startOneShot`, before the child.
-- While a migration runs, `loghorn.migrating` in the data folder (fresh for
-  two minutes, `duckstore.ReadMigrating`) is how clients that find no socket
-  tell "upgrading" from "not running" (`downMessage` in `cmd_run.go`).
+  is unreachable while the store opens (indexing the runs again can take a
+  while), so clients see no socket until it ends.
+- `store.Open` (`openWriter`): `duckstore.CheckVersions` (reads every stored
+  file's schema version and changes nothing) → `upgradeText` (one-time:
+  deletes text logs an earlier serve left, importing them first when the
+  store isn't marked imported) → `OpenFiles` → `Archive` →
+  `ensureInstances` → `ready`. There is no migration: a file of a newer or an
+  older schema (`store.SchemaFailure`) fails serve's start with every file
+  unchanged, so nothing that writes may run before the check. Any other store
+  failure keeps the memory fallback (an empty store, for that session only).
+  In `run -serve` this all happens in `startOneShot`, before the child.
 - A failure in `serve` undoes what came before it, so a supervisor can
   restart serve cleanly. serve never forks.
 
@@ -418,8 +415,8 @@ float64 math.
   stored so a `time` filter prunes. Every writer of `_time` sets `_ts`
   too: `row()` through `tsMicros` (half away from zero, as DuckDB casts),
   and SQL as `CAST(timezone('UTC', <new _time>) AS TIMESTAMPTZ)` — in an
-  `UPDATE`, from the new value, not the column. `validateRows` and
-  `TestTsMatchesTime` check it.
+  `UPDATE`, from the new value, not the column.
+  `TestTsMatchesTime` checks it.
 - Generated SQL holds the focus as literal column comparisons over the
   model views (`Focus.ModelCond`: `env_key` and the vcs columns, NULL as
   `IS NULL`); `TestFocusCondParity` keeps it equal to `Focus.Bound`.
@@ -476,9 +473,9 @@ float64 math.
   files: export, journal, rename, side tables once under the
   `import-applied:<gen>` marker, then the scratch file and marker go;
   recovery at open finishes or re-attaches what a crash left. Scratch
-  parts are outside schema migration (`checkVersions` never sees
-  `duckdb-import/`): a `SchemaVersion` bump must publish or migrate any
-  pending part first, or it is read with the old columns. Lock order:
+  parts carry no version of their own (`CheckVersions` never sees
+  `duckdb-import/`): the DuckDB file beside them stands for them, so a part
+  of an older schema is refused with its store. Lock order:
   sink mutex → `impMu` → `wmu` → `schemaMu` (`e.mu` a leaf); never take
   the sink mutex under `wmu` or `schemaMu`.
 - Each mode reads its own view: `all_app_records` / `all_test_records`
@@ -537,7 +534,7 @@ float64 math.
   its own `CASE WHEN c IS NULL THEN json_extract(…) END`, never in the shared
   `json_extract(attributes, [...])` list: that one sits below every filter
   and parses each row's attributes (a trace lookup stayed at 7 s).
-- A full-table scan over `attributes` (validation, a migration check) must
+- A full-table scan over `attributes` (a check, a removal) must
   walk bounded `_id` ranges, or the 256 MB low-memory tests run out of
   memory.
 

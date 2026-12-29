@@ -52,7 +52,7 @@ func TestUILocateFailureFallsBack(t *testing.T) {
 func TestUIServeDownInRepo(t *testing.T) {
 	path := noSocket()
 	code, out, errs := uiRun(t, path, namedRepo(t, "shop", "main"))
-	if code != 1 || out != "" || !strings.Contains(errs, downMessage(path)) {
+	if code != 1 || out != "" || !strings.Contains(errs, notRunningMessage(path)) {
 		t.Errorf("exit %d, out %q, stderr %q", code, out, errs)
 	}
 }

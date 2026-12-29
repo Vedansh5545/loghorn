@@ -88,16 +88,11 @@ func textLogs(dir string) ([]string, error) {
 }
 
 // importText fills the store again from the retained days' text, each day
-// with its own ids, then closes it. The stored files are first brought to
-// the current schema (a *duckstore.NewerSchemaError or a failed migration
-// returns, removing nothing) and closed days are archived; then the
+// with its own ids, then closes it. The stored files are at the current
+// schema (openWriter checked). Closed days are first archived; then the
 // database file and the archive files of the days the text has are removed,
 // since they came from that text. Archived days the text no longer has stay.
 func importText(o Options, today int) error {
-	if err := duckstore.Migrate(o.Input, o.Warn, duckstore.MigrateOptions{
-		Dir: o.Dir, Progress: o.Progress, Live: o.ProgressLive, Now: o.Now}); err != nil {
-		return err
-	}
 	// No merge: a text day folded into a merged file would outlive
 	// clearFiles, and its rows would be read twice after the import.
 	fo := fileOptions(o)

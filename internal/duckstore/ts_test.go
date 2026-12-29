@@ -3,7 +3,6 @@ package duckstore
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -37,6 +36,10 @@ func TestTsMicrosMatchesDuckDB(t *testing.T) {
 		}
 	}
 }
+
+// tsExpr is _ts as SQL computes it from _time: the model's "time". The
+// writer computes the same in Go (tsMicros).
+const tsExpr = "CAST(timezone('UTC', _time) AS TIMESTAMPTZ)"
 
 // tsMismatches counts the rows of all_records whose _ts is not tsExpr.
 func tsMismatches(t *testing.T, e *Engine) (bad, ts, tm int) {
@@ -155,8 +158,7 @@ func envRecs(base int) []record.Record {
 
 // TestPromotedVcsColumns: rows written through row() hold, per record, the
 // vcs columns equal to attrIdentitySQL(attr) over the same row's attributes
-// and _env = envSQL, for every shape in envCases; checkStored passes on the
-// table and fails after one row's _env is set NULL.
+// and _env = envSQL, for every shape in envCases.
 func TestPromotedVcsColumns(t *testing.T) {
 	e, err := OpenMemory(config.Input{}, func(string) {})
 	if err != nil {
@@ -189,44 +191,46 @@ func TestPromotedVcsColumns(t *testing.T) {
 			t.Errorf("%s: env %q repo %v branch %v, want %q %v %v", c.name, env, got(repo), got(branch), c.env, c.repo, c.branch)
 		}
 	}
-	if err := e.checkStored("SELECT * FROM all_records"); err != nil {
-		t.Errorf("checkStored on the written rows: %v", err)
-	}
-	if _, err := e.DB().Exec("UPDATE " + e.mem.ref() + " SET _env = NULL WHERE _id = (SELECT min(_id) FROM " + e.mem.ref() + ")"); err != nil {
-		t.Fatal(err)
-	}
-	err = e.checkStored("SELECT * FROM all_records")
-	if err == nil || !strings.Contains(err.Error(), "rows with _env NULL") {
-		t.Errorf("checkStored after _env NULL: %v", err)
-	}
 }
 
-// TestCheckStoredRanges: checkStored reads the vcs columns in ranges of
-// migrateBatch rows over a source spanning days, and names a wrong column
-// in whichever range holds it.
-func TestCheckStoredRanges(t *testing.T) {
-	old := migrateBatch
-	migrateBatch = 3
-	t.Cleanup(func() { migrateBatch = old })
-	e, err := OpenMemory(config.Input{}, func(string) {})
-	if err != nil {
+// TestEachRange: over a source spanning days, eachRange gives every row once,
+// a row with no _id too, in ranges of at most jsonBatch's rows.
+func TestEachRange(t *testing.T) {
+	old := maxJSONBatch
+	maxJSONBatch = 3
+	t.Cleanup(func() { maxJSONBatch = old })
+	e := rawEngine(t)
+	if err := e.exec("CREATE TABLE memory.main.r AS SELECT (d << 32) + i AS _id, '{}' AS attributes FROM range(20414, 20416) a(d), range(1, 9) b(i) UNION ALL SELECT NULL, '{}'"); err != nil {
 		t.Fatal(err)
 	}
-	defer e.Close()
-	addSync(t, e, append(envRecs((archDay-1)<<32), envRecs(archDay<<32)...)...)
-	if err := e.checkStored("SELECT * FROM all_records"); err != nil {
-		t.Fatalf("checkStored on the written rows: %v", err)
+	seen := map[string]int{}
+	if err := e.eachRange("SELECT * FROM memory.main.r", func(src string) error {
+		rows, err := e.wc.QueryContext(bg, "SELECT coalesce(CAST(_id AS VARCHAR), 'none') FROM ("+src+")")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		n := 0
+		for ; rows.Next(); n++ {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			seen[id]++
+		}
+		if n > 3 {
+			t.Errorf("a range of %d rows, want at most 3", n)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
 	}
-	for _, which := range []string{"min", "max"} {
-		if _, err := e.DB().Exec(`UPDATE ` + e.mem.ref() + ` SET "vcs.ref.head.name" = 'wrong' WHERE _id = (SELECT ` + which + `(_id) FROM ` + e.mem.ref() + `)`); err != nil {
-			t.Fatal(err)
-		}
-		err := e.checkStored("SELECT * FROM all_records")
-		if err == nil || !strings.Contains(err.Error(), "1 rows with vcs.ref.head.name not its attribute") {
-			t.Errorf("checkStored after the %s _id's branch changed: %v", which, err)
-		}
-		if _, err := e.DB().Exec(`UPDATE ` + e.mem.ref() + ` SET "vcs.ref.head.name" = ` + attrIdentitySQL(record.AttrBranch)); err != nil {
-			t.Fatal(err)
+	if len(seen) != 17 || seen["none"] != 1 {
+		t.Errorf("%d ids, want 17: %v", len(seen), seen)
+	}
+	for id, n := range seen {
+		if n != 1 {
+			t.Errorf("_id %s read %d times", id, n)
 		}
 	}
 }

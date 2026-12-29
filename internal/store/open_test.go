@@ -4,10 +4,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -369,12 +372,11 @@ func markImported(t *testing.T, dir string) {
 	}
 }
 
-// TestOpenRefusesOtherSchemas: a file from a newer loghorn, or one too old to
-// upgrade, fails the open as a schema failure, with unimported text logs
-// beside it or not, and nothing is removed.
+// TestOpenRefusesOtherSchemas: a file of a newer or an older loghorn fails the
+// open as a schema failure, with unimported text logs beside it or not, and
+// every file keeps its bytes.
 func TestOpenRefusesOtherSchemas(t *testing.T) {
-	// The version before SchemaVersion has a step for now (migrate_v6.go).
-	for _, v := range []int{duckstore.SchemaVersion + 1, duckstore.SchemaVersion - 2} {
+	for _, v := range []int{duckstore.SchemaVersion + 1, duckstore.SchemaVersion - 1} {
 		for _, text := range []bool{true, false} {
 			t.Run(fmt.Sprintf("schema=%d,text=%v", v, text), func(t *testing.T) {
 				dir := t.TempDir()
@@ -388,6 +390,7 @@ func TestOpenRefusesOtherSchemas(t *testing.T) {
 				if err := duckstoretest.StampArchive(arch, v); err != nil {
 					t.Fatal(err)
 				}
+				before := fileBytes(t, dir)
 				_, err = Open(Options{Mode: ModeLive, Dir: dir, Now: func() time.Time { return dayNow }, Warn: func(string) {}})
 				if !SchemaFailure(err) {
 					t.Fatalf("err = %v, want a schema failure", err)
@@ -396,18 +399,30 @@ func TestOpenRefusesOtherSchemas(t *testing.T) {
 				if newer := v > duckstore.SchemaVersion; errors.As(err, &ne) != newer {
 					t.Errorf("err = %v; a *NewerSchemaError: want %v", err, newer)
 				}
-				paths := []string{arch, filepath.Join(dir, duckstore.FileName)}
-				if text {
-					paths = append(paths, filepath.Join(dir, "loghorn.log"))
-				}
-				for _, p := range paths {
-					if _, err := os.Stat(p); err != nil {
-						t.Errorf("%s: %v", p, err)
-					}
+				if after := fileBytes(t, dir); !reflect.DeepEqual(after, before) {
+					t.Errorf("files changed: %v, were %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
 				}
 			})
 		}
 	}
+}
+
+// fileBytes is every file under dir.
+func fileBytes(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(p)
+		out[p] = string(b)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // fileQuery runs q on the closed store's database file in dir and returns

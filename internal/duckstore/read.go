@@ -330,13 +330,6 @@ func (e *Engine) rowsToRecords(ctx context.Context, q string, args ...any) ([]re
 	if err != nil {
 		return nil, err
 	}
-	return e.scanRecords(rows, nil)
-}
-
-// scanRecords rebuilds the records of rows (as for rowsToRecords) and
-// closes them. With test set, each row's last column is its _test, appended
-// there.
-func (e *Engine) scanRecords(rows *sql.Rows, test *[]bool) ([]record.Record, error) {
 	defer rows.Close()
 	var out []record.Record
 	for rows.Next() {
@@ -346,16 +339,8 @@ func (e *Engine) scanRecords(rows *sql.Rows, test *[]bool) ([]record.Record, err
 		var app, src string
 		var run sql.NullString
 		var raw []byte
-		var mark bool
-		dst := []any{&id, &tm, &inh, &app, &src, &raw, &run}
-		if test != nil {
-			dst = append(dst, &mark)
-		}
-		if err := rows.Scan(dst...); err != nil {
+		if err := rows.Scan(&id, &tm, &inh, &app, &src, &raw, &run); err != nil {
 			return nil, err
-		}
-		if test != nil {
-			*test = append(*test, mark)
 		}
 		out = append(out, e.Rebuild(id, tm.Time, inh.Bool, app, src, string(raw), run.String))
 	}

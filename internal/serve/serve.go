@@ -47,9 +47,6 @@ type Options struct {
 	ConfigBase string // svcconf base for the page's saved settings
 	Version    string
 	Log        io.Writer // serve's own log; nil = stderr
-	// LogIsTerminal says Log is a terminal: an upgrade of the stored files
-	// then counts records in place on its progress line.
-	LogIsTerminal bool
 	// OneShot marks a serve inside 'loghorn run -serve', which stops with
 	// that run; /api/session reports it so other runs can warn.
 	OneShot bool
@@ -110,7 +107,7 @@ type Server struct {
 // serves.
 // Its errors are *logfile.LockedError (another serve has the data folder),
 // *sock.LiveError (another serve answers on the socket), *PortError,
-// *duckstore.NewerSchemaError or *duckstore.MigrationError (the stored
+// *duckstore.NewerSchemaError or *duckstore.OlderSchemaError (the stored
 // files), or a plain error; in every case nothing is left running, bound or
 // locked.
 func Start(o Options) (*Server, error) {
@@ -144,10 +141,10 @@ func Start(o Options) (*Server, error) {
 	}
 	s.release = release
 
-	// Open the store before binding anything: an upgrade of the stored files
-	// (a schema migration, or the one-time import of old text logs) can take
-	// a while. Until then nothing is bound, so run and status find serve not
-	// running at once, rather than a socket that accepts and never answers.
+	// Open the store before binding anything: it can take a while (the
+	// one-time import of old text logs, a rebuild of the run index). Until
+	// then nothing is bound, so run and status find serve not running at
+	// once, rather than a socket that accepts and never answers.
 	if err := s.openStore(); err != nil {
 		release()
 		return nil, err
@@ -352,11 +349,9 @@ func (s *Server) checkSocket() {
 
 // openStore opens the DuckDB files in the data folder: serve is their one
 // writer, and they (with their Parquet archive) are the only copy of the
-// records. The open first upgrades them (reporting progress on serve's
-// log). A file from a newer loghorn or a failed upgrade is returned, failing
-// the start: a store in memory would hide it, and the next start resumes the
-// upgrade. If the files can't be opened for any other reason, records are
-// kept in an empty store in memory for this session only.
+// records. Files of a newer or an older loghorn fail the start, unchanged: a
+// store in memory would hide them. If the files can't be opened for any other
+// reason, records are kept in an empty store in memory for this session only.
 func (s *Server) openStore() error {
 	runAttrs := s.runAttrs()
 	keepDays, archiveCap := s.o.Config.Serve.Retention()
@@ -364,7 +359,7 @@ func (s *Server) openStore() error {
 		Mode: store.ModeLive, Input: s.o.Config.Input,
 		Dir: s.o.DataDir, Now: s.o.Now,
 		Warn:     func(m string) { fmt.Fprintln(s.o.Log, m) },
-		Progress: s.o.Log, ProgressLive: s.o.LogIsTerminal,
+		Progress: s.o.Log,
 		RunAttrs: runAttrs,
 		KeepDays: keepDays, ArchiveCap: archiveCap,
 	})

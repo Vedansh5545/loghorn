@@ -40,14 +40,20 @@ const fileAlias = "loghorn_db"
 
 // OpenFiles opens an engine over loghorn.duckdb in o.Dir (and the Parquet
 // archives beside it), creating a missing file. It refuses files at any
-// version but SchemaVersion (a *NewerSchemaError for a newer one; an older
-// one is Migrate's), so no query or write ever sees two versions.
+// version but SchemaVersion with CheckVersions' errors, so no query or write
+// ever sees two versions.
 func OpenFiles(in config.Input, warn func(string), o FileOptions) (*Engine, error) {
 	e, err := open(in, warn)
 	if err != nil {
 		return nil, err
 	}
-	if err := e.checkVersions(o.Dir); err != nil {
+	// After listArchives finished any interrupted commit, so the files it
+	// publishes are checked too.
+	archives, _, err := listArchives(filepath.Join(o.Dir, ArchiveDir))
+	if err == nil {
+		err = e.checkVersions(o.Dir, archives)
+	}
+	if err != nil {
 		e.closeDB()
 		return nil, err
 	}
@@ -104,23 +110,6 @@ func (e *Engine) loadWritten() error {
 	return nil
 }
 
-// checkVersions fails unless every stored file in dir is at SchemaVersion.
-func (e *Engine) checkVersions(dir string) error {
-	files, err := e.storedFiles(dir)
-	if err != nil {
-		return err
-	}
-	if err := newer(files, SchemaVersion); err != nil {
-		return err
-	}
-	for _, f := range files {
-		if f.version != SchemaVersion {
-			return fmt.Errorf("%s is at schema %d; this loghorn reads schema %d and must upgrade it first", f.path, f.version, SchemaVersion)
-		}
-	}
-	return nil
-}
-
 func (e *Engine) attachFiles() error {
 	o := e.files
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
@@ -142,10 +131,9 @@ func (e *Engine) attachFiles() error {
 
 // createTables creates a new file's tables and stamps it with the current
 // version, in one transaction, so a crash leaves either a file without a
-// records table (new again at the next open, and never migrated; see
-// storedFiles) or a complete, stamped one. A file that has a records table
-// keeps its stamp: one at another version is Migrate's to change. A new
-// file's _instances is stamped as built with the current run attributes;
+// records table (new again at the next open; see fileVersions) or a
+// complete, stamped one. A file that has a records table keeps its stamp. A
+// new file's _instances is stamped as built with the current run attributes;
 // an existing file that had no _instances loses its _instances stamp, so
 // EnsureInstances rebuilds it. An _instances from before env_key
 // (no env_key column, a PRIMARY KEY of (kind, key)): it is dropped and counts as

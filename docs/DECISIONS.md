@@ -521,7 +521,8 @@ or has not yet answered.
 
 ## D-034 Schema v2: versioned migrations, no stored stream, promoted OTel columns
 
-- **Date:** 2026-12-03 · **Status:** Accepted · **Decided by:** Jim, in
+- **Date:** 2026-12-03 · **Status:** Accepted; the migrations were removed with
+  D-078 (another version is refused) · **Decided by:** Jim, in
   the schema v2 design (`docs/superpowers/specs/2026-12-03-schema-v2-favorites-design.md`)
 - **Decision:** The stored records carry a schema version (the DuckDB
   file's `_meta` row, each archive's Parquet key-value metadata), and
@@ -586,7 +587,7 @@ or has not yet answered.
   `loghorn.traces.jsonl`: every record goes to the store only. serve still
   takes the data folder's lock, refuses a folder in loghorn's source tree
   and writes its `.gitignore` (`logfile.LockDir`). Every `store.Open` runs
-  `duckstore.Migrate` (a no-op on current files), then opens, archives and
+  `duckstore.Migrate` (`duckstore.CheckVersions` since D-078), then opens, archives and
   indexes; there is no text import and no import mark. A folder an earlier
   serve left text logs in is upgraded once (`store.upgradeText`): marked
   imported, the text is deleted; unmarked, it is imported one last time
@@ -1463,7 +1464,8 @@ or has not yet answered.
   said: `WARN` became `WARNING` from OTLP and `DEFAULT` from JSON, and OTLP's number was
   dropped. The names follow `trace_id` and `span_id`.
 - **Cost:** Queries, links and favorites on `severity` must be rewritten: there is no
-  alias. A store of an earlier version isn't read.
+  alias. A store of an earlier version isn't converted: serve refuses to start on it,
+  changes nothing in it, and says to delete the folder and import again.
 - **Rejected:** an invented `severity_number` on spans (one error test for logs and
   spans, but a field OpenTelemetry doesn't define for spans); keeping `severity` beside
   the two fields (nothing breaks, but three fields can disagree).

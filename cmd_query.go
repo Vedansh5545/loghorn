@@ -260,7 +260,7 @@ func runQuery(o opts, env queryEnv) int {
 		sess, err = sock.Probe(env.socket)
 		if err != nil {
 			if errors.Is(err, sock.ErrNotRunning) {
-				return fail("%s", downMessage(env.socket))
+				return fail("%s", notRunningMessage(env.socket))
 			}
 			return fail("%v", err)
 		}
@@ -460,7 +460,7 @@ func runSQL(o opts, env queryEnv) int {
 	}
 	if _, err := sock.Probe(env.socket); err != nil {
 		if errors.Is(err, sock.ErrNotRunning) {
-			fmt.Fprintf(env.stderr, "loghorn: %s\n", downMessage(env.socket))
+			fmt.Fprintf(env.stderr, "loghorn: %s\n", notRunningMessage(env.socket))
 		} else {
 			fmt.Fprintf(env.stderr, "loghorn: %v\n", err)
 		}
@@ -665,7 +665,7 @@ func runView(o opts, env queryEnv, req viewRequest) int {
 	}
 	if _, err := sock.Probe(env.socket); err != nil {
 		if errors.Is(err, sock.ErrNotRunning) {
-			fmt.Fprintf(env.stderr, "loghorn: %s\n", downMessage(env.socket))
+			fmt.Fprintf(env.stderr, "loghorn: %s\n", notRunningMessage(env.socket))
 		} else {
 			fmt.Fprintf(env.stderr, "loghorn: %v\n", err)
 		}

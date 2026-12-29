@@ -66,4 +66,14 @@ func StampArchive(path string, v int) error {
 	return os.Rename(path+".x", path)
 }
 
+// StampFile sets the schema version of dir's DuckDB file to v.
+func StampFile(dir string, v int) error {
+	db, err := sql.Open("duckdb", filepath.Join(dir, duckstore.FileName))
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec("UPDATE "+duckstore.MetaTable+" SET value = ? WHERE key = 'schema_version'", strconv.Itoa(v))
+	return errors.Join(err, db.Close())
+}
+
 func lit(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }

@@ -40,7 +40,7 @@ const OTLPSource = "otlp"
 // A field the recorder adds lives only in the stored attributes: normalizing
 // _raw again cannot give it back. Any new one must be carried by Rebuild the
 // way this one is (duckstore's carried and runIDSQL), or every record read
-// back from the store (Records, a trace, a migration) loses it.
+// back from the store (Records, a trace) loses it.
 const RunIDField = "loghorn.run.id"
 
 // Normalize builds the canonical record for e. Every JSON object, YAML

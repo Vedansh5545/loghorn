@@ -717,10 +717,10 @@ func TestFallbackStoreUsesTheInputConfig(t *testing.T) {
 	}
 }
 
-// TestNothingBoundWhileTheStoreOpens: opening the store can upgrade the
-// stored files, which takes a while. Meanwhile the socket and ports are
-// not bound, so a probe finds serve not running at once instead of hanging
-// on a bound socket nobody serves (review §4, silent ports).
+// TestNothingBoundWhileTheStoreOpens: opening the store can take a while.
+// Meanwhile the socket and ports are not bound, so a probe finds serve not
+// running at once instead of hanging on a bound socket nobody serves (review
+// §4, silent ports).
 func TestNothingBoundWhileTheStoreOpens(t *testing.T) {
 	o := testOpts(t)
 	var probeErr error
@@ -788,6 +788,54 @@ func TestStartFailsOnNewerSchema(t *testing.T) {
 	}
 	// The lock is free: with the newer file gone, serve starts.
 	os.Remove(arch)
+	start(t, o)
+}
+
+// TestOlderStoreIsRefused: stored files of an earlier loghorn fail the start
+// (no memory fallback) with a message naming the folder, and every file keeps
+// its bytes.
+func TestOlderStoreIsRefused(t *testing.T) {
+	const v = duckstore.SchemaVersion - 1
+	o := testOpts(t)
+	arch, err := duckstoretest.WriteStore(o.DataDir, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(duckstoretest.StampArchive(arch, v), duckstoretest.StampFile(o.DataDir, v)); err != nil {
+		t.Fatal(err)
+	}
+	read := func() map[string]string {
+		files := map[string]string{}
+		for _, p := range []string{arch, filepath.Join(o.DataDir, duckstore.FileName)} {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files[p] = string(b)
+		}
+		return files
+	}
+	before := read()
+	s, err := Start(o)
+	if err == nil {
+		s.Close()
+		t.Fatal("serve started on an older store")
+	}
+	want := fmt.Sprintf("%s holds records in an older format (schema %d; this loghorn reads schema %d). Delete the folder, then import your logs again.", o.DataDir, v, duckstore.SchemaVersion)
+	if err.Error() != want {
+		t.Errorf("Start = %q, want %q", err, want)
+	}
+	if !maps.Equal(read(), before) {
+		t.Error("the refused files changed")
+	}
+	if _, err := os.Stat(o.Socket); !os.IsNotExist(err) {
+		t.Errorf("socket after the failed start: %v, want none", err)
+	}
+	// The lock is free, and with the folder deleted, as the message says,
+	// serve starts.
+	if err := os.RemoveAll(o.DataDir); err != nil {
+		t.Fatal(err)
+	}
 	start(t, o)
 }
 

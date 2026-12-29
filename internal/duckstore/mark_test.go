@@ -1,9 +1,9 @@
 package duckstore
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -103,22 +103,21 @@ func TestEnvOfMatchesSQL(t *testing.T) {
 	}
 }
 
-// TestCheckStoredTest: checkStored fails on a row whose _test is NULL.
-func TestCheckStoredTest(t *testing.T) {
+// TestWrittenTestMark: the writer stores each record's own mark in _test.
+func TestWrittenTestMark(t *testing.T) {
 	e, err := OpenMemory(config.Input{}, func(string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer e.Close()
 	addSync(t, e, markRecs(archDay<<32)...)
-	if err := e.checkStored("SELECT * FROM all_records"); err != nil {
-		t.Fatalf("checkStored on the written rows: %v", err)
-	}
-	if _, err := e.DB().Exec("UPDATE " + e.mem.ref() + " SET _test = NULL WHERE _id = (SELECT min(_id) FROM " + e.mem.ref() + ")"); err != nil {
-		t.Fatal(err)
-	}
-	err = e.checkStored("SELECT * FROM all_records")
-	if err == nil || !strings.Contains(err.Error(), "rows with _test NULL") {
-		t.Errorf("checkStored after _test NULL: %v", err)
+	for _, c := range markCases() {
+		var test sql.NullBool
+		if err := e.DB().QueryRow("SELECT _test FROM all_records WHERE decode(_raw) = ?", "mark "+c.name).Scan(&test); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if !test.Valid || test.Bool != c.test {
+			t.Errorf("%s: _test %v, want %v", c.name, test, c.test)
+		}
 	}
 }
