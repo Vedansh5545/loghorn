@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
-
-	"github.com/jimbeveridge/loghorn/internal/entry"
 )
 
 // header is the fields of a line at server.go:42 of thread 1234, plus more.
@@ -35,32 +33,35 @@ func TestGlog(t *testing.T) {
 		line string
 		want Record
 	}{
-		{"I" + head + "msg", Record{entry.SevInfo, "msg", header(nil), clock}},
-		{"I2026" + head + "msg", Record{entry.SevInfo, "msg", header(nil), dated}},
-		{"W" + head + "msg", Record{entry.SevWarning, "msg", header(nil), clock}},
-		{"E" + head + "msg", Record{entry.SevError, "msg", header(nil), clock}},
-		{"F" + head + "msg", Record{entry.SevCritical, "msg", header(nil), clock}},
-		{"I0229 15:59:01.123456 1234 server.go:42] msg", Record{entry.SevInfo, "msg", header(nil), leap}},
-		{"I1227 15:59:01.123456    1234 server.go:42] msg", Record{entry.SevInfo, "msg", header(nil), clock}},
-		{"I1227 15:59:01.123456 001234 server.go:042] msg", Record{entry.SevInfo, "msg", header(nil), clock}},
-		{"I1227 15:59:01.123456 1234 server.go:42]", Record{entry.SevInfo, "", header(nil), clock}},
+		{"I" + head + "msg", Record{"INFO", 9, "msg", header(nil), clock}},
+		{"I2026" + head + "msg", Record{"INFO", 9, "msg", header(nil), dated}},
+		{"W" + head + "msg", Record{"WARNING", 13, "msg", header(nil), clock}},
+		{"E" + head + "msg", Record{"ERROR", 17, "msg", header(nil), clock}},
+		{"D" + head + "msg", Record{"DEBUG", 5, "msg", header(nil), clock}},
+		{"C" + head + "msg", Record{"CRITICAL", 18, "msg", header(nil), clock}},
+		{"F" + head + "msg", Record{"FATAL", 21, "msg", header(nil), clock}},
+		{"I0229 15:59:01.123456 1234 server.go:42] msg", Record{"INFO", 9, "msg", header(nil), leap}},
+		{"I1227 15:59:01.123456    1234 server.go:42] msg", Record{"INFO", 9, "msg", header(nil), clock}},
+		{"I1227 15:59:01.123456 001234 server.go:042] msg", Record{"INFO", 9, "msg", header(nil), clock}},
+		{"I1227 15:59:01.123456 1234 server.go:42]", Record{"INFO", 9, "", header(nil), clock}},
 		{"I" + head + `"Pod ready" pod="a/b" n=3`,
-			Record{entry.SevInfo, "Pod ready", header(map[string]any{"pod": "a/b", "n": json.Number("3")}), clock}},
-		{"I" + head + `"Pod ready"`, Record{entry.SevInfo, "Pod ready", header(nil), clock}},
-		{"I" + head + `"a \"b\"" ok=true off=false id=0012 big=12345678901234567890 d=-1.5 e=1e3 none= q="7" n=1 n=2 thread.id=9 severity=low gh.run=1`,
-			Record{entry.SevInfo, `a "b"`, header(map[string]any{
+			Record{"INFO", 9, "Pod ready", header(map[string]any{"pod": "a/b", "n": json.Number("3")}), clock}},
+		{"I" + head + `"Pod ready"`, Record{"INFO", 9, "Pod ready", header(nil), clock}},
+		{"I" + head + `"a \"b\"" ok=true off=false id=0012 big=12345678901234567890 d=-1.5 e=1e3 none= q="7" n=1 n=2 thread.id=9 severity=low severity_text=ERROR severity_number=17 gh.run=1`,
+			Record{"INFO", 9, `a "b"`, header(map[string]any{
 				"ok": true, "off": false, "id": "0012", "big": "12345678901234567890",
 				"d": json.Number("-1.5"), "e": "1e3", "none": "", "q": "7", "n": json.Number("1"),
-				"logfmt.thread.id": json.Number("9"), "logfmt.severity": "low", "logfmt.gh.run": json.Number("1"),
+				"logfmt.thread.id": json.Number("9"), "logfmt.severity": "low", "logfmt.severity_text": "ERROR",
+				"logfmt.severity_number": json.Number("17"), "logfmt.gh.run": json.Number("1"),
 			}), clock}},
-		{"I" + head + `"quoted" then prose`, Record{entry.SevInfo, `"quoted" then prose`, header(nil), clock}},
-		{"I" + head + `"m" a="\q"`, Record{entry.SevInfo, `"m" a="\q"`, header(nil), clock}},
-		{"I" + head + `"m" a=1 data=<`, Record{entry.SevInfo, `"m" a=1 data=<`, header(nil), clock}},
-		{"I1227 15:59:01.123456      server.go:42] two words", Record{entry.SevInfo, "two words", noThread, clock}},
-		{"I1227 15:59:01.123456 server.go:42] msg", Record{entry.SevInfo, "msg", noThread, clock}},
-		{"I20261227 15:59:01.123456 server.go:42]", Record{entry.SevInfo, "", noThread, dated}},
-		{"I" + head + "msg\nsecond line", Record{entry.SevInfo, "msg\nsecond line", header(nil), clock}},
-		{"I" + head + "msg\r\nsecond", Record{entry.SevInfo, "msg\nsecond", header(nil), clock}},
+		{"I" + head + `"quoted" then prose`, Record{"INFO", 9, `"quoted" then prose`, header(nil), clock}},
+		{"I" + head + `"m" a="\q"`, Record{"INFO", 9, `"m" a="\q"`, header(nil), clock}},
+		{"I" + head + `"m" a=1 data=<`, Record{"INFO", 9, `"m" a=1 data=<`, header(nil), clock}},
+		{"I1227 15:59:01.123456      server.go:42] two words", Record{"INFO", 9, "two words", noThread, clock}},
+		{"I1227 15:59:01.123456 server.go:42] msg", Record{"INFO", 9, "msg", noThread, clock}},
+		{"I20261227 15:59:01.123456 server.go:42]", Record{"INFO", 9, "", noThread, dated}},
+		{"I" + head + "msg\nsecond line", Record{"INFO", 9, "msg\nsecond line", header(nil), clock}},
+		{"I" + head + "msg\r\nsecond", Record{"INFO", 9, "msg\nsecond", header(nil), clock}},
 	} {
 		got, ok := Parse([]byte(tc.line))
 		if !ok || !reflect.DeepEqual(got, tc.want) {
@@ -82,6 +83,9 @@ func TestGlogRejected(t *testing.T) {
 		"I1227 text",
 		"Info: x",
 		"E1227",
+		"D1227",
+		"Caused by: x",
+		"A1227 15:59:01.123456 1234 server.go:42] msg",
 		"I1227 15:59:01.123456 1234 server.go:42 msg",
 		"I1227 15:59:01.123456 main server.go:42] msg",
 		"I1227 15:59:01.123456 1234 server.go] msg",

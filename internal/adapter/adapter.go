@@ -7,6 +7,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
@@ -68,7 +69,7 @@ func (p *Parser) ParseLine(line []byte) entry.Entry {
 // missing log timestamp. Any other prefixed line is raw text and keeps its
 // prefix in Raw.
 //
-// A raw text line in a format textformat knows gets its severity, time and
+// A raw text line in a format textformat knows gets its level, time and
 // fields (Text), and a stack trace of several lines its exception.* fields. ref completes a time the line prints only in part; behind an
 // Actions prefix, the prefix's time does. An exact ref is the time of a
 // stored record, whose line lost its prefix when it was stored, so none is
@@ -138,7 +139,8 @@ func (p *Parser) text(line []byte, ref textformat.Reference) entry.Entry {
 		r, ok = textformat.ParseStack(body)
 	}
 	if ok {
-		e.Severity = r.Severity
+		e.Severity = textSeverity(r.SeverityNumber)
+		e.SeverityText, e.SeverityNumber = r.SeverityText, r.SeverityNumber
 		e.Timestamp = r.Clock.Resolve(ref, p.loc)
 		e.Text = r.Fields
 		e.Text["message"] = r.Message
@@ -147,4 +149,25 @@ func (p *Parser) text(line []byte, ref textformat.Reference) entry.Entry {
 		e.Timestamp = ref.Time
 	}
 	return e
+}
+
+// textSeverity is the entry.Severity of a text line's severity number.
+func textSeverity(n int) entry.Severity {
+	switch {
+	case n == 0:
+		return entry.SevDefault
+	case n < 9:
+		return entry.SevDebug
+	case n == 10:
+		return entry.SevNotice
+	case n < 13:
+		return entry.SevInfo
+	case n < severity.Error:
+		return entry.SevWarning
+	case n == severity.Error:
+		return entry.SevError
+	case n == 19:
+		return entry.SevAlert
+	}
+	return entry.SevCritical
 }

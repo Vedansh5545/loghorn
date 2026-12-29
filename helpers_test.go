@@ -36,8 +36,8 @@ func TestAlertWarnsOnceWhenNotifyFails(t *testing.T) {
 			var stderr bytes.Buffer
 			// A zero reset makes every error its own burst.
 			observe := alertTo(alert.NewCoalescer(0, 0, nil), n, &stderr)
-			observe(entry.Entry{Severity: entry.SevError, Message: "one"})
-			observe(entry.Entry{Severity: entry.SevError, Message: "two"})
+			observe(entry.Entry{SeverityText: "ERROR", SeverityNumber: 17, Message: "one"})
+			observe(entry.Entry{SeverityText: "ERROR", SeverityNumber: 17, Message: "two"})
 			if n.calls != 2 {
 				t.Errorf("Notify called %d times, want 2", n.calls)
 			}

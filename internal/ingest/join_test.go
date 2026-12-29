@@ -428,12 +428,25 @@ func TestJoinNativeStack(t *testing.T) {
 func TestJoinNativeStackInterleaved(t *testing.T) {
 	const (
 		fatal = "F0214 19:24:08.144646 7 a.cc:3] Check failed: fn"
-		other = "I0214 19:24:08.144650 8 b.cc:9] worker ok"
+		rest  = "0214 19:24:08.144650 8 b.cc:9] worker ok"
 		stack = "*** Check failure stack trace: ***\n    @     0x7f9196f4866d  f()"
 	)
-	got := joinAll(strings.Split(nl(fatal, other, stack), "\n"))
-	if want := []string{other, nl(fatal, stack)}; !slices.Equal(got, want) {
-		t.Errorf("got %q\nwant %q", got, want)
+	for _, letter := range []string{"D", "I", "C"} {
+		other := letter + rest
+		got := joinAll(strings.Split(nl(fatal, other, stack), "\n"))
+		if want := []string{other, nl(fatal, stack)}; !slices.Equal(got, want) {
+			t.Errorf("got %q\nwant %q", got, want)
+		}
+	}
+}
+
+// A glog line of any level leads a trace that says what was thrown.
+func TestJoinGlogLead(t *testing.T) {
+	for _, letter := range []string{"D", "E", "C"} {
+		in := []string{letter + "0214 19:24:08.144646 7 a.py:3] failed", "Traceback (most recent call last):", `  File "a.py", line 3, in <module>`, "ValueError: x"}
+		if got := joinAll(in); !slices.Equal(got, []string{nl(in...)}) {
+			t.Errorf("got %q, want one record", got)
+		}
 	}
 }
 

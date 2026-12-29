@@ -656,7 +656,8 @@ func TestEdgeInferredSchemas(t *testing.T) {
 				fld("empty", str, "raw", 27), fld("f", schema.TFloat, "number", 80), fld("labels.schema", str, "raw", 80),
 				fld("latency", num, "number", 80), fld("message", str, "raw", 80), fld("mixed", num, "number", 80),
 				fld("n", num, "number", 72), fld("nul", str, "raw", 27), fld("receiveTimestamp", ts, "local-time", 13),
-				fld("service.name", str, "raw", 80), fld("severity", str, "severity", 80), fld("tags", schema.TJSON, "json", 40),
+				fld("service.name", str, "raw", 80), fld("severity", str, "severity", 80),
+				fld("severity_number", num, "number", 80), fld("severity_text", str, "raw", 80), fld("tags", schema.TJSON, "json", 40),
 				fld("timestamp", ts, "local-time", 74), fld("userID", str, "raw", 16), fld("userId", num, "number", 16),
 			}}},
 		// shop's spans of every kind (53): duration_ms merges numbers with

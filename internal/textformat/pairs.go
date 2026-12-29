@@ -31,7 +31,11 @@ func pairList(s []byte) ([]pair, bool) {
 // "logfmt.<key>". The first of a name wins.
 func addField(fields map[string]any, key string, v any) {
 	_, taken := fields[key]
-	if taken || key == "timestamp" || key == "severity" || key == "message" ||
+	switch key {
+	case "timestamp", "severity", "severity_text", "severity_number", "message":
+		taken = true
+	}
+	if taken ||
 		strings.HasPrefix(key, "loghorn.") || strings.HasPrefix(key, "otel.") || strings.HasPrefix(key, "gh.") {
 		key = "logfmt." + key
 	}
