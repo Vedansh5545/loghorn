@@ -6,15 +6,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 // freePorts returns two ports that are free on 127.0.0.1.
 func freePorts(t *testing.T) (http, grpc int) {
 	t.Helper()
-	a, b := occupy(t, "127.0.0.1", 0), occupy(t, "127.0.0.1", 0)
-	defer a.Close()
-	defer b.Close()
-	return a.Addr().(*net.TCPAddr).Port, b.Addr().(*net.TCPAddr).Port
+	return testenv.FreePort(t), testenv.FreePort(t)
 }
 
 func occupy(t *testing.T, host string, port int) net.Listener {
