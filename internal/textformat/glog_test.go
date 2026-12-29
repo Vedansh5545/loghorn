@@ -28,6 +28,8 @@ func TestGlog(t *testing.T) {
 	dated.Year = 2026
 	leap := clock
 	leap.Month, leap.Day = 2, 29
+	noThread := header(nil) // some builds leave the thread out
+	delete(noThread, "thread.id")
 
 	for _, tc := range []struct {
 		line string
@@ -54,6 +56,9 @@ func TestGlog(t *testing.T) {
 		{"I" + head + `"quoted" then prose`, Record{entry.SevInfo, `"quoted" then prose`, header(nil), clock}},
 		{"I" + head + `"m" a="\q"`, Record{entry.SevInfo, `"m" a="\q"`, header(nil), clock}},
 		{"I" + head + `"m" a=1 data=<`, Record{entry.SevInfo, `"m" a=1 data=<`, header(nil), clock}},
+		{"I1227 15:59:01.123456      server.go:42] two words", Record{entry.SevInfo, "two words", noThread, clock}},
+		{"I1227 15:59:01.123456 server.go:42] msg", Record{entry.SevInfo, "msg", noThread, clock}},
+		{"I20261227 15:59:01.123456 server.go:42]", Record{entry.SevInfo, "", noThread, dated}},
 		{"I" + head + "msg\nsecond line", Record{entry.SevInfo, "msg\nsecond line", header(nil), clock}},
 		{"I" + head + "msg\r\nsecond", Record{entry.SevInfo, "msg\nsecond", header(nil), clock}},
 	} {
@@ -80,6 +85,11 @@ func TestGlogRejected(t *testing.T) {
 		"I1227 15:59:01.123456 1234 server.go:42 msg",
 		"I1227 15:59:01.123456 main server.go:42] msg",
 		"I1227 15:59:01.123456 1234 server.go] msg",
+		"I1227 15:59:01.123456 server.go] msg",
+		"I1227 15:59:01.123456server.go:42] msg",
+		"I1227 15:59:01.123456 12345678901234567890 server.go:42] msg",
+		"I1227 15:59:01.123456",
+		"I1227 15:59:01.123456   ",
 		"I1227 15:59:01.123456 1234 see server.go:42] msg",
 		"I1227 15:59:01.123456 1234 server.go:42]msg",
 		"error=5 while reading",

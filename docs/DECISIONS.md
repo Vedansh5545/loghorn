@@ -1301,7 +1301,10 @@ or has not yet answered.
   formats of several programs. A `process.pid` column starts pid sessions,
   which would split a run's instance in two.
 - **Rejected:** detecting the format per stream (a rebuild can't repeat it);
-  rewriting lines as JSON at capture (loses the original line).
+  rewriting lines as JSON at capture (loses the original line); reading the
+  "Log line format:" line that starts a glog file (a rebuild sees only the
+  record's own line, and some builds declare a thread ID that their lines
+  leave out, so the thread ID is optional instead).
   Details: `docs/superpowers/specs/2026-12-27-text-formats-design.md`.
 
 ## D-074 A plain-text stack trace is `exception.stacktrace`, not message

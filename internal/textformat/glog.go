@@ -12,7 +12,8 @@ import (
 //
 //	Lmmdd hh:mm:ss.uuuuuu threadid file:line] msg
 //
-// where the date may also be yyyymmdd.
+// where the date may also be yyyymmdd. Some builds leave the thread out, yet
+// still declare it in the file's "Log line format:" line.
 func parseGlog(s []byte) (Record, bool) {
 	var r Record
 	switch s[0] {
@@ -56,11 +57,20 @@ func parseGlog(s []byte) (Record, bool) {
 	if f == 0 {
 		return Record{}, false
 	}
-	thread, s, ok := column(s[f:])
-	if !ok || len(thread) > 19 {
+	s = s[f:]
+	if len(s) == 0 || s[0] != ' ' {
 		return Record{}, false
 	}
-	if _, ok := digits(thread); !ok {
+	thread, rest, ok := column(s)
+	if ok {
+		_, ok = digits(thread)
+	}
+	if ok {
+		s = rest
+	} else {
+		thread, s = nil, bytes.TrimLeft(s, " ")
+	}
+	if len(thread) > 19 {
 		return Record{}, false
 	}
 	end := bytes.IndexByte(s, ']')
@@ -80,9 +90,11 @@ func parseGlog(s []byte) (Record, bool) {
 		msg = msg[1:]
 	}
 	r.Fields = map[string]any{
-		"thread.id":        integer(thread),
 		"code.file.path":   string(file),
 		"code.line.number": integer(line),
+	}
+	if thread != nil {
+		r.Fields["thread.id"] = integer(thread)
 	}
 	r.Message = klog(msg, r.Fields)
 	return r, true
