@@ -517,7 +517,8 @@ float64 math.
   table of names, and `reservedLevel` keeps other values off both names. An
   error is `severity_number >= severity.Error` on logs and `status = 'error'`
   on spans: never test the text, and never give a record a level its source
-  didn't.
+  didn't. The one exception: Go's failure lines in a failed GitHub job get
+  the number 17 and no text (`ghjob.GoFailure`).
 - `loghorn.columns` (`columnsView`) marks a column `fast` when `storedRead`
   or `isLogID` reads it from a stored column; the help and the out-of-memory
   hint send callers there, so never hand-write that list elsewhere.

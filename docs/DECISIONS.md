@@ -1469,13 +1469,16 @@ or has not yet answered.
     is stored as the name it stands for.
   - *The number.* Taken from the source, else derived from the text by one table for
     every source. A name the table doesn't know keeps its text and has no number. A log
-    with no level has neither field, a GitHub log's unmarked lines included.
+    with no level has neither field, a GitHub log's unmarked lines included. The one
+    exception is Go's own failure lines (`--- FAIL:`, `panic:`) in a failed GitHub job:
+    they have no level, but get the number 17, and no text.
   - *Spans.* They have no severity. `status = 'error'` is the only test for a failed one;
     `ok` and unset both count as not failed.
   - *Errors.* On logs an error is `severity_number >= 17`, never a test of the text:
     `error_rate`, the built-in favorites, `loghorn.test_cases` and `run -filter` agree.
   - *Shown.* A log with a number and no text shows the number's short name (`INFO`,
-    `WARN2`). It is not stored, so filters and SQL see no text.
+    `WARN2`). It is not stored, so filters and SQL see no text. `severity_number` is a
+    column only when asked for: `severity_text` already shows the level.
 - **Why:** `severity` isn't an OpenTelemetry field, and filling it lost what the source
   said: `WARN` became `WARNING` from OTLP and `DEFAULT` from JSON, and OTLP's number was
   dropped. The names follow `trace_id` and `span_id`.

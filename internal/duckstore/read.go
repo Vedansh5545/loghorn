@@ -168,8 +168,9 @@ var durationField = schema.Field{Path: "duration_ms", Type: schema.TFloat}
 //   - duration_ms of a span is schema.Convert's float (durationField).
 //   - severity_text and severity_number hold a log's level, a string and an
 //     integer: only package record writes the two fields (setLevel), and no
-//     span has either. They are read bare, so a filter on them reaches the
-//     scan; a value of another kind would be NULL.
+//     span has either. The text is read bare and the number through a cast to
+//     BIGINT (relation); a filter on either reaches the scan. A value of
+//     another kind would be NULL.
 //   - a span's IDs (record.SpanIDs; NormalizeSpan writes them normalized)
 //     hold the field when it is a string, and are read bare too. A value of
 //     another kind, or an ID that doesn't normalize (all zeros, as some tools
@@ -386,7 +387,10 @@ func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw
 // madeUpLevel reports whether r is a job log line stored before schema 6 with
 // the "severity":"INFO" that ghjob.LogEntries then wrote into every line
 // without a marker. A line stored since says severity_text, and only when it
-// has a marker, so this can go once no record from before is kept.
+// has a marker, so this can go once no record from before is kept. It works
+// only when a record is read back: an old GitHub capture imported since is
+// stored with INFO in its level columns, which SQL and filters see, and is
+// shown with none.
 func madeUpLevel(r record.Record) bool {
 	return r.Fields["severity_text"] == "INFO" && r.Fields["labels.schema"] == ghjob.EntriesStream &&
 		bytes.Contains(r.Raw, []byte(`"severity":"INFO"`))

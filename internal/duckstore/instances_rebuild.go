@@ -165,7 +165,8 @@ func (e *Engine) keyedSQL(src string) string {
 // run_id, run_value and test_run. The promoted columns are
 // record.PromotedOf's values, and the other facets are read resource first,
 // strings only, as record.Identity reads them. It parses attributes: over
-// many wide rows, run it on bounded _id ranges (see testProcessIDs).
+// many wide rows, run it on bounded _id ranges (see idBounds and
+// idRanges).
 func (e *Engine) factsSQL(src string) string {
 	var paths []string
 	idx := map[string]int{} // attr -> 1-based index of its resource path in j

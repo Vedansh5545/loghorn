@@ -277,10 +277,10 @@ limit.
 A GitHub log's lines are records of the `github-actions` stream: GitHub's
 `##[error]`, `##[warning]`, `##[notice]` and `##[debug]` markers become the line's level,
 `gh.group` names the step's `##[group]`, and in a failed job Go's own failure lines
-(`--- FAIL:`, `FAIL<tab>package`, a bare `FAIL`, `panic:`, `fatal error:`) are errors. Other lines have no level.
-Escape sequences, control characters and bidi marks the workflow printed are removed
-before anything is stored or shown. An old per-project day from earlier versions
-(`.loghorn/loghorn-2026-11-20.log`) imports the same way.
+(`--- FAIL:`, `FAIL<tab>package`, a bare `FAIL`, `panic:`, `fatal error:`) are errors.
+Other lines have no level. Escape sequences, control characters and bidi marks the
+workflow printed are removed before anything is stored or shown. An old per-project day
+from earlier versions (`.loghorn/loghorn-2026-11-20.log`) imports the same way.
 
 ### Telemetry in artifacts and folders
 
