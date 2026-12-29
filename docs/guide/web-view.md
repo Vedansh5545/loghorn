@@ -33,7 +33,8 @@ its own row and the other filters keep working). Three modes share it:
   The detail also lists the records around it from the same run (or service),
   ignoring the filters, with a button for more.
   Click a column name (in the header or under *Columns*) for its
-  menu: visualizer, unit and label (saved to the app's field settings at once),
+  menu: visualizer, unit and label (saved at once, for that column name in every
+  service),
   Hide, Sort ascending/descending, *Add / Move* (put a field not shown, or
   another column, right of this one; columns hidden in this query come
   first), and Move to start. The trash icon in a header hides the column.
@@ -171,16 +172,24 @@ filters you can see once it is open. Click one to open it; its ⋯ menu pins it 
 the top, renames it, hides a built-in (Hidden lists them), resets an edited
 built-in, or deletes your own. A favorite is global or belongs to one app.
 
-Favorite queries and field settings (types, display and column widths)
-are saved as TOML per service, in `~/.config/loghorn/services/<service>/`
-(`$XDG_CONFIG_HOME/loghorn/services/<service>/` when that is set):
-`queries.toml` (global ones in `~/.config/loghorn/queries.toml`), and `fields-log.toml` / `fields-otel.toml` for
-log and span fields. A field setting applies to every record of its source in
-that service. A record's service is its `service.namespace`, else its
+Favorites and field settings are saved as TOML in `~/.config/loghorn/`
+(`$XDG_CONFIG_HOME/loghorn/` when that is set). A favorite belongs to one
+service, in `services/<service>/queries.toml`, or is global, in `queries.toml`.
+Field settings (types, display and column widths) are global: `fields-log.toml`
+for log fields and `fields-otel.toml` for span fields. A field setting applies
+to a column name in every service, and can be changed with one service shown or
+under *All* services.
+
+A record's service is its `service.namespace`, else its
 `service.name` (or a Cloud Logging `resource.labels.service_name`), else
 `default`; the lines of a `run` that name none take the run's service (see [Running loghorn](running.md)).
 Under *All* services the list shows every service's favorites, and only
 global favorites can be saved.
+
+Earlier versions saved field settings per service, in
+`services/<service>/fields-log.toml` and `fields-otel.toml`. Those files are no
+longer read; to keep a setting, paste its `[[field]]` entry into the global
+file of the same name.
 
 Earlier versions saved schemas and favorites in the repo's `.config/loghorn/`;
 that is no longer read, and loghorn says so once per repo. To keep the
@@ -193,7 +202,7 @@ mkdir -p ~/.config/loghorn/services/<key> && cp .config/loghorn/queries.toml ~/.
 ```
 
 Old `schemas/*.toml` are not converted: re-save their fields one by one in the
-page, or paste their `[[field]]` entries into `fields-log.toml` /
+page, or paste their `[[field]]` entries into the global `fields-log.toml` /
 `fields-otel.toml`. `.config/loghorn/config.toml` stays where it is.
 
 ## Trace waterfall

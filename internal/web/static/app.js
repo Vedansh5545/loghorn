@@ -1681,7 +1681,6 @@ function syncMode() {
     b.classList.toggle("active", on);
     b.setAttribute("aria-pressed", String(on));
   }
-  syncReadOnly();
 }
 
 // renderApps lists All services, then the apps in the interval by count. A
@@ -1706,28 +1705,12 @@ function renderApps() {
   }
   sel.value = cur;
   fullTitle(sel);
-  syncReadOnly();
 }
 
 const NEED_APP = "Choose an app to save";
 
-// syncReadOnly disables the schema save under All and re-enables it for
-// one app. (The favorites menu and the column menu read readOnly() as they
-// are drawn; the heart saves a global favorite under All.)
-function syncReadOnly() {
-  const b = $("schema-save");
-  const why = noSaveWhy();
-  b.disabled = !!why;
-  if (why) b.title = why;
-  else b.removeAttribute("title");
-}
-
-// noSaveWhy says why field settings can't be saved now (under All); "" when
-// they can. Favorites read readOnly() alone.
-const noSaveWhy = () => (readOnly() ? NEED_APP : "");
-
-// readOnly is true under All: the union of apps is shown but nothing is
-// saved for one app, because that config is per app.
+// readOnly is true under All: the union of apps is shown, and no app's
+// favorite is saved, because favorites are per app.
 const readOnly = () => askedApp(state.app) === ALL_APPS;
 
 // favWritable reports whether f's menu may write: an app favorite needs its
@@ -1957,7 +1940,6 @@ async function openFavorite(f, { push = true } = {}) {
   state.app = prev.app;
   if (f.scope === "app" && f.app && askedApp(prev.app) === ALL_APPS) {
     state.app = f.app;
-    syncReadOnly();
   }
   openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id, view: prev.view };
   closeColumnMenu();
@@ -2111,7 +2093,6 @@ async function followURL() {
     // Set first, so the entry's query is not remembered under the app left.
     state.app = page.app;
   }
-  syncReadOnly();
   syncFocusApp();
   const { query } = page;
   traceOpts = query.view === "trace" ? { span: page.span, focus: page.focus } : null;
@@ -2132,7 +2113,6 @@ async function setApp(app) {
   rememberState();
   dropRuns();
   state.app = app;
-  syncReadOnly();
   await keepingView(async () => {
     if (await restoreState(app, state.source)) return;
     enterMode(state.source);
@@ -2927,7 +2907,7 @@ function headerCell(c, names) {
 }
 
 // ---- column widths ----
-// A dragged width is saved in the app's schema (field width; 0 = natural).
+// A dragged width is saved in the field settings (field width; 0 = natural).
 // Table-view metric columns are not schema fields: their widths last until
 // another favorite, mode or app.
 
@@ -4835,7 +4815,6 @@ function columnIcons(path, shown) {
   const sp = shownPinned();
   const last = sp.includes(path) ? sp.length - 1 : shown.length - 1;
   const f = fieldByPath(path); // null for a Table-view metric column
-  const ro = !!noSaveWhy();
   const add = (content, tip, disabled, onClick) => {
     const b = el("button", "menu-icon");
     b.type = "button";
@@ -4875,8 +4854,8 @@ function columnIcons(path, shown) {
     refreshColumnMenu();
   });
   if (f && !inLive()) { // a line of Live never wraps
-    const tip = ro ? noSaveWhy() : f.wrap ? "crop long text" : "wrap long text";
-    add(icon(f.wrap ? "crop" : "wrap"), tip, ro, () => saveFieldFormat(path, { wrap: !f.wrap }));
+    const tip = f.wrap ? "crop long text" : "wrap long text";
+    add(icon(f.wrap ? "crop" : "wrap"), tip, false, () => saveFieldFormat(path, { wrap: !f.wrap }));
   }
   return row;
 }
@@ -5074,18 +5053,10 @@ function drawColumnMenu(draft) {
   const title = el("div", "menu-title fpath");
   title.append(breakable(path));
   menu.append(title, columnIcons(path, shown));
-  const ro = !!noSaveWhy();
-  const fmt = (control) => {
-    if (ro) {
-      control.disabled = true;
-      control.title = noSaveWhy();
-    }
-    return control;
-  };
-  const vis = fmt(selectOf(VISUALIZERS, f.visualizer || defaultVisualizer(path, f.type), (v) => saveFieldFormat(path, { visualizer: v })));
+  const vis = selectOf(VISUALIZERS, f.visualizer || defaultVisualizer(path, f.type), (v) => saveFieldFormat(path, { visualizer: v }));
   menu.append(menuRow("visualizer", vis));
   if (UNIT_TYPES.has(f.type)) {
-    menu.append(menuRow("unit", fmt(selectOf(UNITS, f.unit || "", (v) => saveFieldFormat(path, { unit: v })))));
+    menu.append(menuRow("unit", selectOf(UNITS, f.unit || "", (v) => saveFieldFormat(path, { unit: v }))));
   }
   const label = el("input");
   label.type = "text";
@@ -5106,7 +5077,7 @@ function drawColumnMenu(draft) {
     }
   });
   label.addEventListener("blur", () => labelCommit && labelCommit());
-  menu.append(menuRow("label", fmt(label)));
+  menu.append(menuRow("label", label));
   menu.append(el("hr"));
   // Live's order is the lines' arrival.
   for (const [text, d] of inLive() || isOriginal(state.source, path) ? [] : [["Sort ascending", false], ["Sort descending", true]]) {
@@ -5249,22 +5220,13 @@ function wireColumns() {
 let formatSaves = Promise.resolve();
 
 // saveFieldFormat merges patch (visualizer, unit, label, width, type) into
-// path's field of the mode's effective schema and saves the whole
-// schema, keeping its default columns. Saves run one after another,
-// each from the schema the previous one reloaded, so none loses another's edit.
+// path's field of the mode's effective schema and saves that field, for every
+// app. Saves run one after another, each from the schema the previous one
+// reloaded, so none loses another's edit.
 async function saveFieldFormat(path, patch) {
   const source = state.source;
   const loaded = () => schemaData && schemaData.schema && (schemaData.schema.source || "log") === source;
   if (!loaded()) return;
-  if (noSaveWhy()) {
-    // Under All nothing is saved: a width drag only lasts for this query.
-    if ("width" in patch) {
-      if (patch.width) tempWidths[path] = patch.width;
-      else delete tempWidths[path];
-      holdPlace(applyWidths);
-    }
-    return;
-  }
   if (!fieldByPath(path) && Object.keys(patch).length === 1 && (patch.width === 0 || patch.wrap === false)) return;
   // Apply locally first so the page shows the change before the reload, and
   // again when the save runs: an earlier save's reload replaces schemaData.
@@ -5277,29 +5239,34 @@ async function saveFieldFormat(path, patch) {
     }
     Object.assign(f, patch);
     if (!UNIT_TYPES.has(f.type)) f.unit = "";
+    return f;
   };
-  apply();
+  // Only the edited field is sent; the server merges it by path. Field
+  // settings are source-wide, so the kind's inferred type and visualizer go
+  // along only when this edit set them (a unit edit needs its type).
+  const bodyOf = () => {
+    const fb = schemaFieldBody(apply());
+    if (!("type" in patch) && !("unit" in patch)) fb.type = "";
+    if (!("visualizer" in patch)) fb.visualizer = "";
+    return { fields: [fb] };
+  };
+  const made = bodyOf();
   // Headers and cells are formatted by the server, so a visual change shows
   // once the save lands; a width shows now. Wrap is visual: it changes how
   // much of each value a cell shows.
   const visual = Object.keys(patch).some((k) => k !== "width");
   if (!visual) holdPlace(applyWidths);
   const app = state.app;
+  const current = () => state.app === app && state.source === source;
   const run = async () => {
-    if (state.app !== app || state.source !== source || !loaded()) return;
-    apply();
-    // Only the edited field is sent; the server merges it by path. Field
-    // settings are source-wide, so the kind's inferred type and visualizer go
-    // along only when this edit set them (a unit edit needs its type).
-    const edited = schemaData.schema.fields.find((x) => x.path === path);
-    const fb = schemaFieldBody(edited);
-    if (!("type" in patch) && !("unit" in patch)) fb.type = "";
-    if (!("visualizer" in patch)) fb.visualizer = "";
-    const body = { fields: [fb] };
+    // The edit is saved even when the user has left its app or source: the
+    // schema is then another's, and the body made at the edit is sent.
+    const body = current() && loaded() ? bodyOf() : made;
     try {
       await api("PUT", schemaURL(source), body);
+      if (!current()) return;
       const fresh = await api("GET", schemaURL(source));
-      if (state.app !== app || state.source !== source) return;
+      if (!current()) return;
       schemaData = fresh;
       if (visual && inLive()) {
         rebuildExplore();
@@ -5434,7 +5401,7 @@ function renderSchemaTable() {
 function fillSchemaDialog() {
   schemaDraft = schemaFields().map((f) => Object.assign({}, f));
   const mode = state.source === "otel" ? "Spans" : "Logs";
-  $("schema-title").textContent = "Schema · " + mode + (readOnly() ? "" : " · " + state.app);
+  $("schema-title").textContent = "Schema · " + mode;
   renderSchemaTable();
 }
 
@@ -5447,7 +5414,6 @@ async function openSchema() {
 }
 
 async function saveSchema() {
-  if (noSaveWhy()) return;
   const status = $("schema-status");
   status.className = "status";
   status.textContent = "saving…";

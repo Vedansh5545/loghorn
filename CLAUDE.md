@@ -230,8 +230,8 @@
 - Schema edits from the page queue one after another; each must re-apply its
   patch when it runs, because the previous save's reload replaces
   `schemaData` (see `saveFieldFormat`).
-- Field settings in `fields-<source>.toml` apply to every record of that
-  source, so a field save must send only what the user changed. Send `type`
+- Field settings in `<config base>/fields-<source>.toml` are per column name:
+  they apply to every record of that source, in every app (D-079), so a field save must send only what the user changed. Send `type`
   and `visualizer` only when the user set them; otherwise a width or label
   edit freezes the type inferred now for every record.
 - Every async loader in `app.js` (`loadLists`, `loadSchema`,
@@ -244,10 +244,11 @@
 - A column edit that pins must write `fill` explicitly (see `fillOn` in
   `columns.js`). `columns.js` holds the page's pure column logic; its tests
   (`internal/web/jstest/`) run under `go test` as `TestColumnsJS`.
-- App favorites and field settings belong to the selected app. Read and
-  write them for `state.app` only. Under All (`*`) the favorites list shows
-  every app's favorites, but writes to app favorites (and field settings)
-  stay refused; global favorites can be written under any app.
+- App favorites belong to the selected app. Read and write them for
+  `state.app` only. Under All (`*`) the favorites list shows every app's
+  favorites, but writes to app favorites stay refused; global favorites can be
+  written under any app. Field settings are every app's and are saved under
+  any app, All included.
 - Page URLs (`/<app|tests>/<app>[/logs | /<span name>]?…`, D-062) are built
   and read only by `pageurl.js` and `internal/pageurl`, which share
   `internal/pageurl/testdata/cases.json`: add a case there with any change. A
