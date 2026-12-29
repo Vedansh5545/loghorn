@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +99,39 @@ func TestNormalizeSpanAttributeCollision(t *testing.T) {
 	}
 	if f["attributes.service.name"] != "x" || f["attributes.timestamp"] != "t" || f["attributes.severity"] != "s" {
 		t.Errorf("attributes not kept: %v", f)
+	}
+}
+
+// A span has no level: a value named like a log's level, of the line or of its
+// attributes, goes under attributes., and none is lost.
+func TestNormalizeSpanLevelNames(t *testing.T) {
+	line := `{"span_id":"s1","start":"2026-11-17T17:01:00Z","severity_text":"top","severity_number":{"a":1},` +
+		`"attributes":{"severity_text":"attr","severity_number":21,"severity_text.b":"c","severity_texts":"plain"}}`
+	r, ok := NormalizeSpan([]byte(line))
+	if !ok {
+		t.Fatal("not a span")
+	}
+	var values []string
+	for k, v := range r.Fields {
+		if reservedLevel(k) {
+			t.Errorf("the span has %s = %v", k, v)
+		}
+		if strings.Contains(k, "severity_") {
+			values = append(values, fmt.Sprint(v))
+			if !IsSpanAttribute(k) {
+				t.Errorf("%s is not an attribute", k)
+			}
+		}
+	}
+	sort.Strings(values)
+	if got := strings.Join(values, " "); got != "1 21 attr c plain top" {
+		t.Errorf("values %s in %v", got, r.Fields)
+	}
+	if r.Fields["attributes.severity_text"] != "top" || r.Fields["severity_texts"] != "plain" {
+		t.Errorf("fields %v", r.Fields)
+	}
+	if IsSpanAttribute("severity_text") || IsSpanAttribute("severity_number") {
+		t.Error("the level's own names count as span attributes")
 	}
 }
 

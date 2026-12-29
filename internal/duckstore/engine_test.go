@@ -223,29 +223,30 @@ func spanRec(t *testing.T, line string) record.Record {
 func TestCommonColumns(t *testing.T) {
 	g := newRig(t)
 	g.add(
-		spanRec(t, `{"trace_id":"0AF7651916CD43DD8448EB211C80319C","span_id":"A000000000000002","parent_span_id":"a000000000000001","name":"chat","kind":"client","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.500Z","duration_ms":1500,"status":"error","service.name":"svc"}`),
+		spanRec(t, `{"trace_id":"0AF7651916CD43DD8448EB211C80319C","span_id":"A000000000000002","parent_span_id":"a000000000000001","name":"chat","kind":"client","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.500Z","duration_ms":1500,"status":"error","service.name":"svc","attributes":{"severity_text":"FATAL","severity_number":21}}`),
 		logRec(t, "s", "api", `,"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000002"`),
 	)
 	type row struct {
-		trace, span, parent, sev, msg sql.NullString
-		dur                           sql.NullFloat64
+		trace, span, parent, level, msg sql.NullString
+		number                          sql.NullInt64
+		dur                             sql.NullFloat64
 	}
 	read := func(src string) row {
 		var r row
-		if err := g.e.DB().QueryRow(`SELECT trace_id, span_id, parent_span_id, severity, message, duration_ms FROM all_records WHERE _source = ?`, src).
-			Scan(&r.trace, &r.span, &r.parent, &r.sev, &r.msg, &r.dur); err != nil {
+		if err := g.e.DB().QueryRow(`SELECT trace_id, span_id, parent_span_id, severity_text, severity_number, message, duration_ms FROM all_records WHERE _source = ?`, src).
+			Scan(&r.trace, &r.span, &r.parent, &r.level, &r.number, &r.msg, &r.dur); err != nil {
 			t.Fatal(err)
 		}
 		return r
 	}
 	sp := read(record.SourceOtel)
 	if sp.trace.String != "0af7651916cd43dd8448eb211c80319c" || sp.span.String != "a000000000000002" || sp.parent.String != "a000000000000001" ||
-		sp.sev.String != "ERROR" || sp.msg.String != "chat" || sp.dur.Float64 != 1500 {
+		sp.level.Valid || sp.number.Valid || sp.msg.String != "chat" || sp.dur.Float64 != 1500 {
 		t.Errorf("span row %+v", sp)
 	}
 	lg := read(record.SourceLog)
 	if lg.trace.String != "0af7651916cd43dd8448eb211c80319c" || lg.span.String != "a000000000000002" || lg.parent.Valid ||
-		lg.sev.String != "INFO" || lg.msg.String != "m" || lg.dur.Valid {
+		lg.level.String != "INFO" || lg.number.Int64 != 9 || lg.msg.String != "m" || lg.dur.Valid {
 		t.Errorf("log row %+v", lg)
 	}
 }

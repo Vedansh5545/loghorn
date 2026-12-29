@@ -87,10 +87,35 @@ func TestStoreSQLEmpty(t *testing.T) {
 	s := New(ModeLive)
 	sqlRows(t, s, `SHOW ALL TABLES`, 10)
 	// An empty store still has both tables, with no rows.
-	for _, q := range []string{`FROM logs`, `FROM spans`} {
+	for _, q := range []string{`FROM logs`, `FROM spans`,
+		`SELECT severity_text, severity_number FROM logs`, `SELECT severity_text, severity_number FROM spans`} {
 		if res := sqlRows(t, s, q, 10); len(res.Rows) != 0 {
 			t.Fatalf("%s: %v", q, res.Rows)
 		}
+	}
+}
+
+// TestStoredImports: a finished import's record is "empty" when its level is
+// below INFO, whatever its text, and "finished" otherwise, with no level too.
+func TestStoredImports(t *testing.T) {
+	s := New(ModeLive)
+	for id, level := range map[string]string{
+		"1": `"severity_number":5`, "2": `"severity_number":9`, "3": `"severity_number":13`,
+		"4": `"severity_number":8,"severity_text":"INFO"`, "5": `"x":1`,
+	} {
+		r := logRecord(t, `{"timestamp":"2026-11-23T10:00:00Z","message":"m",`+level+`}`)
+		r.Fields["otel.scope.name"] = duckstore.ImportScope
+		r.Fields["event.name"] = duckstore.ImportFinished
+		r.Fields[duckstore.ArtifactResourceKey] = id
+		s.Add(r, time.Time{})
+	}
+	// An artifact is test data.
+	res, err := s.SQL(context.Background(), `SELECT id, kind FROM (`+StoredImportsSQL+`) ORDER BY id`, 10, nil, SQLOptions{Tests: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprint(res.Rows), "[[1 empty] [2 finished] [3 finished] [4 empty] [5 finished]]"; got != want {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }
 
@@ -325,8 +350,8 @@ func TestColumnsView(t *testing.T) {
 	const promoted = `"deployment.environment.name", "otel.scope.name", "process.pid", "service.instance.id", "service.name", "service.namespace", `
 	const vcs = `"vcs.ref.head.name", "vcs.repository.url.full"`
 	for tbl, want := range map[string]string{
-		"logs":  promoted + vcs + `, app_key, env_key, seq, severity, span_id, test, "time", trace_id`,
-		"spans": promoted + `"span.kind", ` + vcs + `, app_key, duration_ms, env_key, parent_span_id, seq, severity, span_id, test, "time", trace_id`,
+		"logs":  promoted + vcs + `, app_key, env_key, seq, severity_number, severity_text, span_id, test, "time", trace_id`,
+		"spans": promoted + `"span.kind", ` + vcs + `, app_key, duration_ms, env_key, parent_span_id, seq, severity_number, severity_text, span_id, test, "time", trace_id`,
 	} {
 		got := fmt.Sprint(sqlRows(t, s, `SELECT string_agg(sql_name, ', ' ORDER BY trim(sql_name, '"') <> sql_name AND sql_name LIKE '%.%' DESC, trim(sql_name, '"')) FROM loghorn.columns WHERE fast AND source = '`+tbl+`'`, 1).Rows[0][0])
 		if got != want {

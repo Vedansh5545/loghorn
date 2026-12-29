@@ -22,7 +22,9 @@ var columns = []struct{ name, typ string }{
 	{`"deployment.environment.name"`, "VARCHAR"}, {`"process.pid"`, "BIGINT"}, {`"otel.scope.name"`, "VARCHAR"},
 	{"trace_id", "VARCHAR"}, {"span_id", "VARCHAR"}, {"parent_span_id", "VARCHAR"},
 	{`"span.kind"`, "VARCHAR"},
-	{"severity", "VARCHAR"}, {"message", "VARCHAR"}, {"duration_ms", "DOUBLE"},
+	// A log's level (record's setLevel); NULL on spans, which have none.
+	{"severity_text", "VARCHAR"}, {"severity_number", "INTEGER"},
+	{"message", "VARCHAR"}, {"duration_ms", "DOUBLE"},
 	{"attributes", "JSON"}, {"_raw", "BLOB"},
 	// _ts is _time as the model shows it (tsExpr), stored so a filter on
 	// the model's "time" prunes: on the cast, nothing does.

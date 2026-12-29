@@ -160,8 +160,8 @@ func importCopies(t *testing.T, e *Engine, day time.Time) []archiveFile {
 	const scratch = "memory.main.cost_scratch"
 	gap := (20 * time.Hour / costFileRows).Nanoseconds()
 	// 90 md5s: 2880 characters that compress about as real text does.
-	insert := fmt.Sprintf(`INSERT INTO %s (_id, _time, _ts, _source, span_id, severity, attributes, _raw, _test)
-		SELECT _id, _time, %s, '%s', span_id, 'INFO', json_object('test.name', 'TestX', 'payload', p), encode('{"payload":"' || p || '"}'), true
+	insert := fmt.Sprintf(`INSERT INTO %s (_id, _time, _ts, _source, span_id, attributes, _raw, _test)
+		SELECT _id, _time, %s, '%s', span_id, json_object('test.name', 'TestX', 'payload', p), encode('{"payload":"' || p || '"}'), true
 		FROM (SELECT %d + i * %d AS _id, make_timestamp_ns(%d + i * %d) AS _time, printf('%%016x', %d + i) AS span_id,
 			array_to_string(list_transform(range(90), lambda x: md5(i::VARCHAR || '-' || x::VARCHAR)), '') AS p
 			FROM range(%d) r(i))`,

@@ -107,7 +107,13 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 		fields[path] = v
 	}
 	for _, k := range sortedKeys(obj) {
-		if k != "attributes" {
+		switch {
+		case k == "attributes":
+		case reservedLevel(k):
+			// A span has no level, and the store fills those columns for logs
+			// only.
+			flattenTo(set, "attributes."+k, obj[k], prefixes)
+		default:
 			flattenTo(set, k, obj[k], prefixes)
 		}
 	}
@@ -129,8 +135,9 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 	}
 	// Attributes go through their own writer: a literal dotted key beats a
 	// nested expansion of the same path (the loser moves to _nested.), while a
-	// path that meets one of the span's own fields, or sits above or beneath
-	// another attribute's path, is moved whole to attributes.<key>.
+	// path that meets one of the span's own fields, has a log level's name, or
+	// sits above or beneath another attribute's path, is moved whole to
+	// attributes.<key>.
 	aw := newPathWriter(map[string]any{}, prefixes)
 	aw.parents = map[string]bool{}
 	fieldParents := map[string]bool{}
@@ -148,7 +155,7 @@ func spanRecord(obj map[string]any, raw []byte) (Record, bool) {
 			// The key itself counts only for the span's own fields:
 			// pathWriter settles it for attributes.
 			_, own := fields[sk]
-			if own || fieldParents[sk] || ancestorTaken(fields, sk) || aw.parents[sk] || ancestorTaken(aw.fields, sk) {
+			if own || reservedLevel(sk) || fieldParents[sk] || ancestorTaken(fields, sk) || aw.parents[sk] || ancestorTaken(aw.fields, sk) {
 				collides = true
 				break
 			}
@@ -219,12 +226,14 @@ func SpanIDs(fields map[string]any) (traceID, spanID string) {
 }
 
 // spanOwnFields are the span record fields that are not span attributes: the
-// span line's own keys and those spanRecord adds.
+// span line's own keys, those spanRecord adds and a log level's names, which
+// no span record has.
 var spanOwnFields = map[string]bool{
 	"trace_id": true, "span_id": true, "parent_span_id": true, "name": true, "kind": true,
 	"start": true, "end": true, "duration_ms": true, "status": true, "status_message": true,
 	"events": true, "links": true, "service.name": true, "loghorn.run.id": true,
 	"span.event_count": true, "timestamp": true, "severity": true, "attributes": true,
+	severityText: true, severityNumber: true,
 }
 
 // IsSpanAttribute reports whether a span record field came from the span's

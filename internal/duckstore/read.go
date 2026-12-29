@@ -79,7 +79,13 @@ func relation(source, app string, tests bool, cols []schema.Field, cond string, 
 		}
 		col, form := readOf(source, f)
 		if form != readJSON {
-			inner = append(inner, ident(col)+" AS "+c)
+			ref := ident(col)
+			if col == "severity_number" {
+				// An INTEGER, where a field of type int is a BIGINT. A
+				// filter on it still runs in the scan, as an expression.
+				ref = "CAST(" + ref + " AS BIGINT)"
+			}
+			inner = append(inner, ref+" AS "+c)
 		}
 		switch form {
 		case readColumn:
@@ -121,8 +127,8 @@ const (
 	// readJSON: from the attributes JSON.
 	readJSON = iota
 	// readColumn: the column is the value, never bad. For a promoted column
-	// that is every value the field can hold; for severity and a span's IDs,
-	// every string (storedRead).
+	// that is every value the field can hold; for a level and a span's IDs,
+	// every one the writer makes (storedRead).
 	readColumn
 	// readPromotedJSON: the column as JSON, converted as the attribute
 	// would be: a promoted column whose type is not the field's.
@@ -151,12 +157,15 @@ var durationField = schema.Field{Path: "duration_ms", Type: schema.TFloat}
 //     resource first; it is never "", so it is read as it is when its type
 //     is the field's.
 //   - duration_ms of a span is schema.Convert's float (durationField).
-//   - severity and a span's IDs (record.SpanIDs; NormalizeSpan writes them
-//     normalized) hold the field when it is a string, and are read bare, so
-//     a filter on them reaches the scan. A value of another kind, or an ID
-//     that doesn't normalize (all zeros, as some tools write a root's
-//     parent), leaves the column, and so the field, NULL, from any source;
-//     its raw value stays in attributes.
+//   - severity_text and severity_number hold a log's level, a string and an
+//     integer: only package record writes the two fields (setLevel), and no
+//     span has either. They are read bare, so a filter on them reaches the
+//     scan; a value of another kind would be NULL.
+//   - a span's IDs (record.SpanIDs; NormalizeSpan writes them normalized)
+//     hold the field when it is a string, and are read bare too. A value of
+//     another kind, or an ID that doesn't normalize (all zeros, as some tools
+//     write a root's parent), leaves the column, and so the field, NULL, from
+//     any source; its raw value stays in attributes.
 //   - a log's message holds the field when it is a string, and is read
 //     column first (readColumnElseJSON): a JSON log may carry a number or a
 //     bool as its message, and the Logs table must show it.
@@ -180,8 +189,12 @@ func storedRead(source string, f schema.Field) (string, int) {
 		if spans && t == schema.TFloat {
 			return f.Path, readColumnOrBad
 		}
-	case "severity":
+	case "severity_text":
 		if text {
+			return f.Path, readColumn
+		}
+	case "severity_number":
+		if t == schema.TInt {
 			return f.Path, readColumn
 		}
 	case "message":
