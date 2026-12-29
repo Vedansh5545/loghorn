@@ -521,8 +521,9 @@ float64 math.
   or `isLogID` reads it from a stored column; the help and the out-of-memory
   hint send callers there, so never hand-write that list elsewhere.
 - `log.record.original` (the page's "raw") is computed (`schema.OriginalSQL`),
-  never stored or tallied (D-077). The web server's `effective` adds it to
-  the log schema; `Store.Schema` doesn't have it.
+  not stored for it (D-077). `Store.Schema` has it only when logs carry the
+  field themselves, with an inferred type; the web server's `effective`
+  always adds it to the log schema, as a string.
 - The SQL model's `logs.trace_id` and `logs.span_id` are the stored,
   normalized columns (`isLogID` in `model.go`); a log's own field of that name
   is read through `fieldSQL` in `tosql.go` (`logIDs`; keep the two lists

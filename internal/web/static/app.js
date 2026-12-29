@@ -3619,7 +3619,7 @@ function currentColumns() {
 // sharePercent is how many of the tallied records (the newest
 // fieldCountsOf matched ones) hold path, as a whole percent ("<1%" for a share under 1%); "" when the result has no counts.
 function sharePercent(path, shown) {
-  if (isOriginal(state.source, path)) return ""; // computed, so never tallied
+  if (isOriginal(state.source, path)) return ""; // computed: a tally counts only logs that carry the field
   const r = lastResult && lastResultKey === resultKey() ? lastResult : null;
   const of = r && (r.fieldCountsOf || r.matched);
   if (!r || !r.fieldCounts || !of) return "";

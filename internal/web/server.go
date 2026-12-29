@@ -434,7 +434,7 @@ func (s *server) apps(w http.ResponseWriter, r *http.Request) {
 // effective returns the effective schema of source's records within app:
 // the inferred schema (cached by the store until the data changes) with the
 // app's saved field settings applied, and for logs schema.OriginalPath, which
-// no record holds. For allApps it infers over every app and applies no saved
+// a record holds only when the log carries the field itself. For allApps it infers over every app and applies no saved
 // settings. source must already be parsed (record.ParseSource).
 func (s *server) effective(app, source string) (schema.Schema, error) {
 	inferred, err := s.o.Store.Schema(app, source)
@@ -453,7 +453,8 @@ func (s *server) effective(app, source string) (schema.Schema, error) {
 	}
 	sch := schema.Effective(withOriginal(inferred), saved)
 	// It is text whatever a log's own values or a saved type say: that is how
-	// it is read.
+	// it is read. A type saved for it also saved that type's visualizer
+	// (schema.MergeFields), which stays.
 	i := slices.IndexFunc(sch.Fields, isOriginalField)
 	f := &sch.Fields[i]
 	f.Type = schema.TString
