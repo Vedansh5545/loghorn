@@ -32,6 +32,9 @@
   the field's `⋯` and ← back. Focus and scroll stay when the list is redrawn.
 - An adaptive column is checked and italic. Unchecking it hides it, so it is not
   added again. A pinned column that none of the results hold is checked.
+- Every unchecked field's name is slightly dimmed and every checked one's is not, so
+  the shown columns stand out in a quick look down the list. Today only hidden
+  fields and those in none of the results are dimmed.
 - The last shown column's checkbox is disabled.
 - *Add / Move* leaves the panel, with its submenu.
 - The *filter by* and *group by* icons leave the panel: they changed the Query tab,
