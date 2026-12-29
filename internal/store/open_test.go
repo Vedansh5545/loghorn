@@ -373,7 +373,8 @@ func markImported(t *testing.T, dir string) {
 // upgrade, fails the open as a schema failure, with unimported text logs
 // beside it or not, and nothing is removed.
 func TestOpenRefusesOtherSchemas(t *testing.T) {
-	for _, v := range []int{duckstore.SchemaVersion + 1, duckstore.SchemaVersion - 1} {
+	// The version before SchemaVersion has a step for now (migrate_v6.go).
+	for _, v := range []int{duckstore.SchemaVersion + 1, duckstore.SchemaVersion - 2} {
 		for _, text := range []bool{true, false} {
 			t.Run(fmt.Sprintf("schema=%d,text=%v", v, text), func(t *testing.T) {
 				dir := t.TempDir()

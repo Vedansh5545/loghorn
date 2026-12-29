@@ -176,36 +176,82 @@ func (e *Engine) storedFiles(dir string) ([]storedFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []storedFile
+	files, _, err := e.fileVersions(dir, archives)
+	return files, err
+}
+
+// readArchives lists dir's archives as listArchives does, but changes
+// nothing: an interrupted commit's files are listed as they are.
+func readArchives(dir string) ([]archiveFile, error) {
+	dir = filepath.Join(dir, ArchiveDir)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	files := sortArchives(archivesIn(dir, entries))
+	markSuperseded(files)
+	return files, nil
+}
+
+// fileVersions reads the versions of archives and then of dir's DuckDB file,
+// as storedFiles returns them, and the DuckDB file's MetaTable. It changes
+// nothing.
+func (e *Engine) fileVersions(dir string, archives []archiveFile) (out []storedFile, meta map[string]string, err error) {
 	for _, a := range archives {
 		v, err := e.archiveVersion(a.path)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", a.path, errors.New(firstLine(err)))
+			return nil, nil, fmt.Errorf("%s: %w", a.path, errors.New(firstLine(err)))
 		}
 		out = append(out, storedFile{a.path, v, true})
 	}
 	path := filepath.Join(dir, FileName)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return out, nil
+		return out, nil, nil
 	}
 	if err := e.exec("ATTACH " + lit(path) + " AS " + ident(checkAlias) + " (READ_ONLY)"); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, errors.New(firstLine(err)))
+		return nil, nil, fmt.Errorf("%s: %w", path, errors.New(firstLine(err)))
 	}
 	empty, err := e.missingTable(checkAlias, recordsTable)
 	v := 0
 	if err == nil && !empty {
-		v, err = e.fileVersion(checkAlias)
+		if v, err = e.fileVersion(checkAlias); err == nil {
+			meta, err = e.readMeta(checkAlias)
+		}
 	}
 	if derr := e.exec("DETACH " + ident(checkAlias)); err == nil {
 		err = derr
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, errors.New(firstLine(err)))
+		return nil, nil, fmt.Errorf("%s: %w", path, errors.New(firstLine(err)))
 	}
 	if empty {
-		return out, nil
+		return out, nil, nil
 	}
-	return append(out, storedFile{path, v, false}), nil
+	return append(out, storedFile{path, v, false}), meta, nil
+}
+
+// readMeta is catalog's MetaTable; nil when it has none.
+func (e *Engine) readMeta(catalog string) (map[string]string, error) {
+	if missing, err := e.missingTable(catalog, MetaTable); err != nil || missing {
+		return nil, err
+	}
+	rows, err := e.wc.QueryContext(bg, "SELECT key, coalesce(value, '') FROM "+ident(catalog)+".main."+MetaTable)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	meta := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		meta[k] = v
+	}
+	return meta, rows.Err()
 }
 
 // newer returns a NewerSchemaError for the first file above target.

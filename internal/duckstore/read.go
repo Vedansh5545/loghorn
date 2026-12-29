@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 	"github.com/jimbeveridge/loghorn/internal/textformat"
@@ -367,7 +369,8 @@ func (e *Engine) scanRecords(rows *sql.Rows, test *[]bool) ([]record.Record, err
 // a zone, resolves to, so that the record equals the one first stored. A line
 // that no longer normalizes, or normalizes as another source (the input
 // config changed, or a record made by hand), keeps the row's source with no
-// fields but the run id.
+// fields but the run id. A GitHub line an earlier loghorn gave an INFO of its
+// own has no level (madeUpLevel).
 func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record {
 	var ref textformat.Reference
 	if !inherited && !t.IsZero() {
@@ -377,11 +380,24 @@ func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw
 	if !ok || r.SourceOrLog() != source {
 		r = record.Record{Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
 	}
+	if madeUpLevel(r) {
+		delete(r.Fields, "severity_text")
+		delete(r.Fields, "severity_number")
+	}
 	if _, has := r.Fields[record.RunIDField]; !has && runID != "" {
 		r.Fields[record.RunIDField] = runID
 	}
 	r.Seq, r.AppKey, r.TimeInherited, r.Time = int(id), app, inherited, t
 	return r
+}
+
+// madeUpLevel reports whether r is a job log line stored before schema 6 with
+// the "severity":"INFO" that ghjob.LogEntries then wrote into every line
+// without a marker. A line stored since says severity_text, and only when it
+// has a marker, so this can go once no record from before is kept.
+func madeUpLevel(r record.Record) bool {
+	return r.Fields["severity_text"] == "INFO" && r.Fields["labels.schema"] == ghjob.EntriesStream &&
+		bytes.Contains(r.Raw, []byte(`"severity":"INFO"`))
 }
 
 // Tallies merges the per-path tallies of source for one app ("" or "*":

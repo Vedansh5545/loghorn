@@ -104,13 +104,25 @@ func listArchives(dir string) ([]archiveFile, []commitMeta, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	for _, en := range entries {
+		if strings.HasSuffix(en.Name(), ".parquet.tmp") {
+			os.Remove(filepath.Join(dir, en.Name()))
+		}
+	}
+	files, imports, err := recoverCommits(dir, archivesIn(dir, entries))
+	if err != nil {
+		return nil, nil, err
+	}
+	files = sortArchives(files)
+	markSuperseded(files)
+	return files, imports, nil
+}
+
+// archivesIn are the archives among dir's entries, by name.
+func archivesIn(dir string, entries []os.DirEntry) []archiveFile {
 	var files []archiveFile
 	for _, en := range entries {
 		name := en.Name()
-		if strings.HasSuffix(name, ".parquet.tmp") {
-			os.Remove(filepath.Join(dir, name))
-			continue
-		}
 		first, last, tag, legacyProducer, gen, imported, ok := parseArchiveName(name)
 		if !ok {
 			continue
@@ -121,13 +133,7 @@ func listArchives(dir string) ([]archiveFile, []commitMeta, error) {
 		}
 		files = append(files, f)
 	}
-	files, imports, err := recoverCommits(dir, files)
-	if err != nil {
-		return nil, nil, err
-	}
-	files = sortArchives(files)
-	markSuperseded(files)
-	return files, imports, nil
+	return files
 }
 
 // sortArchives orders archives oldest first: by first day, last day, gen.

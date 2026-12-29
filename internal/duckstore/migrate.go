@@ -42,7 +42,7 @@ type step struct {
 // steps are the migrations Migrate runs. There is at most one, from the
 // version before SchemaVersion: a file at any older version fails the
 // migration.
-var steps []step
+var steps = []step{{from: 5, apply: renormalizeV5}}
 
 // migrator migrates the stored files to version target.
 type migrator struct {
@@ -52,9 +52,13 @@ type migrator struct {
 	// been migrated (tests), once it has been written and before it replaces
 	// the old one.
 	failAfterFiles int
+	// precheck, when set, looks at the folder before anything in it changes,
+	// an interrupted commit's files included, and stops the migration with
+	// its error.
+	precheck func(e *Engine, dir string) error
 }
 
-// migrateBatch is how many rows recordBatches reads at a time.
+// migrateBatch is the most rows recordBatches reads at a time.
 var migrateBatch = 20_000
 
 // Migrate brings the stored files in o.Dir (the DuckDB file and the Parquet
@@ -68,7 +72,7 @@ var migrateBatch = 20_000
 // new, and the next call migrates only what's left. With nothing to migrate
 // it prints and changes nothing. The caller holds the data folder's lock.
 func Migrate(in config.Input, warn func(string), o MigrateOptions) error {
-	return migrator{target: SchemaVersion, steps: steps}.run(in, warn, o)
+	return migrator{target: SchemaVersion, steps: steps, precheck: blockedV5}.run(in, warn, o)
 }
 
 func (m migrator) run(in config.Input, warn func(string), o MigrateOptions) error {
@@ -81,6 +85,11 @@ func (m migrator) run(in config.Input, warn func(string), o MigrateOptions) erro
 	defer e.closeDB()
 	if o.Now == nil {
 		o.Now = time.Now
+	}
+	if m.precheck != nil {
+		if err := m.precheck(e, o.Dir); err != nil {
+			return err
+		}
 	}
 	files, err := e.storedFiles(o.Dir)
 	if err != nil {
@@ -166,6 +175,9 @@ func (m migrator) migrateArchive(e *Engine, f storedFile, p *progress, i int) er
 	}
 	if err == nil {
 		err = e.validateRows(old, tmp, false)
+	}
+	if err == nil {
+		err = e.compareCarried(old, archiveSelect([]string{tmp}))
 	}
 	if err == nil {
 		err = syncFile(tmp)
@@ -307,6 +319,9 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	if err := e.compareRows(e.wc, old, "SELECT * FROM "+newRef, false, false); err != nil {
 		return err
 	}
+	if err := e.compareCarried(old, "SELECT * FROM "+newRef); err != nil {
+		return err
+	}
 	if err := e.checkStored("SELECT * FROM " + newRef); err != nil {
 		return err
 	}
@@ -345,7 +360,33 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	if err := e.insertTallies(e.wc, pt, tl); err != nil {
 		return err
 	}
+	// The next open rebuilds the run index (EnsureInstances).
+	if err := e.unstampInstances(migAlias); err != nil {
+		return err
+	}
 	return e.stampFile(migAlias, m.target)
+}
+
+// compareCarried fails unless the rows of queries old and new hold the same
+// values in the columns a step carries over and compareRows doesn't read.
+// DISTINCT, because a rewritten archive holds each _id once.
+func (e *Engine) compareCarried(old, new string) error {
+	sum := func(src string) (n, sum any, err error) {
+		err = e.wc.QueryRowContext(bg, "SELECT count(*), bit_xor(h) FROM (SELECT DISTINCT _id, hash(_id, epoch_ns(_time), coalesce(_time_inherited, false), _source, _app_key, coalesce(_test, false)) AS h FROM ("+src+"))").Scan(&n, &sum)
+		return n, sum, err
+	}
+	n, a, err := sum(old)
+	if err != nil {
+		return fmt.Errorf("validating, reading the source: %w", err)
+	}
+	m, b, err := sum(new)
+	if err != nil {
+		return fmt.Errorf("validating, reading the copy: %w", err)
+	}
+	if fmt.Sprint(n, a) != fmt.Sprint(m, b) {
+		return errors.New("the rows' _time, _time_inherited, _source, _app_key or _test differ from their source's")
+	}
+	return nil
 }
 
 // jsonBatch is how many rows of query src a statement that parses
@@ -408,12 +449,16 @@ func idRanges(bounds []int64) []string {
 
 // recordBatches reads the rows of oldRows (with today's _id, _time,
 // _time_inherited, _app_key, _source, _raw, attributes and _test columns) in
-// batches of migrateBatch, by _id, rebuilds their records (Rebuild) and calls
+// batches of jsonBatch rows, by _id, rebuilds their records (Rebuild) and calls
 // f with each batch, test[i] being recs[i]'s stored _test (NULL is false, as
 // the app view reads it). It reads on the writer's connection, so it sees the
 // writer's open transaction, and closes each batch's rows before f runs.
 func (e *Engine) recordBatches(oldRows string, f func(recs []record.Record, test []bool) error) error {
-	bounds, err := e.idBounds(oldRows, migrateBatch)
+	n, err := e.jsonBatch(oldRows)
+	if err != nil {
+		return err
+	}
+	bounds, err := e.idBounds(oldRows, n)
 	if err != nil {
 		return err
 	}
