@@ -112,8 +112,8 @@ says raw can only be a column or a filter. The page doesn't offer it there.
 
 - `duckstore.relation` gives the field its value from `_text`, by the rule
   above. A query that doesn't name the field gets the same SQL as today.
-- Samples builds its cells in Go from the rebuilt record, while the filter and
-  Live read SQL. A parity test holds the two equal, over: plain, glog, logfmt
+- Samples reads the value for its page of rows with the same SQL expression as
+  the filter and Live. A parity test holds them equal, over: plain, glog, logfmt
   and Java lines, a stack trace, JSON, OTLP, YAML, a line that starts with `{`
   but isn't JSON, invalid UTF-8, and a log with its own `log.record.original`.
 - The page's field pickers list it for logs. It has no tally, so it must stay
