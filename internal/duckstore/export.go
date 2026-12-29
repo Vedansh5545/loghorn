@@ -41,6 +41,8 @@ const exportZstdLevel = 9
 // and range sizes, roughly halves for rows like today's, where _raw and
 // attributes hold the same text; compareRows and dedup's callers hash _raw
 // too. Re-measure memory and time on a wide day before changing the sizes.
+// Removing _raw would also take away the raw column and filter of logs
+// (schema.OriginalSQL) and Search.
 const exportRowOverhead = 256
 
 // exportParquet writes the rows of src (the tables' columns), one per _id,

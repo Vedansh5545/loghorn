@@ -444,7 +444,16 @@ func (x *sqlRun) samples(res *Result) error {
 		}
 	}
 	where := whereAll(conds)
-	rows, err := x.query("SELECT _id, _time, _time_inherited, _app_key, _source, _raw, "+runID+
+	// The line as emitted (schema.OriginalSQL), when asked for, is read for
+	// the page's rows too: Rebuild can't give it. A query that doesn't name
+	// it has no column for it.
+	var line sql.NullString
+	original, lineDest := "", []any(nil)
+	named := slices.Contains(x.q.Columns, schema.OriginalPath) || slices.Contains(x.q.Keep, schema.OriginalPath)
+	if named && schema.IsOriginal(orSource(x.q.Source, x.s.Source), schema.OriginalPath) {
+		original, lineDest = ", "+schema.OriginalSQL("_text", "attributes"), []any{&line}
+	}
+	rows, err := x.query("SELECT _id, _time, _time_inherited, _app_key, _source, _raw, "+runID+original+
 		" FROM (SELECT * FROM m"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?) ORDER BY "+order, append(args, limit, off))
 	if err != nil {
 		return err
@@ -457,10 +466,13 @@ func (x *sqlRun) samples(res *Result) error {
 		var inh sql.NullBool
 		var app, src, raw string
 		var run sql.NullString
-		if err := rows.Scan(&id, &tm, &inh, &app, &src, &raw, &run); err != nil {
+		if err := rows.Scan(append([]any{&id, &tm, &inh, &app, &src, &raw, &run}, lineDest...)...); err != nil {
 			return err
 		}
 		r := x.b.Rebuild(id, tm.Time, inh.Bool, app, src, raw, run.String)
+		if line.Valid {
+			r.Fields[schema.OriginalPath] = line.String
+		}
 		page = append(page, &r)
 	}
 	if err := rows.Err(); err != nil {

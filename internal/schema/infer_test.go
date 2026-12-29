@@ -364,3 +364,23 @@ func TestFillRankingOrderMatchesDefault(t *testing.T) {
 		}
 	}
 }
+
+// TestOriginalNeverAutomatic: a log's line as emitted is a column only when
+// asked for, however many logs carry the field themselves.
+func TestOriginalNeverAutomatic(t *testing.T) {
+	fs := []Field{
+		{Path: "message", Type: TString, Count: 10},
+		{Path: OriginalPath, Type: TString, Count: 100},
+	}
+	for _, src := range []string{"", "log"} {
+		if got := DefaultColumns(src, fs); slices.Contains(got, OriginalPath) {
+			t.Errorf("%q: default columns %v", src, got)
+		}
+		if got := fillPaths(FillRanking(src, fs, 10)); slices.Contains(got, OriginalPath) {
+			t.Errorf("%q: fill %v", src, got)
+		}
+	}
+	if got := DefaultColumns("otel", fs); !slices.Contains(got, OriginalPath) {
+		t.Errorf("otel: %v", got)
+	}
+}

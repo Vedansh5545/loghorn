@@ -8,7 +8,7 @@ import { carryValues, filterWords, opLabel, takesMany, withPending } from "./fil
 import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, liveFrom, liveStart, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
+import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, isOriginal, ORIGINAL, pickedPath, liveFrom, liveStart, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
 import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
 import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, olderRequest, orderChoices, shownRequest as shownRowsRequest } from "./reading.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
@@ -839,7 +839,7 @@ function syncShown() {
   $("live").hidden = !live;
   $("results").hidden = own || live || none;
   $("results-head").hidden = own || (none && !live);
-  $("search").placeholder = live ? "search visible columns" : "text in any field; Enter to run";
+  $("search").placeholder = live ? "search visible columns" : "search the full text of every " + (state.source === "otel" ? "span" : "log") + " in range; Enter to run";
 }
 
 // syncView shows the current view in the View select and only the sidebar
@@ -3124,7 +3124,7 @@ function toggleAdaptive() {
 function unshownFields() {
   const shown = new Set(currentColumns());
   return schemaFields()
-    .filter((f) => !f.hidden && !shown.has(f.path))
+    .filter((f) => !f.hidden && !shown.has(f.path) && !isOriginal(state.source, f.path))
     .map((f) => f.path)
     .sort();
 }
@@ -3619,6 +3619,7 @@ function currentColumns() {
 // sharePercent is how many of the tallied records (the newest
 // fieldCountsOf matched ones) hold path, as a whole percent ("<1%" for a share under 1%); "" when the result has no counts.
 function sharePercent(path, shown) {
+  if (isOriginal(state.source, path)) return ""; // computed: a tally counts only logs that carry the field
   const r = lastResult && lastResultKey === resultKey() ? lastResult : null;
   const of = r && (r.fieldCountsOf || r.matched);
   if (!r || !r.fieldCounts || !of) return "";
@@ -3645,8 +3646,8 @@ function fieldMark(path, cols) {
 // renderColumnNames draws the Columns tab's field list: every field by
 // path, A to Z, marked pinned / adaptive / hidden, with its share of the
 // matches; the fields no match holds (0%) come last, under their own
-// heading. The filter box narrows it to the paths holding its text. A shown
-// field opens its menu; any other is added as a pin.
+// heading. The filter box narrows it to the paths or labels holding its
+// text. A shown field opens its menu; any other is added as a pin.
 function renderColumnNames() {
   const box = $("colnames");
   box.replaceChildren();
@@ -3655,7 +3656,8 @@ function renderColumnNames() {
   for (const f of schemaFields()) paths.add(f.path);
   if (!inLive()) for (const p of state.columns.concat(state.hide)) paths.add(p);
   const want = $("col-filter").value.trim().toLowerCase();
-  const sorted = Array.from(paths).filter((p) => !want || p.toLowerCase().includes(want)).sort();
+  const label = (p) => ((fieldByPath(p) || {}).label || "").toLowerCase();
+  const sorted = Array.from(paths).filter((p) => !want || p.toLowerCase().includes(want) || label(p).includes(want)).sort();
   const absent = (p) => sharePercent(p, cols.some((c) => c.path === p)) === "0%";
   const held = sorted.filter((p) => !absent(p));
   const none = sorted.filter(absent);
@@ -3677,7 +3679,10 @@ function columnName(path, cols) {
   b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to show it as a column");
   b.setAttribute("aria-label", path + (tip ? ", " + tip : "") + (sharePercent(path, !!c) ? ", " + sharePercent(path, !!c) + " of records" : ""));
   b.append(el("span", "col-mark", mark === "pin" ? "●" : mark === "auto" ? "○" : mark === "hid" ? "–" : ""));
-  b.append(el("span", "col-path", path));
+  const name = el("span", "col-path", path);
+  const f = fieldByPath(path);
+  if (f && f.label) name.append(el("span", "flabel", " " + f.label));
+  b.append(name);
   b.append(el("span", "col-pct", sharePercent(path, !!c)));
   if (c) {
     b.setAttribute("aria-haspopup", "true");
@@ -3719,14 +3724,14 @@ function closeFieldMenu() {
   fieldMenuEl().hidden = true;
 }
 
-// drawFieldMenu lists the fields whose path or label holds the typed text,
-// placed under the picker.
+// drawFieldMenu lists the fields the picker offers whose path or label holds
+// the typed text, placed under the picker.
 function drawFieldMenu() {
   const m = fieldMenuEl();
   if (!fieldMenu) return;
   const { input } = fieldMenu;
   const q = input.value.trim().toLowerCase();
-  const items = schemaFields().filter((f) => !q || f.path.toLowerCase().includes(q) || (f.label || "").toLowerCase().includes(q));
+  const items = schemaFields().filter(fieldMenu.offer).filter((f) => !q || f.path.toLowerCase().includes(q) || (f.label || "").toLowerCase().includes(q));
   fieldMenu.items = items;
   fieldMenu.active = Math.min(fieldMenu.active, items.length - 1);
   if (!items.length) {
@@ -3756,9 +3761,10 @@ function pickFromFieldMenu(path) {
 }
 
 // fieldPicker returns a text input offering the schema's field paths. onPick
-// gets the trimmed path when the user commits one (change, or choosing from
-// the menu), and "" when the input is cleared.
-function fieldPicker(path, onPick) {
+// gets the path when the user commits one (change, or choosing from the
+// menu), and "" when the input is cleared. A typed name resolves as
+// pickedPath says. offer narrows the fields the menu lists.
+function fieldPicker(path, onPick, offer = () => true) {
   const input = el("input", "field-pick");
   input.type = "text";
   input.placeholder = "field";
@@ -3767,13 +3773,14 @@ function fieldPicker(path, onPick) {
   input.value = path;
   let last = path;
   const fire = () => {
-    const v = input.value.trim();
+    const v = pickedPath(input.value.trim(), schemaFields());
+    input.value = v;
     if (v === last) return;
     last = v;
     onPick(v);
   };
   const open = () => {
-    fieldMenu = { input, commit: fire, items: [], active: -1 };
+    fieldMenu = { input, commit: fire, offer, items: [], active: -1 };
     drawFieldMenu();
   };
   const mine = () => fieldMenu && fieldMenu.input === input;
@@ -4440,14 +4447,14 @@ function drawGroupBy() {
     tags.append(tag);
   });
   const pick = fieldPicker("", (p) => {
-    if (p && fieldByPath(p) && !state.groupBy.includes(p)) {
+    if (p && fieldByPath(p) && !state.groupBy.includes(p) && !isOriginal(state.source, p)) {
       state.groupBy.push(p);
       drawGroupBy();
       markPending();
       return;
     }
     drawGroupBy();
-  });
+  }, (f) => !isOriginal(state.source, f.path));
   pick.placeholder = "add a field";
   pick.setAttribute("aria-label", "group by field");
   box.append(tags, pick);
@@ -4602,9 +4609,11 @@ function drawSort() {
     o.title = path;
     parent.append(o);
   };
-  const first = shown.includes(s.field) ? shown : [s.field, ...shown];
+  // No order by raw; it is listed only when a URL already sorts by it.
+  const offered = (p) => p === s.field || !isOriginal(state.source, p);
+  const first = (shown.includes(s.field) ? shown : [s.field, ...shown]).filter(offered);
   for (const p of first) add(sel, p);
-  const rest = schemaFields().map((f) => f.path).filter((p) => !first.includes(p)).sort();
+  const rest = schemaFields().map((f) => f.path).filter((p) => !first.includes(p) && offered(p)).sort();
   if (rest.length) {
     const g = el("optgroup");
     g.label = "other fields";
@@ -4850,7 +4859,9 @@ function columnIcons(path, shown) {
   if (!groupedList()) {
     add(icon("filter"), f ? "filter by this column" : "not a field of these records", !f, () => filterByColumn(path));
     const grouped = state.groupBy.includes(path);
-    add(icon("group"), !f ? "not a field of these records" : grouped ? "already grouped by this column" : "group by this column", !f || grouped, () => groupByColumn(path));
+    if (!isOriginal(state.source, path)) {
+      add(icon("group"), !f ? "not a field of these records" : grouped ? "already grouped by this column" : "group by this column", !f || grouped, () => groupByColumn(path));
+    }
   }
   const th = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"]');
   const temp = !inLive() && !!(th && th.dataset.temp);
@@ -5095,7 +5106,7 @@ function drawColumnMenu(draft) {
   menu.append(menuRow("label", fmt(label)));
   menu.append(el("hr"));
   // Live's order is the lines' arrival.
-  for (const [text, d] of inLive() ? [] : [["Sort ascending", false], ["Sort descending", true]]) {
+  for (const [text, d] of inLive() || isOriginal(state.source, path) ? [] : [["Sort ascending", false], ["Sort descending", true]]) {
     const on = sortedBy(path, d);
     const b = menuButton((on ? "✓ " : "") + text, () => sortBy(path, d));
     b.setAttribute("role", "menuitemcheckbox");
@@ -5126,6 +5137,7 @@ function sortedBy(path, desc) {
 // to the oldest ones.
 function sortArrows(path) {
   const box = el("span", "col-sort");
+  if (isOriginal(state.source, path)) return box; // no order by raw
   const reading = isReading(state.view, state.source, state.sort);
   for (const d of [false, true]) {
     const b = el("button", "sort-btn", d ? "▼" : "▲");

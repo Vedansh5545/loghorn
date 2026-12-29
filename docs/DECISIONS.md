@@ -1440,3 +1440,19 @@ or has not yet answered.
   "none of them" can't be said with alternatives); removing alternatives from the
   engine too (the four built-ins would have to be split or match less).
 - **Spec:** [several values in a filter row](superpowers/specs/2026-12-29-filter-values-design.md).
+
+## D-077 A log's original line is read from `_raw`, not stored again
+
+- **Date:** 2026-12-29 · **Status:** Accepted · **Decided by:** the user (that it is a
+  column and a filter, and that a slow filter is accepted), Claude (the rest)
+- **Decision:** `log.record.original`, labelled "raw", is computed when a query names
+  it, from the stored line (`_raw`) and the attributes. It is not stored, tallied or
+  indexed. It can be a column or a filter; grouping, sorting and metrics refuse it.
+- **Why:** logs already stored have it at once, with no migration, and it takes no
+  space.
+- **Cost:** it relies on `_raw` being kept. A filter on it reads the line of every log
+  it looks at, so it is slow on a large store, by choice: it has no speed target.
+- **Rejected:** storing it as a field when the line is recorded (each text line kept
+  twice, and existing logs need a migration); a column without the filter (Live could
+  not find raw text in a large log).
+- **Spec:** [a raw column and filter](superpowers/specs/2026-12-29-raw-log-column-design.md).

@@ -417,7 +417,7 @@ func sqlName(x string) string {
 // modelColumnsOf is the fields of t that get a column, in column order: the
 // fixed fields first, in FixedFields order, then the others as t lists them.
 // A log's trace_id and span_id are strings whatever type their fields have
-// (isLogID).
+// (isLogID), and so is its log.record.original (schema.IsOriginal).
 func modelColumnsOf(t ModelTable) []schema.Field {
 	// DuckDB names are case-insensitive: of fields whose names differ only
 	// in case, the one with the most values gets the column.
@@ -467,6 +467,10 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 	}
 	for _, f := range t.Fields {
 		if b, ok := best[strings.ToLower(f.Path)]; ok && b.Path == f.Path && !slices.ContainsFunc(FixedFields, func(x schema.Field) bool { return x.Path == f.Path }) {
+			// relation reads it as text, whatever its own values look like.
+			if schema.IsOriginal(t.Source, f.Path) {
+				f.Type = schema.TString
+			}
 			rest = append(rest, f)
 		}
 	}
