@@ -34,7 +34,8 @@ let away = false; // paused, and the end went out of view
 //   fillRecordDetail(container, id): the record's detail; resolves to its answer
 //   openView(view, values, opts)
 //   column(path): { path, type, visualizer, label }; heading(column, names)
-//   widths(): the saved widths by path; saveWidth(path, px): 0 for none
+//   widths(): the tab's widths by path; saveWidth(path, px): 0 for none, and
+//     lays the list out again
 //   openMenu(path, anchor), menuOpen(): the column menu
 //   addColumn(path)
 //   noun(): what the lines are ("spans")
@@ -295,7 +296,6 @@ function grip(th, path, i) {
       document.body.classList.remove("resizing");
       if (width === from) return;
       d.saveWidth(path, width);
-      layoutLive();
     }, { once: true });
   });
   return g;

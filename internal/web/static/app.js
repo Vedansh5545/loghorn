@@ -14,7 +14,8 @@ import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, olderRequest, orderCh
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
 import { hideLive, initLive, keepLive, layoutLive, liveEvents, liveValues, reformatLive, searchLive, setLiveColumns, showLive, stepLive } from "./live.js";
-import { KEYS, lastPlace, memory } from "./lastused.js";
+import { KEYS, lastPlace, memory, opened } from "./lastused.js";
+import { tabWidths } from "./widths.js";
 import { isBranchPath } from "./branches.js";
 import { placeUnder } from "./branchrow.js";
 import { adoptDefault, adoptEnv, applyBranchPick, appliedBranch, branchCarried, branchSettled, clearBranch, currentBranch, emptyText, focus, focusFromPage, focusJSON, focusKey, focusParts, fullTitle, hasFocus, initFocus, loadBranches, loadEnvs, pickBranch, rememberEnv, renderBranches, renderEnvs, setFocusFromURL, shortLocal, shownBranch, syncBranchRow, useFocusFor } from "./focus.js";
@@ -2907,10 +2908,11 @@ function headerCell(c, names) {
 }
 
 // ---- column widths ----
-// A dragged width is saved in the field settings (field width; 0 = natural).
-// Table-view metric columns are not schema fields: their widths last until
-// another favorite, mode or app.
+// A dragged width lasts as long as the browser tab, by source and path
+// (widths.js). Table-view metric columns are not fields: their widths last
+// until another favorite, mode or app.
 
+const widths = tabWidths(opened("sessionStorage"));
 let tempWidths = {};
 
 function resizeGrip(th) {
@@ -2922,17 +2924,22 @@ function resizeGrip(th) {
     if (th.dataset.temp) {
       delete tempWidths[path];
       applyWidths();
-    } else if ((fieldByPath(path) || {}).width) {
-      saveFieldFormat(path, { width: 0 });
+    } else {
+      saveWidth(path, 0);
     }
   });
   return grip;
 }
 
 function savedWidths() {
-  const w = {};
-  for (const f of schemaFields()) if (f.width > 0) w[f.path] = f.width;
-  return Object.assign(w, tempWidths);
+  return Object.assign(widths.all(state.source), tempWidths);
+}
+
+// saveWidth keeps path's width (0 = natural) for this tab and lays the rows
+// out again.
+function saveWidth(path, px) {
+  widths.set(state.source, path, px);
+  holdPlace(applyWidths);
 }
 
 // applyWraps marks the cells of columns set to wrap; the others crop. It
@@ -3070,7 +3077,7 @@ function startResize(e, th) {
     } else if (th.dataset.temp) {
       tempWidths[path] = width;
     } else {
-      saveFieldFormat(path, { width });
+      saveWidth(path, width);
     }
   };
   grip.addEventListener("pointermove", move);
@@ -4853,7 +4860,7 @@ function columnIcons(path, shown) {
   }
   const th = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"]');
   const temp = !inLive() && !!(th && th.dataset.temp);
-  const sized = temp ? path in tempWidths : !!(f && f.width);
+  const sized = Object.hasOwn(temp ? tempWidths : widths.all(state.source), path);
   const fit = inLive() ? ["default width", "the width is the default"] : ["fit width to content", "width already fits its content"];
   add(icon("fit"), fit[sized ? 0 : 1], !sized, () => {
     fitColumn(path, temp);
@@ -4871,8 +4878,8 @@ function fitColumn(path, temp) {
   if (temp) {
     delete tempWidths[path];
     applyWidths();
-  } else if ((fieldByPath(path) || {}).width) {
-    saveFieldFormat(path, { width: 0 });
+  } else {
+    saveWidth(path, 0);
   }
 }
 
@@ -5225,7 +5232,7 @@ function wireColumns() {
 
 let formatSaves = Promise.resolve();
 
-// saveFieldFormat merges patch (visualizer, unit, label, width, type) into
+// saveFieldFormat merges patch (visualizer, unit, label, wrap, type) into
 // path's field of the mode's effective schema and saves that field, for every
 // app. Saves run one after another, each from the schema the previous one
 // reloaded, so none loses another's edit.
@@ -5233,7 +5240,7 @@ async function saveFieldFormat(path, patch) {
   const source = state.source;
   const loaded = () => schemaData && schemaData.schema && (schemaData.schema.source || "log") === source;
   if (!loaded()) return;
-  if (!fieldByPath(path) && Object.keys(patch).length === 1 && (patch.width === 0 || patch.wrap === false)) return;
+  if (!fieldByPath(path) && Object.keys(patch).length === 1 && patch.wrap === false) return;
   // Apply locally first so the page shows the change before the reload, and
   // again when the save runs: an earlier save's reload replaces schemaData.
   const apply = () => {
@@ -5257,11 +5264,8 @@ async function saveFieldFormat(path, patch) {
     return { fields: [fb] };
   };
   const made = bodyOf();
-  // Headers and cells are formatted by the server, so a visual change shows
-  // once the save lands; a width shows now. Wrap is visual: it changes how
-  // much of each value a cell shows.
-  const visual = Object.keys(patch).some((k) => k !== "width");
-  if (!visual) holdPlace(applyWidths);
+  // Headers and cells are formatted by the server, so a change shows once the
+  // save lands.
   const app = state.app;
   const current = () => state.app === app && state.source === source;
   const run = async () => {
@@ -5279,17 +5283,15 @@ async function saveFieldFormat(path, patch) {
       const fresh = await api("GET", schemaURL(source));
       if (seq !== schemaSeq || state.app !== shown || state.source !== source) return;
       schemaData = fresh;
-      if (visual && inLive()) {
+      if (inLive()) {
         rebuildExplore();
         // A label is only in the headings.
         if (Object.keys(patch).every((k) => k === "label")) layoutLive();
         else reformatLive(path);
         drawLiveColumns();
-      } else if (visual) {
+      } else {
         rebuildExplore();
         runQuery();
-      } else {
-        holdPlace(applyWidths);
       }
     } catch (err) {
       showError("saving the schema: " + (err.detail || err.message));
@@ -5303,8 +5305,7 @@ async function saveFieldFormat(path, patch) {
 function schemaFieldBody(f) {
   return {
     path: f.path, type: f.type, unit: UNIT_TYPES.has(f.type) ? f.unit || "" : "",
-    visualizer: f.visualizer, label: f.label || "", hidden: !!f.hidden, width: f.width || 0,
-    wrap: !!f.wrap,
+    visualizer: f.visualizer, label: f.label || "", hidden: !!f.hidden, wrap: !!f.wrap,
   };
 }
 
@@ -5953,7 +5954,7 @@ async function init() {
     },
     heading: colName,
     widths: savedWidths,
-    saveWidth: (path, width) => saveFieldFormat(path, { width }),
+    saveWidth,
     menuOpen: () => menuPath !== "",
   });
   initFocus({

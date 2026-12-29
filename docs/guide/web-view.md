@@ -40,8 +40,8 @@ its own row and the other filters keep working). Three modes share it:
   first), and Move to start. The trash icon in a header hides the column.
   *A→Z* orders the columns by the last part of their path (`status` for
   `httpRequest.status`); *restore defaults* brings back the default
-  columns. Drag a header's edge to set its width, which is saved in the
-  schema too; double-click the edge to return to the natural width.
+  columns. Drag a header's edge to set its width, which lasts for the
+  browser tab; double-click the edge to return to the natural width.
   See [The order of the rows](#the-order-of-the-rows).
 - **Table** — one row per group. *Group by* takes one or more fields (records
   with an empty or bad value group as `(empty)`); *Metrics* always includes
@@ -102,7 +102,7 @@ range, sort or limit.
   use a filter.
 - **Columns.** Live has its own list of columns. Add one under *Columns* or from an
   opened line's fields; the lines already held get its values too. Drag a heading's edge
-  to set the width.
+  to set the width, for the browser tab.
 - **What is held.** The page holds the newest 50,000 lines, or fewer when their text
   comes to 100 MB; the oldest go first. If more than 50,000 arrive while you are
   paused, resuming goes to the newest and a row says that lines were skipped: open
@@ -175,7 +175,7 @@ built-in, or deletes your own. A favorite is global or belongs to one app.
 Favorites and field settings are saved as TOML in `~/.config/loghorn/`
 (`$XDG_CONFIG_HOME/loghorn/` when that is set). A favorite belongs to one
 service, in `services/<service>/queries.toml`, or is global, in `queries.toml`.
-Field settings (types, display and column widths) are global: `fields-log.toml`
+Field settings (types and display) are global: `fields-log.toml`
 for log fields and `fields-otel.toml` for span fields. A field setting applies
 to a column name in every service, and can be changed with one service shown or
 under *All* services.
