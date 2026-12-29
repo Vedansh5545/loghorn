@@ -14,7 +14,7 @@ const WHOLE = /^U?(TINY|SMALL|BIG|HUGE)INT$|^U?INTEGER$/;
 const FRACTION = /^(DOUBLE|FLOAT|DECIMAL(\(.*\))?)$/;
 const TEXT = /^(VARCHAR|BOOLEAN|UUID|ENUM(\(.*\))?)$/;
 
-const isTime = (c) => TIME.test(c.type);
+export const isTime = (c) => TIME.test(c.type);
 const isNumber = (c) => WHOLE.test(c.type) || FRACTION.test(c.type);
 const isText = (c) => TEXT.test(c.type);
 
@@ -52,6 +52,14 @@ export function defaultChart(type, columns) {
   const y = first(isNumber, [x]);
   const series = type === "line" ? first(isText) : "";
   return { type, x, y: y ? [y] : [], ...(series ? { series } : {}) };
+}
+
+// chartOfType is the chart that picking type starts with after old, whose
+// range it keeps if it has a time axis.
+export function chartOfType(type, columns, old) {
+  const c = defaultChart(type, columns);
+  if (!c || type === "bar" || !old) return c;
+  return { ...c, ...(old.from ? { from: old.from } : {}), ...(old.to ? { to: old.to } : {}) };
 }
 
 // chartIsBlank: chart names no column at all, as one picked before the query

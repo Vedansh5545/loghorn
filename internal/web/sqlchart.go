@@ -32,6 +32,10 @@ type chartSpec struct {
 	Label  string   `json:"label,omitempty"`
 	Start  string   `json:"start,omitempty"`
 	End    string   `json:"end,omitempty"`
+	// Of a line over time and a timeline: the range that the query read, which
+	// the axis covers. Without it silence at either end doesn't show.
+	From string `json:"from,omitempty"`
+	To   string `json:"to,omitempty"`
 }
 
 // sqlChart is a chart ready to draw. A time is milliseconds since 1970.
@@ -47,7 +51,8 @@ type sqlChart struct {
 	Joined bool `json:"joined"`
 	// Zoneless times (DATE, TIMESTAMP) are written as if in UTC: show them so.
 	Zoneless bool `json:"zoneless,omitempty"`
-	// Of a timeline: its rows by start, and the span of time that they cover.
+	// Of a timeline: its rows by start, and the span of time drawn: the range
+	// asked for, and any row outside it.
 	Rows []chartRow `json:"rows,omitempty"`
 	From float64    `json:"from"`
 	To   float64    `json:"to"`
@@ -99,7 +104,65 @@ func (c chartSpec) check() error {
 	default:
 		return errors.New("the chart's type must be " + chartTypesInText)
 	}
+	if c.Type == "bar" && (c.From != "" || c.To != "") {
+		return errors.New("a bar chart takes no from and to: it has no time axis")
+	}
+	return c.checkRange()
+}
+
+// checkRange refuses a From or To that is no time, or that are in the wrong
+// order. Whether they need a zone is the time column's to say (timeRange).
+func (c chartSpec) checkRange() error {
+	var at [2]float64
+	for i, b := range []struct{ name, text string }{{"from", c.From}, {"to", c.To}} {
+		if b.text == "" {
+			continue
+		}
+		t, _, ok := rangeTime(b.text)
+		if !ok {
+			return fmt.Errorf("the chart's %s must be a time such as 2026-01-31T14:00:00Z, not %q", b.name, b.text)
+		}
+		at[i] = t
+	}
+	if c.From != "" && c.To != "" && at[0] >= at[1] {
+		return errors.New("the chart's from must be before its to")
+	}
 	return nil
+}
+
+// rangeTime reads a From or To, with a T or, as SQL writes it, a space before
+// the clock; zoned is whether it names a zone.
+func rangeTime(s string) (at float64, zoned, ok bool) {
+	s = strings.Replace(s, " ", "T", 1)
+	at, ok = place(s, kindTime)
+	_, err := time.Parse(time.RFC3339Nano, s)
+	return at, err == nil, ok
+}
+
+// noRangeNote tells what a chart over time can't show without its range.
+const noRangeNote = "silence before the first time or after the last doesn't show: give the chart from and to, the range that the query reads"
+
+// timeRange is the range asked for, for the time column name of DuckDB type
+// typ: an infinity where there is none.
+func (c chartSpec) timeRange(name, typ string) (from, to float64, err error) {
+	from, to = math.Inf(-1), math.Inf(1)
+	for _, b := range []struct {
+		text string
+		at   *float64
+	}{{c.From, &from}, {c.To, &to}} {
+		if b.text == "" {
+			continue
+		}
+		at, zoned, _ := rangeTime(b.text) // check has refused what isn't a time
+		if zoned == isZoneless(typ) {
+			if zoned {
+				return 0, 0, fmt.Errorf("the column %q is %s, without a time zone: write from and to without one", name, typ)
+			}
+			return 0, 0, fmt.Errorf("the column %q has a time zone: write from and to with one, as 2026-01-31T14:00:00Z", name)
+		}
+		*b.at = at
+	}
+	return from, to, nil
 }
 
 // The kinds of column a chart tells apart.
@@ -237,6 +300,14 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 	case c.Type == "bar" && kind != kindText && !isWhole(typ):
 		return nil, nil, fmt.Errorf("the column %q is %s: a bar chart needs a text or a whole number as x", c.X, typ)
 	}
+	from, to := math.Inf(-1), math.Inf(1)
+	if kind == kindTime {
+		if from, to, err = c.timeRange(c.X, typ); err != nil {
+			return nil, nil, err
+		}
+	} else if c.From != "" || c.To != "" {
+		return nil, nil, fmt.Errorf("the column %q is %s, not a time: a chart over it takes no from and to", c.X, typ)
+	}
 	var ys []int
 	for _, name := range c.Y {
 		i, err := r.number(name)
@@ -336,6 +407,8 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 		})
 	}
 	gaps := map[int]float64{} // a place in order -> a bucket missing before it
+	// The ends of the range, where the axis must reach past the points.
+	var lead, tail *float64
 	if c.Type == "line" && kind == kindTime {
 		times := make([]float64, len(order))
 		for i, p := range order {
@@ -354,6 +427,25 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 			// what was taken for the step.
 			notes = append(notes, fmt.Sprintf("the line joins points %s apart, the smallest step in %q, and breaks at a longer one", stepText(step), c.X))
 		}
+		if len(times) < 3 || !out.Joined {
+			step = 0 // unknown
+		}
+		first, last := times[0], times[len(times)-1]
+		if !math.IsInf(from, 0) && missesBucket(first-step-from, step) {
+			lead = &from
+			if step > 0 {
+				notes = append(notes, fmt.Sprintf("the chart's range begins earlier: the result has nothing before the first %q", c.X))
+			}
+		}
+		if !math.IsInf(to, 0) && missesBucket(to-last-2*step, step) {
+			tail = &to
+			if step > 0 {
+				notes = append(notes, fmt.Sprintf("the chart's range goes on: the result has nothing after the last %q", c.X))
+			}
+		}
+		if c.From == "" || c.To == "" {
+			notes = append(notes, noRangeNote)
+		}
 	}
 	out.Series = make([]chartSeries, n)
 	for i := range out.Series {
@@ -366,19 +458,38 @@ func (r chartResult) plot(c chartSpec, truncated bool) (*sqlChart, []string, err
 		}
 		out.Series[i].Label = label
 	}
+	empty := func(at float64) {
+		out.X = append(out.X, at)
+		for j := range out.Series {
+			out.Series[j].Values = append(out.Series[j].Values, nil)
+		}
+	}
+	if lead != nil {
+		empty(*lead)
+	}
 	for i, p := range order {
 		if at, ok := gaps[i]; ok {
-			out.X = append(out.X, at)
-			for j := range out.Series {
-				out.Series[j].Values = append(out.Series[j].Values, nil)
-			}
+			empty(at)
 		}
 		out.X = append(out.X, p.x)
 		for j := range out.Series {
 			out.Series[j].Values = append(out.Series[j].Values, p.values[j])
 		}
 	}
+	if tail != nil {
+		empty(*tail)
+	}
 	return out, notes, nil
+}
+
+// missesBucket reports whether a whole bucket of step lies between the points
+// and an end of the range, room being what is left beside that bucket. A step
+// of 0 is one that isn't known: any room then counts.
+func missesBucket(room, step float64) bool {
+	if step == 0 {
+		return room > 0
+	}
+	return room >= -step/20 // days and months vary in length
 }
 
 const (
@@ -455,6 +566,10 @@ func (r chartResult) timeline(c chartSpec, truncated bool) (*sqlChart, []string,
 	if err != nil {
 		return nil, nil, err
 	}
+	from, to, err := c.timeRange(c.Start, r.cols[ai].Type)
+	if err != nil {
+		return nil, nil, err
+	}
 	bi := -1
 	if c.End != "" {
 		if bi, err = r.time(c.End); err != nil {
@@ -523,6 +638,15 @@ func (r chartResult) timeline(c chartSpec, truncated bool) (*sqlChart, []string,
 		if cr.End != nil {
 			out.To = max(out.To, *cr.End)
 		}
+	}
+	if !math.IsInf(from, 0) {
+		out.From = min(out.From, from)
+	}
+	if !math.IsInf(to, 0) {
+		out.To = max(out.To, to)
+	}
+	if c.From == "" || c.To == "" {
+		notes = append(notes, noRangeNote)
 	}
 	return out, notes, nil
 }

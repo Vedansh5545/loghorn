@@ -146,10 +146,10 @@ export function sectionScales(sections, mode) {
 export function chartFromQ(raw) {
   if (!raw || typeof raw !== "object") return null;
   const names = (keys) => Object.fromEntries(keys.filter((k) => typeof raw[k] === "string" && raw[k]).map((k) => [k, raw[k]]));
-  if (raw.type === "timeline") return { type: raw.type, ...names(["label", "start", "end"]) };
+  if (raw.type === "timeline") return { type: raw.type, ...names(["label", "start", "end", "from", "to"]) };
   if (raw.type !== "line" && raw.type !== "bar") return null;
   const y = Array.isArray(raw.y) ? raw.y.filter((v, i, all) => typeof v === "string" && v && all.indexOf(v) === i) : [];
-  return { type: raw.type, ...names(["x"]), y, ...names(["series"]) };
+  return { type: raw.type, ...names(["x"]), y, ...names(["series", ...(raw.type === "line" ? ["from", "to"] : [])]) };
 }
 
 // sqlFromQ reads q.sql, the SQL view's query, { text, title, base } and its

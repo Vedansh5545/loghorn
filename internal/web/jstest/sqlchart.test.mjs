@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { chartFromQ, sqlFromQ } from "../static/viewstate.js";
 import { lineRuns, numberTicks, xTicks } from "../static/graph.js";
-import { barSpan, chartIsBlank, columnChoices, defaultChart, formatLength, formatNumber, zoneNote } from "../static/sqlchart.js";
+import { barSpan, chartIsBlank, chartOfType, columnChoices, defaultChart, formatLength, formatNumber, zoneNote } from "../static/sqlchart.js";
 
 const cols = [["minute", "TIMESTAMPTZ"], ["svc", "VARCHAR"], ["n", "BIGINT"], ["p95", "DOUBLE"], ["ended", "TIMESTAMPTZ"], ["tags", "VARCHAR[]"]]
   .map(([name, type]) => ({ name, type }));
@@ -11,6 +11,10 @@ test("chartFromQ keeps only what the type takes", () => {
   assert.deepEqual(chartFromQ({ type: "line", x: "t", y: ["n", 3, "n", "k"], series: "", label: "l" }), { type: "line", x: "t", y: ["n", "k"] });
   assert.deepEqual(chartFromQ({ type: "bar", x: "t", y: "n", series: "s" }), { type: "bar", x: "t", y: [], series: "s" });
   assert.deepEqual(chartFromQ({ type: "timeline", label: "l", start: "a", x: "t" }), { type: "timeline", label: "l", start: "a" });
+  const range = { from: "2026-01-31T13:30:00Z", to: "2026-01-31T14:30:00Z" };
+  assert.deepEqual(chartFromQ({ type: "line", x: "t", y: ["n"], ...range }), { type: "line", x: "t", y: ["n"], ...range });
+  assert.deepEqual(chartFromQ({ type: "timeline", label: "l", start: "a", ...range }), { type: "timeline", label: "l", start: "a", ...range });
+  assert.deepEqual(chartFromQ({ type: "bar", x: "t", y: ["n"], ...range }), { type: "bar", x: "t", y: ["n"] });
   for (const bad of [null, "line", {}, { type: "table" }, { type: "pie", x: "t" }, []]) assert.equal(chartFromQ(bad), null, JSON.stringify(bad));
 });
 
@@ -27,6 +31,14 @@ test("defaultChart picks columns that fit", () => {
   assert.deepEqual(defaultChart("bar", cols.slice(2, 4)), { type: "bar", x: "n", y: ["p95"] });
   assert.deepEqual(defaultChart("line", []), { type: "line", x: "", y: [] });
   assert.equal(defaultChart("table", cols), null);
+});
+
+test("chartOfType keeps the range between the charts that take one", () => {
+  const range = { from: "2026-01-31T13:30:00Z", to: "2026-01-31T14:30:00Z" };
+  assert.deepEqual(chartOfType("timeline", cols, { type: "line", x: "minute", y: ["n"], ...range }), { type: "timeline", label: "svc", start: "minute", end: "ended", ...range });
+  assert.deepEqual(chartOfType("bar", cols, { type: "line", x: "minute", y: ["n"], ...range }), { type: "bar", x: "svc", y: ["n"] });
+  assert.deepEqual(chartOfType("line", cols, null), defaultChart("line", cols));
+  assert.equal(chartOfType("table", cols, { type: "line", ...range }), null);
 });
 
 test("columnChoices: what fits, and a chosen column that doesn't", () => {

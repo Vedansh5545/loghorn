@@ -294,6 +294,13 @@ func TestMCPShowSQLChart(t *testing.T) {
 	if u, err := url.Parse(strings.TrimSpace(link)); err != nil || !strings.Contains(u.Query().Get("q"), `"chart":{"type":"bar","x":"message","y":["n"]}`) {
 		t.Errorf("URL %s", link)
 	}
+	// The range reaches serve and the page, and the model learns of silence at its end.
+	const perMinute = "SELECT TIMESTAMPTZ '2026-01-31 13:30:00Z' + to_minutes(range::INT) AS minute, 1 AS n FROM range(3)"
+	line := map[string]any{"type": "line", "x": "minute", "y": []string{"n"}, "from": "2026-01-31T13:30:00Z", "to": "2026-01-31T14:30:00Z"}
+	out, bad = c.call(t, "show_sql", map[string]any{"title": "Rate", "sql": perMinute, "chart": line})
+	if _, link, _ := strings.Cut(out, "URL: "); bad || !strings.Contains(out, "nothing after the last") || !strings.Contains(link, url.QueryEscape(`"to":"2026-01-31T14:30:00Z"`)) {
+		t.Errorf("a range (error %v): %s", bad, out)
+	}
 	if out, bad := c.call(t, "show_sql", map[string]any{"title": "x", "sql": byMessage + " HAVING false", "chart": bar}); bad || !strings.HasPrefix(out, "0 rows, columns: ") {
 		t.Errorf("no rows (error %v): %s", bad, out)
 	}
