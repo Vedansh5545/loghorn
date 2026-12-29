@@ -153,7 +153,8 @@ var alwaysColumns = []string{"timestamp", "severity_text", "message", "latency",
 // log; timestamp, name, duration_ms for otel), then the always-shown fields
 // (alwaysColumns, for spans kind, then attributes by path), then the rest by Count
 // descending while fewer than maxDefaultColumns are picked. Hidden, labels.*
-// and json fields are skipped.
+// and json fields are skipped, and a log's severity_number, whose level the
+// severity_text column shows.
 func DefaultColumns(source string, fields []Field) []string {
 	var cols []string
 	for _, r := range rankFields(source, fields) {
@@ -249,9 +250,11 @@ func rankFields(source string, fields []Field) []rankedField {
 		byPath[f.Path] = f
 	}
 	// A log's line as emitted is never picked, also when logs carry the
-	// field themselves.
+	// field themselves; nor is its severity_number, as the severity_text
+	// column is held wherever it is and shows the same level.
 	shown := func(f Field) bool {
-		return !f.Hidden && !strings.HasPrefix(f.Path, "labels.") && f.Type != TJSON && !IsOriginal(source, f.Path)
+		return !f.Hidden && !strings.HasPrefix(f.Path, "labels.") && f.Type != TJSON &&
+			!IsOriginal(source, f.Path) && (otel || f.Path != "severity_number")
 	}
 	var out []rankedField
 	used := map[string]bool{}

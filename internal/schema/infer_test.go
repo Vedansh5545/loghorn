@@ -271,7 +271,7 @@ func TestInferMultilineStrings(t *testing.T) {
 	// A path with its own visualizer keeps it.
 	s = tallied(map[string]any{"severity_text": "ERROR\nmore", "db.statement": "select 1\nfrom t"})
 	if v := vis("severity_text"); v != VSeverity {
-		t.Errorf("severity=%s", v)
+		t.Errorf("severity_text=%s", v)
 	}
 	if v := vis("db.statement"); v != VSQL {
 		t.Errorf("db.statement=%s", v)
@@ -319,7 +319,7 @@ func TestFillRankingBasicExempt(t *testing.T) {
 			return
 		}
 	}
-	t.Fatalf("severity dropped: %v", fillPaths(got))
+	t.Fatalf("severity_text dropped: %v", fillPaths(got))
 }
 
 // With every field in every matched record, the ranking starts with
@@ -366,15 +366,23 @@ func TestFillRankingOrderMatchesDefault(t *testing.T) {
 }
 
 // A log with a level number and no text holds the severity_text column too,
-// which shows the number's name. Spans have no level.
+// which shows the number's name, so the number is never a column of its own
+// unless asked for. Spans have no level.
 func TestLevelNumberHoldsSeverityText(t *testing.T) {
 	fs := []Field{{Path: "timestamp", Count: 10}, {Path: "message", Count: 10}, {Path: "severity_number", Type: TInt, Count: 10}}
-	want := []string{"timestamp", "severity_text", "message", "severity_number"}
+	want := []string{"timestamp", "severity_text", "message"}
 	if got := DefaultColumns("log", fs); !slices.Equal(got, want) {
 		t.Errorf("columns = %v, want %v", got, want)
 	}
 	if got := fillPaths(FillRanking("log", fs, 10)); !slices.Equal(got, want) {
 		t.Errorf("fill = %v, want %v", got, want)
+	}
+	both := append(slices.Clone(fs), Field{Path: "severity_text", Type: TString, Count: 10})
+	if got := DefaultColumns("log", both); !slices.Equal(got, want) {
+		t.Errorf("columns with text = %v, want %v", got, want)
+	}
+	if got := fillPaths(FillRanking("log", both, 10)); !slices.Equal(got, want) {
+		t.Errorf("fill with text = %v, want %v", got, want)
 	}
 	if got := DefaultColumns("otel", fs); slices.Contains(got, "severity_text") {
 		t.Errorf("span columns = %v", got)
