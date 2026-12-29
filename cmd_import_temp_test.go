@@ -748,6 +748,16 @@ func TestImportTempArtifactsNoJobLogs(t *testing.T) {
 	}
 }
 
+// import -temp takes the year from a glog file's header too.
+func TestImportTempGlogHeaderYear(t *testing.T) {
+	unixOnly(t, "the tests run sh")
+	p, want := editedGlogFile(t)
+	r := importQuery(t, t.TempDir(), nil, false, glogTimeSQL, p)
+	if r.code != 0 || r.stdout != want {
+		t.Errorf("code %d stdout %q stderr %q, want %q", r.code, r.stdout, r.stderr, want)
+	}
+}
+
 // import -temp dates a time-only line from the file's modification time too,
 // with and without -tests.
 func TestImportTempFileModTime(t *testing.T) {

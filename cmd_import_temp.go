@@ -384,7 +384,7 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 	// for the next record, not for a timer; stdin is live and keeps the
 	// default quiet flush.
 	var joinQuiet time.Duration
-	var refTime time.Time // the file's modification time; other input has none
+	var refTime time.Time // see fileRefTime; other input has none
 	repo := ""
 	name := importName(o.src, ghjob.Ref{})
 	load := tempLoad{from: name}
@@ -423,7 +423,7 @@ func tempLog(o importOpts, sockPath string, cfg config.Config, cwd string, env c
 			fmt.Fprintln(env.stderr, "loghorn:", err)
 			return load, 1
 		}
-		refTime = fi.ModTime()
+		refTime = fileRefTime(f, fi)
 		data = f
 		joinQuiet = -1
 		if storedLogName(o.src.value) {

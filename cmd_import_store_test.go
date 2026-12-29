@@ -197,6 +197,37 @@ func TestImportFileModTime(t *testing.T) {
 	}
 }
 
+// A glog file's own creation date gives its lines the year when an edit has
+// reset the modification time.
+func TestImportGlogHeaderYear(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	p, want := editedGlogFile(t)
+	r := e.runIn(t, nil, nil, "import", p)
+	if r.code != 0 {
+		t.Fatalf("import: code %d stderr %q", r.code, r.stderr)
+	}
+	q := e.runIn(t, nil, nil, "query", "-sql", glogTimeSQL)
+	if q.code != 0 || q.stdout != want {
+		t.Errorf("query: code %d stdout %q stderr %q, want %q", q.code, q.stdout, q.stderr, want)
+	}
+}
+
+const glogTimeSQL = "SELECT epoch_ms(time) AS ms FROM logs WHERE message = 'started'"
+
+// editedGlogFile writes a glog file created in 2014 and modified now, and
+// returns it with what glogTimeSQL should print for it.
+func editedGlogFile(t *testing.T) (path, want string) {
+	t.Helper()
+	path = filepath.Join(t.TempDir(), "app.INFO.txt")
+	const text = "Log file created at: 2014/10/17 15:15:11\r\n" +
+		"I1017 15:15:11.000000      server.cpp:42] started\r\n"
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path, fmt.Sprintf("ms\n%d\n", time.Date(2014, 10, 17, 15, 15, 11, 0, time.Local).UnixMilli())
+}
+
 // timeOnlyFile writes a Logback line with no date to a file last modified 40
 // days ago, and returns it with what 'SELECT epoch_ms(time) AS ms' should
 // print for it.

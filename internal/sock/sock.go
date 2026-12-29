@@ -167,8 +167,8 @@ type ImportHeader struct {
 	Input json.RawMessage   `json:"input,omitempty"` // config.Input as JSON
 	Attrs map[string]string `json:"attrs,omitempty"`
 	// RefTime is the time that completes one a line prints only in part
-	// (recorder.Options.Ref): the imported file's modification time. None
-	// means the arrival time.
+	// (recorder.Options.Ref): the imported file's modification time, or one
+	// from its glog header. None means the arrival time.
 	RefTime time.Time `json:"ref_time,omitzero"`
 }
 

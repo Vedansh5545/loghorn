@@ -230,8 +230,12 @@ That can be wrong:
   line lands within a day of the file's modification time.
 - A line printed in another zone, as containers often do in UTC, is off by the
   difference: hours, or a day when it has no date.
-- glog lines have no year. One within 14 hours of a full year old is dated this
-  year, and one whose clock is over 14 hours ahead of yours is dated a year early.
+- glog lines have no year. When a file's modification time doesn't fit its `Log
+  file created at:` line, as after an edit, import dates its lines within a year
+  of that line instead; in a file written to for over a year, the later years'
+  lines are then dated too early. Otherwise, a line within 14 hours of a full year old is
+  dated this year, and one whose clock is over 14 hours ahead of yours is dated
+  a year early.
 
 A format that prints the date and zone, as Spring Boot 3 and Go's `slog` do, has
 none of these problems.

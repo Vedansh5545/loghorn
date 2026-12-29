@@ -15,6 +15,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 const importUsage = `Usage: loghorn import [flags] <file | folder | - | GitHub Actions URL>
@@ -321,6 +322,15 @@ func fetchGHLog(src importSrc, stderr io.Writer) (ghjob.Ref, ghjob.Job, []byte) 
 	}
 	fmt.Fprintln(stderr, "loghorn:", job.Describe(ref.Job))
 	return ref, job, logBytes
+}
+
+// fileRefTime is the time that completes one the file's lines print only in
+// part: the modification time, or one from a glog file's header (see
+// textformat.FileReference). It leaves f's read position where it is.
+func fileRefTime(f *os.File, fi os.FileInfo) time.Time {
+	head := make([]byte, textformat.HeaderLen)
+	n, _ := f.ReadAt(head, 0) // a pipe can't be read this way: no header
+	return textformat.FileReference(head[:n], fi.ModTime(), time.Local)
 }
 
 // importName is what the view's title names for src: a file's base name,

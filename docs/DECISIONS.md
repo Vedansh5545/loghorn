@@ -1294,7 +1294,11 @@ or has not yet answered.
   14 hours after the reference (arrival, or the file's modification time), so
   in January a November line is last year's. The 14 hours (Claude) are the
   largest difference from UTC, which containers print: with a minute, a live
-  line read west of UTC was dated a year ago. Spring Boot's process ID is
+  line read west of UTC was dated a year ago. Of a file that starts with
+  glog's "Log file created at:", the lines are within a year of that date when
+  the modification time isn't (2026-12-28: an edit had moved a file's lines
+  from 2014 to 2026). A file written to for over a year can't be told from an
+  edited one, and its later years' lines are dated too early. Spring Boot's process ID is
   `pid`, not `process.pid`. `run -notify` ignores the time a text line prints,
   which may be in whole seconds or another zone.
 - **Why:** A record is rebuilt from its line alone, and one stream may mix the
