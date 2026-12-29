@@ -220,6 +220,8 @@ type sqlChartArgs struct {
 	Label  string   `json:"label,omitempty" jsonschema:"timeline: the column that names each row"`
 	Start  string   `json:"start,omitempty" jsonschema:"timeline: the time column where a row's bar starts"`
 	End    string   `json:"end,omitempty" jsonschema:"timeline: the time column where it ends; a row with none is drawn open. Leave out for events that only have a start"`
+	From   string   `json:"from,omitempty" jsonschema:"line over time and timeline: the start of the range that the query reads, as 2026-01-31T13:30:00Z. Always give from and to: a service that stopped for good has no row after its last, so without them the silence doesn't show"`
+	To     string   `json:"to,omitempty" jsonschema:"line over time and timeline: the end of that range"`
 }
 
 type conditionArgs struct {

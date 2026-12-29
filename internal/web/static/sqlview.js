@@ -5,7 +5,7 @@
 // run (mayRunSQL).
 
 import { copyTableBar } from "./copy.js";
-import { chartIsBlank, columnChoices, defaultChart, drawSQLChart, dropChart } from "./sqlchart.js";
+import { chartIsBlank, chartOfType, columnChoices, drawSQLChart, dropChart, isTime } from "./sqlchart.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -35,7 +35,7 @@ export function initSQLView(deps) {
   $("sql-chart").addEventListener("change", (e) => {
     // An edited query may have other columns: its run gives the chart them.
     if (columnsOf !== box.value) columns = [];
-    setChart(defaultChart(e.target.value, columns));
+    setChart(chartOfType(e.target.value, columns, chart));
   });
   $("sql-copy").replaceWith(copyTableBar(() => ({
     headers: shown ? shown.columns.map((c) => c.name) : [],
@@ -81,10 +81,26 @@ function drawControls() {
     });
     row(label, sel);
   };
+  // The range that the query reads, so that silence at its ends shows.
+  const time = (label, role) => {
+    const box = d.el("input");
+    box.id = "sql-chart-" + role;
+    box.type = "text";
+    box.value = chart[role] || "";
+    box.placeholder = "2026-01-31T14:00:00Z";
+    box.title = "the " + (role === "from" ? "start" : "end") + " of the range that the query reads: the chart covers it all, so silence there shows";
+    box.addEventListener("change", () => {
+      const { [role]: _, ...rest } = chart;
+      setChart(box.value.trim() ? { ...rest, [role]: box.value.trim() } : rest);
+    });
+    row(label, box);
+  };
   if (chart && chart.type === "timeline") {
     pick("Label", "label");
     pick("Start", "start");
     pick("End", "end", "none");
+    time("From", "from");
+    time("To", "to");
   } else if (chart) {
     pick("X", "x");
     const ys = d.el("div", "sql-ys");
@@ -106,6 +122,11 @@ function drawControls() {
     if (!choices.length) ys.append(d.el("span", "muted", columns.length ? "The result has no numbers." : "Apply the query to see its columns."));
     row("Y", ys);
     pick("Series", "series", "none");
+    const x = columns.find((c) => c.name === chart.x);
+    if (chart.type === "line" && (chart.from || chart.to || (x && isTime(x)))) {
+      time("From", "from");
+      time("To", "to");
+    }
   }
   box.replaceChildren(...rows);
   if (had && $(had)) $(had).focus(); // the control in use was replaced
@@ -141,7 +162,7 @@ export async function showSQL(sql, { tests, run }) {
     let data = await d.api("POST", "/api/sql/view", { sql, tests }, { signal });
     if (mine !== seq) return;
     // A chart picked before the columns were known gets them now.
-    const filled = chartIsBlank(sql.chart) ? defaultChart(sql.chart.type, data.columns) : null;
+    const filled = chartIsBlank(sql.chart) ? chartOfType(sql.chart.type, data.columns, sql.chart) : null;
     if (filled && !chartIsBlank(filled) && data.rows.length) {
       data = await d.api("POST", "/api/sql/view", { sql: { ...sql, chart: filled }, tests }, { signal });
       if (mine !== seq) return;
