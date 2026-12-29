@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
 
 func TestAgentEnv(t *testing.T) {
@@ -71,7 +72,7 @@ func TestServeAllowedAgent(t *testing.T) {
 
 func TestRunServeUnderAgentIsIgnored(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
 	r := e.run(t, nil, []string{"XDG_CONFIG_HOME=", "CLAUDECODE=1"}, "run", "-serve", "-spool", "--", "echo", "hi")
 	if r.code != 0 || r.stdout != "hi\n" || !strings.Contains(r.stderr, "ignoring -serve") || !strings.Contains(r.stderr, "is meant to run all the time") || !strings.Contains(r.stderr, "CLAUDECODE") {
 		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
@@ -86,7 +87,7 @@ func TestRunServeUnderAgentIsIgnored(t *testing.T) {
 // recording.
 func TestRunServeUnderAgentWithoutSpoolFails(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
 	marker := filepath.Join(t.TempDir(), "ran")
 	r := e.run(t, nil, []string{"XDG_CONFIG_HOME=", "CLAUDECODE=1"}, "run", "-serve", "--", "touch", marker)
 	if r.code != 1 || !strings.Contains(r.stderr, "ignoring -serve") || !strings.Contains(r.stderr, "this run fails; rerun with -spool") || strings.Contains(r.stderr, "Recording this run") {
@@ -99,7 +100,7 @@ func TestRunServeUnderAgentWithoutSpoolFails(t *testing.T) {
 
 func TestRunServeNoTerminalDoesNotWait(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
 	r := e.run(t, nil, []string{"XDG_CONFIG_HOME="}, "run", "-serve", "--", "sh", "-c",
 		`echo '{"labels":{"schema":"app"},"message":"no-tty"}'; exit 4`)
 	if r.code != 4 || !strings.Contains(r.stderr, "no terminal") {

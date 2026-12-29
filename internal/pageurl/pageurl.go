@@ -582,7 +582,7 @@ func normal(q query.Query) query.Query {
 func normalFilters(fs []query.Filter) []query.Filter {
 	out := make([]query.Filter, len(fs))
 	for i, f := range fs {
-		out[i] = query.Filter{Field: clean(f.Field), Op: clean(f.Op), Values: cleanAll(f.Values)}
+		out[i] = query.Filter{Field: clean(f.Field), Op: query.CanonOp(clean(f.Op)), Values: cleanAll(f.Values)}
 		if len(f.Or) > 0 {
 			out[i].Or = normalFilters(f.Or)
 		}

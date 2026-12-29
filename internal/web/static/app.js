@@ -4,10 +4,11 @@
 import { drawGraph } from "./graph.js";
 import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
+import { carryValues, filterWords, opLabel, takesMany, withPending } from "./filterrow.js";
 import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, liveFrom, liveStart, normalizeFav, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
+import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, liveFrom, liveStart, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
 import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
 import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, olderRequest, orderChoices, shownRequest as shownRowsRequest } from "./reading.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
@@ -542,7 +543,7 @@ function applyQuery(q, app = "") {
   state.range = Object.assign({ from: DEFAULT_FROM, to: "now" }, q.range || {});
   state.range.from = liveFrom(state.range.from);
   state.sort = Object.assign({ field: "", desc: true }, q.sort || {});
-  state.filters = Array.isArray(q.filters) ? q.filters : [];
+  state.filters = normFilters(q.filters);
   state.view = VIEWS.includes(q.view) && !(q.view === "live" && noLive()) ? q.view : "samples";
   if ((state.view === "heatmap" || state.view === "aggregate") && state.source !== "otel") state.view = "samples"; // logs have no durations or root spans
   const place = placeKey(state.app || app, state.source);
@@ -3837,43 +3838,76 @@ function distinctValues(path) {
   return out.sort();
 }
 
+// whenReleased runs fn once no pointer is pressed: now, or after the click the
+// press ends in. Leaving a box by a press changes the sidebar's height, which
+// would move the pressed button away before its click.
+let pointerDown = false;
+let released = [];
+
+function whenReleased(fn) {
+  if (pointerDown) released.push(fn);
+  else fn();
+}
+
+function wirePointer() {
+  const up = () => {
+    pointerDown = false;
+    const run = released;
+    released = [];
+    if (run.length) setTimeout(() => run.forEach((fn) => fn()), 0); // after the click
+  };
+  document.addEventListener("pointerdown", () => { pointerDown = true; }, true);
+  document.addEventListener("pointerup", up, true);
+  document.addEventListener("pointercancel", up, true);
+}
+
 // tagInput fills box with an editable list of values (tags, changed in
 // place) plus suggestions from the current result's values of path, and
-// calls onChange after each add or remove.
-function tagInput(box, tags, path, onChange) {
+// calls onChange after each add or remove. opts.exact keeps the text as typed
+// (a comma and spaces are part of the value; else a comma adds the value) and
+// shows the suggestions only while the box has the focus; opts.suggest false
+// leaves them out.
+function tagInput(box, tags, path, onChange, { exact = false, suggest = true } = {}) {
   const list = el("span", "tags");
   const input = el("input");
   input.type = "text";
   input.placeholder = "value, Enter to add";
   const sugg = el("div", "suggestions");
-  const all = distinctValues(path);
+  const all = suggest ? distinctValues(path) : [];
+  const typed = () => (exact ? input.value : input.value.trim());
 
   const addTag = (v) => {
-    v = v.trim();
+    const next = withPending(tags, v);
     input.value = "";
-    if (v && !tags.includes(v)) {
+    if (next.length > tags.length) {
       tags.push(v);
+      list.append(tagChip(v)); // the others stay: one may be about to take the focus
       onChange();
     }
-    draw();
-    input.focus();
+    drawSuggestions();
+  };
+  const tagChip = (t) => {
+    const tag = el("span", "tag", t);
+    const x = el("button", "chip-x", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", "remove " + t);
+    // Keep focus in the input, so text typed there stays as it is.
+    x.addEventListener("mousedown", (e) => e.preventDefault());
+    x.addEventListener("click", () => {
+      tags.splice(tags.indexOf(t), 1);
+      draw();
+      onChange();
+    });
+    tag.append(x);
+    return tag;
   };
   const draw = () => {
-    list.replaceChildren();
-    tags.forEach((t, i) => {
-      const tag = el("span", "tag", t);
-      const x = el("button", "chip-x", "×");
-      x.type = "button";
-      x.setAttribute("aria-label", "remove " + t);
-      x.addEventListener("click", () => {
-        tags.splice(i, 1);
-        draw();
-        onChange();
-      });
-      tag.append(x);
-      list.append(tag);
-    });
+    list.replaceChildren(...tags.map(tagChip));
+    drawSuggestions();
+  };
+  const drawSuggestions = () => {
     sugg.replaceChildren();
+    if (exact && document.activeElement !== input) return;
     const q = input.value.trim().toLowerCase();
     for (const v of all) {
       if (tags.includes(v) || (q && !v.toLowerCase().includes(q))) continue;
@@ -3882,24 +3916,33 @@ function tagInput(box, tags, path, onChange) {
       // Keep focus in the input, so its blur doesn't add the typed text as a
       // tag and redraw this button away before the click lands.
       b.addEventListener("mousedown", (e) => e.preventDefault());
-      b.addEventListener("click", () => addTag(v));
+      b.addEventListener("click", () => {
+        addTag(v);
+        input.focus();
+      });
       sugg.append(b);
     }
   };
-  input.addEventListener("input", draw);
+  input.addEventListener("input", drawSuggestions);
+  input.addEventListener("focus", drawSuggestions);
   input.addEventListener("keydown", (e) => {
-    if ((e.key === "Enter" || e.key === ",") && input.value.trim()) {
+    if (e.isComposing) return;
+    if ((e.key === "Enter" || (e.key === "," && !exact)) && typed()) {
       e.preventDefault();
-      addTag(input.value);
+      addTag(typed());
     } else if (e.key === "Backspace" && !input.value && tags.length) {
       tags.pop();
       draw();
       onChange();
     }
   });
-  input.addEventListener("change", () => {
-    if (input.value.trim()) addTag(input.value);
-  });
+  // Leaving the box adds its text, without taking the focus back. Apply or
+  // another operator may have taken the text first and redrawn the box.
+  input.addEventListener("blur", () => whenReleased(() => {
+    if (!input.isConnected || document.activeElement === input) return;
+    if (typed()) addTag(typed());
+    else drawSuggestions();
+  }));
   box.append(list, input, sugg);
   draw();
 }
@@ -3910,9 +3953,13 @@ function tagInput(box, tags, path, onChange) {
 // filters, in row order. A triple the server rejects shows the message on
 // its row and stays out of the query. The last row is always empty.
 //
+// t.many: the row was drawn with tags (takesMany), so its values are t.tags and
+// not t.value. It is kept because the schema can change under a drawn row.
+//
 // A row may have alternatives ("or" rows under it, in t.alts; each has
-// t.parent): the row's filter carries the accepted ones in its or list.
-// triples holds only the main rows.
+// t.parent): the row's filter carries the accepted ones in its or list. They
+// come from a favorite or a link and show as text, which can be removed but not
+// edited: t.kept is the filter as it came. triples holds only the main rows.
 
 let triples = [];
 
@@ -3922,21 +3969,23 @@ const allTriples = () => triples.flatMap((t) => [t, ...t.alts]);
 // liveTriple reports whether t is still shown (not removed meanwhile).
 const liveTriple = (t) => (t.parent ? triples.includes(t.parent) && t.parent.alts.includes(t) : triples.includes(t));
 
-const isMulti = (op) => op === "in" || op === "not-in";
+// fieldType is the type of the field at path; one the schema doesn't know
+// counts as a string.
+const fieldType = (path) => (fieldByPath(path) || { type: "string" }).type;
 const noValue = (op) => op === "empty" || op === "not-empty";
 
 function newTriple(f) {
-  const t = { path: "", op: "", tags: [], value: "", filter: null, error: "", row: null, alts: [], parent: null };
+  const t = { path: "", op: "", many: false, tags: [], value: "", filter: null, kept: null, error: "", row: null, alts: [], parent: null };
   if (!f) return t;
   t.path = f.field;
   t.op = f.op;
   t.filter = { field: f.field, op: f.op, values: f.values }; // its alternatives live in t.alts
   const vals = Array.isArray(f.values) ? f.values.map(String) : [];
-  if (isMulti(f.op)) t.tags = vals;
+  t.many = takesMany(fieldType(f.field), f.op);
+  if (t.many) t.tags = vals;
   else {
     t.value = vals[0] ?? "";
-    const field = fieldByPath(f.field);
-    if (field && field.type === "timestamp") t.value = localInputValue(t.value) || t.value;
+    if (fieldType(f.field) === "timestamp") t.value = localInputValue(t.value) || t.value;
   }
   return t;
 }
@@ -3967,7 +4016,10 @@ function rebuildTriples() {
   rowsWait = false;
   triples = state.filters.map((f) => {
     const t = newTriple(f);
-    t.alts = (Array.isArray(f.or) ? f.or : []).map((a) => Object.assign(newTriple(a), { parent: t }));
+    t.alts = (Array.isArray(f.or) ? f.or : []).map((a) => {
+      const alt = newTriple(a);
+      return Object.assign(alt, { parent: t, kept: alt.filter });
+    });
     return t;
   });
   $("triples").replaceChildren(...allTriples().map(tripleRow));
@@ -3987,7 +4039,7 @@ function ensureEmptyTriple() {
 function candidate(t) {
   if (!t.path || !t.op) return null;
   if (noValue(t.op)) return { field: t.path, op: t.op, values: [] };
-  if (isMulti(t.op)) return t.tags.length ? { field: t.path, op: t.op, values: t.tags.slice() } : null;
+  if (t.many) return t.tags.length ? { field: t.path, op: t.op, values: t.tags.slice() } : null;
   let v = t.value;
   if (v === "") return null;
   const field = fieldByPath(t.path);
@@ -4013,9 +4065,10 @@ function setTripleError(t, msg) {
 // commitTriple brings t's filter in line with its inputs, for Apply
 // (submitQuery), which then runs the query: a complete triple takes its
 // place, an incomplete one is dropped. The query validates it
-// (filterRefused puts a refusal on the row).
+// (filterRefused puts a refusal on the row). An alternative offers the filter it
+// came with.
 function commitTriple(t) {
-  const f = candidate(t);
+  const f = t.parent ? t.kept : candidate(t);
   if (!f) {
     setTripleError(t, "");
     if (t.filter) {
@@ -4030,6 +4083,26 @@ function commitTriple(t) {
   syncFilters();
 }
 
+// typedText is the text in t's value box.
+function typedText(t) {
+  const box = t.row && t.row.querySelector(".t-value > input, .t-value > select");
+  return box ? box.value : "";
+}
+
+// takeTyped brings t's values up to what its box shows, so text not entered
+// yet counts. The caller redraws the box (drawValue) if it reports new tags.
+function takeTyped(t) {
+  if (!t.row || !t.row.querySelector(".t-value > input, .t-value > select")) return false; // no value, or an "or" row
+  const text = typedText(t);
+  if (!t.many) {
+    t.value = text;
+    return false;
+  }
+  if (text === "") return false;
+  t.tags = withPending(t.tags, text);
+  return true;
+}
+
 // submitQuery is the sidebar's default button (Apply): it takes every filter
 // row and the search box as typed, then runs the query once.
 async function submitQuery(e) {
@@ -4040,8 +4113,7 @@ async function submitQuery(e) {
   }
   const rows = allTriples();
   for (const t of rows) {
-    const v = t.row && t.row.querySelector(".t-value > input, .t-value > select");
-    if (v && !isMulti(t.op)) t.value = v.value;
+    if (takeTyped(t)) drawValue(t);
   }
   state.search = $("search").value;
   for (const t of rows) commitTriple(t);
@@ -4140,12 +4212,14 @@ function syncAggDraft() {
     $("triples").prepend(tripleRow(t));
     return;
   }
-  const untouched = draft && draft.path === "trace_id" && draft.op === "=" && !draft.filter && !draft.value && !draft.alts.length;
+  const untouched = draft && draft.path === "trace_id" && draft.op === "=" && !draft.filter && !draft.value &&
+    !draft.tags.length && !typedText(draft) && !draft.alts.length;
   if (untouched) removeTriple(draft);
 }
 
 // removeTriple drops row t. An alternative leaves its group; a main row
-// with alternatives hands its place to the first of them.
+// with alternatives hands its place to the first of them, which can then be
+// edited as any row.
 function removeTriple(t) {
   if (t.parent) {
     const alts = t.parent.alts;
@@ -4166,11 +4240,11 @@ function removeTriple(t) {
   const changed = !!t.filter || t.alts.some((a) => a.filter);
   if (t.alts.length) {
     const [p, ...rest] = t.alts;
-    p.parent = null;
+    p.parent = p.kept = null;
     p.alts = rest;
     for (const a of rest) a.parent = p;
     triples.splice(i, 0, p);
-    p.row.replaceWith(tripleRow(p)); // now a main row: no "or" label, an "or" button
+    p.row.replaceWith(tripleRow(p)); // now a main row, no longer text
   }
   ensureEmptyTriple();
   if (changed) {
@@ -4179,18 +4253,8 @@ function removeTriple(t) {
   }
 }
 
-// addAlternative puts an empty "or" row under t's group and opens its
-// field box.
-function addAlternative(t) {
-  const a = Object.assign(newTriple(), { parent: t });
-  const after = t.alts.length ? t.alts[t.alts.length - 1].row : t.row;
-  t.alts.push(a);
-  after.after(tripleRow(a));
-  a.row.querySelector(".field-pick").focus();
-}
-
 function pickTripleField(t, path) {
-  if (!path && (t.parent || t !== triples[triples.length - 1])) {
+  if (!path && t !== triples[triples.length - 1]) {
     removeTriple(t); // keep exactly one empty triple, at the end
     return;
   }
@@ -4204,8 +4268,7 @@ function pickTripleField(t, path) {
   t.op = ops[0] || "";
   drawTripleControls(t);
   setTripleError(t, path && !field ? "no field " + path + " in these " + (state.source === "otel" ? "spans" : "logs") : "");
-  if (path && !t.parent) ensureEmptyTriple();
-  t.row.querySelector(".t-or").hidden = !path || !!t.parent;
+  if (path) ensureEmptyTriple();
   if (had) {
     syncFilters();
     markPending();
@@ -4224,29 +4287,23 @@ function tripleRow(t) {
   x.title = "remove this filter";
   x.setAttribute("aria-label", "remove filter");
   x.addEventListener("click", () => removeTriple(t));
-  const op = el("select", "t-op");
-  op.setAttribute("aria-label", "operator");
-  op.addEventListener("change", () => {
-    const was = t.op;
-    t.op = op.value;
-    if (isMulti(t.op) && !isMulti(was)) t.tags = t.value ? [t.value] : [];
-    else if (!isMulti(t.op) && isMulti(was)) t.value = t.tags[0] || "";
-    drawValue(t);
-    markPending(); // Apply commits the row
-  });
   const err = el("span", "inline-error t-error");
   err.setAttribute("role", "alert");
   err.hidden = true;
-  // The field box redraws on blur, so the press must not take focus.
-  const or = el("button", "link t-or", "+ or");
-  or.type = "button";
-  or.title = "add an alternative: the filter matches when this row or any \"or\" row does";
-  or.hidden = !t.path || !!t.parent;
-  or.addEventListener("mousedown", (e) => e.preventDefault());
-  or.addEventListener("click", () => addAlternative(t));
-  if (t.parent) row.append(el("span", "t-or-label", "or"));
-  row.append(fieldPicker(t.path, (p) => pickTripleField(t, p)), x, op, el("span", "t-value"), err, or);
-  drawTripleControls(t);
+  if (t.parent) {
+    row.append(el("span", "t-or-label", "or"), el("span", "t-alt-text", filterWords(t.kept)), x, err);
+  } else {
+    const op = el("select", "t-op");
+    op.setAttribute("aria-label", "operator");
+    op.addEventListener("change", () => {
+      takeTyped(t);
+      t.op = op.value;
+      drawValue(t);
+      markPending(); // Apply commits the row
+    });
+    row.append(fieldPicker(t.path, (p) => pickTripleField(t, p)), x, op, el("span", "t-value"), err);
+    drawTripleControls(t);
+  }
   if (t.error) setTripleError(t, t.error);
   return row;
 }
@@ -4254,14 +4311,14 @@ function tripleRow(t) {
 // drawTripleControls fills the operator select and value input for t's field.
 function drawTripleControls(t) {
   const row = t.row;
-  row.querySelector(".t-x").hidden = !t.path && !t.parent; // an empty "or" row can go too
+  row.querySelector(".t-x").hidden = !t.path;
   const op = row.querySelector(".t-op");
   op.replaceChildren();
   const field = fieldByPath(t.path);
   const ops = field && schemaData && schemaData.ops ? (schemaData.ops[field.type] || []).slice() : [];
   if (t.op && !ops.includes(t.op)) ops.push(t.op);
   for (const o of ops) {
-    const opt = el("option", "", o);
+    const opt = el("option", "", opLabel(o));
     opt.value = o;
     op.append(opt);
   }
@@ -4269,21 +4326,32 @@ function drawTripleControls(t) {
   op.hidden = !ops.length;
   // As wide as its longest operator: a customizable select's own width
   // leaves out its label, so it would shrink to the arrow.
-  op.style.width = "calc(" + Math.max(1, ...ops.map((o) => o.length)) + "ch + 28px)";
+  op.style.width = "calc(" + Math.max(1, ...ops.map((o) => opLabel(o).length)) + "ch + 28px)";
   drawValue(t);
 }
 
+// drawValue draws the value box t's operator takes, moving its values between
+// tags and a single value when that changed. An operator without a value leaves
+// them as they are, for the next one.
 function drawValue(t) {
   const box = t.row.querySelector(".t-value");
+  const focused = box.contains(document.activeElement);
   box.replaceChildren();
   if (!t.op || noValue(t.op)) return;
-  const field = fieldByPath(t.path) || { path: t.path, type: "string" };
-  if (isMulti(t.op)) {
-    tagInput(box, t.tags, t.path, () => markPending());
+  const type = fieldType(t.path);
+  const many = takesMany(type, t.op);
+  if (many !== t.many) Object.assign(t, carryValues(t.tags, t.value, many), { many });
+  if (many) {
+    tagInput(box, t.tags, t.path, () => markPending(), { exact: true, suggest: t.op === "=" || t.op === "!=" });
+    const text = box.querySelector("input");
+    if (t.op === "like" || t.op === "not-like") text.placeholder = text.title = "pattern: % any text, _ one character";
+    else if (type === "duration") text.placeholder = "e.g. 50ms, Enter to add";
+    text.setAttribute("aria-label", "value");
+    if (focused) text.focus();
     return;
   }
   let input;
-  if (field.type === "bool") {
+  if (type === "bool") {
     input = el("select");
     for (const v of ["", "true", "false"]) {
       const o = el("option", "", v || "value");
@@ -4292,12 +4360,12 @@ function drawValue(t) {
     }
   } else {
     input = el("input");
-    if (field.type === "timestamp") {
+    if (type === "timestamp") {
       input.type = "datetime-local";
       input.step = "0.001";
     } else {
       input.type = "text";
-      input.placeholder = field.type === "duration" ? "e.g. 50ms" : t.op === "regex" ? "RE2 regex" : "value";
+      input.placeholder = type === "duration" ? "e.g. 50ms" : t.op === "regex" ? "RE2 regex" : "value";
     }
   }
   input.value = t.value;
@@ -5916,6 +5984,7 @@ async function init() {
   wireSchema();
   wireFavorites();
   wireFavHead();
+  wirePointer();
   wireSubmit();
   wireRail();
   watchTableShown();

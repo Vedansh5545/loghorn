@@ -207,6 +207,13 @@
   filter's 400 names its place (`filter`, `alt`; `query.FilterError`), and
   `filterRefused` marks the row. Never add a separate validation query: over
   all time each one cost a full scan.
+- Filter rows are ANDed, a row's values are ORed (D-076). Which operators take
+  several values is decided by `query.MultiValue` and `takesMany`
+  (`filterrow.js`): keep them equal. `in` and `not-in` are only read, as `=`
+  and `!=` (`query.CanonOp`, `canonOp`): never write them.
+- The filter rows' value box (`tagInput` with `exact`) adds its text when it is
+  left, but only once the pointer is released (`whenReleased`): the new tag
+  moves the rows below, and a pressed button would miss its click.
 - Sidebar controls are `.sb-field` rows: a `.sb-l` label in the fixed label
   column, then a `.sb-body`. A new control must use that row shape (with
   `data-views` on the row) or its box won't line up with the others.

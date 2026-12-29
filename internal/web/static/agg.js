@@ -6,6 +6,7 @@
 
 import { GROUPS, leafSteps, plural, treeGuides, typeGroup } from "./trace.js";
 import { copyTableBar } from "./copy.js";
+import { filterWords } from "./filterrow.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -229,11 +230,10 @@ function renderAgg() {
   $("agg-expand").disabled = ![...av.collapsed].some((id) => kidsOf.has(id));
 }
 
-// filterText is one filter row for a title: its field, operator and values,
-// then each alternative after "or".
+// filterText is one filter row for a title: its filter, then each alternative
+// after "or".
 function filterText(f) {
-  const one = (x) => [x.field, x.op, ...(Array.isArray(x.values) ? [x.values.join(", ")] : [])].filter((s) => s !== "").join(" ");
-  return [f, ...(Array.isArray(f.or) ? f.or : [])].map(one).join(" or ");
+  return [f, ...(Array.isArray(f.or) ? f.or : [])].map(filterWords).join(" or ");
 }
 
 // aggRow is one grid row of merged node n; guides are its connector cells

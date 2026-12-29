@@ -500,7 +500,7 @@ func TestEdgeGraphAcrossDST(t *testing.T) {
 // (e) mixed holds numbers in alpha (i%5) and strings in beta ("m" and
 // i%3), and is missing in gamma. Read as a string the numbers are their
 // text; read as a number the strings are bad, which only not-empty
-// matches; a missing value matches empty, != and not-in.
+// matches; a missing value matches empty and !=.
 func TestEdgeMixedTypes(t *testing.T) {
 	e := newEdgeEnv(t)
 	base := e.b.schema(t, "*", "log")

@@ -211,6 +211,26 @@ export function nameRow(filters) {
   return name === "" || name === "logs" || name === "." || name === ".." ? null : rows[0];
 }
 
+// canonOp is an operator under its current name (Go's query.CanonOp): "in" is
+// "=" and "not-in" is "!=", which take several values.
+export function canonOp(op) {
+  return op === "in" ? "=" : op === "not-in" ? "!=" : op;
+}
+
+// normFilters is a copy of a query's filters with every filter and alternative
+// under its operator's current name; [] for anything not an array. Old links,
+// saved favorites and remembered queries still hold the old names. What it
+// can't read stays as it is.
+export function normFilters(filters) {
+  if (!Array.isArray(filters)) return [];
+  return filters.map((f) => {
+    if (!f || typeof f !== "object") return f;
+    const out = { ...f, op: canonOp(f.op) };
+    if (Array.isArray(f.or)) out.or = normFilters(f.or);
+    return out;
+  });
+}
+
 // canonFilter, canonFilters and canonMetric give one form to what Go leaves
 // out or writes as null and a page URL writes out. The row a URL's path takes
 // comes first, where reading the URL puts it.
@@ -238,7 +258,7 @@ function canon(q, d) {
   const op = (v) => (v && typeof v === "object" && v.op ? canonMetric(v) : { op: "count" });
   const sort = q.sort && typeof q.sort === "object" && q.sort.field ? { field: q.sort.field, desc: !!q.sort.desc } : { field: "" };
   return {
-    filters: canonFilters(arr(q.filters)),
+    filters: canonFilters(normFilters(q.filters)),
     search: typeof q.search === "string" ? q.search : "",
     sort,
     view: q.view || d.view,
