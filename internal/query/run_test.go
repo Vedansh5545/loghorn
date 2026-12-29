@@ -104,6 +104,66 @@ func TestFilterIn(t *testing.T) {
 	eq(t, seqs(run(t, recs, s, q)), []int{3})
 }
 
+func TestFilterStringOps(t *testing.T) {
+	s := sch(schema.Field{Path: "q", Type: schema.TString})
+	recs := []record.Record{rec(1, t0, "", "q", "Alpha"), rec(2, t0, "", "q", "alps"),
+		rec(3, t0, "", "q", "beta"), rec(4, t0, "", "q", "50%"), rec(5, t0, "")}
+	for _, c := range []struct {
+		op   string
+		vals []string
+		want []int
+	}{
+		{"starts-with", []string{"AL"}, []int{1, 2}},
+		{"starts-with", []string{"50%"}, []int{4}},
+		{"starts-with", []string{"be", "50"}, []int{3, 4}},
+		{"like", []string{"al%"}, []int{2}},
+		{"like", []string{`50\%`}, []int{4}},
+		{"like", []string{"_lpha", "bet_"}, []int{1, 3}},
+		{"not-like", []string{"al%", "Al%"}, []int{3, 4, 5}},
+		{"not-like", []string{"al%"}, []int{1, 3, 4, 5}},
+		{"contains", []string{"LPH", "et"}, []int{1, 3}},
+		{"not-contains", []string{"lph", "et"}, []int{2, 4, 5}},
+		{"=", []string{"alps", "beta"}, []int{2, 3}},
+		{"!=", []string{"alps", "beta"}, []int{1, 4, 5}},
+	} {
+		q := Query{Sort: Sort{Field: "timestamp"}, Filters: []Filter{{Field: "q", Op: c.op, Values: c.vals}}}
+		if got := seqs(run(t, recs, s, q)); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%s %v: got %v want %v", c.op, c.vals, got, c.want)
+		}
+	}
+}
+
+func TestFilterSeveralTyped(t *testing.T) {
+	for _, c := range []struct {
+		typ      schema.Type
+		in       []any // the last value doesn't fit the type
+		operands []string
+	}{
+		{schema.TInt, []any{json.Number("1"), json.Number("2"), json.Number("3"), "x"}, []string{"1", "3"}},
+		{schema.TFloat, []any{json.Number("1.5"), json.Number("2"), json.Number("2.5"), "x"}, []string{"1.5", "2.5"}},
+		{schema.TDuration, []any{"1ms", "2ms", "3ms", "x"}, []string{"1ms", "3ms"}},
+	} {
+		s := sch(schema.Field{Path: "v", Type: c.typ})
+		var recs []record.Record
+		for i, v := range c.in {
+			recs = append(recs, rec(i+1, t0, "", "v", v))
+		}
+		recs = append(recs, rec(5, t0, "")) // no such field
+		for _, op := range []struct {
+			op   string
+			want []int
+		}{
+			{"=", []int{1, 3}}, {"in", []int{1, 3}},
+			{"!=", []int{2, 5}}, {"not-in", []int{2, 5}},
+		} {
+			q := Query{Sort: Sort{Field: "timestamp"}, Filters: []Filter{{Field: "v", Op: op.op, Values: c.operands}}}
+			if got := seqs(run(t, recs, s, q)); fmt.Sprint(got) != fmt.Sprint(op.want) {
+				t.Errorf("%s %s: got %v want %v", c.typ, op.op, got, op.want)
+			}
+		}
+	}
+}
+
 func TestFilterContainsCaseInsensitive(t *testing.T) {
 	s := sch(schema.Field{Path: "q", Type: schema.TString})
 	recs := []record.Record{rec(1, t0, "", "q", "SELECT * FROM Users"), rec(2, t0, "", "q", "insert")}

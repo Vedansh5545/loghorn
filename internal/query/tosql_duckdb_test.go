@@ -79,6 +79,13 @@ func duckRecords() []record.Record {
 		recs = append(recs, record.Record{Seq: seq, Time: at, Source: record.SourceOtel, Fields: f,
 			Raw: []byte(fmt.Sprintf(`{"span":%d}`, i))})
 	}
+	// Names that tell a literal _ and % from wildcards.
+	for i, name := range []string{"GET /a_%x", "GET /aXYx"} {
+		seq++
+		recs = append(recs, record.Record{Seq: seq, Time: base.Add(time.Duration(i) * time.Minute), Source: record.SourceOtel,
+			Fields: map[string]any{"name": name, "duration_ms": json.Number("1.5")},
+			Raw:    []byte(fmt.Sprintf(`{"span":%d}`, 50+i))})
+	}
 	return recs
 }
 
@@ -265,6 +272,10 @@ type duckCase struct {
 // duckCases are the queries the equivalence tests run.
 func duckCases() []duckCase {
 	all := Range{From: "all"}
+	two := func(field, op string, vals ...string) Query {
+		return Query{Range: all, View: "table", GroupBy: []string{field},
+			Filters: []Filter{{Field: field, Op: op, Values: vals}}}
+	}
 	return []duckCase{
 		{"table by method", Query{Range: all, View: "table", GroupBy: []string{"method"},
 			Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}, {Op: "p95", Field: "duration_ms"}, {Op: "error_rate"}, {Op: "sum", Field: "latency"}, {Op: "sum", Field: "code"}},
@@ -297,6 +308,19 @@ func duckCases() []duckCase {
 			Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}}, Top: 10,
 			Filters: []Filter{{Field: "method", Op: "=", Values: []string{"GET"}, Or: []Filter{{Field: "code", Op: ">=", Values: []string{"500"}}, {Field: "ok", Op: "=", Values: []string{"true"}}}},
 				{Field: "severity", Op: "not-empty"}}}},
+		{"table = two", two("method", "=", "GET", "get")},
+		{"table != two", two("method", "!=", "GET", "PUT")},
+		{"table int = two", two("code", "=", "200", "404")},
+		{"table duration != two", Query{Range: all, View: "table", GroupBy: []string{"method"},
+			Filters: []Filter{{Field: "latency", Op: "!=", Values: []string{"1ms", "18ms"}}}}},
+		{"table contains two", two("method", "contains", "os", "UT")},
+		{"table not-contains two", two("method", "not-contains", "os", "UT")},
+		{"table starts-with two", two("method", "starts-with", "p", "DEL")},
+		{"table like two", two("method", "like", "P%", "g_t")},
+		{"table not-like two", two("method", "not-like", "P%", "g_t")},
+		{"table like inner backslash", two("method", "not-like", `G\ET`, `P\%`)},
+		{"table starts-with _ and %", Query{Source: record.SourceOtel, Range: all, View: "table", GroupBy: []string{"name"},
+			Filters: []Filter{{Field: "name", Op: "starts-with", Values: []string{"get /a_%"}}}}},
 		{"samples regex", Query{Source: record.SourceOtel, Range: all,
 			Filters: []Filter{{Field: "name", Op: "regex", Values: []string{`^GET /`}}}}},
 	}

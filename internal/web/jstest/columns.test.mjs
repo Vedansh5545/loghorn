@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, askedApp, firstChoice, storeEmpty, DEFAULT_FAV, exactRange, nameRow, shareText } from "../static/columns.js";
+import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, askedApp, firstChoice, storeEmpty, DEFAULT_FAV, exactRange, nameRow, shareText, canonOp, normFilters } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -199,4 +199,38 @@ test("shareText: a small share isn't shown as none, nor a large one as all", () 
 });
 test("shareText: nothing without a total or a value", () => {
   for (const [v, total] of [[1, undefined], [1, null], [1, 0], [null, 8], [undefined, 8]]) assert.equal(shareText(v, total), "");
+});
+
+test("canonOp reads in and not-in as = and !=", () => {
+  assert.equal(canonOp("in"), "=");
+  assert.equal(canonOp("not-in"), "!=");
+  assert.equal(canonOp("like"), "like");
+  assert.equal(canonOp(undefined), undefined);
+});
+
+test("normFilters rewrites each filter and alternative in a new array", () => {
+  const filters = [
+    { field: "a", op: "in", values: ["x", "y"] },
+    { field: "b", op: "=", values: ["1"], or: [{ field: "c", op: "not-in", values: ["2"] }] },
+    { field: "d", op: "odd" },
+  ];
+  const before = JSON.stringify(filters);
+  const out = normFilters(filters);
+  assert.deepEqual(out, [
+    { field: "a", op: "=", values: ["x", "y"] },
+    { field: "b", op: "=", values: ["1"], or: [{ field: "c", op: "!=", values: ["2"] }] },
+    { field: "d", op: "odd" },
+  ]);
+  assert.equal(JSON.stringify(filters), before);
+});
+
+test("normFilters leaves what it can't read, and gives [] for no array", () => {
+  for (const v of [undefined, null, "in", { op: "in" }]) assert.deepEqual(normFilters(v), []);
+  assert.deepEqual(normFilters([null, 1, { op: "in", or: "x" }]), [null, 1, { op: "=", or: "x" }]);
+});
+
+test("isModified: a favorite saved with in is not modified against =", () => {
+  const fav = { ...builtin(), filters: [{ field: "name", op: "in", values: ["a"] }, { field: "s", op: "=", values: ["1"], or: [{ field: "t", op: "not-in", values: ["2"] }] }] };
+  const st = { ...opened(), filters: [{ field: "name", op: "=", values: ["a"] }, { field: "s", op: "=", values: ["1"], or: [{ field: "t", op: "!=", values: ["2"] }] }] };
+  assert.equal(isModified(st, fav, defaults), false);
 });

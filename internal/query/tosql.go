@@ -744,7 +744,7 @@ func timestampLit(t time.Time) (string, error) {
 }
 
 // filterCond translates one filter as RunSQL applies it. An empty value
-// (NULL) matches empty, !=, not-in and not-contains.
+// (NULL) matches empty, !=, not-contains and not-like.
 func filterCond(f Filter, s schema.Schema) (string, error) {
 	if len(f.Or) == 0 {
 		return filterCondOne(f, s)
@@ -766,7 +766,8 @@ func filterCondOne(f Filter, s schema.Schema) (string, error) {
 		return "", err
 	}
 	t := fieldType(s, f.Field)
-	switch f.Op {
+	op := CanonOp(f.Op)
+	switch op {
 	case "empty":
 		if t == schema.TString {
 			return "(" + id + " IS NULL OR " + id + " = '')", nil
@@ -777,48 +778,81 @@ func filterCondOne(f Filter, s schema.Schema) (string, error) {
 			return "(" + id + " IS NOT NULL AND " + id + " <> '')", nil
 		}
 		return id + " IS NOT NULL", nil
-	case "contains":
-		pat, err := likePattern(f.Values[0])
-		if err != nil {
-			return "", err
-		}
-		return id + " ILIKE " + pat + ` ESCAPE '\'`, nil
-	case "not-contains":
-		pat, err := likePattern(f.Values[0])
-		if err != nil {
-			return "", err
-		}
-		return "(" + id + " IS NULL OR " + id + " NOT ILIKE " + pat + ` ESCAPE '\')`, nil
+	case "contains", "not-contains", "starts-with", "like", "not-like":
+		return matchCond(id, op, f.Values)
 	case "regex":
 		lit, err := quoteString(f.Values[0])
 		if err != nil {
 			return "", err
 		}
 		return "regexp_matches(" + id + ", " + lit + ")", nil
-	case "in", "not-in":
-		lits := make([]string, len(f.Values))
-		for i, v := range f.Values {
-			if lits[i], err = operandLit(t, v); err != nil {
-				return "", err
-			}
+	}
+	lits := make([]string, len(f.Values))
+	for i, v := range f.Values {
+		if lits[i], err = operandLit(t, v); err != nil {
+			return "", err
 		}
-		list := "(" + strings.Join(lits, ", ") + ")"
-		if f.Op == "in" {
+	}
+	list := "(" + strings.Join(lits, ", ") + ")"
+	switch op {
+	case "=":
+		if len(lits) > 1 {
 			return id + " IN " + list, nil
 		}
-		return "(" + id + " IS NULL OR " + id + " NOT IN " + list + ")", nil
-	}
-	lit, err := operandLit(t, f.Values[0])
-	if err != nil {
-		return "", err
-	}
-	switch f.Op {
-	case "=", "<", "<=", ">", ">=":
-		return id + " " + f.Op + " " + lit, nil
+		return id + " = " + lits[0], nil
 	case "!=":
-		return "(" + id + " IS NULL OR " + id + " <> " + lit + ")", nil
+		if len(lits) > 1 {
+			return "(" + id + " IS NULL OR " + id + " NOT IN " + list + ")", nil
+		}
+		return "(" + id + " IS NULL OR " + id + " <> " + lits[0] + ")", nil
+	case "<", "<=", ">", ">=":
+		return id + " " + op + " " + lits[0], nil
 	}
 	return "", fmt.Errorf("sql: operator %q has no translation", f.Op)
+}
+
+// matchCond is the condition of a text operator on column id: any of the
+// values matches, or for not-contains and not-like none does.
+func matchCond(id, op string, values []string) (string, error) {
+	like, negate := " ILIKE ", false
+	switch op {
+	case "like":
+		like = " LIKE "
+	case "not-like":
+		like, negate = " LIKE ", true
+	case "not-contains":
+		negate = true
+	}
+	pats := make([]string, len(values))
+	for i, v := range values {
+		var err error
+		switch op {
+		case "starts-with":
+			pats[i], err = quoteString(likeEscape(v) + "%")
+		case "like", "not-like":
+			pats[i], err = quoteString(v)
+		default:
+			pats[i], err = likePattern(v)
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	if negate && len(pats) == 1 {
+		return "(" + id + " IS NULL OR " + id + " NOT" + like + pats[0] + ` ESCAPE '\')`, nil
+	}
+	ms := make([]string, len(pats))
+	for i, p := range pats {
+		ms[i] = id + like + p + ` ESCAPE '\'`
+	}
+	cond := strings.Join(ms, " OR ")
+	if len(ms) > 1 {
+		cond = "(" + cond + ")"
+	}
+	if negate {
+		return "(" + id + " IS NULL OR NOT " + cond + ")", nil
+	}
+	return cond, nil
 }
 
 // operandLit is the SQL literal of filter value v for a field of type t, in
@@ -1012,13 +1046,17 @@ func quoteString(s string) (string, error) {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'", nil
 }
 
-// likePattern is the quoted ILIKE pattern matching v anywhere, with the
-// escape character \ and the wildcards % and _ escaped. v is lowercased as
-// RunSQL lowercases search and contains values.
+// likePattern is the quoted ILIKE pattern matching v anywhere (likeEscape).
 func likePattern(v string) (string, error) {
+	return quoteString("%" + likeEscape(v) + "%")
+}
+
+// likeEscape is v as a literal part of an ILIKE pattern, with the escape
+// character \ and the wildcards % and _ escaped. v is lowercased as RunSQL
+// lowercases search, contains and starts-with values.
+func likeEscape(v string) string {
 	v = strings.ToLower(v)
-	v = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(v)
-	return quoteString("%" + v + "%")
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(v)
 }
 
 // sqlText rejects what no DuckDB literal or identifier can hold.

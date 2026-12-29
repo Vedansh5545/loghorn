@@ -60,12 +60,12 @@ The sidebar uses Scuba's layout: labels right-aligned in a fixed column, so ever
 
 | Scuba control | What it does | loghorn | Notes |
 |---|---|---|---|
-| Filter rows: field · op · values | AND of typed predicates | **done** | Inline triples with ops chosen by type: `= != < <= > >=`, `in`, `not-in`, `contains`, `not-contains`, `regex` (RE2, case-sensitive), `empty`, `not-empty`. Each triple is checked as you edit it. |
-| Multi-value tokens (`/home.php ×`) | Several values per filter, shown as removable chips | **done** | `in` / `not-in` values. |
+| Filter rows: field · op · values | AND of typed predicates | **done** | Inline triples with ops chosen by type: `= != < <= > >=`, `contains`, `not-contains`, `starts-with`, `like`, `not-like` (SQL's `LIKE`), `regex` (RE2, case-sensitive), `empty`, `not-empty`. Several values in a row are ORed, rows are ANDed. The query that carries a row checks it. |
+| Multi-value tokens (`/home.php ×`) | Several values per filter, shown as removable chips | **done** | `=`, `contains`, `starts-with` and `like` match any of a row's values; `!=`, `not-contains` and `not-like` match none of them. A boolean or timestamp takes one value. |
 | + New Filter | Adds a row | **done** | |
 | Field autocomplete | Suggests field names | **done** | `field-paths` datalist. |
 | Value suggestions | Suggests common values for the field | **todo** | Top-N distinct values from the store, ranked by count. |
-| OR across filters | Scuba ANDs its filters; OR goes inside `in` | **todo** | Only if needed. The ROADMAP marks cross-field OR as a deliberate decision. |
+| OR across filters | Scuba ANDs its filters; OR goes inside one filter's values | **partly** | OR over one field is a row with several values. OR over different fields comes only from a favorite or a link (Server · HTTP): its "or" rows show as text and can be removed, not edited (D-076). |
 | Regex op | | **todo** | Not in Scuba's basic sidebar, but useful for logs. |
 
 ## Comparison filters
