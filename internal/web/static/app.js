@@ -9,7 +9,7 @@ import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanF
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, liveFrom, liveStart, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
-import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
+import { asText, cellString, formatDuration, localTime, pad, rowSeverity, severityClass, severityName, toDate } from "./celltext.js";
 import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, olderRequest, orderChoices, shownRequest as shownRowsRequest } from "./reading.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
@@ -265,8 +265,9 @@ function truncated(s, n) {
 }
 
 // visualize renders one result cell ({v, bad}) of a column ({path, type,
-// visualizer, ...}) as a DOM node.
-export function visualize(cell, column) {
+// visualizer, ...}) as a DOM node. sev is the severity number that colors a
+// level, 0 for none.
+export function visualize(cell, column, sev = 0) {
   const v = cell ? cell.v : undefined;
   if (cell && cell.bad) {
     const e = el("span", "bad", cellString(v, column, true));
@@ -300,7 +301,7 @@ export function visualize(cell, column) {
       return a;
     }
     case "severity":
-      return el("span", "sev sev-" + severityClass(v), text);
+      return el("span", "sev sev-" + severityClass(v, sev), text);
     case "json":
       // The server sends JSON cells as text; never re-parse it, because
       // JSON.parse rounds integers above 2^53.
@@ -2234,7 +2235,9 @@ function cellNode(row, cell, col) {
     e.title = "no timestamp on this record; time inherited (" + d.toISOString() + ")";
     return e;
   }
-  return visualize(cell, col);
+  const sev = rowSeverity(col, row);
+  if (sev && (!cell || cell.v === null || cell.v === undefined)) cell = { v: severityName(sev) };
+  return visualize(cell, col, sev);
 }
 
 // addSQLCopy gives td, a cell of a column shown as SQL, a copy button that
@@ -3230,7 +3233,7 @@ function contextRow(it, anchor) {
   const row = el("div", "ctx-row" + (anchor ? " anchor" : ""));
   const t = it.time ? toDate(it.time) : null;
   row.append(el("span", "ctx-time", t && !isNaN(t) ? localTime(t) : ""));
-  row.append(el("span", "sev sev-" + severityClass(it.severity), it.severity || "-"));
+  row.append(el("span", "sev sev-" + severityClass(it.severity_text, it.severity_number), it.severity_text || severityName(it.severity_number) || "-"));
   const msg = el("span", "ctx-msg");
   msg.append(firstLine(it.message || ""));
   row.append(msg);
@@ -5991,7 +5994,7 @@ async function init() {
   window.addEventListener("popstate", () => {
     followURL().catch((err) => showError(err.message));
   });
-  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL, saveURL, inTests: () => focus.tests, getSource: () => state.source });
+  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, severityName, openView, setTraceIds, pageURL, saveURL, inTests: () => focus.tests, getSource: () => state.source });
   if (state.view !== "trace") hideTraces(); // a stale span= or focus= goes with the next saveURL
   initAggregate({ api, el, showError, clearError, formatDuration, openView });
   await start(page);

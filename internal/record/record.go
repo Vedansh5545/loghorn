@@ -243,6 +243,18 @@ func setLevel(fields map[string]any, text string, number int) {
 	}
 }
 
+// Level is the level of a record's fields as setLevel wrote it: "" and 0 where
+// it has none.
+func Level(fields map[string]any) (text string, number int) {
+	text, _ = fields[severityText].(string)
+	if n, ok := fields[severityNumber].(json.Number); ok {
+		if i, err := strconv.Atoi(n.String()); err == nil {
+			number = i
+		}
+	}
+	return text, number
+}
+
 func (n *normalizer) promote(sev entry.Severity, level adapter.Level) {
 	// timestamp <- timestamp | time
 	for _, k := range []string{"timestamp", "time"} {

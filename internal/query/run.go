@@ -46,8 +46,11 @@ type Row struct {
 	TimeInherited bool      `json:"timeInherited,omitempty"`
 	// SpanRoot is true for a span record with no parent span, the entry
 	// point to the aggregate operation view.
-	SpanRoot bool   `json:"spanRoot,omitempty"`
-	Cells    []Cell `json:"cells"`
+	SpanRoot bool `json:"spanRoot,omitempty"`
+	// Sev is a log's severity_number, for the name and the color of its
+	// severity_text cell; set only with that column.
+	Sev   int    `json:"sev,omitempty"`
+	Cells []Cell `json:"cells"`
 }
 
 // Result is the answer to a query. A zero From means unbounded.
@@ -286,7 +289,10 @@ func samplesRows(matched []*record.Record, picked []pickedColumn, s schema.Schem
 			if s, ok := row.Cells[i].V.(string); ok && f.Visualizer == schema.VSQL && !row.Cells[i].Bad {
 				row.Cells[i].SQL = sqlcolor.Tokens(s, sqlfmt.SystemOf(r.Fields))
 			}
-			if f.Path == "message" {
+			switch f.Path {
+			case "severity_text":
+				_, row.Sev = record.Level(r.Fields)
+			case "message":
 				row.Cells[i].Stack = tooltipStack(r.Fields)
 			}
 		}

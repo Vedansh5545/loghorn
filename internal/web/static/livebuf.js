@@ -42,7 +42,7 @@ function sizeOf(line) {
   return n;
 }
 
-// LineBuffer is the held lines. A line is { id, cells, bad } or a notice
+// LineBuffer is the held lines. A line is { id, cells, bad, sev } or a notice
 // { id, notice }. Ids never decrease along the buffer: a notice borrows the id
 // of the record line next to it.
 export class LineBuffer {
@@ -194,16 +194,19 @@ export class LineBuffer {
     return added;
   }
 
-  // fillColumn sets path's cell of the held lines from rows [[id, text, bad]];
-  // bad, which may be left out, marks a value that didn't fit its type.
+  // fillColumn sets path's cell of the held lines from rows
+  // [[id, text, bad, sev]]. bad and sev may be left out: bad marks a value that
+  // didn't fit its type, sev is the line's severity number, which comes only
+  // with severity_text.
   fillColumn(path, rows) {
     const col = this.#columns.indexOf(path);
     if (col < 0) return;
-    for (const [id, text, bad] of rows) {
+    for (const [id, text, bad, sev] of rows) {
       const i = this.indexOf(id);
       if (i < 0) continue;
       const line = this.at(i);
       line.cells[col] = text;
+      if (sev) line.sev = sev;
       if (bad && !line.bad?.includes(col)) line.bad = [...(line.bad ?? []), col];
       this.#bytes -= line.size;
       this.#measure(line);

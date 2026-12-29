@@ -1033,10 +1033,11 @@ func eventText(text map[string]string, raw []byte) {
 
 // contextItem is one record of /api/context.
 type contextItem struct {
-	Seq      int    `json:"seq"`
-	Time     string `json:"time"`
-	Severity string `json:"severity"`
-	Message  string `json:"message"`
+	Seq            int    `json:"seq"`
+	Time           string `json:"time"`
+	SeverityText   string `json:"severity_text,omitempty"`
+	SeverityNumber int    `json:"severity_number,omitempty"`
+	Message        string `json:"message"`
 }
 
 func contextItems(recs []record.Record) []contextItem {
@@ -1046,7 +1047,7 @@ func contextItems(recs []record.Record) []contextItem {
 		if !r.Time.IsZero() {
 			it.Time = r.Time.UTC().Format(time.RFC3339Nano)
 		}
-		it.Severity, _ = r.Fields["severity"].(string)
+		it.SeverityText, it.SeverityNumber = record.Level(r.Fields)
 		if m, ok := r.Fields["message"].(string); ok {
 			it.Message = m
 		} else {

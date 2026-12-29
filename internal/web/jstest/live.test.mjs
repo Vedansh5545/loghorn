@@ -28,7 +28,7 @@ test("pageQuery holds the columns of the view on show", () => {
 
 test("a Live page URL round-trips liveColumns and leaves Samples' columns", () => {
   for (const source of ["otel", "log"]) {
-    for (const liveColumns of [["timestamp", "module"], ["timestamp", "severity", "message"], ["timestamp", "name", "duration_ms", "service.name"]]) {
+    for (const liveColumns of [["timestamp", "module"], ["timestamp", "severity_text", "message"], ["timestamp", "name", "duration_ms", "service.name"]]) {
       const state = { source, app: "web", range: { from: "1h", to: "now" }, view: "live", filters: [], limit: 7, ...samples, liveColumns };
       const url = formatPageURL({ app: "web", query: pageQuery(state) });
       const { page, errors } = parsePageURL(...url.split(/(?=\?)/));
