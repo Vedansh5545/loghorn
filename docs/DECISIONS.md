@@ -1330,38 +1330,6 @@ or has not yet answered.
   joining every unprefixed line to the glog line before it: a test runner's
   `test begin:` line, or any other program's output, would be buried in it.
 
-## D-078 `mcp` shows views on the open page and returns no records
-
-- **Date:** 2026-12-22 · **Status:** Proposed · **Decided by:** user (update the
-  open page); Claude (the rest)
-- **Decision:** `loghorn mcp` is an MCP server on stdin and stdout with two
-  tools, `list_fields` and `show_view` (issue #42). `show_view` posts the page's
-  own query to serve (`POST /api/show`, socket only), which validates it,
-  counts it and offers it to the last used page over `/api/events`. The page
-  takes it as a history step. The client opens a new tab when no page takes
-  the offer within 2 s, or the page refuses to keep unapplied edits.
-- **Why:** Follow-up questions change one page instead of piling up tabs, and
-  what the model chose is in filters the user can read and edit. The model
-  gets a count because returning records is a non-goal of #42. The process
-  lives as long as its client and opens no port, so nothing keeps running.
-- **An offer is taken or withdrawn, never both,** so a slow page can't show a
-  view that also opened in a new tab.
-- **The last used page keeps its stream while hidden.** The page is usually
-  behind the AI client's window, and Chrome reports a covered window as
-  hidden. Other hidden tabs still drop theirs: a browser allows six
-  connections per host. Each stream says when its page was last used, so the
-  order survives serve restarting.
-- **The official Go SDK** speaks the protocol, which has had several revisions
-  that clients negotiate.
-- **Alternatives:** a new tab per question (tabs pile up); serve speaking MCP
-  over HTTP (an endpoint web pages can reach, and serve doesn't know the
-  client's directory); the raw protocol by hand; a view from arbitrary SQL
-  (#42's escape hatch: a later change, since no page view can show it yet).
-- **Filters (2026-12-29):** a filter's values are alternatives, as in the page's
-  rows (D-076), so `show_view` has no "or" of its own: the user could not edit
-  one. The URL is the page's (D-062), and carries no repo, so the count reads
-  none either.
-
 ---
 
 ## Open questions
@@ -1488,3 +1456,35 @@ or has not yet answered.
   twice, and existing logs need a migration); a column without the filter (Live could
   not find raw text in a large log).
 - **Spec:** [a raw column and filter](superpowers/specs/2026-12-29-raw-log-column-design.md).
+
+## D-078 `mcp` shows views on the open page and returns no records
+
+- **Date:** 2026-12-22 · **Status:** Proposed · **Decided by:** user (update the
+  open page); Claude (the rest)
+- **Decision:** `loghorn mcp` is an MCP server on stdin and stdout with two
+  tools, `list_fields` and `show_view` (issue #42). `show_view` posts the page's
+  own query to serve (`POST /api/show`, socket only), which validates it,
+  counts it and offers it to the last used page over `/api/events`. The page
+  takes it as a history step. The client opens a new tab when no page takes
+  the offer within 2 s, or the page refuses to keep unapplied edits.
+- **Why:** Follow-up questions change one page instead of piling up tabs, and
+  what the model chose is in filters the user can read and edit. The model
+  gets a count because returning records is a non-goal of #42. The process
+  lives as long as its client and opens no port, so nothing keeps running.
+- **An offer is taken or withdrawn, never both,** so a slow page can't show a
+  view that also opened in a new tab.
+- **The last used page keeps its stream while hidden.** The page is usually
+  behind the AI client's window, and Chrome reports a covered window as
+  hidden. Other hidden tabs still drop theirs: a browser allows six
+  connections per host. Each stream says when its page was last used, so the
+  order survives serve restarting.
+- **The official Go SDK** speaks the protocol, which has had several revisions
+  that clients negotiate.
+- **Alternatives:** a new tab per question (tabs pile up); serve speaking MCP
+  over HTTP (an endpoint web pages can reach, and serve doesn't know the
+  client's directory); the raw protocol by hand; a view from arbitrary SQL
+  (#42's escape hatch: a later change, since no page view can show it yet).
+- **Filters (2026-12-29):** a filter's values are alternatives, as in the page's
+  rows (D-076), so `show_view` has no "or" of its own: the user could not edit
+  one. The URL is the page's (D-062), and carries no repo, so the count reads
+  none either.
