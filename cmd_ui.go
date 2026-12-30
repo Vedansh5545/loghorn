@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/jimbeveridge/loghorn/internal/browser"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -16,10 +15,11 @@ const uiUsage = `Usage: loghorn ui [-print] [-tests]
 Open the running serve's web explorer in your default browser. -print only
 prints its URL. Exits 1 when serve isn't running; it never starts serve.
 
-Inside a git repo it opens the page on that checkout: its app, its environment,
-this worktree. Before the checkout has sent anything it opens the
-app that its records will most likely reach; one that sends under a new name (a
-new worktree's first run) needs ui again once its records arrive.
+Inside a git repo it opens the page on that checkout: its app, its environment
+and its branch. With nothing from the checkout yet, it opens on all branches of
+the app that its records will most likely reach; one that sends under a new
+name (a new worktree's first run) needs ui again once its records arrive. An app
+that sends no branch opens on all branches too.
 
 -tests opens the page in test mode: the test processes' records (see
 'loghorn help tests').
@@ -64,20 +64,20 @@ func runUI(printOnly, tests bool, env cliEnv, cwd string) int {
 		case err != nil:
 			fmt.Fprintf(env.stderr, "loghorn: can't place %s on its checkout (%v); opening the page without a focus\n", cwd, err)
 		case inGit:
-			u += strings.TrimPrefix(l.URL, "/")
+			u = pageLink(u, l.URL)
 			located = true
 			if l.Step == store.StepNone {
 				if sess.Temp {
 					fmt.Fprintf(env.stderr, "loghorn: this checkout isn't in the import; opening %s\n", l.App)
 				} else {
-					fmt.Fprintf(env.stderr, "loghorn: nothing from this checkout yet; opening %s (run ui again if its records arrive under another app)\n", l.App)
+					fmt.Fprintf(env.stderr, "loghorn: nothing from this checkout yet; opening %s on all branches (run ui again if its records arrive under another app)\n", l.App)
 				}
 			}
 		}
 	}
 	// The located URL carries the mode; without one, only the mode.
 	if tests && !located {
-		u += "?mode=tests"
+		u = testsLink(u)
 	}
 	if printOnly {
 		fmt.Fprintln(env.stdout, u)

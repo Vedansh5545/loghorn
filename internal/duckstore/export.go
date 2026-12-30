@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"strconv"
@@ -40,15 +41,17 @@ const exportZstdLevel = 9
 // and range sizes, roughly halves for rows like today's, where _raw and
 // attributes hold the same text; compareRows and dedup's callers hash _raw
 // too. Re-measure memory and time on a wide day before changing the sizes.
+// Removing _raw would also take away the raw column and filter of logs
+// (schema.OriginalSQL) and Search.
 const exportRowOverhead = 256
 
 // exportParquet writes the rows of src (the tables' columns), one per _id,
 // to the Parquet file path in (_time, _id) order, untimed rows first. opts
-// are extra COPY options, each starting ", " (kvMetadata). Writer side.
-func (e *Engine) exportParquet(src, path, opts string) error {
+// are extra COPY options, each starting ", " (kvMetadata). It runs on c.
+func (e *Engine) exportParquet(c *sql.Conn, src, path, opts string) error {
 	var n, bytes int64
 	q := "SELECT count(*), coalesce(sum(octet_length(_raw)), 0) + coalesce(sum(strlen(CAST(attributes AS VARCHAR))), 0) FROM (" + src + ")"
-	if err := e.wc.QueryRowContext(bg, q).Scan(&n, &bytes); err != nil {
+	if err := c.QueryRowContext(bg, q).Scan(&n, &bytes); err != nil {
 		return fmt.Errorf("export size: %w", err)
 	}
 	width := int64(exportRowOverhead)
@@ -56,7 +59,7 @@ func (e *Engine) exportParquet(src, path, opts string) error {
 		width += bytes / n
 	}
 	var threads int64
-	if err := e.wc.QueryRowContext(bg, "SELECT current_setting('threads')").Scan(&threads); err != nil {
+	if err := c.QueryRowContext(bg, "SELECT current_setting('threads')").Scan(&threads); err != nil {
 		return err
 	}
 	groupRows := clampRows(min(exportRowGroupBytes, memoryLimit/(4*max(threads, 1))) / width)
@@ -68,7 +71,7 @@ func (e *Engine) exportParquet(src, path, opts string) error {
 	sorted := func(where string) string {
 		return dedup("SELECT * FROM ("+src+") WHERE "+where) + " ORDER BY _time ASC NULLS FIRST, _id"
 	}
-	bounds, err := e.exportBounds(src, rangeRows)
+	bounds, err := e.exportBounds(c, src, rangeRows)
 	if err != nil {
 		return fmt.Errorf("export ranges: %w", err)
 	}
@@ -78,7 +81,7 @@ func (e *Engine) exportParquet(src, path, opts string) error {
 		// both be kept: sort everything at once instead, as dedup needs.
 		var split bool
 		q := "SELECT count(*) > 0 FROM (SELECT _id FROM (" + src + ") GROUP BY _id HAVING count(DISTINCT _time) > 1 OR (count(_time) > 0 AND count(_time) < count(*)))"
-		if err := e.wc.QueryRowContext(bg, q).Scan(&split); err != nil {
+		if err := c.QueryRowContext(bg, q).Scan(&split); err != nil {
 			return fmt.Errorf("export ranges: %w", err)
 		}
 		if split {
@@ -86,7 +89,7 @@ func (e *Engine) exportParquet(src, path, opts string) error {
 		}
 	}
 	if len(bounds) == 0 {
-		return e.exec("COPY (" + sorted("true") + ") TO " + lit(path) + copyOpts + opts + ")")
+		return execOn(c, "COPY ("+sorted("true")+") TO "+lit(path)+copyOpts+opts+")")
 	}
 	// Ranges of _time: (-inf or NULL, b0], (b0, b1], ..., (bn, +inf). Rows
 	// sharing an _id share their _time (checked above), so they land in one
@@ -112,11 +115,11 @@ func (e *Engine) exportParquet(src, path, opts string) error {
 		part := path + "." + strconv.Itoa(i) + ".part.parquet.tmp"
 		os.Remove(part)
 		parts = append(parts, part)
-		if err := e.exec("COPY (" + sorted(where) + ") TO " + lit(part) + copyOpts + ")"); err != nil {
+		if err := execOn(c, "COPY ("+sorted(where)+") TO "+lit(part)+copyOpts+")"); err != nil {
 			return fmt.Errorf("export part %d of %d: %w", i+1, len(bounds)+1, err)
 		}
 	}
-	if err := e.exec("COPY (" + archiveSelect(parts) + ") TO " + lit(path) + copyOpts + opts + ")"); err != nil {
+	if err := execOn(c, "COPY ("+archiveSelect(parts)+") TO "+lit(path)+copyOpts+opts+")"); err != nil {
 		return fmt.Errorf("export of %d parts: %w", len(parts), err)
 	}
 	return nil
@@ -125,9 +128,9 @@ func (e *Engine) exportParquet(src, path, opts string) error {
 // exportBounds are the upper _time bounds (Unix ns) of src's ranges of
 // about rows rows, in order and distinct; none when src fits in one range.
 // Only _time and _id are sorted, which is cheap.
-func (e *Engine) exportBounds(src string, rows int64) ([]int64, error) {
+func (e *Engine) exportBounds(c *sql.Conn, src string, rows int64) ([]int64, error) {
 	q := "SELECT DISTINCT epoch_ns(_time) AS b FROM (SELECT _time, row_number() OVER (ORDER BY _time, _id) AS n FROM (" + src + ") WHERE _time IS NOT NULL) WHERE n % " + strconv.FormatInt(rows, 10) + " = 0 ORDER BY b"
-	r, err := e.wc.QueryContext(bg, q)
+	r, err := c.QueryContext(bg, q)
 	if err != nil {
 		return nil, err
 	}

@@ -14,9 +14,11 @@ import (
 // archive with none, so one is left only by a lost commit journal or a file
 // put back by hand. A file is superseded when:
 //
-//  1. it covers one day D and another single-day file of D, of any tag, has
-//     a higher gen: every export of D replaces all of D's single-day files
-//     (archiveDay);
+//  1. it covers one day D and another single-day file of D that is not an
+//     import file, of any tag, has a higher gen: every export of D replaces
+//     all of D's single-day files (archiveDay). An import file supersedes
+//     nothing: a day's import files coexist. So while a day can hold
+//     several files, only archiveDay (all tags) may write a .g file of it;
 //  2. it is a single-day file of D and a merged file of its tag covering D
 //     has a higher gen: the merge consumed it (late rows exported after the
 //     merge have a higher gen than the merged file, and are current);
@@ -29,9 +31,9 @@ import (
 // whose days overlap its range (mergeGroups). An earlier version's producer
 // files were never merged, so rules 2 and 3 don't apply to them.
 func markSuperseded(files []archiveFile) {
-	top := map[int]int{} // the highest gen among each day's single-day files
+	top := map[int]int{} // the highest gen among each day's exported single-day files
 	for _, f := range files {
-		if f.first == f.last {
+		if f.first == f.last && !f.imported {
 			if g, ok := top[f.first]; !ok || f.gen > g {
 				top[f.first] = f.gen
 			}

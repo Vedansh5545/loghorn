@@ -400,6 +400,16 @@ func TestFavoriteView(t *testing.T) {
 	}
 }
 
+// TestFavoriteViewOfLiveQuery: a favorite saved from the Live view has a SQL
+// view like any other.
+func TestFavoriteViewOfLiveQuery(t *testing.T) {
+	s := viewStore(t)
+	favs := []SQLFavorite{{ID: "live_logs", Name: "l", Scope: "global", Query: query.Query{View: "live", Columns: []string{"message"}}}}
+	if got := fmt.Sprint(favSQL(t, s, `SELECT count(*) FROM favorites.live_logs`, favs).Rows); got != "[[2]]" {
+		t.Fatalf("count %s", got)
+	}
+}
+
 func TestFavoriteViewKeywordID(t *testing.T) {
 	s := viewStore(t)
 	favs := []SQLFavorite{{ID: "select", Name: "s", Scope: "global", Query: query.Query{Columns: []string{"message"}}}}

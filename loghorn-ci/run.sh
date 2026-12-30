@@ -8,6 +8,8 @@
 #   LOGHORN_ACTION_OUTPUT_DIR         absolute
 #   LOGHORN_ACTION_GRPC               true or false
 #   LOGHORN_ACTION_HTTP_PORT, LOGHORN_ACTION_GRPC_PORT  empty for the default
+#   LOGHORN_ACTION_MATRIX             the job's matrix as JSON, or null
+#   LOGHORN_ACTION_LABEL              its values as they go in file names
 
 set -euo pipefail
 
@@ -25,6 +27,9 @@ if [ "$LOGHORN_ACTION_INSTALLED" = true ]; then
 	if [ -n "${LOGHORN_ACTION_GRPC_PORT:-}" ]; then set -- -otlp-grpc-port "$LOGHORN_ACTION_GRPC_PORT" "$@"; fi
 	if [ -n "${LOGHORN_ACTION_HTTP_PORT:-}" ]; then set -- -otlp-http-port "$LOGHORN_ACTION_HTTP_PORT" "$@"; fi
 	set -- loghorn-ci collect "$@"
+	# Not flags, which an older loghorn-ci (the action's version) would refuse.
+	# collect keeps them from the command.
+	export LOGHORN_CI_MATRIX="${LOGHORN_ACTION_MATRIX:-}" LOGHORN_CI_LABEL="${LOGHORN_ACTION_LABEL:-}"
 fi
 
 cd "$GITHUB_WORKSPACE"
@@ -38,5 +43,6 @@ fi
 
 unset LOGHORN_ACTION_RUN LOGHORN_ACTION_WORKING_DIRECTORY LOGHORN_ACTION_INSTALLED \
 	LOGHORN_ACTION_OUTPUT_DIR LOGHORN_ACTION_GRPC \
-	LOGHORN_ACTION_HTTP_PORT LOGHORN_ACTION_GRPC_PORT
+	LOGHORN_ACTION_HTTP_PORT LOGHORN_ACTION_GRPC_PORT \
+	LOGHORN_ACTION_MATRIX LOGHORN_ACTION_LABEL
 exec "$@"

@@ -1,12 +1,11 @@
 package web
 
 import (
-	"encoding/json"
 	"fmt"
-	"net/url"
 	"strconv"
 
 	"github.com/jimbeveridge/loghorn/internal/favorites"
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 	"github.com/jimbeveridge/loghorn/internal/store"
 )
 
@@ -30,42 +29,28 @@ func (s *server) sqlFavorites(tests bool) ([]store.SQLFavorite, string) {
 	}
 	out := make([]store.SQLFavorite, 0, len(ls))
 	for _, l := range ls {
-		link := favoriteURL(s.o.Port, l)
-		if tests {
-			link += "&mode=tests"
-		}
 		out = append(out, store.SQLFavorite{
 			ID: l.ID, Name: l.Name, Description: l.Description,
 			Scope: string(l.Scope), App: l.App, Query: l.Query,
-			URL: link,
+			URL: favoriteURL(s.o.Port, l, tests),
 		})
 	}
 	return out, note
 }
 
-// favoriteURL is the page link that opens a favorite: the query without
-// its focus, cell and offset, with the app of an app favorite and a
-// this-run range widened to all (a link has no run). Port 0 gives a
-// relative link.
-func favoriteURL(port int, l favorites.Listed) string {
-	q := l.Query
-	q.Focus, q.Cell, q.Offset = nil, nil, 0
-	q.App = ""
-	fav := "global:" + l.ID
+// favoriteURL is the page link that opens a favorite in the mode tests names:
+// its query without its focus, cell and offset, under the app of an app
+// favorite. Port 0 gives a host-less link.
+func favoriteURL(port int, l favorites.Listed, tests bool) string {
+	app, fav := "", "global:"+l.ID
 	if l.Scope == favorites.ScopeApp {
-		q.App = l.App
-		fav = "app:" + l.App + ":" + l.ID
+		app, fav = l.App, "app:"+l.ID
 	}
-	if q.Range.From == "this-run" {
-		q.Range.From = "all"
-	}
-	b, _ := json.Marshal(q)
-	v := url.Values{}
-	v.Set("q", string(b))
-	v.Set("fav", fav)
+	p := pageurl.New(app, tests)
+	p.Query, p.Fav, p.Bare = l.Query, &fav, false
 	base := ""
 	if port != 0 {
 		base = "http://127.0.0.1:" + strconv.Itoa(port)
 	}
-	return base + "/?" + v.Encode()
+	return base + p.String()
 }

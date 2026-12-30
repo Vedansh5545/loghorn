@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -48,9 +49,12 @@ func matched(t *testing.T, f *fixture, app, focus string) int {
 
 func TestDefaultFocus(t *testing.T) {
 	f := newRunsFixture(t)
-	// No focus: main (the latest record's worktree): I0 and I1.
-	if n := matched(t, f, "shop-api", ""); n != 3 {
-		t.Errorf("no focus: %d; want 3", n)
+	// No focus: every branch of the default environment.
+	if n := matched(t, f, "shop-api", ""); n != 5 {
+		t.Errorf("no focus: %d; want 5", n)
+	}
+	if n := matched(t, f, "shop-api", `,"focus":{"branch":"main"}`); n != 3 {
+		t.Errorf("main: %d; want 3", n)
 	}
 	// An explicit focus wins.
 	if n := matched(t, f, "shop-api", `,"focus":{}`); n != 5 {
@@ -62,8 +66,8 @@ func TestDefaultFocus(t *testing.T) {
 	}
 	var agg struct{ Traces int }
 	f.postJSON(t, "/api/aggregate", aggBody(`"app":"shop-api"`, aSpans), &agg)
-	if agg.Traces != 3 {
-		t.Errorf("aggregate: %d traces; want 3", agg.Traces)
+	if agg.Traces != 4 {
+		t.Errorf("aggregate: %d traces; want 4", agg.Traces)
 	}
 }
 
@@ -203,20 +207,59 @@ func TestLocateNothing(t *testing.T) {
 		*got.Focus["branch"] != "new" {
 		t.Errorf("focus = %v", got.Focus)
 	}
-	const want = "/?app=shop-api&env=local%2Fdev&repo=git%40github.com%3Ame%2Fshop.git&branch=new"
+	const want = "/app/shop-api?env=local/dev"
 	if got.URL != want {
 		t.Errorf("url = %s; want %s", got.URL, want)
 	}
 	if len(got.Candidates) != 2 {
 		t.Errorf("candidates = %+v", got.Candidates)
 	}
-	// A match: the branch with a NULL repo, which the URL keeps empty.
+	// A match: the URL carries the branch and never the repo.
 	f.getJSON(t, "/api/focus/locate?repo="+url.QueryEscape("git@github.com:me/shop.git")+"&branch=fix-bids&host=laptop", &got)
-	if got.Step != "branch" || got.App != "shop-api" || got.URL != "/?app=shop-api&env=local%2Fdev&repo=&branch=fix-bids" {
+	if got.Step != "branch" || got.App != "shop-api" || got.URL != "/app/shop-api?env=local/dev&branch=fix-bids" {
 		t.Errorf("branch: %+v", got)
 	}
 	code, b := f.do(t, http.MethodGet, "/api/focus/locate?branch=x&app=*", "", "")
 	wantError(t, code, 400, b)
+}
+
+// TestPageFocus: the page URL carries env and a matched branch, never the
+// repo, and no branch that wasn't matched.
+func TestPageFocus(t *testing.T) {
+	str := func(s string) *string { return &s }
+	env, repo := str("local/dev"), str("r")
+	for _, c := range []struct {
+		step   string
+		branch *string
+		absent bool
+		want   *string // the branch kept; nil: env alone
+	}{
+		{step: store.StepRepoBranch, branch: str("main"), want: str("main")},
+		{step: store.StepBranch, branch: str("main"), want: str("main")},
+		{step: store.StepRepoCommit, branch: str("main"), want: str("main")},
+		{step: store.StepCommit, branch: str("main"), want: str("main")},
+		{step: store.StepRepoCommit},
+		{step: store.StepCommit},
+		{step: store.StepNoBranch, absent: true},
+		{step: store.StepNone, branch: str("new")},
+	} {
+		f := query.Focus{App: "shop", Tests: true, Constraints: map[query.Facet]*string{query.FacetEnv: env, query.FacetRepo: repo}}
+		if !c.absent {
+			f.Constraints[query.FacetBranch] = c.branch
+		}
+		n := len(f.Constraints)
+		got := pageFocus(c.step, f)
+		want := map[query.Facet]*string{query.FacetEnv: env}
+		if c.want != nil {
+			want[query.FacetBranch] = c.want
+		}
+		if !reflect.DeepEqual(got.Constraints, want) || !got.Tests || got.App != "shop" {
+			t.Errorf("%s %v: %+v", c.step, c.branch, got)
+		}
+		if len(f.Constraints) != n {
+			t.Errorf("%s: pageFocus changed its argument: %v", c.step, f.Constraints)
+		}
+	}
 }
 
 func TestSessionHost(t *testing.T) {
@@ -235,15 +278,14 @@ func TestSessionHost(t *testing.T) {
 	}
 }
 
-// TestFocusURL: the page URL of a test-mode focus carries mode=tests after
-// its facets, and /api/focus/locate?tests=1 locates in test mode (here no
+// TestFocusURL: the page URL of a test-mode focus is under /tests, and /api/focus/locate?tests=1 locates in test mode (here no
 // test rows: step none, the mode kept in the focus and the URL).
 func TestFocusURL(t *testing.T) {
 	f := query.Focus{Tests: true, Constraints: map[query.Facet]*string{query.FacetBranch: nil}}
-	if got, want := focusURL("shop", f), "/?app=shop&branch=&mode=tests"; got != want {
+	if got, want := focusURL("shop", f), "/tests/shop?branch="; got != want {
 		t.Errorf("focusURL = %s; want %s", got, want)
 	}
-	if got := focusURL("shop", query.Focus{}); strings.Contains(got, "mode=") {
+	if got := focusURL("shop", query.Focus{}); got != "/app/shop" {
 		t.Errorf("app mode focusURL = %s", got)
 	}
 	fx := newRunsFixture(t)
@@ -254,12 +296,12 @@ func TestFocusURL(t *testing.T) {
 		URL   string
 	}
 	fx.getJSON(t, "/api/focus/locate?repo="+url.QueryEscape("git@github.com:me/shop.git")+"&branch=main&host=laptop&app=shop&tests=1", &got)
-	if got.Step != "none" || got.Focus["tests"] != true || !strings.HasSuffix(got.URL, "&mode=tests") {
+	if got.Step != "none" || got.Focus["tests"] != true || !strings.HasPrefix(got.URL, "/tests/shop") {
 		t.Errorf("tests=1: %+v", got)
 	}
 	got.Focus = nil
 	fx.getJSON(t, "/api/focus/locate?repo="+url.QueryEscape("git@github.com:me/shop.git")+"&branch=main&host=laptop&app=shop", &got)
-	if got.Step != "branch" || got.Focus["tests"] != nil || strings.Contains(got.URL, "mode=") {
+	if got.Step != "branch" || got.Focus["tests"] != nil || !strings.HasPrefix(got.URL, "/app/shop") {
 		t.Errorf("app mode: %+v", got)
 	}
 	code, b := fx.do(t, http.MethodGet, "/api/focus/locate?branch=x&tests=maybe", "", "")

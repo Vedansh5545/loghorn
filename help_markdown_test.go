@@ -11,6 +11,8 @@ func TestHelpMarkdown(t *testing.T) {
 			"```text\nUsage: loghorn x [flags]\n```\n\nRun `loghorn serve` with `-sql`; see `LOGHORN_ALLOW_AGENT=1`.\n\n**Flags:**\n\n```text\n-data string\n    the folder\n```\n"},
 		{"numbered items keep their text and blocks", "Lead in:\n1. First step,\nwrapped:\n  loghorn query -sql 'SELECT 1'\n2. Second:\n  loghorn ui\n\nAfter the list.\n",
 			"Lead in:\n\n1. First step, wrapped:\n\n   ```sh\n   loghorn query -sql 'SELECT 1'\n   ```\n\n2. Second:\n\n   ```sh\n   loghorn ui\n   ```\n\nAfter the list.\n"},
+		{"bullets keep their wrapped lines", "Except:\n- One, see\n  'loghorn ui' and\n  more.\n- Two.\nAfter.\n\n- Three\n\n  loghorn ui\n",
+			"Except:\n\n- One, see `loghorn ui` and more.\n- Two.\n\nAfter.\n\n- Three\n\n```sh\nloghorn ui\n```\n"},
 		{"markup in prose", "SELECT * reads <x> and _raw; env=* and \"span.kind\" (branch=) are code.\n",
 			"`SELECT *` reads `<x>` and `_raw`; `env=*` and `\"span.kind\"` (`branch=`) are code.\n"},
 		{"a wrapped line that starts with a flag stays prose", "Read a log. With\n-gh-trace a run is a trace.\n\n-tests opens test mode\n(see this).\n\n-tests  test data\n",

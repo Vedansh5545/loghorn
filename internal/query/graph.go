@@ -1,6 +1,7 @@
 package query
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -31,6 +32,11 @@ const (
 	autoBucketLimit = 100
 	maxGraphBuckets = 2000
 )
+
+// ErrTooManyBuckets refuses a graph whose bucket is too fine for the span of
+// the records found. Validate can't see that span, but it is still the
+// request's fault: the web answers it with 400.
+var ErrTooManyBuckets = errors.New("too many time buckets; pick a coarser granularity")
 
 var bucketSizes = map[string]time.Duration{
 	"1s": time.Second, "5s": 5 * time.Second, "10s": 10 * time.Second, "30s": 30 * time.Second,
@@ -63,7 +69,7 @@ func chooseBucket(name string, span time.Duration) (time.Duration, string, error
 		return 0, "", fmt.Errorf("bucket %q: want one of %s", name, strings.Join(Buckets, ", "))
 	}
 	if bucketCount(span, size) > maxGraphBuckets {
-		return 0, "", fmt.Errorf("too many time buckets; pick a coarser granularity")
+		return 0, "", ErrTooManyBuckets
 	}
 	return size, name, nil
 }
@@ -111,7 +117,7 @@ func axis(first, last time.Time, any bool, bucket string, from, to time.Time, lo
 	for cur := bucketStart(first, size, loc); !cur.After(stop); cur = bucketStart(cur.Add(size*3/2), size, loc) {
 		starts = append(starts, cur)
 		if len(starts) > maxGraphBuckets {
-			return nil, 0, "", time.Time{}, fmt.Errorf("too many time buckets; pick a coarser granularity")
+			return nil, 0, "", time.Time{}, ErrTooManyBuckets
 		}
 	}
 	return starts, size, name, last, nil

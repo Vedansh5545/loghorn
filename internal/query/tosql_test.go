@@ -1,6 +1,8 @@
 package query
 
 import (
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -44,26 +46,35 @@ func toSQLBody(t *testing.T, q Query, r *Result) string {
 	return strings.TrimPrefix(got, SQLHeader)
 }
 
+// pageReadsOldestFirst is the comment line on logs with no sort chosen.
+const pageReadsOldestFirst = "-- The page shows these rows oldest first.\n"
+
+// LogPageLimit and the page's LOG_LIMIT are one number.
+func TestLogPageLimitMatchesPage(t *testing.T) {
+	b, err := os.ReadFile("../web/static/reading.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("\nexport const LOG_LIMIT = %d;", LogPageLimit)
+	if !strings.Contains(strings.ReplaceAll(string(b), "\r\n", "\n"), want) {
+		t.Errorf("reading.js has no line %q", want[1:])
+	}
+}
+
 func TestToSQLHeader(t *testing.T) {
 	got, err := ToSQL(Query{}, sqlSchema, samplesRes("message"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"Table logs", "table spans",
-		"seq BIGINT", "time TIMESTAMPTZ", "app_key VARCHAR", "raw VARCHAR",
-		"string VARCHAR", "int BIGINT", "float DOUBLE", "duration DOUBLE\n--   (ms)", "bool BOOLEAN",
-		"time TIMESTAMPTZ", "json JSON", "loads as NULL", "not-empty",
-	} {
-		if !strings.Contains(SQLHeader, want) {
-			t.Errorf("header lacks %q", want)
-		}
+	// The header is paid for in every answer: one line, naming the help topic.
+	if strings.Count(SQLHeader, "\n") != 1 || !strings.Contains(SQLHeader, "'loghorn help query sql'") {
+		t.Errorf("header = %q; want one line that names the help topic", SQLHeader)
 	}
-	want := SQLHeader + `SELECT "message"
+	want := SQLHeader + pageReadsOldestFirst + `SELECT "message"
 FROM logs
 WHERE test = false
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
@@ -78,20 +89,20 @@ func TestToSQLSamples(t *testing.T) {
 		want string
 	}{
 		{"app", Query{App: "api"}, samplesRes("message", "code"),
-			`SELECT "message", "code"
+			pageReadsOldestFirst + `SELECT "message", "code"
 FROM logs
 WHERE
   app_key = 'api'
   AND test = false
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `},
 		{"all apps", Query{App: "*"}, samplesRes("message"),
-			`SELECT "message"
+			pageReadsOldestFirst + `SELECT "message"
 FROM logs
 WHERE test = false
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `},
 		{"spans all kinds", Query{Source: "otel"}, samplesRes("duration_ms"),
 			`SELECT "duration_ms"
@@ -108,18 +119,39 @@ ORDER BY time DESC NULLS LAST, seq DESC
 LIMIT 100;
 `},
 		{"query columns without result", Query{Columns: []string{"ok"}}, nil,
-			`SELECT "ok"
+			pageReadsOldestFirst + `SELECT "ok"
 FROM logs
 WHERE test = false
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
+`},
+		{"log samples take the page's rows", Query{Source: "log"}, samplesRes("message"),
+			pageReadsOldestFirst + `SELECT "message"
+FROM logs
+WHERE test = false
+ORDER BY time DESC NULLS LAST, seq DESC
+LIMIT 2500;
+`},
+		{"log samples with a limit", Query{Source: "log", Limit: 40}, samplesRes("message"),
+			pageReadsOldestFirst + `SELECT "message"
+FROM logs
+WHERE test = false
+ORDER BY time DESC NULLS LAST, seq DESC
+LIMIT 40;
+`},
+		{"log samples, newest first chosen", Query{Source: "log", Sort: Sort{Field: "timestamp", Desc: true}}, samplesRes("message"),
+			`SELECT "message"
+FROM logs
+WHERE test = false
+ORDER BY time DESC NULLS LAST, seq DESC
+LIMIT 2500;
 `},
 		{"sort field asc offset", Query{Sort: Sort{Field: "code"}, Offset: 200}, samplesRes("code"),
 			`SELECT "code"
 FROM logs
 WHERE test = false
 ORDER BY "code" ASC NULLS LAST, seq ASC
-LIMIT 100
+LIMIT 2500
 OFFSET 200;
 `},
 		{"sort field desc limit capped", Query{Sort: Sort{Field: "code", Desc: true}, Limit: 50000}, samplesRes("code"),
@@ -137,25 +169,25 @@ ORDER BY time ASC NULLS FIRST, seq ASC
 LIMIT 5;
 `},
 		{"search", Query{Search: "Ab%"}, samplesRes("message"),
-			`SELECT "message"
+			pageReadsOldestFirst + `SELECT "message"
 FROM logs
 WHERE
   test = false
   AND raw ILIKE '%ab\%%' ESCAPE '\'
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `},
 		{"injection", Query{Filters: []Filter{{Field: "a\"b", Op: "=", Values: []string{"x' OR 1=1 --"}}}}, samplesRes("a\"b"),
-			`SELECT "a""b"
+			pageReadsOldestFirst + `SELECT "a""b"
 FROM logs
 WHERE
   test = false
   AND "a""b" = 'x'' OR 1=1 --'
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `},
 		{"long select list", Query{}, samplesRes("message", "code", "ratio", "latency", "ok", "at", "body", "duration_ms", "nope"),
-			`SELECT
+			pageReadsOldestFirst + `SELECT
   "message",
   "code",
   "ratio",
@@ -168,7 +200,7 @@ LIMIT 100;
 FROM logs
 WHERE test = false
 ORDER BY time DESC NULLS LAST, seq DESC
-LIMIT 100;
+LIMIT 2500;
 `},
 	}
 	for _, c := range cases {
@@ -184,6 +216,7 @@ LIMIT 100;
 func whereOf(t *testing.T, q Query) string {
 	t.Helper()
 	body := toSQLBody(t, q, samplesRes("message"))
+	body = strings.TrimPrefix(body, pageReadsOldestFirst)
 	body = strings.TrimPrefix(body, `SELECT "message"`+"\nFROM logs\n")
 	i := strings.Index(body, "ORDER BY")
 	if i < 0 {
@@ -232,11 +265,30 @@ func TestToSQLFilters(t *testing.T) {
 		q    Query
 		want string
 	}{
+		// a log's line as emitted
+		{"raw contains", f("log.record.original", "contains", "conn.go:88"), `coalesce(nullif(json_extract_string(attributes, '/log.record.original'), ''), CASE WHEN NOT starts_with(raw, '{') OR NOT json_valid(raw) THEN raw END) ILIKE '%conn.go:88%' ESCAPE '\'`},
 		// string
 		{"string =", f("message", "=", "hi"), `"message" = 'hi'`},
 		{"string !=", f("message", "!=", "hi"), `("message" IS NULL OR "message" <> 'hi')`},
 		{"string in", f("message", "in", "a", "b'c"), `"message" IN ('a', 'b''c')`},
 		{"string not-in", f("message", "not-in", "a", "b"), `("message" IS NULL OR "message" NOT IN ('a', 'b'))`},
+		{"string = several", f("message", "=", "a", "b"), `"message" IN ('a', 'b')`},
+		{"string != several", f("message", "!=", "a", "b"), `("message" IS NULL OR "message" NOT IN ('a', 'b'))`},
+		{"string in, one value", f("message", "in", "a"), `"message" = 'a'`},
+		{"string not-in, one value", f("message", "not-in", "a"), `("message" IS NULL OR "message" <> 'a')`},
+		{"string contains several", f("message", "contains", "a", "b"), `("message" ILIKE '%a%' ESCAPE '\' OR "message" ILIKE '%b%' ESCAPE '\')`},
+		{"string not-contains several", f("message", "not-contains", "a", "b"), `("message" IS NULL OR NOT ("message" ILIKE '%a%' ESCAPE '\' OR "message" ILIKE '%b%' ESCAPE '\'))`},
+		{"string starts-with", f("message", "starts-with", "50%"), `"message" ILIKE '50\%%' ESCAPE '\'`},
+		{"string starts-with several", f("message", "starts-with", "A_", "b"), `("message" ILIKE 'a\_%' ESCAPE '\' OR "message" ILIKE 'b%' ESCAPE '\')`},
+		{"string like", f("message", "like", "/api/%"), `"message" LIKE '/api/%' ESCAPE '\'`},
+		{"string like several", f("message", "like", "A%", "it's"), `("message" LIKE 'A%' ESCAPE '\' OR "message" LIKE 'it''s' ESCAPE '\')`},
+		{"string not-like", f("message", "not-like", "/api/%"), `("message" IS NULL OR "message" NOT LIKE '/api/%' ESCAPE '\')`},
+		{"string not-like several", f("message", "not-like", "a%", "b%"), `("message" IS NULL OR NOT ("message" LIKE 'a%' ESCAPE '\' OR "message" LIKE 'b%' ESCAPE '\'))`},
+		{"int = several", f("code", "=", "200", " 204"), `"code" IN (200, 204)`},
+		{"int != several", f("code", "!=", "200", "204"), `("code" IS NULL OR "code" NOT IN (200, 204))`},
+		{"float = several", f("ratio", "=", "1.5", "2"), `"ratio" IN (1.5, 2)`},
+		{"duration = several", f("latency", "=", "250ms", "1s"), `"latency" IN (250, 1000)`},
+		{"duration != several", f("latency", "!=", "250ms", "1s"), `("latency" IS NULL OR "latency" NOT IN (250, 1000))`},
 		{"string contains", f("message", "contains", `50%_Off\x`), `"message" ILIKE '%50\%\_off\\x%' ESCAPE '\'`},
 		{"string not-contains", f("message", "not-contains", "Err%"), `("message" IS NULL OR "message" NOT ILIKE '%err\%%' ESCAPE '\')`},
 		{"string regex", f("message", "regex", `^it's \d+$`), `regexp_matches("message", '^it''s \d+$')`},
@@ -398,7 +450,7 @@ func TestToSQLOr(t *testing.T) {
 }
 
 // TestToSQLThisRunIsAll: the retired this-run range translates as all (no
-// condition), and the header names no run macros.
+// condition).
 func TestToSQLThisRunIsAll(t *testing.T) {
 	got, err := ToSQL(Query{Range: Range{From: "this-run", To: "now"}}, sqlSchema, samplesRes("message"))
 	if err != nil {
@@ -406,9 +458,6 @@ func TestToSQLThisRunIsAll(t *testing.T) {
 	}
 	if strings.Contains(got, "this_run") || strings.Contains(got, "this-run") {
 		t.Errorf("SQL still names the run:\n%s", got)
-	}
-	if strings.Contains(SQLHeader, "Macros") || strings.Contains(SQLHeader, "this_run") {
-		t.Errorf("header still lists the run macros:\n%s", SQLHeader)
 	}
 	if body := strings.TrimPrefix(got, SQLHeader); !strings.Contains(body, "WHERE test = false\n") || strings.Contains(body, "AND") {
 		t.Errorf("this-run kept a condition beside the mode:\n%s", body)

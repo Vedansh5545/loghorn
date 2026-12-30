@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
@@ -206,16 +206,10 @@ func (s *server) takeShow(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"url": u})
 }
 
-// traceRow is the Trace view's own row in the page's q.
-type traceRow struct {
-	IDs []string `json:"ids"`
-	Op  string   `json:"op"`
-}
-
 // shownJSON is POST /api/show's answer: what the view selects and where it
 // went, but none of its records.
 type shownJSON struct {
-	URL     string `json:"url"` // host-less: "/?q=…"
+	URL     string `json:"url"` // host-less: "/app/…"
 	App     string `json:"app"`
 	Scope   string `json:"scope"` // the focus's facets as text, "" for none
 	Tests   bool   `json:"tests"`
@@ -252,7 +246,7 @@ func (s *server) show(w http.ResponseWriter, r *http.Request) {
 	}
 	var own struct {
 		View  string   `json:"view"`
-		Trace traceRow `json:"trace"`
+		Trace pageurl.Trace `json:"trace"`
 		SQL   sqlView  `json:"sql"`
 		Focus struct {
 			Tests bool `json:"tests"`
@@ -302,17 +296,15 @@ func (s *server) show(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, err.Error())
 		return
 	}
+	if q.Focus != nil { // the page's focus has no repo, so its URL can't say one
+		delete(q.Focus.Constraints, query.FacetRepo)
+	}
 	out := shownJSON{App: q.App, Tests: q.Focus.Mode(), Notes: []string{}}
 	if q.Focus != nil && q.App != allApps {
 		out.Scope = focusScope(*q.Focus)
 	}
-	var trace *traceRow
 	if view == viewTrace {
-		trace = &traceRow{IDs: own.Trace.IDs, Op: "="}
-		if len(trace.IDs) > 1 {
-			trace.Op = "in"
-		}
-		out.Matched, out.Notes, err = s.countTraces(trace.IDs)
+		out.Matched, out.Notes, err = s.countTraces(own.Trace.IDs)
 		if err == nil && out.Matched == 0 {
 			writeError(w, http.StatusNotFound, "no records with these trace ids")
 			return
@@ -326,10 +318,7 @@ func (s *server) show(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.View = view
-	if out.URL, err = pageURL(q, trace); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
+	out.URL = pageURL(q, own.Trace.IDs)
 	s.offerView(r.Context(), &out)
 	writeJSON(w, http.StatusOK, out)
 }
@@ -364,14 +353,7 @@ func (s *server) showSQL(w http.ResponseWriter, r *http.Request, v sqlView, test
 	for _, c := range res.Columns {
 		out.Columns = append(out.Columns, c.Name)
 	}
-	b, err := json.Marshal(map[string]any{"view": viewSQL, "sql": v})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	p := query.Focus{Tests: tests}.Values()
-	p.Set("q", string(b))
-	out.URL = viewURL(p)
+	out.URL = sqlURL(v, tests)
 	if s.offerView(r.Context(), &out); !out.Shown {
 		out.Open = s.pages.hold(out.URL, s.o.Now())
 	}
@@ -436,7 +418,7 @@ func (s *server) showNotes(ctx context.Context, sch schema.Schema, q query.Query
 	if u := unknownFields(sch, q); len(u) > 0 {
 		notes = append(notes, "no record has a field named "+strings.Join(u, ", "))
 	}
-	if matched == 0 && s.modeHint(ctx, q.Focus.Mode()) != "" {
+	if matched == 0 && s.modeHint(ctx, q.Focus.Mode(), "", "") != "" {
 		if q.Focus.Mode() {
 			notes = append(notes, "there are no test records at all; app records are separate")
 		} else {
@@ -542,40 +524,41 @@ func focusScope(f query.Focus) string {
 }
 
 // pageURL is the page's host-less URL of q, with trace as the Trace view's
-// row: q as the page's stateQ writes it, then the focus as focusParams does.
-// An environment left open is written as env=*, or the page would choose one.
-// viewURL adds the mode.
-func pageURL(q query.Query, trace *traceRow) (string, error) {
-	f := q.Focus
-	q.Focus, q.Format, q.Offset = nil, "", 0
+// IDs. An environment left open is written as env=*, or the page would choose
+// one, and no favorite is open. A query that names no columns has the page's.
+func pageURL(q query.Query, trace []string) string {
+	p := pageurl.New(q.App, q.Focus.Mode())
 	if q.Sort.Field == "" {
 		q.Sort.Desc = true // the page's default order: newest first
 	}
-	b, err := json.Marshal(struct {
-		query.Query
-		Trace *traceRow `json:"trace,omitempty"`
-	}{q, trace})
-	if err != nil {
-		return "", err
-	}
-	v := url.Values{"q": {string(b)}}
-	if f != nil {
-		for k, vs := range f.Values() {
-			v[k] = vs
+	if len(q.Columns) == 0 {
+		d := pageurl.New("", false)
+		if src, _ := record.ParseSource(q.Source); src == record.SourceLog {
+			d = pageurl.NewLogs("", false)
 		}
-		if q.App != allApps && f.Env() == "" {
-			v.Set(string(query.FacetEnv), "*")
+		q.Columns = d.Query.Columns
+		if q.Fill == nil {
+			q.Fill = d.Query.Fill
 		}
 	}
-	return viewURL(v), nil
+	p.Query, p.Trace, p.Bare = q, pageurl.Trace{IDs: trace}, false
+	if q.Focus != nil && q.App != allApps {
+		p.Env = q.Focus.Constraints[query.FacetEnv]
+		p.Branch, p.HasBranch = q.Focus.Constraints[query.FacetBranch]
+		if q.Focus.Env() == "" {
+			every := "*"
+			p.Env = &every
+		}
+	}
+	return p.String()
 }
 
-// viewURL is the page URL of the parameters p: q, and a focus or none. With
-// none it names app mode, or a page that opens on it would take the mode its
-// app was last seen in.
-func viewURL(p url.Values) string {
-	if len(p) == 1 {
-		p.Set("mode", "app")
-	}
-	return "/?" + p.Encode()
+// sqlURL is the page's host-less URL of the SQL view v. It names no app: SQL
+// reads every one.
+func sqlURL(v sqlView, tests bool) string {
+	p := pageurl.New("", tests)
+	p.Bare = false
+	p.Query.View = viewSQL
+	p.SQL = pageurl.SQL(v)
+	return p.String()
 }

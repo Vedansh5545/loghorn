@@ -172,7 +172,7 @@ const checkAlias = "loghorn_check"
 // it holds nothing, and the next open creates and stamps its tables);
 // nothing is created.
 func (e *Engine) storedFiles(dir string) ([]storedFile, error) {
-	archives, err := listArchives(filepath.Join(dir, ArchiveDir))
+	archives, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		return nil, err
 	}

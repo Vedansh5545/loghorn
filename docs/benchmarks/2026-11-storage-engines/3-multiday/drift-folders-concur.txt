@@ -1,0 +1,101 @@
+drift: day1 normal, day2 missing tableName + extra_col, day3 latency VARCHAR (1000 rows each)
+  no union_by_name: count                      2.3 ms  [[3000]]
+  no union_by_name: avg(latency)               1.0 ms  [[0.0013979999999999648]]
+  union_by_name: describe latency/extra/table/day 1.0 ms  [[databaseContext.metadata.latency VARCHAR] [databaseContext.metadata.tableName VARCHAR] [extra_col VARCHAR] [day DATE]]
+  view: describe latency type                  1.2 ms  [[VARCHAR]]
+  view: count by day, null tableName, extra_col 3.4 ms  [[2026-11-20 00:00:00 +0000 UTC 1000 13 0] [2026-11-21 00:00:00 +0000 UTC 1000 1000 1000] [2026-11-22 00:00:00 +0000 UTC 1000 13 0] [2026-11-26 00:00:00 +0000 UTC 721992 89463 0]]
+  view: avg(latency)                           ERROR Binder Error: No function matches the given name and argument types 'avg(VARCHAR)'. You might need to add explicit type casts.
+  view: latency > 0.01 count                   ERROR Binder Error: Cannot compare values of type VARCHAR and type DECIMAL(3,2) - an explicit cast is required
+  view: max(latency)                           6.5 ms  [[0.492]]
+  spec view (hot has no day col): rows w/ day NULL 1.5 ms  [[721992]]
+RESULT folders n=6 (200 rows each; wrote in 20ms): CREATE VIEW union_by_name 1.5 ms, without union_by_name 1.0 ms
+RESULT folders n=6   count(*) all                             first 4.1 ms  p50 3.7 ms
+RESULT folders n=6   count one past day by _time              first 3.4 ms  p50 3.7 ms
+RESULT folders n=6   count one past day by _time+day          first 3.5 ms  p50 2.8 ms
+RESULT folders n=6   [no union_by_name] one day by _time      first 2.8 ms  p50 2.8 ms
+RESULT folders n=6   [no union_by_name] one day by _time+day  first 2.5 ms  p50 2.3 ms
+RESULT folders n=30 (200 rows each; wrote in 87ms): CREATE VIEW union_by_name 2.6 ms, without union_by_name 1.2 ms
+RESULT folders n=30  count(*) all                             first 7.9 ms  p50 7.5 ms
+RESULT folders n=30  count one past day by _time              first 7.6 ms  p50 7.6 ms
+RESULT folders n=30  count one past day by _time+day          first 5.0 ms  p50 4.8 ms
+RESULT folders n=30  [no union_by_name] one day by _time      first 4.6 ms  p50 4.4 ms
+RESULT folders n=30  [no union_by_name] one day by _time+day  first 3.1 ms  p50 3.2 ms
+RESULT folders n=90 (200 rows each; wrote in 227ms): CREATE VIEW union_by_name 5.6 ms, without union_by_name 2.5 ms
+RESULT folders n=90  count(*) all                             first 19.0 ms  p50 19.6 ms
+RESULT folders n=90  count one past day by _time              first 18.8 ms  p50 18.8 ms
+RESULT folders n=90  count one past day by _time+day          first 11.4 ms  p50 10.2 ms
+RESULT folders n=90  [no union_by_name] one day by _time      first 9.3 ms  p50 8.8 ms
+RESULT folders n=90  [no union_by_name] one day by _time+day  first 5.8 ms  p50 5.3 ms
+==== EXPLAIN ANALYZE n=90 SELECT COUNT(*) FROM api WHERE _time >= TIMESTAMP '2026-10-06 00:00:00' AND _time < TIMESTAMP '2026-10-07 00:00:00'
+╭─ Summary ───────────╮
+│ Total Time: 0.0123s │
+│ Data Read:   1.4 MB │
+╰─────────────────────╯
+╭─ Execute ────────────────╮
+│ 0 rows               0µs │
+╰─────────────┬────────────╯
+╭─ Explain Analyze ────────╮
+│ 0 rows               0µs │
+╰─────────────┬────────────╯
+╭─ Ungrouped Aggregate ────╮
+│ Aggregates: count_star() │
+│ 1 row                0µs │
+╰─────────────┬────────────╯
+╭─ Union ─────┴────────────╮
+│ 0 rows               0µs │
+╰─────────────┬────────────╯
+              ├──────────────────────────────────────────────────────────────────────────────────────┰┒
+╭─ Empty Result ───────────╮  ╭─ Table Scan ─────────────────────────────────────────────────────────┚┖────────────────────────────────────────────────────────────────────╮
+│ 0 rows               0µs │  │ Function: READ_PARQUET                                                                                                                     │
+╰──────────────────────────╯  │ Projections: run                                                                                                                           │
+                              │ Filters:                                                                                                                                   │
+                              │ (_time >= '2026-10-06 00:00:00'::TIMESTAMP) AND (_time < '2026-10-07 00:00:00'::TIMESTAMP)                                                 │
+                              │ Total Files Read: 90                                                                                                                       │
+                              │ Filename(s):                                                                                                                               │
+                              │ <scratch>/md/folders/stream=api/day=*/*.parquet, ...                                                                                       │
+                              │ Row Groups Scanned: 1 / 90                                                                                                                 │
+                              │ 200 rows                                                                                                                            40.0ms │
+                              ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+==== EXPLAIN ANALYZE n=90 SELECT COUNT(*) FROM api WHERE _time >= TIMESTAMP '2026-10-06 00:00:00' AND _time < TIMESTAMP '2026-10-07 00:00:00' AND day = DATE '2026-10-06'
+╭─ Summary ───────────╮
+│ Total Time: 0.0055s │
+│ Data Read:   1.4 MB │
+╰─────────────────────╯
+╭─ Execute ────────────────╮
+│ 0 rows               0µs │
+╰─────────────┬────────────╯
+╭─ Explain Analyze ────────╮
+│ 0 rows               0µs │
+╰─────────────┬────────────╯
+╭─ Ungrouped Aggregate ────╮
+│ Aggregates: count_star() │
+│ 1 row                0µs │
+╰─────────────┬────────────╯
+╭─ Union ─────┴────────────╮
+│ 0 rows               0µs │
+╰─────────────┬────────────╯
+              ├──────────────────────────────────────────────────────────────────────────────────────────┰┒
+╭─ Empty Result ───────────╮  ╭─ Table Scan ─────────────────────────────────────────────────────────────┚┖─────────────────────────────────────────────────────────────────────────╮
+│ 0 rows               0µs │  │ Function: READ_PARQUET                                                                                                                              │
+╰──────────────────────────╯  │ Projections: run                                                                                                                                    │
+                              │ Filters:                                                                                                                                            │
+                              │ (_time >= '2026-10-06 00:00:00'::TIMESTAMP) AND (_time < '2026-10-07 00:00:00'::TIMESTAMP)                                                          │
+                              │ File Filters: day = '2026-10-06'::DATE                                                                                                              │
+                              │ Scanning Files: 1/90                                                                                                                                │
+                              │ Total Files Read: 1                                                                                                                                 │
+                              │ Filename(s):                                                                                                                                        │
+                              │ <scratch>/md/folders/stream=api/day=2026-10-06/part-0.parquet                                                                                       │
+                              │ Row Groups Scanned: 1 / 1                                                                                                                           │
+                              │ 200 rows                                                                                                                                        0µs │
+                              ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+RESULT folders n=365 (200 rows each; wrote in 940ms): CREATE VIEW union_by_name 18.0 ms, without union_by_name 8.6 ms
+RESULT folders n=365 count(*) all                             first 75.5 ms  p50 66.6 ms
+RESULT folders n=365 count one past day by _time              first 67.5 ms  p50 69.1 ms
+RESULT folders n=365 count one past day by _time+day          first 33.3 ms  p50 33.3 ms
+RESULT folders n=365 [no union_by_name] one day by _time      first 26.6 ms  p50 26.6 ms
+RESULT folders n=365 [no union_by_name] one day by _time+day  first 16.6 ms  p50 17.6 ms
+writer: 1013 inserts while child ran (child err: <nil>)
+  child: read archive parquet (count db)       3.6 ms  [[4331952]]
+  child: ATTACH hot READ_ONLY while writer holds it: err=IO Error: Could not set lock on file "<scratch>/md/b/hot.duckdb": Conflicting lock is held in <scratch>/md/multiday (PID 55285) by user <user>. See also https://duckdb.org/docs/current/connect/concurrency

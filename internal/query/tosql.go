@@ -14,52 +14,11 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
-// SQLHeader is the comment block that opens every ToSQL answer: the DuckDB
-// table model the statement targets, so a reader (or an LLM editing it)
-// knows what the names mean.
-const SQLHeader = `-- loghorn query as DuckDB SQL. Table model:
---   Table logs holds log records and table spans holds span records.
---   Columns: seq BIGINT (store order; every sort breaks ties on it),
---   time TIMESTAMPTZ (the effective time, inherited times included; NULL
---   when the record has none), app_key VARCHAR, raw VARCHAR (the line that
---   search matches), the identity columns below, the fixed columns
---   "service.namespace", "otel.scope.name", trace_id, span_id,
---   parent_span_id, "span.kind", severity, message (VARCHAR) and duration_ms
---   (DOUBLE), always present, then one column per other field path, quoted
---   with its dotted name ("http.status"), and last attributes (JSON, the
---   stored object: attributes->>'a.b' reads the flat key a.b).
---   "span.kind" is client, server, internal, producer or consumer (lower
---   case) for spans.
---   Field types: string VARCHAR, int BIGINT, float DOUBLE, duration DOUBLE
---   (ms), bool BOOLEAN, time TIMESTAMPTZ, json JSON.
---   A missing value, null or empty string is NULL. A value that does not fit
---   its field's type (a bad value) also loads as NULL, so SQL treats it as
---   empty. In loghorn a bad value matches only not-empty; here it fails
---   not-empty and matches empty, !=, not-in and not-contains, like any NULL.
---   Durations load as milliseconds rounded to 15 significant digits, and a
---   duration filter compares against its value in ms rounded the same way,
---   so a value within rounding of a filter edge can fall on the other side.
---   A field named seq, time, app_key, raw or attributes (in any case) has no
---   column.
---   Nor has a field named like a non-promoted identity column (host.name,
---   vcs.*, loghorn.run.id): such a query is refused.
---   Identity columns, always present, read from the resource first:
---   service.instance.id, process.pid (BIGINT), service.name,
---   deployment.environment.name, host.name, vcs.repository.url.full,
---   vcs.ref.head.name, vcs.ref.head.revision, loghorn.run.id (VARCHAR).
---   Table loghorn.instances indexes the instances, launches and groups of
---   records by their identity; run_key is run:<value> for an app's run
---   attribute, else test:<test_run> for a test row with a test run (the
---   first of cicd.pipeline.run.id, test.run.id, test.run_id,
---   loghorn.run.id), else the row's key.
---   Table loghorn.favorites lists the favorites (id, name, source, where_sql,
---   columns, url); favorites."<id>" is a view of each global favorite with
---   saved columns, with no range and no focus. Table loghorn.fields counts
---   the field paths per arrival day. loghorn.attr(attributes, 'a.b') reads
---   a flat dotted key of attributes; attributes->>'$.a.b' reads the nested
---   form, which is not stored, and an unquoted service.name is table service:
---   write "service.name".
-`
+// SQLHeader is the comment line that opens every ToSQL answer. It only points
+// at the help topic that describes the table model (sqlHelp in help_topics.go):
+// an agent reads every answer whole, so text that is the same for every query
+// belongs there. What depends on the query goes in a note (sqlBuilder.notes).
+const SQLHeader = "-- loghorn query as DuckDB SQL ('loghorn help query sql' explains the tables and columns).\n"
 
 // percentileNote explains the pNN expression.
 const percentileNote = `-- pNN is loghorn's nearest-rank percentile: the value at rank ceil(p * n)
@@ -86,8 +45,9 @@ var modelColumns = []string{"seq", "time", "app_key", "env_key", "test", "raw", 
 // as an IANA name DuckDB knows. Tests replace it.
 var sqlZone = localZoneName
 
-// ToSQL translates q into a DuckDB statement over the table model in
-// SQLHeader that selects the same rows RunSQL does. r is the result of RunSQL
+// ToSQL translates q into a DuckDB statement over the table model (sqlHelp in
+// help_topics.go) that selects the same rows RunSQL does, but for samples of logs
+// with no limit, where it takes as many as the page (LogPageLimit). r is the result of RunSQL
 // or of Edges (which reads no rows); it supplies what exists only after
 // resolving (the samples column list, the graph and heatmap bucket, the
 // heatmap bands). Anything
@@ -102,6 +62,7 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	s.Source = orSource(q.Source, s.Source) // for fieldSQL
 	where, err := b.where(q, s)
 	if err != nil {
 		return "", err
@@ -115,7 +76,7 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 	case "heatmap":
 		body, err = b.heatmapSQL(q, s, r, from, where)
 	default:
-		body, err = samplesSQL(q, s, r, from, where)
+		body, err = b.samplesSQL(q, s, r, from, where)
 	}
 	if err != nil {
 		return "", err
@@ -129,8 +90,9 @@ func ToSQL(q Query, s schema.Schema, r *Result) (string, error) {
 	return out.String(), nil
 }
 
-// samplesSQL selects the sorted, limited rows of the samples view.
-func samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string) (string, error) {
+// samplesSQL selects the sorted, limited rows of the samples view. With no
+// LIMIT, logs take as many rows as the page does (LogPageLimit).
+func (b *sqlBuilder) samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string) (string, error) {
 	var err error
 	paths := q.Columns
 	if r != nil {
@@ -141,20 +103,39 @@ func samplesSQL(q Query, s schema.Schema, r *Result, from string, where []string
 	}
 	cols := make([]string, len(paths))
 	for i, p := range paths {
-		if cols[i], err = fieldIdent(p); err != nil {
+		id, err := fieldIdent(p)
+		if err != nil {
 			return "", err
+		}
+		if cols[i], err = fieldSQL(p, s); err != nil {
+			return "", err
+		}
+		if cols[i] != id {
+			cols[i] += " AS " + id
 		}
 	}
 	if len(cols) == 0 {
 		cols = []string{"*"}
 	}
-	order, err := sqlOrder(q.Sort)
+	order, err := sqlOrder(q.Sort, s)
 	if err != nil {
 		return "", err
 	}
 	limit := q.Limit
+	logs := false
+	if src, _ := record.ParseSource(s.Source); src == record.SourceLog {
+		logs = true
+		// The page reads unsorted logs as a file (Query.Reading), which SQL
+		// that takes the newest rows can't say in its ORDER BY.
+		if q.Sort.Field == "" {
+			b.note("-- The page shows these rows oldest first.\n")
+		}
+	}
 	if limit <= 0 {
 		limit = DefaultLimit
+		if logs {
+			limit = LogPageLimit
+		}
 	}
 	if limit > MaxLimit {
 		limit = MaxLimit
@@ -325,6 +306,9 @@ func (b *sqlBuilder) tableSQL(q Query, s schema.Schema, from string, where []str
 		}
 		cols = append(cols, b.aggSQL(a, id, t)+" AS "+name)
 	}
+	if from, err = fieldsFrom(q, s, from, q.Aggregates...); err != nil {
+		return "", err
+	}
 	var out strings.Builder
 	out.WriteString(selectList(cols))
 	out.WriteString("FROM " + from + "\n")
@@ -383,6 +367,9 @@ func (b *sqlBuilder) graphSQL(q Query, s schema.Schema, r *Result, from string, 
 	}
 	pid, pt, err := aggInput(plot, s)
 	if err != nil {
+		return "", err
+	}
+	if from, err = fieldsFrom(q, s, from, plot); err != nil {
 		return "", err
 	}
 	b.note(graphNote)
@@ -665,6 +652,7 @@ func WhereSQL(q Query, s schema.Schema) (string, error) {
 	if err := validateFilters(s, q.Filters); err != nil {
 		return "", err
 	}
+	s.Source = orSource(q.Source, s.Source) // for fieldSQL
 	var b sqlBuilder
 	conds, err := b.filterConds(q, s)
 	if err != nil {
@@ -756,7 +744,7 @@ func timestampLit(t time.Time) (string, error) {
 }
 
 // filterCond translates one filter as RunSQL applies it. An empty value
-// (NULL) matches empty, !=, not-in and not-contains.
+// (NULL) matches empty, !=, not-contains and not-like.
 func filterCond(f Filter, s schema.Schema) (string, error) {
 	if len(f.Or) == 0 {
 		return filterCondOne(f, s)
@@ -773,12 +761,13 @@ func filterCond(f Filter, s schema.Schema) (string, error) {
 }
 
 func filterCondOne(f Filter, s schema.Schema) (string, error) {
-	id, err := fieldIdent(f.Field)
+	id, err := fieldSQL(f.Field, s)
 	if err != nil {
 		return "", err
 	}
 	t := fieldType(s, f.Field)
-	switch f.Op {
+	op := CanonOp(f.Op)
+	switch op {
 	case "empty":
 		if t == schema.TString {
 			return "(" + id + " IS NULL OR " + id + " = '')", nil
@@ -789,48 +778,81 @@ func filterCondOne(f Filter, s schema.Schema) (string, error) {
 			return "(" + id + " IS NOT NULL AND " + id + " <> '')", nil
 		}
 		return id + " IS NOT NULL", nil
-	case "contains":
-		pat, err := likePattern(f.Values[0])
-		if err != nil {
-			return "", err
-		}
-		return id + " ILIKE " + pat + ` ESCAPE '\'`, nil
-	case "not-contains":
-		pat, err := likePattern(f.Values[0])
-		if err != nil {
-			return "", err
-		}
-		return "(" + id + " IS NULL OR " + id + " NOT ILIKE " + pat + ` ESCAPE '\')`, nil
+	case "contains", "not-contains", "starts-with", "like", "not-like":
+		return matchCond(id, op, f.Values)
 	case "regex":
 		lit, err := quoteString(f.Values[0])
 		if err != nil {
 			return "", err
 		}
 		return "regexp_matches(" + id + ", " + lit + ")", nil
-	case "in", "not-in":
-		lits := make([]string, len(f.Values))
-		for i, v := range f.Values {
-			if lits[i], err = operandLit(t, v); err != nil {
-				return "", err
-			}
+	}
+	lits := make([]string, len(f.Values))
+	for i, v := range f.Values {
+		if lits[i], err = operandLit(t, v); err != nil {
+			return "", err
 		}
-		list := "(" + strings.Join(lits, ", ") + ")"
-		if f.Op == "in" {
+	}
+	list := "(" + strings.Join(lits, ", ") + ")"
+	switch op {
+	case "=":
+		if len(lits) > 1 {
 			return id + " IN " + list, nil
 		}
-		return "(" + id + " IS NULL OR " + id + " NOT IN " + list + ")", nil
-	}
-	lit, err := operandLit(t, f.Values[0])
-	if err != nil {
-		return "", err
-	}
-	switch f.Op {
-	case "=", "<", "<=", ">", ">=":
-		return id + " " + f.Op + " " + lit, nil
+		return id + " = " + lits[0], nil
 	case "!=":
-		return "(" + id + " IS NULL OR " + id + " <> " + lit + ")", nil
+		if len(lits) > 1 {
+			return "(" + id + " IS NULL OR " + id + " NOT IN " + list + ")", nil
+		}
+		return "(" + id + " IS NULL OR " + id + " <> " + lits[0] + ")", nil
+	case "<", "<=", ">", ">=":
+		return id + " " + op + " " + lits[0], nil
 	}
 	return "", fmt.Errorf("sql: operator %q has no translation", f.Op)
+}
+
+// matchCond is the condition of a text operator on column id: any of the
+// values matches, or for not-contains and not-like none does.
+func matchCond(id, op string, values []string) (string, error) {
+	like, negate := " ILIKE ", false
+	switch op {
+	case "like":
+		like = " LIKE "
+	case "not-like":
+		like, negate = " LIKE ", true
+	case "not-contains":
+		negate = true
+	}
+	pats := make([]string, len(values))
+	for i, v := range values {
+		var err error
+		switch op {
+		case "starts-with":
+			pats[i], err = quoteString(likeEscape(v) + "%")
+		case "like", "not-like":
+			pats[i], err = quoteString(v)
+		default:
+			pats[i], err = likePattern(v)
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	if negate && len(pats) == 1 {
+		return "(" + id + " IS NULL OR " + id + " NOT" + like + pats[0] + ` ESCAPE '\')`, nil
+	}
+	ms := make([]string, len(pats))
+	for i, p := range pats {
+		ms[i] = id + like + p + ` ESCAPE '\'`
+	}
+	cond := strings.Join(ms, " OR ")
+	if len(ms) > 1 {
+		cond = "(" + cond + ")"
+	}
+	if negate {
+		return "(" + id + " IS NULL OR NOT " + cond + ")", nil
+	}
+	return cond, nil
 }
 
 // operandLit is the SQL literal of filter value v for a field of type t, in
@@ -899,7 +921,7 @@ func cellConds(c *HeatCell, s schema.Schema) ([]string, error) {
 // sqlOrder is the ORDER BY list of RunSQL's sort: the effective time, or a
 // field with missing values last in both directions (DuckDB's default
 // NULLS LAST), ties broken on seq in the same direction.
-func sqlOrder(so Sort) (string, error) {
+func sqlOrder(so Sort, s schema.Schema) (string, error) {
 	field, desc := so.Field, so.Desc
 	if field == "" {
 		field, desc = "timestamp", true
@@ -915,7 +937,7 @@ func sqlOrder(so Sort) (string, error) {
 		}
 		return `time ASC NULLS FIRST, seq ASC`, nil
 	}
-	id, err := fieldIdent(field)
+	id, err := fieldSQL(field, s)
 	if err != nil {
 		return "", err
 	}
@@ -948,6 +970,69 @@ func fieldIdent(path string) (string, error) {
 	return quoteIdent(path)
 }
 
+// logIDs are the fields of a log whose model columns hold the log's IDs, not
+// the fields' own values (duckstore's isLogID).
+var logIDs = []string{"trace_id", "span_id"}
+
+// fieldSQL is field path of s's source as RunSQL reads it: its column, but
+// for a log's IDs (logIDs). The model's trace_id and span_id are the log's
+// trace and span ID, normalized, whatever key the line gave them with (such
+// as trace and spanId), so a log's own field of that name, which can have
+// other values and another type, is read from attributes. Its value depends
+// on the row alone, so Store.SQL can still split a top-N that uses it. So
+// does a log's line as emitted (schema.OriginalSQL), over the model's raw.
+func fieldSQL(path string, s schema.Schema) (string, error) {
+	if schema.IsOriginal(s.Source, path) {
+		return schema.OriginalSQL("raw", "attributes"), nil
+	}
+	src, _ := record.ParseSource(s.Source)
+	if !slices.Contains(logIDs, path) || src == record.SourceOtel {
+		return fieldIdent(path)
+	}
+	x := "json_extract_string(attributes, '" + path + "')"
+	switch t := fieldType(s, path); t {
+	case schema.TString:
+		return "nullif(" + x + ", '')", nil
+	case schema.TInt:
+		// As schema.Convert: an integer literal, space around it trimmed
+		// (schema.Space as a pattern). DuckDB's cast alone rounds 5.5.
+		const space = `[\s\v\x{85}\p{Z}]*`
+		return "TRY_CAST(regexp_extract(" + x + ", '^" + space + "([+-]?[0-9]+)" + space + "$', 1) AS BIGINT)", nil
+	default:
+		return "", fmt.Errorf("sql: log field %q is %s: the table model's column of that name is the log's normalized ID, a string", path, t)
+	}
+}
+
+// fieldsFrom is table from for a statement of q's groups, order and aggs,
+// which name columns: when some of them are fields that aren't their columns
+// (fieldSQL), a subquery that puts the fields in the columns' places.
+func fieldsFrom(q Query, s schema.Schema, from string, aggs ...Aggregate) (string, error) {
+	paths := slices.Clone(q.GroupBy)
+	for _, a := range aggs {
+		paths = append(paths, a.Field)
+	}
+	if q.Order != nil {
+		paths = append(paths, q.Order.Field)
+	}
+	var put []string
+	for _, p := range logIDs {
+		if !slices.Contains(paths, p) {
+			continue
+		}
+		x, err := fieldSQL(p, s)
+		if err != nil {
+			return "", err
+		}
+		if x != `"`+p+`"` {
+			put = append(put, x+" AS "+p)
+		}
+	}
+	if len(put) == 0 {
+		return from, nil
+	}
+	return "(SELECT * REPLACE (" + strings.Join(put, ", ") + ") FROM " + from + ")", nil
+}
+
 // quoteIdent double-quotes an identifier, doubling any ".
 func quoteIdent(s string) (string, error) {
 	if err := sqlText(s); err != nil {
@@ -965,13 +1050,17 @@ func quoteString(s string) (string, error) {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'", nil
 }
 
-// likePattern is the quoted ILIKE pattern matching v anywhere, with the
-// escape character \ and the wildcards % and _ escaped. v is lowercased as
-// RunSQL lowercases search and contains values.
+// likePattern is the quoted ILIKE pattern matching v anywhere (likeEscape).
 func likePattern(v string) (string, error) {
+	return quoteString("%" + likeEscape(v) + "%")
+}
+
+// likeEscape is v as a literal part of an ILIKE pattern, with the escape
+// character \ and the wildcards % and _ escaped. v is lowercased as RunSQL
+// lowercases search, contains and starts-with values.
+func likeEscape(v string) string {
 	v = strings.ToLower(v)
-	v = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(v)
-	return quoteString("%" + v + "%")
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(v)
 }
 
 // sqlText rejects what no DuckDB literal or identifier can hold.
@@ -1009,7 +1098,9 @@ func whereClause(conds []string) string {
 
 // focusNote is the comment line naming the focus (of app) a statement
 // selects within. The focus's values come from the request, so anything that
-// would end the comment is replaced.
+// would end the comment is replaced. In test mode a second line says how to
+// run the statement: -sql without -tests holds app data only, so it would
+// find nothing.
 func focusNote(app string, f Focus) string {
 	text := strings.Map(func(c rune) rune {
 		if unicode.IsControl(c) || c == '\u2028' || c == '\u2029' {
@@ -1017,5 +1108,9 @@ func focusNote(app string, f Focus) string {
 		}
 		return c
 	}, strings.TrimSpace("app="+app+" "+f.String()))
-	return "-- focus: " + text + "\n"
+	note := "-- focus: " + text + "\n"
+	if f.Tests {
+		note += "-- Test data: run this with loghorn query -tests -sql.\n"
+	}
+	return note
 }

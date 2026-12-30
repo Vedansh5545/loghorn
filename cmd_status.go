@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/crash"
 	"github.com/jimbeveridge/loghorn/internal/datadir"
 	"github.com/jimbeveridge/loghorn/internal/incoming"
 	"github.com/jimbeveridge/loghorn/internal/sock"
@@ -113,6 +114,9 @@ func cmdStatus(args []string, env cliEnv) int {
 	if line := incomingSummary(dataDir); line != "" {
 		fmt.Fprintln(env.stdout, line)
 	}
+	if line := crashSummary(dataDir, time.Now()); line != "" {
+		fmt.Fprintln(env.stdout, line)
+	}
 	fmt.Fprintln(env.stdout)
 	fmt.Fprint(env.stdout, otelEnv(endpoint, grpcEndpoint))
 	if !up {
@@ -156,6 +160,22 @@ func incomingSummary(dataDir string) string {
 		fmt.Fprintf(&b, ", oldest %s", t.Local().Format(stampFor(t)))
 	}
 	return b.String()
+}
+
+// crashRecent is how long status mentions a crash.
+const crashRecent = 7 * 24 * time.Hour
+
+// crashSummary points at 'loghorn bug' when serve crashed in the last week,
+// or is "".
+func crashSummary(dataDir string, now time.Time) string {
+	if dataDir == "" {
+		return ""
+	}
+	r, ok, err := crash.Latest(dataDir)
+	if err != nil || !ok || now.Sub(r.Time) > crashRecent {
+		return ""
+	}
+	return fmt.Sprintf("crash: serve crashed at %s; 'loghorn bug' reports it", r.Time.Local().Format(stampFor(r.Time)))
 }
 
 // stampFor shows a time of day for today, and the date otherwise.

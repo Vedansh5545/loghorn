@@ -486,3 +486,149 @@ func TestAddWaitNeverSkips(t *testing.T) {
 		t.Fatalf("stored %d of 200", n)
 	}
 }
+
+// waitFor polls cond every millisecond for up to d.
+func waitFor(t *testing.T, d time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// untimed is a record stored with no time that neither takes nor gives a
+// fill: its time is outside what _time holds (CLAUDE.md).
+func untimed() record.Record { return rec(time.Date(1600, 1, 1, 0, 0, 0, 0, time.UTC)) }
+
+// TestLiveAddNotBlockedByAddWait: a producer waiting in AddWait holds a
+// reservation, not s.mu, so live Adds still go through (D-058).
+func TestLiveAddNotBlockedByAddWait(t *testing.T) {
+	s := New(ModeLive)
+	defer s.Close()
+	s.SetMaxQueue(10)
+	resume := s.e.PauseWriter()
+	paused := true
+	defer func() {
+		if paused {
+			resume()
+		}
+	}()
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 100 {
+				s.AddWait(rec(t0.Add(time.Duration(i)*time.Millisecond)), time.Time{})
+			}
+		}()
+	}
+	waitFor(t, 5*time.Second, "half the queue reserved", func() bool { return s.e.Queued() == 5 })
+	for i := range 5 {
+		done := make(chan struct{})
+		go func() { s.Add(rec(t0), time.Time{}); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("live Add %d blocked behind AddWait", i)
+		}
+	}
+	paused = false
+	resume()
+	wg.Wait()
+	s.Flush()
+	if n := mustInfo(t, s).Count; n != 305 {
+		t.Fatalf("stored %d, want 305", n)
+	}
+}
+
+// TestIDOrderWithWaitingProducer: with a producer waiting for room, live
+// and waiting records still reach the writer in id order.
+func TestIDOrderWithWaitingProducer(t *testing.T) {
+	s := New(ModeLive)
+	defer s.Close()
+	s.SetMaxQueue(8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 2000 {
+			s.AddWait(rec(t0.Add(time.Duration(i)*time.Millisecond)), time.Time{})
+		}
+	}()
+	for i := range 500 {
+		s.Add(rec(t0.Add(time.Duration(i)*time.Millisecond)), time.Time{})
+	}
+	<-done
+	s.Flush()
+	rows, err := s.e.DB().Query(`SELECT _id FROM memory.main.records ORDER BY rowid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	prev, n := int64(-1), 0
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		if id <= prev {
+			t.Fatalf("row %d: _id %d after %d", n, id, prev)
+		}
+		prev = id
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if n < 2000 {
+		t.Fatalf("stored %d rows, want at least the 2000 waited for", n)
+	}
+}
+
+// TestFillOrderWithWaitingProducer is TestBackfillLeading while a producer
+// saturates AddWait: the leading untimed live records still take the next
+// real time.
+func TestFillOrderWithWaitingProducer(t *testing.T) {
+	s := New(ModeLive)
+	defer s.Close()
+	// 16, not 8: the waiting producer holds half, and the three leading
+	// records, their fill and the timed record must fit in the rest even if
+	// the writer takes none of them meanwhile (a skip would fail the test).
+	s.SetMaxQueue(16)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			s.AddWait(untimed(), time.Time{})
+		}
+	}()
+	waitFor(t, 5*time.Second, "the producer to fill its half", func() bool { return s.e.Queued() >= 8 })
+	for range 3 {
+		s.Add(rec(time.Time{}), time.Time{})
+	}
+	s.Add(rec(t0), time.Time{})
+	close(stop)
+	<-done
+	s.Flush()
+	timed, inherited := 0, 0
+	for _, r := range s.Records() {
+		if r.Time.Equal(t0) {
+			timed++
+			if r.TimeInherited {
+				inherited++
+			}
+		}
+	}
+	if timed != 4 || inherited != 3 {
+		t.Fatalf("%d records at the timed one's time (%d inherited), want 4 (3)", timed, inherited)
+	}
+}

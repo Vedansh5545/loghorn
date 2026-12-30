@@ -61,26 +61,51 @@ var ErrRefused = errors.New("serve answered")
 
 func doImport(c *http.Client, req *http.Request) (sock.ImportResult, error) {
 	var res sock.ImportResult
+	err := answer(c, req, "import", &res)
+	return res, err
+}
+
+// Replace asks the serve on sockPath to delete the earlier copies q names,
+// and returns how many records it deleted. It waits as long as that takes:
+// serve rewrites the archives that hold them.
+func Replace(sockPath string, q sock.ReplaceRequest) (int64, error) {
+	b, err := json.Marshal(q)
+	if err != nil {
+		return 0, err
+	}
+	req, err := http.NewRequest(http.MethodPost, "http://loghorn"+sock.ReplacePath, bytes.NewReader(b))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	var res sock.ReplaceResult
+	err = answer(sock.ClientWait(sockPath, 0), req, "replace", &res)
+	return res.Removed, err
+}
+
+// answer does req and decodes serve's 200 into res; another status is
+// ErrRefused with serve's text. what starts every error.
+func answer(c *http.Client, req *http.Request, what string, res any) error {
 	resp, err := c.Do(req)
 	if err != nil {
-		return res, fmt.Errorf("import: %w", err)
+		return fmt.Errorf("%s: %w", what, err)
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return res, fmt.Errorf("import: %w", err)
+		return fmt.Errorf("%s: %w", what, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		t := strings.TrimSpace(string(b))
 		if len(t) > maxErrText {
 			t = t[:maxErrText]
 		}
-		return res, fmt.Errorf("import: %w %d: %s", ErrRefused, resp.StatusCode, t)
+		return fmt.Errorf("%s: %w %d: %s", what, ErrRefused, resp.StatusCode, t)
 	}
-	if err := json.Unmarshal(b, &res); err != nil {
-		return res, fmt.Errorf("import: bad answer: %w", err)
+	if err := json.Unmarshal(b, res); err != nil {
+		return fmt.Errorf("%s: bad answer: %w", what, err)
 	}
-	return res, nil
+	return nil
 }
 
 // Line sends one log line (a plain or JSON line, without its newline). It

@@ -18,6 +18,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/ingest"
 	"github.com/jimbeveridge/loghorn/internal/logfile"
 	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // importedMark, beside the database file, is how the earlier serve marked
@@ -155,7 +156,8 @@ func clearFiles(dir string, days []int) {
 
 // load reads text files of day into s, ids carrying that day. A day is
 // read on its own, so its untimed records take times from that day only:
-// leading ones the day's first time, and with none they stay untimed.
+// leading ones the day's first time, and with none they stay untimed. A time
+// a line prints only in part is completed from its file's modification time.
 func (s *Store) load(paths []string, day int, in config.Input) error {
 	s.mu.Lock()
 	s.last, s.pending = time.Time{}, nil
@@ -171,11 +173,17 @@ func (s *Store) load(paths []string, day int, in config.Input) error {
 		if err != nil {
 			return err
 		}
+		fi, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return err
+		}
+		ref := textformat.Reference{Time: fi.ModTime()}
 		err = ingest.Stored(f, func(rec []byte) {
 			l := bytes.Clone(rec)
 			if r, ok := record.NormalizeSpan(l); ok {
 				s.add(r, time.Time{}, day, true)
-			} else if r, ok := record.Normalize(p.ParseLine(l), in); ok {
+			} else if r, ok := record.Normalize(p.ParseLineAt(l, ref), in); ok {
 				s.add(r, time.Time{}, day, true)
 			}
 		})

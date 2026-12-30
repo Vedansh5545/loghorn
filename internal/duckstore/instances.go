@@ -366,9 +366,9 @@ func (x *indexer) session(k pidKey, t time.Time, seq int, open map[pidKey]pidSes
 }
 
 // testMarkKeys are the keys that mark a test by being present, whatever their
-// value: a GitHub import's job and attempt, and loghorn.test. A record or a
-// resource attribute (otel.resource.<key>) holding one is a test.
-var testMarkKeys = []string{"gh.job_id", "gh.run_attempt", "loghorn.test"}
+// value: a GitHub import's job, attempt and artifact, and loghorn.test. A
+// record or a resource attribute (otel.resource.<key>) holding one is a test.
+var testMarkKeys = []string{"gh.job_id", "gh.run_attempt", ArtifactIDKey, "loghorn.test"}
 
 // isTestRecord reports whether a record's flat fields hold a key in OTel's
 // test.* namespace (test.suite.name, test.case.name, …) or one of
@@ -426,13 +426,12 @@ func strp(s string) *string {
 	return &s
 }
 
-// loadSession reads a pid's latest session from all_instances, on the
-// writer's connection. A failed read counts as none, with a warning: the
+// loadSessionOn reads a pid's latest session from all_instances, on c. A failed read counts as none, with a warning: the
 // pid then starts a new session rather than losing the batch.
-func (e *Engine) loadSession(k pidKey) (pidSession, bool) {
+func (e *Engine) loadSessionOn(c *sql.Conn, warn func(string), k pidKey) (pidSession, bool) {
 	var key string
 	var last sql.NullTime
-	err := e.wc.QueryRowContext(bg, `SELECT key, last_time FROM `+sessionSchema+`all_instances
+	err := c.QueryRowContext(bg, `SELECT key, last_time FROM `+sessionSchema+`all_instances
 		WHERE kind = ? AND app_key IS NOT DISTINCT FROM ? AND host IS NOT DISTINCT FROM ?
 			AND service IS NOT DISTINCT FROM ? AND pid = ?
 		ORDER BY last_time DESC NULLS LAST, last_id DESC LIMIT 1`,
@@ -441,7 +440,7 @@ func (e *Engine) loadSession(k pidKey) (pidSession, bool) {
 		return pidSession{}, false
 	}
 	if err != nil {
-		e.warnOnce("loghorn: DuckDB: reading pid sessions: " + firstLine(err))
+		warn("loghorn: DuckDB: reading pid sessions: " + firstLine(err))
 		return pidSession{}, false
 	}
 	s := pidSession{key: key}
@@ -451,38 +450,39 @@ func (e *Engine) loadSession(k pidKey) (pidSession, bool) {
 	return s, true
 }
 
-// loadTest reads whether process k is a stored test, from all_instances on
-// the writer's connection. A failed read counts as not a test, with a
+// loadTestOn reads whether process k is a stored test, from all_instances on
+// c. A failed read counts as not a test, with a
 // warning: the process's records are then written as app records until one
 // marks it again, rather than losing the batch.
-func (e *Engine) loadTest(k procKey) bool {
+func (e *Engine) loadTestOn(c *sql.Conn, warn func(string), k procKey) bool {
 	var t bool
-	err := e.wc.QueryRowContext(bg, `SELECT coalesce(bool_or(test), false) FROM `+sessionSchema+`all_instances
+	err := c.QueryRowContext(bg, `SELECT coalesce(bool_or(test), false) FROM `+sessionSchema+`all_instances
 		WHERE kind = ? AND key = ?`, k.kind, k.key).Scan(&t)
 	if err != nil {
-		e.warnOnce("loghorn: DuckDB: reading test marks: " + firstLine(err))
+		warn("loghorn: DuckDB: reading test marks: " + firstLine(err))
 		return false
 	}
 	return t
 }
 
-// relabel makes each process of m a test in p, in the writer's open
+// relabel makes each process of m a test in p, in c's open
 // transaction, after saveInstances: its earlier rows in p's records, within
 // the process's _id bounds in p's _instances and matching its identity (the
 // one its kind was assigned by, and no earlier kind's), get _test = true,
 // and every _instances row of it test = true. Only p: DuckDB refuses writes
 // to two catalogs in one transaction, so rows already archived, or in the
-// other part, keep their own marks.
-func (e *Engine) relabel(p *part, m []markedProc) error {
+// other part, keep their own marks. So do rows with an id below from: those
+// of an earlier import (ImportSink.Write), which may be archived or not.
+func (e *Engine) relabel(c *sql.Conn, p *part, m []markedProc, from int64) error {
 	for _, pr := range m {
 		var lo, hi sql.NullInt64
-		if err := e.wc.QueryRowContext(bg, "SELECT min(first_id), max(last_id) FROM "+p.instancesRef()+
+		if err := c.QueryRowContext(bg, "SELECT min(first_id), max(last_id) FROM "+p.instancesRef()+
 			" WHERE kind = ? AND key = ?", pr.kind, pr.key).Scan(&lo, &hi); err != nil {
 			return err
 		}
 		if lo.Valid {
 			var cond string
-			args := []any{lo.Int64, hi.Int64}
+			args := []any{max(lo.Int64, from), hi.Int64}
 			switch pr.kind {
 			case record.IndexInstance:
 				cond = `"service.instance.id" = ?`
@@ -498,11 +498,11 @@ func (e *Engine) relabel(p *part, m []markedProc) error {
 			default:
 				continue
 			}
-			if err := e.exec("UPDATE "+p.ref()+" SET _test = true WHERE _test = false AND _id BETWEEN ? AND ? AND "+cond, args...); err != nil {
+			if err := execOn(c, "UPDATE "+p.ref()+" SET _test = true WHERE _test = false AND _id BETWEEN ? AND ? AND "+cond, args...); err != nil {
 				return err
 			}
 		}
-		if err := e.exec("UPDATE "+p.instancesRef()+" SET test = true WHERE kind = ? AND key = ?", pr.kind, pr.key); err != nil {
+		if err := execOn(c, "UPDATE "+p.instancesRef()+" SET test = true WHERE kind = ? AND key = ?", pr.kind, pr.key); err != nil {
 			return err
 		}
 	}
@@ -517,10 +517,23 @@ func (e *Engine) SetRunAttrs(m map[string]string) {
 	e.ix.runAttrs = m
 }
 
-// saveInstances upserts rows into p's _instances, in the writer's open
+// instancesUpsert ends an insert into _instances: bounds widen, n adds, test
+// ORs, and a stored facet wins over the new one.
+const instancesUpsert = ` ON CONFLICT (kind, key, env_key) DO UPDATE SET
+	first_time = least(first_time, excluded.first_time), last_time = greatest(last_time, excluded.last_time),
+	first_id = least(first_id, excluded.first_id), last_id = greatest(last_id, excluded.last_id),
+	n = n + excluded.n, test = test OR excluded.test,
+	app_key = coalesce(app_key, excluded.app_key), host = coalesce(host, excluded.host),
+	repo = coalesce(repo, excluded.repo), branch = coalesce(branch, excluded.branch),
+	env = coalesce(env, excluded.env), service = coalesce(service, excluded.service),
+	"commit" = coalesce("commit", excluded."commit"), pid = coalesce(pid, excluded.pid),
+	run_value = coalesce(run_value, excluded.run_value), day = coalesce(day, excluded.day),
+	test_run = coalesce(test_run, excluded.test_run)`
+
+// saveInstances upserts rows into p's _instances, in c's open
 // transaction: bounds widen, n adds, test ORs, and a stored facet wins
 // over the batch's.
-func (e *Engine) saveInstances(p *part, rows []instRow) error {
+func (e *Engine) saveInstances(c *sql.Conn, p *part, rows []instRow) error {
 	sort.Slice(rows, func(i, j int) bool { return rows[i].firstID < rows[j].firstID })
 	for len(rows) > 0 {
 		n := min(len(rows), 500)
@@ -546,14 +559,8 @@ func (e *Engine) saveInstances(p *part, rows []instRow) error {
 				nullStr(r.branch), nullStr(r.env), nullStr(r.service), nullStr(r.commit), pid,
 				nullStr(r.runValue), day, ft, lt, r.firstID, r.lastID, r.n, r.test, nullStr(r.testRun))
 		}
-		sb.WriteString(` ON CONFLICT (kind, key, env_key) DO UPDATE SET
-			first_time = least(first_time, excluded.first_time), last_time = greatest(last_time, excluded.last_time),
-			first_id = least(first_id, excluded.first_id), last_id = greatest(last_id, excluded.last_id),
-			n = n + excluded.n, test = test OR excluded.test`)
-		for _, c := range []string{"app_key", "host", "repo", "branch", "env", "service", `"commit"`, "pid", "run_value", "day", "test_run"} {
-			sb.WriteString(", " + c + " = coalesce(" + c + ", excluded." + c + ")")
-		}
-		if err := e.exec(sb.String(), args...); err != nil {
+		sb.WriteString(instancesUpsert)
+		if err := execOn(c, sb.String(), args...); err != nil {
 			return err
 		}
 		rows = rows[n:]

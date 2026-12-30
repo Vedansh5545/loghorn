@@ -205,6 +205,27 @@ func TestResourceAndScope(t *testing.T) {
 	}
 }
 
+// A map called otel flattens to otel.* names when the record is stored: it must
+// not replace what the resource and the scope say.
+func TestOTelMapReserved(t *testing.T) {
+	forged := kv("otel", kvl(kv("resource.k", sv("forged")), kv("scope.name", sv("forged"))))
+	res := []*commonpb.KeyValue{kv("k", sv("true"))}
+	for prefix, lr := range map[string]*logspb.LogRecord{
+		"otel.attributes.": {Attributes: []*commonpb.KeyValue{forged}},
+		"otel.body.":       {Body: kvl(forged)},
+	} {
+		in := config.Input{}
+		r, ok := record.Normalize(adapter.New(in).ParseLine(MapLogs(req(res, nil, lr), now)[0]), in)
+		if !ok {
+			t.Fatal("not a record")
+		}
+		if r.Fields["otel.resource.k"] != "true" || r.Fields["otel.scope.name"] != nil ||
+			r.Fields[prefix+"otel.resource.k"] != "forged" || r.Fields[prefix+"otel.scope.name"] != "forged" {
+			t.Errorf("%s: %v", prefix, r.Fields)
+		}
+	}
+}
+
 func TestCollisions(t *testing.T) {
 	m := one(t, rec(&logspb.LogRecord{
 		SeverityText: "INFO",

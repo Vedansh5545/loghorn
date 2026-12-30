@@ -24,43 +24,26 @@ export function parseIds(text) {
   return out;
 }
 
-const opFor = (ids, op) => (ids.length > 1 || op === "in" ? "in" : "=");
+// "starts" (the ids are prefixes) is kept whatever the count; resolving them
+// to trace IDs is the page's step before it loads the view.
+const opFor = (ids, op) => (op === "starts" ? "starts" : ids.length > 1 || op === "in" ? "in" : "=");
 
-// normTrace reads q.trace; bad input is an empty "=" row.
+const MIN_PREFIX = 6; // trace.MinPrefix
+
+// badPrefix is "" when id is a usable trace ID prefix (at least MIN_PREFIX hex
+// digits, any case), else what to tell the user. A Cloud Trace path
+// (projects/x/traces/<id>) counts as its ID, as on the server, which stays
+// the authority and normalizes the rest.
+export function badPrefix(id) {
+  const digits = String(id).replace(/^.*\/traces\//i, "");
+  return new RegExp("^[0-9a-fA-F]{" + MIN_PREFIX + ",}$").test(digits) ? "" : "give at least " + MIN_PREFIX + " hex digits";
+}
+
+// normTrace reads a query's trace; bad input is an empty "=" row.
 export function normTrace(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ids: [], op: "=" };
   const ids = parseIds(Array.isArray(raw.ids) ? raw.ids : []);
   return { ids, op: opFor(ids, raw.op) };
-}
-
-// aggToFilters reads an older page's Aggregate rows (q.agg, { name, app,
-// ids, op }) as the filter rows that replaced them, in state.filters' shape:
-// name = <name> if set, then trace_id = <id> (in for more than one) if set.
-// The app is dropped (the header's app scopes the view now); bad input is no
-// rows.
-export function aggToFilters(agg) {
-  if (!agg || typeof agg !== "object" || Array.isArray(agg)) return [];
-  const out = [];
-  if (typeof agg.name === "string" && agg.name !== "") out.push({ field: "name", op: "=", values: [agg.name] });
-  const ids = parseIds(Array.isArray(agg.ids) ? agg.ids : []);
-  if (ids.length) out.push({ field: "trace_id", op: ids.length > 1 ? "in" : "=", values: ids });
-  return out;
-}
-
-// legacyView maps an older page's URL (trace=, span=, focus=; agg=, aggapp=,
-// aggsvc=) to the view that replaced it: Trace on its IDs, or Aggregate on
-// the filter rows of its name (the app is dropped).
-export function legacyView(params) {
-  if (params.has("trace") || params.has("span")) {
-    return {
-      view: "trace",
-      trace: normTrace({ ids: parseIds(params.get("trace") || ""), op: "=" }),
-      span: params.get("span") || "",
-      focus: params.get("focus") || "",
-    };
-  }
-  if (params.has("agg")) return { view: "aggregate", filters: aggToFilters({ name: params.get("agg") || "" }) };
-  return null;
 }
 
 // seedTrace takes the trace IDs from the first trace_id filter with = or in.
@@ -141,12 +124,12 @@ export function sectionScales(sections, mode) {
   });
 }
 
-// sqlFromQ reads q.sql, the SQL view's query, { text, title, base }; null
-// without a text.
+// sqlFromQ reads q.sql, the SQL view's query, { text, title, base }, each
+// empty part left out; null without a text.
 export function sqlFromQ(raw) {
   if (!raw || typeof raw !== "object" || typeof raw.text !== "string" || !raw.text.trim()) return null;
-  const str = (v) => (typeof v === "string" ? v : "");
-  return { text: raw.text, title: str(raw.title), base: str(raw.base) };
+  const part = (k) => (typeof raw[k] === "string" && raw[k] ? { [k]: raw[k] } : {});
+  return { text: raw.text, ...part("title"), ...part("base") };
 }
 
 // mayRunSQL reports whether the page may run sql without the user's Apply:

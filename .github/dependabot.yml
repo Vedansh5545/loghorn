@@ -1,0 +1,38 @@
+# Monthly version updates, one pull request per group. Security updates don't
+# wait for this schedule and aren't grouped.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+    groups:
+      # DuckDB comes alone: its pull request fails on Windows until the version
+      # and sha256 in .github/actions/duckdb-windows/action.yml match go.mod.
+      duckdb:
+        patterns:
+          - github.com/duckdb/*
+          - go.duckdb.org/*
+      go:
+        patterns:
+          - "*"
+
+  # "/" covers .github/workflows; each composite action's folder is listed.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/duckdb-windows
+      - /loghorn-ci
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns:
+          - "*"
+    ignore:
+      # This repository's own action, used by its moving tags.
+      - dependency-name: jimbeveridge/loghorn*

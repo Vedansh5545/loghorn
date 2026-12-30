@@ -46,10 +46,13 @@ func (s Signal) String() string {
 type Capture func(sig Signal, req proto.Message) error
 
 // NewCaptureReceiver returns a receiver that passes every export request,
-// metrics included, to capture as it arrived. refused, when non-nil, runs once
-// for each request turned away as too large or malformed.
-func NewCaptureReceiver(capture Capture, refused func()) *Receiver {
-	return &Receiver{capture: capture, refused: refused, now: time.Now}
+// metrics included, to capture as it arrived. refused runs once for each request
+// turned away as too large or malformed, and cutOff once for each that didn't
+// arrive whole or came after Drain closed the receiver; no request runs both,
+// and one passed to capture runs neither. Either may be nil. They run with the
+// receiver locked, so they must be quick and not call it.
+func NewCaptureReceiver(capture Capture, refused, cutOff func()) *Receiver {
+	return &Receiver{capture: capture, refused: refused, cutOff: cutOff, now: time.Now}
 }
 
 // ServeBoth serves OTLP/HTTP and OTLP/gRPC on each of lns, in goroutines.
@@ -69,9 +72,23 @@ func (r *Receiver) ServeBoth(lns ...net.Listener) {
 			}
 			// In flight from the start, as over HTTP: the interceptor only
 			// runs once the message has arrived.
-			r.begin()
-			defer r.end()
+			if !isExport(req.URL.Path) {
+				r.begin()
+				defer r.end()
+				gsrv.ServeHTTP(w, req)
+				return
+			}
+			p := newPush(req.Body)
+			r.beginPush(p)
+			defer r.endPush(p)
+			req = req.WithContext(context.WithValue(req.Context(), pushKey{}, p))
+			req.Body = p.body
 			gsrv.ServeHTTP(w, req)
+			if p.served {
+				// gRPC reports the call's end from another goroutine, maybe
+				// after ServeHTTP returns; the push is in flight until then.
+				<-p.ended
+			}
 		}),
 	}
 	// gsrv is not r.gsrv: GracefulStop panics on connections served through
@@ -84,20 +101,22 @@ func (r *Receiver) ServeBoth(lns ...net.Listener) {
 	}
 }
 
-// deliverCapture passes req to the capture callback. open is false, with
-// nothing captured, once Drain has closed the receiver.
-func (r *Receiver) deliverCapture(sig Signal, req proto.Message) (open bool, err error) {
+// deliverCapture passes p's message to the capture callback. open is false, with
+// nothing captured and p counted as cut off, once Drain has closed the receiver.
+func (r *Receiver) deliverCapture(p *push, sig Signal, req proto.Message) (open bool, err error) {
 	r.dmu.RLock()
 	defer r.dmu.RUnlock()
 	if r.closed {
+		r.settle(p, pushCutOff)
 		return false, nil
 	}
+	r.settle(p, pushDelivered)
 	return true, r.capture(sig, req)
 }
 
 // grpcCapture is deliverCapture with a gRPC status for the error.
-func (r *Receiver) grpcCapture(sig Signal, req proto.Message) error {
-	open, err := r.deliverCapture(sig, req)
+func (r *Receiver) grpcCapture(ctx context.Context, sig Signal, req proto.Message) error {
+	open, err := r.deliverCapture(pushFrom(ctx), sig, req)
 	if !open {
 		return errShuttingDown
 	}
@@ -107,9 +126,9 @@ func (r *Receiver) grpcCapture(sig Signal, req proto.Message) error {
 	return nil
 }
 
-// serveCapture decodes the body of an HTTP export request, captures it and
+// serveCapture decodes the body of p, an HTTP export request, captures it and
 // answers.
-func (r *Receiver) serveCapture(w http.ResponseWriter, path, ct string, body []byte) {
+func (r *Receiver) serveCapture(w http.ResponseWriter, p *push, path, ct string, body []byte) {
 	var sig Signal
 	var m, resp proto.Message
 	switch path {
@@ -127,11 +146,11 @@ func (r *Receiver) serveCapture(w http.ResponseWriter, path, ct string, body []b
 		err = proto.Unmarshal(body, m)
 	}
 	if err != nil {
-		r.refuse()
+		r.settle(p, pushRefused)
 		http.Error(w, "malformed request", http.StatusBadRequest)
 		return
 	}
-	open, err := r.deliverCapture(sig, m)
+	open, err := r.deliverCapture(p, sig, m)
 	if !open {
 		http.Error(w, "shutting down", http.StatusServiceUnavailable)
 		return
@@ -143,43 +162,54 @@ func (r *Receiver) serveCapture(w http.ResponseWriter, path, ct string, body []b
 	writeResponse(w, ct, resp)
 }
 
-// refuse counts a request turned away as too large or malformed.
-func (r *Receiver) refuse() {
-	if r.refused != nil {
-		r.refused()
+// callStats is a gRPC stats handler that counts the calls that end before any
+// handler runs. gRPC refuses an oversized message as ResourceExhausted and one it
+// cannot decompress or unmarshal as Internal; a call whose client went away ends
+// in one of several codes, Internal among them, so its body is asked too.
+type callStats struct{ r *Receiver }
+
+// TagRPC gives a call that did not come through ServeBoth a push of its own.
+func (callStats) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context {
+	if pushFrom(ctx) != nil {
+		return ctx
 	}
+	return context.WithValue(ctx, pushKey{}, newPush(nil))
 }
 
-// refusals is a gRPC stats handler that counts the messages gRPC turns away
-// before any handler runs: it refuses an oversized one as ResourceExhausted and
-// one it cannot decompress or unmarshal as Internal.
-type refusals struct{ r *Receiver }
-
-// handledKey marks, in an RPC's context, the flag the interceptor sets when a
-// handler runs.
-type handledKey struct{}
-
-func (refusals) TagRPC(ctx context.Context, _ *stats.RPCTagInfo) context.Context {
-	return context.WithValue(ctx, handledKey{}, new(bool))
-}
-
-func (h refusals) HandleRPC(ctx context.Context, s stats.RPCStats) {
+func (h callStats) HandleRPC(ctx context.Context, s stats.RPCStats) {
 	end, ok := s.(*stats.End)
-	if !ok || end.Error == nil {
+	if !ok {
 		return
 	}
-	if handled, ok := ctx.Value(handledKey{}).(*bool); !ok || *handled {
+	p := pushFrom(ctx)
+	defer close(p.ended)
+	if end.Error == nil {
 		return
 	}
-	switch status.Code(end.Error) {
-	case codes.ResourceExhausted, codes.Internal:
-		h.r.refuse()
+	// A push that reached a handler is settled, whatever its status.
+	code := status.Code(end.Error)
+	switch {
+	case code == codes.ResourceExhausted:
+		h.r.settle(p, pushRefused)
+	case p.body.failed(), code == codes.Canceled, code == codes.DeadlineExceeded, code == codes.Unavailable:
+		h.r.settle(p, pushCutOff)
+	case code == codes.Internal:
+		h.r.settle(p, pushRefused)
 	}
 }
 
-func (refusals) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context { return ctx }
+func (callStats) TagConn(ctx context.Context, _ *stats.ConnTagInfo) context.Context { return ctx }
 
-func (refusals) HandleConn(context.Context, stats.ConnStats) {}
+// HandleConn marks a push of ServeBoth as served: gRPC's ServeHTTP, for which
+// each request is a connection, has accepted it and will report its end.
+func (callStats) HandleConn(ctx context.Context, s stats.ConnStats) {
+	if _, ok := s.(*stats.ConnBegin); !ok {
+		return
+	}
+	if p := pushFrom(ctx); p != nil {
+		p.served = true
+	}
+}
 
 // FillResource adds each of attrs, as a string value, to every resource of an
 // export request that lacks its key, creating a missing resource. A key that is

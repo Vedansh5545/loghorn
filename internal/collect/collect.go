@@ -71,7 +71,8 @@ line, and a summary file says how the run ended:
   <run ID>.collect.json
 
 On GitHub Actions the job's ID follows the run ID, as in
-<run ID>.<job ID>.logs.jsonl.
+<run ID>.<job ID>.logs.jsonl. In a matrix job, the GitHub action adds the
+matrix values to it, as in <run ID>.<job ID>-2.logs.jsonl.
 
 Every record carries the host, the git checkout, the GitHub Actions run and
 whatever OTEL_RESOURCE_ATTRIBUTES sets, unless the app sets the same key.
@@ -96,6 +97,10 @@ func (o Options) Check() error {
 	}
 	return nil
 }
+
+// labelVar holds a matrix job's label for the file names. The GitHub action
+// sets it, to what it puts in the artifact's name.
+const labelVar = "LOGHORN_CI_LABEL"
 
 // How long Run waits, once the command has ended, for what it left in flight:
 // until no request has come for drainIdle, and at most drainMax.
@@ -129,7 +134,11 @@ func Run(o Options) int {
 		say("%v", err)
 		return 1
 	}
-	name := stem(id, os.Getenv("GITHUB_JOB"))
+	job := os.Getenv("GITHUB_JOB")
+	if label := os.Getenv(labelVar); job != "" && label != "" {
+		job += "-" + label // the job's ID is the same for every matrix entry
+	}
+	name := stem(id, job)
 	sumPath := filepath.Join(dir, name+".collect.json")
 	sum := summary{Version: 1, RunID: id, Started: toSecond(started), Resource: map[string]string{}}
 	for _, a := range attrs {
@@ -147,7 +156,7 @@ func Run(o Options) int {
 	}
 
 	out := newFiles(dir, name)
-	var refused atomic.Int64
+	var refused, cutOff atomic.Int64
 	var warn sync.Once
 	recv := otlp.NewCaptureReceiver(func(sig otlp.Signal, req proto.Message) error {
 		otlp.FillResource(req, attrs)
@@ -156,7 +165,7 @@ func Run(o Options) int {
 			warn.Do(func() { say("warning: can't write telemetry: %v", err) })
 		}
 		return err
-	}, func() { refused.Add(1) })
+	}, func() { refused.Add(1) }, func() { cutOff.Add(1) })
 	say("collecting OTLP to %s (run %s)", o.Dir, id)
 	for _, note := range notes {
 		say("%s", note)
@@ -170,6 +179,9 @@ func Run(o Options) int {
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sigs)
 	env := otlp.CollectEnv(environ, endpoint, id, ident, o.GRPC)
+	env = slices.DeleteFunc(env, func(kv string) bool { // meant for collect alone
+		return strings.HasPrefix(kv, identity.MatrixVar+"=") || strings.HasPrefix(kv, labelVar+"=")
+	})
 	status, startErr := runCommand(o.Args, env, sigs)
 
 	// Only after Drain is nothing capturing.
@@ -180,7 +192,8 @@ func Run(o Options) int {
 	n := out.counts()
 	sum.Ended, sum.ExitStatus = toSecond(time.Now()), &status
 	sum.LogRecords, sum.Spans, sum.Metrics = n.Logs, n.Spans, n.Metrics
-	sum.RefusedRequests, sum.FailedWrites = int(refused.Load()), n.FailedWrites
+	sum.RefusedRequests, sum.CutOffRequests = int(refused.Load()), int(cutOff.Load())
+	sum.SpansMissingParent, sum.FailedWrites = n.MissingParent, n.FailedWrites
 	if err := sum.write(sumPath); err != nil {
 		say("warning: can't write the summary: %v", err)
 	}
@@ -191,10 +204,24 @@ func Run(o Options) int {
 	if sum.RefusedRequests > 0 {
 		say("warning: refused %s, too large or malformed", counted(sum.RefusedRequests, "request"))
 	}
+	switch sum.CutOffRequests {
+	case 0:
+	case 1:
+		say("warning: 1 request was cut off or came too late; its records may be missing")
+	default:
+		say("warning: %s were cut off or came too late; their records may be missing", counted(sum.CutOffRequests, "request"))
+	}
+	switch sum.SpansMissingParent {
+	case 0:
+	case 1:
+		say("warning: 1 span has a parent that never arrived; the capture may be incomplete")
+	default:
+		say("warning: %s have a parent that never arrived; the capture may be incomplete", counted(sum.SpansMissingParent, "span"))
+	}
 	switch {
 	case startErr != nil:
 		say("%v", startErr)
-	case n == counts{} && sum.RefusedRequests == 0:
+	case n == counts{} && sum.RefusedRequests == 0 && sum.CutOffRequests == 0:
 		say("warning: no telemetry arrived; check that the app starts an OpenTelemetry SDK, and that OTEL_SDK_DISABLED isn't true")
 	default:
 		say("collected %s, %s and %s", counted(n.Logs, "log record"), counted(n.Spans, "span"), counted(n.Metrics, "metric point"))

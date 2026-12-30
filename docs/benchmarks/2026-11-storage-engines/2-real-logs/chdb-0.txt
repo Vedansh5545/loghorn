@@ -1,0 +1,13 @@
+dataset: A 772654 + B 772654 records; parse A 8.787s, parse+rewrite B 9.771s, infer 1.646s, convert 1.444s (total 21.945s)
+native heap with both runs as []record.Record: 6064 MB
+RESULT chdb load bulk: 1545308 rows in 12.163s (12.163s insert + 0s finish) = 127052 rows/s, 2 batches, worst batch 6.246s; disk 203 MB
+RESULT chdb Q1   p50 2.5 ms  rows 100  ok (100 rows, seqs match, matched=2159)  (all: [2.6 2.5 2.7 3.0 2.5 2.3 2.2 2.0])
+RESULT chdb Q1b  p50 9.2 ms  rows 100  ok (100 rows, seqs match, matched=4909)  (all: [9.0 9.5 9.5 9.5 8.5 8.6 9.2 8.6])
+RESULT chdb Q2   p50 8.0 ms  rows 10  ok (10 groups, count/avg/p95 match)  (all: [7.7 8.0 8.1 8.1 8.2 8.0 7.8 8.0])
+RESULT chdb Q3   p50 9.6 ms  rows 828  ok (10 series, 828 points, avgs match)  (all: [10.0 9.3 9.3 9.1 9.4 9.9 9.9 9.6])
+RESULT chdb Q4   p50 9.0 ms  rows 20    (all: [9.0 8.6 8.8 8.6 9.0 9.4 9.6 9.8])
+RESULT chdb Q5   p50 3.3 ms  rows 20    (all: [3.7 3.6 3.2 3.0 3.1 3.0 3.3 3.4])
+RESULT chdb Q6   p50 7.7 ms  rows 6    (all: [7.8 7.6 7.6 7.7 7.7 7.6 7.9 7.4])
+RESULT chdb Q7   p50 1.6 ms  rows 104    (all: [1.8 1.6 1.6 1.8 1.9 1.6 1.5 1.5])
+RESULT chdb Q8   p50 52.3 ms  rows 3  ok (443 matches, per-stream counts match native search)  (all: [52.3 51.8 51.9 51.8 53.1 53.6 52.7 51.8])
+maxRSS 13091 MB

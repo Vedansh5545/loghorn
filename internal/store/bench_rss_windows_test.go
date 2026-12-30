@@ -2,4 +2,6 @@ package store
 
 import "testing"
 
-func logPeakRSS(*testing.T) {} // no getrusage on Windows
+func peakRSS() int64 { return 0 } // no getrusage on Windows
+
+func logPeakRSS(*testing.T) {}

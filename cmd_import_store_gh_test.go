@@ -1,10 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/ghtrace"
 )
 
 const stubRunURL = "https://github.com/o/r/actions/runs/900"
@@ -79,6 +87,97 @@ func TestImportGHRunAllJobs(t *testing.T) {
 	}
 }
 
+// A run's logs and spans (root, jobs and steps) name one repository, branch
+// and commit, so the page's worktree shows the whole run: with the spans'
+// missing, each worktree hid a part of it.
+func TestImportGHOneWorktree(t *testing.T) {
+	const vcs = `"vcs.repository.url.full" AS repo, "vcs.ref.head.name" AS branch, "vcs.ref.head.revision" AS revision`
+	const sql = "SELECT src, repo, branch, revision, count(*) AS n FROM (SELECT 'log' AS src, " + vcs + " FROM logs UNION ALL SELECT 'span', " + vcs + " FROM spans) GROUP BY ALL ORDER BY src"
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	q := e.runIn(t, nil, nil, "query", "-sql", sql, "-tests")
+	rows := strings.Split(strings.TrimSpace(q.stdout), "\n")
+	if len(rows) != 3 {
+		t.Fatalf("want one worktree for the logs and the same one for the spans, got:\n%s%s", q.stdout, q.stderr)
+	}
+	log, span := strings.Split(rows[1], "\t"), strings.Split(rows[2], "\t")
+	if !slices.Equal(log[1:4], span[1:4]) || !slices.Equal(log[1:4], []string{"https://github.com/o/r", "main", "aaaa"}) {
+		t.Errorf("want o/r, main and aaaa on logs and spans:\n%s", q.stdout)
+	}
+}
+
+// -replace stores a stored run again and deletes the earlier copy: the store
+// then holds the run once, under new ids, and an import without it skips.
+func TestImportGHReplace(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, dir := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	const ids = "SELECT (SELECT count(DISTINCT \"loghorn.run.id\") FROM logs) AS runs, (SELECT min(\"loghorn.run.id\") FROM logs) AS first"
+	before := e.runIn(t, nil, nil, "query", "-sql", ids, "-tests").stdout
+	resetCalls(t, dir)
+	r := e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
+	if n := stubCalls(t, dir, "/logs"); n != 2 {
+		t.Errorf("%d log requests, want both jobs' again", n)
+	}
+	wantStderr(t, r, "loghorn: run 900: stored 2 jobs (", "; replaced 2 already stored\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("test mode: %q, want 3 logs and 7 spans", got)
+	}
+	if after := e.runIn(t, nil, nil, "query", "-sql", ids, "-tests").stdout; after == before {
+		t.Errorf("the logs are still the first import's: %q", after)
+	}
+	r = e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	wantStderr(t, r, "loghorn: run 900: stored 0 jobs; 2 already stored\n")
+}
+
+// -replace with one job leaves the run's other job as it is, and with
+// nothing stored yet it is a plain import.
+func TestImportGHReplaceOneJob(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, nil)
+	r := e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
+	if strings.Contains(r.stderr, "replaced") || strings.Contains(r.stderr, "deleting") {
+		t.Errorf("nothing was stored before: %q", r.stderr)
+	}
+	r = e.importGH(t, env, 0, "-gh-run", stubRunURL, "-replace")
+	wantStderr(t, r, "stored 1 job (", "; replaced 1 already stored\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("test mode: %q, want 3 logs and 7 spans", got)
+	}
+}
+
+// -replace that a limit stops doesn't say that importing again goes on from
+// there: it skips nothing. The job it did store has replaced its copy.
+func TestImportGHReplaceStopped(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, dir := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	if err := os.WriteFile(filepath.Join(dir, "ratelimit12"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := e.importGH(t, env, 1, "-gh-run", stubRunURL, "-gh-all-jobs", "-replace")
+	wantStderr(t, r, "stored 1 job, 1 left. Import again after it resets (gh api rate_limit shows when); -replace fetches every job again, so name fewer at a time.\n")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("after the stop: %q, want 3 logs and 7 spans", got)
+	}
+}
+
+func TestLimitWarningContinueHint(t *testing.T) {
+	for replace, want := range map[bool]string{
+		false: "; import again to continue\n",
+		true:  "; -replace starts over each time, so importing again needs a higher limit or fewer jobs\n",
+	} {
+		if got := limitWarning(1, 0, &ghBudget{used: 1 << 20}, continueHint(replace)); !strings.HasSuffix(got, want) {
+			t.Errorf("replace %v: %q, want it to end with %q", replace, got, want)
+		}
+	}
+}
+
 // The same import again at once stores nothing new and fetches no log: the
 // first import's last answer came after its commit, so dedup sees it all.
 func TestImportGHRunTwiceStoresNothingNew(t *testing.T) {
@@ -141,6 +240,38 @@ func TestImportGHDedupOneMissing(t *testing.T) {
 	wantStderr(t, r, "; 1 already stored\n")
 	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
 		t.Errorf("test mode: %q, want 3 logs and 7 spans (one root)", got)
+	}
+}
+
+// A job's log can hold a line in a span's shape that claims another job's span
+// ID, which anyone can work out; that job is still imported.
+func TestImportGHJobLogForgesSpan(t *testing.T) {
+	const stamp = "2026-11-16T20:00:21.0000000Z "
+	forged := `{"span_id":"` + ghtrace.JobSpanID("o/r", 11) + `","trace_id":"00000000000000000000000000000001","name":"build","start":"2026-11-16T20:00:06Z","gh.job_id":"11"`
+	for name, line := range map[string]string{
+		"plain":      forged + `}`,
+		"null run":   forged + `,"loghorn.run.id":null}`,
+		"object run": forged + `,"loghorn.run.id":{"x":1}}`,
+		"empty run":  forged + `,"loghorn.run.id":{}}`,
+		"nested run": forged + `,"loghorn":{"run":{"id":{"x":1}}}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := newServeEnv(t)
+			e.startServe(t)
+			env, dir := withStubGH(t, map[string]string{"log12.txt": stubLog12 + stamp + line + "\n" + line + "\n"})
+			e.importGH(t, env, 0, "-gh-run", stubRunURL)
+			q := e.runIn(t, nil, nil, "query", "-sql", "SELECT count(*) > 0 AS held FROM spans WHERE span_id = '"+ghtrace.JobSpanID("o/r", 11)+"'", "-tests")
+			if q.stdout != "held\ntrue\n" {
+				t.Fatalf("the forged span is not stored, so this tests nothing: %q %q", q.stdout, q.stderr)
+			}
+			resetCalls(t, dir)
+			r := e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+			if n := stubCalls(t, dir, "/jobs/11/logs"); n != 1 {
+				t.Errorf("job 11's log fetched %d times, want once", n)
+			}
+			wantStderr(t, r, "; 1 already stored\n") // job 12
+		})
 	}
 }
 
@@ -328,4 +459,206 @@ func TestImportSinceRateLimit(t *testing.T) {
 	env, _ := withStubGH(t, map[string]string{"ratelimit12": "x"})
 	r := e.importGH(t, env, 1, "-gh-since", "3d", "https://github.com/o/r")
 	wantStderr(t, r, "loghorn: GitHub's API rate limit is used up; stored 1 job, 1 left, and 1 run not reached. Import again after it resets")
+	if got := e.ghCounts(t, true); got != "logs\tspans\n1\t3\n" {
+		t.Errorf("after the stop: %q, want the job downloaded before it", got)
+	}
+}
+
+// A window is stored oldest run first, though it is downloaded newest first:
+// every span of run 901 (the older) is numbered before any of run 900.
+func TestImportSinceStoresOldestFirst(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	env, _ := withStubGH(t, nil)
+	e.importGH(t, env, 0, "-gh-since", "3d", "https://github.com/o/r")
+	q := e.runIn(t, nil, nil, "query", "-sql", "SELECT trace_id, name FROM spans ORDER BY seq", "-tests")
+	if q.code != 0 {
+		t.Fatalf("query: code %d stderr %q", q.code, q.stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(q.stdout), "\n")[1:]
+	older := "" // run 901's trace, known by its lint job
+	for _, l := range lines {
+		if id, name, _ := strings.Cut(l, "\t"); name == "lint" {
+			older = id
+		}
+	}
+	if older == "" || len(lines) != 10 {
+		t.Fatalf("want 10 spans with a lint job:\n%s", q.stdout)
+	}
+	newer := false
+	for _, l := range lines {
+		id, _, _ := strings.Cut(l, "\t")
+		if id != older {
+			newer = true
+		} else if newer {
+			t.Fatalf("a span of the older run follows one of the newer:\n%s", q.stdout)
+		}
+	}
+}
+
+// -gh-max-mb is spent on the newest runs, though the oldest is stored first,
+// and the downloaded logs are removed. Of three runs, the budget fills on
+// run 901's last log, so run 902 (the oldest) is cut: runs 900 and 901 are
+// stored, every span of 901 numbered before any of 900.
+func TestImportSinceBudgetStoresNewestOldestFirst(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	runs := strings.Replace(strings.Replace(stubRuns, `"total_count":2`, `"total_count":3`, 1), `"run_attempt":1}]}`,
+		`"run_attempt":1},
+{"id":902,"name":"ci","head_branch":"main","head_sha":"cccc","status":"completed","conclusion":"success","created_at":"2026-11-14T19:59:00Z","run_attempt":1}]}`, 1)
+	env, dir := withStubGH(t, map[string]string{"runs.json": runs, "log22.txt": bigLog})
+	tmp := t.TempDir()
+	env = append(env, "TMPDIR="+tmp, "TMP="+tmp)
+	r := e.importGH(t, env, 0, "-gh-since", "3d", "-gh-max-mb", "1", "https://github.com/o/r")
+	wantStderr(t, r, "loghorn: warning: 1 run not read: ", "loghorn: stored 4 jobs of 2 runs since ")
+	if stubCalled(t, dir, "/runs/902/") {
+		t.Error("run 902's jobs were listed")
+	}
+	q := e.runIn(t, nil, nil, "query", "-sql", "SELECT DISTINCT loghorn.attr(attributes, 'gh.job_id') AS job FROM logs ORDER BY job", "-tests")
+	if want := "job\n11\n12\n21\n22\n"; q.stdout != want {
+		t.Errorf("%q, want the jobs of runs 900 and 901 (stderr %q)", q.stdout, q.stderr)
+	}
+	q = e.runIn(t, nil, nil, "query", "-sql", "SELECT trace_id, name FROM spans ORDER BY seq", "-tests")
+	if q.code != 0 {
+		t.Fatalf("query: code %d stderr %q", q.code, q.stderr)
+	}
+	lines := strings.Split(strings.TrimSpace(q.stdout), "\n")[1:]
+	older := "" // run 901's trace, known by its lint job
+	for _, l := range lines {
+		if id, name, _ := strings.Cut(l, "\t"); name == "lint" {
+			older = id
+		}
+	}
+	if older == "" || len(lines) != 10 {
+		t.Fatalf("want 10 spans with a lint job:\n%s", q.stdout)
+	}
+	newer := false
+	for _, l := range lines {
+		id, _, _ := strings.Cut(l, "\t")
+		if id != older {
+			newer = true
+		} else if newer {
+			t.Fatalf("a span of the older run follows one of the newer:\n%s", q.stdout)
+		}
+	}
+	left, err := os.ReadDir(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("temp dir holds %v, want nothing", left)
+	}
+}
+
+// A signal while job logs download removes the temporary folder, and loghorn
+// exits with the signal's status; the same for -gh-since and -gh-run.
+func TestImportGHSignalRemovesTempDir(t *testing.T) {
+	e := newServeEnv(t)
+	e.startServe(t)
+	for _, args := range [][]string{{"-gh-since", "3d", "https://github.com/o/r"}, {"-gh-run", stubRunURL}} {
+		env, dir := withStubGH(t, map[string]string{"hold12": "x"})
+		tmp := t.TempDir()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cmd := e.cmd(t, ctx, append([]string{"import"}, args...)...)
+		cmd.Env = append(cmd.Env, append(env, "TMPDIR="+tmp, "TMP="+tmp)...)
+		var errb bytes.Buffer
+		cmd.Stderr = &errb
+		if err := cmd.Start(); err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		held := filepath.Join(dir, "held12")
+		for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+			if _, err := os.Stat(held); err == nil {
+				break
+			}
+			if time.Since(start) > 20*time.Second {
+				cancel()
+				t.Fatalf("%q: job 12's log was never requested; stderr %q", args, errb.String())
+			}
+		}
+		if left, _ := os.ReadDir(tmp); len(left) != 1 {
+			t.Errorf("%q: temp dir holds %v during the download, want one folder", args, left)
+		}
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := cmd.Wait()
+		cancel()
+		if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 128+int(syscall.SIGTERM) {
+			t.Errorf("%q: %v, want exit status %d; stderr %q", args, err, 128+int(syscall.SIGTERM), errb.String())
+		}
+		if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
+			t.Errorf("%q: temp dir holds %v (%v), want nothing", args, left, err)
+		}
+	}
+}
+
+// stopServe stops a serve startServe started and waits until it exits.
+func stopServe(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	if err := terminate(cmd); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve exited with %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("serve did not stop on SIGTERM")
+	}
+}
+
+// importFiles is how many import files (.i<gen>) e's archive holds; it
+// fails t if a scratch file is left in duckdb-import/.
+func (e serveEnv) importFiles(t *testing.T) int {
+	t.Helper()
+	if left, _ := filepath.Glob(filepath.Join(e.data, "duckdb-import", "*")); len(left) != 0 {
+		t.Errorf("scratch files left after serve stopped: %v", left)
+	}
+	m, err := filepath.Glob(filepath.Join(e.data, "duckdb-archive", "*.test.i*.parquet"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(m)
+}
+
+// Import files published at a stop stay current across restarts: a run
+// imported, serve restarted, a second run imported and serve restarted
+// again keep both runs' rows, with no superseded file and no rebuild of
+// the run index at either start.
+func TestImportFilesSurviveRestart(t *testing.T) {
+	e := newServeEnv(t)
+	env, _ := withStubGH(t, nil)
+	cmd, log1 := e.startServe(t)
+	e.importGH(t, env, 0, "-gh-run", stubRunURL, "-gh-all-jobs")
+	stopServe(t, cmd)
+	if n := e.importFiles(t); n != 1 {
+		t.Errorf("%d import files after the first stop, want 1", n)
+	}
+	cmd, log2 := e.startServe(t)
+	if got := e.ghCounts(t, true); got != "logs\tspans\n3\t7\n" {
+		t.Errorf("after the first restart: %q, want run 900's 3 logs and 7 spans", got)
+	}
+	e.importGH(t, env, 0, "-gh-run", "https://github.com/o/r/actions/runs/901", "-gh-all-jobs")
+	before := e.ghCounts(t, true)
+	stopServe(t, cmd)
+	if n := e.importFiles(t); n != 2 {
+		t.Errorf("%d import files after the second stop, want 2", n)
+	}
+	_, log3 := e.startServe(t)
+	if after := e.ghCounts(t, true); after != before || before == "logs\tspans\n3\t7\n" {
+		t.Errorf("after the second restart: %q, before it %q (want equal, with run 901's rows)", after, before)
+	}
+	for i, l := range []*lockedBuf{log1, log2, log3} {
+		if s := l.String(); strings.Contains(s, "superseded") || strings.Contains(s, "indexing runs") {
+			t.Errorf("serve %d's log:\n%s", i+1, s)
+		}
+	}
 }

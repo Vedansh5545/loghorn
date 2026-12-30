@@ -6,6 +6,12 @@ On Linux and macOS:
 curl -fsSL https://github.com/jimbeveridge/loghorn/releases/latest/download/install.sh | sh
 ```
 
+Or with Homebrew:
+
+```sh
+brew install jimbeveridge/tap/loghorn
+```
+
 On Windows, run `loghorn-setup-*.exe` below. The
 [README](https://github.com/jimbeveridge/loghorn#quick-start) has the other ways.
 `checksums.txt` has each file's SHA-256. The `loghorn-ci_*` archives are what the

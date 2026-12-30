@@ -1,7 +1,6 @@
 package main
 
 import (
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +19,7 @@ func TestCLIQueryE2E(t *testing.T) {
 		t.Fatal(err)
 	}
 	clientDir := t.TempDir()
-	q := `/?q=` + url.QueryEscape(`{"source":"log","app":"*","range":{"from":"all"}}`)
+	q := "/app/*/logs"
 	script := `set -e
 L="$1"; Q="$2"
 B=$("$L" status | sed -n 's|^web: \(http://[^/]*\)/.*|\1|p')
@@ -73,7 +72,7 @@ func TestQueryHostlessThroughServe(t *testing.T) {
 	}
 	// Records a run sends carry its app; "*" asks for every app, as the
 	// page's All does.
-	q := "/?q=" + url.QueryEscape(`{"source":"log","app":"*","range":{"from":"all"}}`)
+	q := "/app/*/logs"
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		r := e.run(t, nil, nil, "query", q)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/store"
@@ -97,10 +98,16 @@ func TestImportUsageErrors(t *testing.T) {
 		{[]string{"-gh-branch", "main", "-gh-run", "6"}, "-gh-branch needs -gh-since"},
 		{[]string{"-gh-since", "3d", "f"}, sinceRefused},
 		{[]string{"-gh-since", "3d", "-gh-run", "6"}, sinceRefused},
-		{[]string{"-gh-run", "6", "-gh-max-mb", "5"}, "-gh-max-mb needs -gh-all-jobs, -gh-trace or -gh-since"},
+		{[]string{"-gh-job", "6", "-gh-max-mb", "5"}, "-gh-max-mb needs -gh-run or -gh-since"},
+		{[]string{"f", "-gh-max-mb", "5"}, "-gh-max-mb needs -gh-run or -gh-since"},
+		{[]string{"-gh-job", "6", "-gh-no-artifacts"}, "-gh-no-artifacts needs -gh-run or -gh-since"},
+		{[]string{"f", "-gh-no-artifacts"}, "-gh-no-artifacts needs -gh-run or -gh-since"},
+		{[]string{"-", "-gh-no-artifacts"}, "-gh-no-artifacts needs -gh-run or -gh-since"},
 		{[]string{"-gh-run", "6", "-gh-all-jobs", "-gh-max-mb", "-1"}, "-gh-max-mb wants 0 (no limit) to"},
 		{[]string{"-gh-run", "6", "-gh-trace"}, "-gh-trace needs -temp: a stored import always stores the trace"},
 		{[]string{"-web-port", "0", "f"}, "-web-port needs -temp"},
+		{[]string{"-replace", "f"}, "-replace needs a GitHub import: other logs have no ID to find the earlier copy by"},
+		{[]string{"-replace", "-temp", "-serve", "-gh-run", "6"}, "-replace can't be used with -temp: a temporary store holds no earlier copy"},
 		{[]string{"-gh-since", "soon"}, `-gh-since "soon": want a relative time such as 3d or 12h, or RFC 3339`},
 		{[]string{"-temp", "-gh-job", "5", "-gh-all-jobs", "--", "true"}, "-gh-all-jobs needs a GitHub Actions run"},
 		{[]string{}, "import needs one log"},
@@ -144,6 +151,15 @@ func TestDefaultApp(t *testing.T) {
 			t.Errorf("-app mine with %+v = %q", c.src, got)
 		}
 	}
+	// A folder may be named by whoever wrote the workflow.
+	for _, kind := range []string{"dir", "file"} {
+		if got := importApp("", importSrc{kind, "/tmp/te\x1b[31ml"}, ""); got != "tel" {
+			t.Errorf("app of a %s with an escape sequence in its name: %q", kind, got)
+		}
+		if got := importApp("", importSrc{kind, "/tmp/\x1b[31m"}, ""); got != record.DefaultApp {
+			t.Errorf("app of a %s with nothing else in its name: %q", kind, got)
+		}
+	}
 }
 
 // TestImportName: the view's title names a file by its base name, stdin as
@@ -170,11 +186,13 @@ func TestLoadLine(t *testing.T) {
 	for _, c := range []struct {
 		got, want string
 	}{
-		{loadLine(220117, 61, "run 43954926722", "", true), "loghorn: loaded 220,117 records and 61 spans from run 43954926722, as test data (add -tests to query them)"},
-		{loadLine(18204, 0, "capture.json", "capture", false), "loghorn: loaded 18,204 records from capture.json, as app capture"},
-		{loadLine(18204, 0, "capture.json", "capture", true), "loghorn: loaded 18,204 records from capture.json, as test data in app capture (add -tests to query them)"},
-		{loadLine(1, 1, "job 5", "", true), "loghorn: loaded 1 record and 1 span from job 5, as test data (add -tests to query them)"},
-		{loadLine(0, 0, "stdin", "default", false), "loghorn: loaded 0 records from stdin, as app default"},
+		{loadLine(220117, 61, "run 43954926722", "", false, duckstore.ModeCount{Logs: 1 << 20}), "loghorn: loaded 220,117 records and 61 spans from run 43954926722, as test data (add -tests to query them)"},
+		{loadLine(18204, 0, "capture.json", "capture", false, duckstore.ModeCount{}), "loghorn: loaded 18,204 records from capture.json, as app capture"},
+		{loadLine(18204, 0, "capture.json", "capture", false, duckstore.ModeCount{Logs: 1 << 20}), "loghorn: loaded 18,204 records from capture.json, as test data in app capture (add -tests to query them)"},
+		{loadLine(1, 1, "job 5", "", false, duckstore.ModeCount{Logs: 1 << 20}), "loghorn: loaded 1 record and 1 span from job 5, as test data (add -tests to query them)"},
+		{loadLine(3, 2, "cap", "capture", false, duckstore.ModeCount{Logs: 1, Spans: 2}), "loghorn: loaded 3 records and 2 spans from cap, as app capture, but 1 record and 2 spans as test data (add -tests to query them)"},
+		{loadLine(0, 0, "stdin", "default", false, duckstore.ModeCount{}), "loghorn: loaded 0 records from stdin, as app default"},
+		{loadLine(0, 0, "stdin", "default", true, duckstore.ModeCount{}), "loghorn: loaded 0 records from stdin, as test data in app default (add -tests to query them)"},
 	} {
 		if c.got != c.want {
 			t.Errorf("got  %q\nwant %q", c.got, c.want)

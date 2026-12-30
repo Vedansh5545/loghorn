@@ -196,6 +196,24 @@ func TestParseResourceAttrs(t *testing.T) {
 	}
 }
 
+// Some SDKs drop the whole variable over a raw backslash or semicolon, and Git
+// Bash on Windows turns raw backslashes into slashes.
+func TestResourceValueEncoding(t *testing.T) {
+	for v, want := range map[string]string{
+		`C:\x`:         `C:%5Cx`,
+		`a;b`:          `a%3Bb`,
+		`{"r":"a\"b"}`: `{%22r%22:%22a%5C%22b%22}`,
+	} {
+		got := encodeResourceValue(v)
+		if got != want {
+			t.Errorf("encodeResourceValue(%q) = %q, want %q", v, got, want)
+		}
+		if back := ParseResourceAttrs("k=" + got)["k"]; back != v {
+			t.Errorf("%q decodes to %q, want %q", got, back, v)
+		}
+	}
+}
+
 func TestCollectEnv(t *testing.T) {
 	in := []string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT=https://backend",

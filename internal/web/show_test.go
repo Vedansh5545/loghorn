@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 )
 
 const aggregateSpans = "../../testdata/web/aggregate.jsonl"
@@ -64,11 +66,14 @@ func (f showFixture) show(t *testing.T, body string) (int, shownJSON, string) {
 
 // openPage opens a page's event stream and returns the ids of the views
 // offered to it. It returns once the server counts the page as open.
-func (f showFixture) openPage(t *testing.T) <-chan string {
+func (f showFixture) openPage(t *testing.T) <-chan string { return f.openPageAt(t, "") }
+
+// openPageAt is openPage with the stream's parameters, "?live=1".
+func (f showFixture) openPageAt(t *testing.T, params string) <-chan string {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.srv.URL+"/api/events", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.srv.URL+"/api/events"+params, nil)
 	resp, err := f.srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -83,9 +88,10 @@ func (f showFixture) openPage(t *testing.T) <-chan string {
 				event = v
 			}
 			if v, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
-				if event == "instance" {
+				switch event {
+				case "instance":
 					close(ready)
-				} else {
+				case "show":
 					ids <- v
 				}
 			}
@@ -220,10 +226,10 @@ func TestShowNotTaken(t *testing.T) {
 	}
 }
 
-// TestShowURL: the URL holds the query and focus in the page's own form.
+// TestShowURL: the URL reads back as the query and focus that were counted.
 func TestShowURL(t *testing.T) {
 	f := newShowFixture(t, aggregateSpans)
-	parse := func(body string) (map[string]any, url.Values) {
+	parse := func(body string) pageurl.Page {
 		t.Helper()
 		code, got, b := f.show(t, body)
 		if code != http.StatusOK {
@@ -233,38 +239,59 @@ func TestShowURL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var q map[string]any
-		if err := json.Unmarshal([]byte(u.Query().Get("q")), &q); err != nil {
-			t.Fatal(err)
+		p, err := pageurl.Parse(u)
+		if err != nil || p.String() != got.URL {
+			t.Fatalf("%s: %q isn't the page's URL: %q, %v", body, got.URL, p, err)
 		}
-		return q, u.Query()
+		return p
 	}
-	q, v := parse(`{"source":"otel","app":"api-server","range":{"from":"all"},"focus":{}}`)
-	if q["app"] != "api-server" || q["source"] != "otel" || q["focus"] != nil || q["trace"] != nil {
-		t.Errorf("q = %v", q)
+	env := func(p pageurl.Page) string {
+		if p.Env == nil {
+			return "none"
+		}
+		return *p.Env
 	}
-	if s := q["sort"].(map[string]any); s["desc"] != true {
-		t.Errorf("sort = %v; want newest first", s)
+	p := parse(`{"source":"otel","app":"api-server","range":{"from":"all"},"focus":{}}`)
+	if p.App != "api-server" || p.Tests || env(p) != "*" || !p.Query.Sort.Desc || len(p.Query.Columns) == 0 {
+		t.Errorf("every environment: %q", p)
 	}
-	if v.Get("env") != "*" || v.Has("mode") {
-		t.Errorf("focus = %v; want every environment", v)
+	if p = parse(`{"source":"otel","app":"api-server","range":{"from":"all"},"focus":{"tests":true}}`); !p.Tests {
+		t.Errorf("test mode: %q", p)
 	}
-	if _, v = parse(`{"source":"otel","app":"api-server","range":{"from":"all"},"focus":{"tests":true}}`); v.Get("mode") != "tests" {
-		t.Errorf("focus = %v; want test mode", v)
-	}
-	if _, v = parse(`{"source":"otel","app":"*","range":{"from":"all"}}`); v.Has("env") {
-		t.Errorf("focus = %v; want none under every app", v)
+	if p = parse(`{"source":"otel","app":"*","range":{"from":"all"}}`); p.App != "*" || p.Env != nil {
+		t.Errorf("every app: %q", p)
 	}
 	// With no focus sent, the URL names the default the count used.
-	if _, v = parse(`{"source":"otel","app":"api-server","range":{"from":"all"}}`); !v.Has("env") || v.Get("env") == "*" {
-		t.Errorf("focus = %v; want the app's default environment", v)
+	if p = parse(`{"source":"otel","app":"api-server","range":{"from":"all"}}`); env(p) == "none" || env(p) == "*" {
+		t.Errorf("the app's default environment: %q", p)
 	}
-	q, _ = parse(`{"source":"otel","app":"*","view":"trace","trace":{"ids":["a1000000000000000000000000000000","feed"]}}`)
-	if tr, _ := q["trace"].(map[string]any); q["view"] != "trace" || tr["op"] != "in" || len(tr["ids"].([]any)) != 2 {
-		t.Errorf("trace q = %v", q)
+	// The page has no repo in its focus, so none narrows the count.
+	_, all, _ := f.show(t, `{"source":"otel","app":"api-server","range":{"from":"all"},"focus":{}}`)
+	if _, got, b := f.show(t, `{"source":"otel","app":"api-server","range":{"from":"all"},"focus":{"repo":"https://example.com/x"}}`); got.Matched != all.Matched || got.Scope != "" {
+		t.Errorf("a repo: %s; want %d matched", b, all.Matched)
 	}
-	if q, _ = parse(`{"source":"otel","app":"*","view":"aggregate","range":{"from":"all"}}`); q["view"] != "aggregate" {
-		t.Errorf("aggregate q = %v", q)
+	p = parse(`{"source":"otel","app":"*","range":{"from":"1h"},"view":"graph","groupBy":["name"],"filters":[{"field":"name","op":"=","values":["a","b"]},{"field":"service.name","op":"not-like","values":["x%","y"]}]}`)
+	if fs := p.Query.Filters; p.Query.View != "graph" || p.Query.Range.From != "1h" || len(fs) != 2 || len(fs[0].Values) != 2 || fs[1].Op != "not-like" || len(fs[1].Values) != 2 {
+		t.Errorf("filters with several values: %q", p)
+	}
+	if p = parse(`{"source":"log","app":"*","range":{"from":"all"}}`); p.Query.Source != "log" || !slices.Contains(p.Query.Columns, "message") {
+		t.Errorf("logs: %q", p)
+	}
+	p = parse(`{"source":"otel","app":"*","view":"trace","trace":{"ids":["a1000000000000000000000000000000","feed"]}}`)
+	if p.Query.View != "trace" || p.Trace.Op != "in" || len(p.Trace.IDs) != 2 {
+		t.Errorf("trace: %q", p)
+	}
+	if p = parse(`{"source":"otel","app":"*","view":"aggregate","range":{"from":"all"}}`); p.Query.View != "aggregate" {
+		t.Errorf("aggregate: %q", p)
+	}
+}
+
+// TestLiveStreamTakesViews: a page in Live gets views on its one stream too.
+func TestLiveStreamTakesViews(t *testing.T) {
+	f := newShowFixture(t, aggregateSpans)
+	urls := f.takes(f.openPageAt(t, "?live=1&used=5"), `{}`)
+	if _, got, b := f.show(t, `{"source":"otel","app":"*","range":{"from":"all"}}`); !got.Shown || <-urls != got.URL {
+		t.Errorf("Live: %s", b)
 	}
 }
 

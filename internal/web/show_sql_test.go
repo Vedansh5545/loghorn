@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 )
 
 // markerLog is a log whose every value holds MARKER.
@@ -33,21 +35,18 @@ func showSQLBody(t *testing.T, text string) string {
 	return string(b)
 }
 
-// sqlOfURL is the view and SQL that a page URL opens.
-func sqlOfURL(t *testing.T, u string) (string, sqlView, url.Values) {
+// sqlOfURL is the view and SQL that a page URL opens, and its page.
+func sqlOfURL(t *testing.T, u string) (string, sqlView, pageurl.Page) {
 	t.Helper()
-	p, err := url.Parse(u)
+	parsed, err := url.Parse(u)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var q struct {
-		View string  `json:"view"`
-		SQL  sqlView `json:"sql"`
+	p, err := pageurl.Parse(parsed)
+	if err != nil || p.String() != u {
+		t.Fatalf("%s isn't the page's URL: %s, %v", u, p, err)
 	}
-	if err := json.Unmarshal([]byte(p.Query().Get("q")), &q); err != nil {
-		t.Fatalf("%s: %v", u, err)
-	}
-	return q.View, q.SQL, p.Query()
+	return p.Query.View, sqlView(p.SQL), p
 }
 
 // TestShowNamesAppMode: a view of app data says so in its URL. A page opened
@@ -58,9 +57,9 @@ func TestShowNamesAppMode(t *testing.T) {
 	for body, want := range map[string]string{
 		`{"view":"sql","sql":{"text":"SELECT 1"}}`:                                                 "app",
 		`{"view":"sql","sql":{"text":"SELECT 1"},"focus":{"tests":true}}`:                          "tests",
-		`{"source":"log","app":"api","range":{"from":"all","to":"now"}}`:                           "", // it names the app's environment
+		`{"source":"log","app":"api","range":{"from":"all","to":"now"}}`:                           "app",
 		`{"source":"log","app":"*","range":{"from":"all","to":"now"},"focus":{}}`:                  "app",
-		`{"source":"log","app":"api","range":{"from":"all","to":"now"},"focus":{"branch":"main"}}`: "",
+		`{"source":"log","app":"api","range":{"from":"all","to":"now"},"focus":{"branch":"main"}}`: "app",
 	} {
 		code, got, out := f.show(t, body)
 		if code != http.StatusOK {
@@ -71,8 +70,8 @@ func TestShowNamesAppMode(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if mode := u.Query().Get("mode"); mode != want {
-			t.Errorf("%s: mode=%q in %s, want %q", body, mode, got.URL, want)
+		if mode, _, _ := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/"); mode != want {
+			t.Errorf("%s: %s, want mode %s", body, got.URL, want)
 		}
 	}
 }
@@ -102,12 +101,12 @@ func TestShowSQL(t *testing.T) {
 		t.Errorf("the answer holds a record: %s", body)
 	}
 	u := <-urls
-	if view, sql, p := sqlOfURL(t, u); u != got.URL || view != "sql" || sql.Text != text || sql.Title != "What failed" || p.Get("mode") != "app" {
+	if view, sql, p := sqlOfURL(t, u); u != got.URL || view != "sql" || sql.Text != text || sql.Title != "What failed" || p.Tests || p.App != "" {
 		t.Errorf("the page got %q, the caller %q", u, got.URL)
 	}
 
 	code, got, body = f.show(t, `{"view":"sql","focus":{"tests":true},"sql":{"text":"SELECT seq FROM logs"}}`)
-	if _, _, p := sqlOfURL(t, got.URL); code != http.StatusOK || !got.Tests || got.Matched != 0 || len(got.Notes) != 1 || p.Get("mode") != "tests" {
+	if _, _, p := sqlOfURL(t, got.URL); code != http.StatusOK || !got.Tests || got.Matched != 0 || len(got.Notes) != 1 || !p.Tests {
 		t.Errorf("test mode: %d %s", code, body)
 	}
 	if _, got, body = f.show(t, showSQLBody(t, `SELECT seq FROM logs, range(1000)`)); got.Matched != 1000 || !got.Truncated {

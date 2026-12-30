@@ -1,6 +1,7 @@
 package favorites
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -627,5 +628,71 @@ func TestModeOf(t *testing.T) {
 	}
 	if !(Favorite{}).InMode(ModeApp) || (Favorite{}).InMode(ModeTest) {
 		t.Error("a favorite with no modes belongs to app mode only")
+	}
+}
+
+func TestInReadAsEquals(t *testing.T) {
+	b := newBook(t)
+	data := []byte(`format = 2
+
+[[favorite]]
+  id = "old"
+  name = "Old"
+  [favorite.query]
+    source = "otel"
+    [[favorite.query.filters]]
+      field = "name"
+      op = "in"
+      values = ["a", "b"]
+    [[favorite.query.filters]]
+      field = "status"
+      op = "="
+      values = ["1"]
+      [[favorite.query.filters.or]]
+        field = "status"
+        op = "not-in"
+        values = ["2"]
+`)
+	path := b.globalPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l, at := find(mustList(t, b, "shop"), ScopeGlobal, "", "old")
+	if at < 0 {
+		t.Fatal("favorite not listed")
+	}
+	got := l.Query.Filters
+	if len(got) != 2 || got[0].Op != "=" || len(got[1].Or) != 1 || got[1].Or[0].Op != "!=" {
+		t.Fatalf("filters = %+v", got)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(after, data) {
+		t.Fatalf("listing rewrote the file:\n%s", after)
+	}
+}
+
+func TestSaveWritesEquals(t *testing.T) {
+	b := newBook(t)
+	f := fav("Posted")
+	f.Query.Filters = []query.Filter{{Field: "name", Op: "in", Values: []string{"a"},
+		Or: []query.Filter{{Field: "name", Op: "not-in", Values: []string{"b"}}}}}
+	mustCreate(t, b, "shop", ScopeApp, f)
+	data, err := os.ReadFile(b.appPath("shop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`op = "="`, `op = "!="`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("no %s in:\n%s", want, data)
+		}
+	}
+	if f.Query.Filters[0].Op != "in" || f.Query.Filters[0].Or[0].Op != "not-in" {
+		t.Errorf("save changed the caller's filters: %+v", f.Query.Filters)
 	}
 }

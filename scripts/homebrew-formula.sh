@@ -7,7 +7,6 @@ set -euo pipefail
 
 tag=$1
 sums=$2
-version=${tag#v}
 base="https://github.com/jimbeveridge/loghorn/releases/download/${tag}"
 
 sha() {
@@ -40,7 +39,6 @@ cat <<EOF
 class Loghorn < Formula
   desc "Production-grade observability for your local dev loop"
   homepage "https://github.com/jimbeveridge/loghorn"
-  version "${version}"
   license "Apache-2.0"
 
   on_macos do
@@ -63,6 +61,18 @@ ${linux_amd64}
 
   def install
     bin.install "loghorn"
+    # Releases up to 0.2.0 have none.
+    prefix.install "THIRD_PARTY_NOTICES" if File.exist?("THIRD_PARTY_NOTICES")
+  end
+
+  def caveats
+    <<~TEXT
+      To run serve in the background from every login:
+        loghorn service install
+      After an upgrade, run it again (or restart serve) to use the new version.
+      Before you uninstall loghorn, run:
+        loghorn service uninstall
+    TEXT
   end
 
   test do

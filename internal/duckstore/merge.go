@@ -92,7 +92,10 @@ func (e *Engine) mergeArchives(today int) error {
 }
 
 // mergeGroups splits a bucket's current files of one tag (oldest first) into
-// runs whose bytes total at most limit, dropping runs of one file. Files
+// runs whose bytes total at most limit, dropping runs of one file and runs of
+// one day (a day's import files: their merge would be named like an export of
+// the day, which supersedes the day's files of the other tag too; archiveDay
+// collapses them instead). Files
 // whose days overlap (a merged file and late rows for one of its days) go
 // together or not at all, and a run never reaches past a blocked file (hot
 // or too recent), so a merged file's range holds no current file of its tag it
@@ -115,7 +118,8 @@ func mergeGroups(files []archiveFile, blocked map[string]bool, limit int64) [][]
 	var cur []archiveFile
 	var total int64
 	flush := func() {
-		if len(cur) > 1 {
+		oneDay := func(f archiveFile) bool { return f.first == cur[0].first && f.last == cur[0].first }
+		if len(cur) > 1 && slices.ContainsFunc(cur, func(f archiveFile) bool { return !oneDay(f) }) {
 			out = append(out, cur)
 		}
 		cur, total = nil, 0

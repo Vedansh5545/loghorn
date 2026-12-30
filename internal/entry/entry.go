@@ -76,7 +76,9 @@ func ParseSeverity(s string) Severity {
 
 // Entry is the normalized record produced by an Adapter and consumed by every
 // downstream stage. Raw is the original line, byte-for-byte. JSON is the parsed
-// object for FormatLogEntry (nil for raw text). Important is computed by the engine.
+// object for FormatLogEntry (nil for raw text). Text holds the fields of a raw
+// text line in a known format (see textformat), its message included; nil for
+// any other line. Important is computed by the engine.
 type Entry struct {
 	Raw           []byte
 	Format        Format
@@ -88,6 +90,8 @@ type Entry struct {
 	Message       string
 	CorrelationID string // first of trace/requestId/…; captured in v0, correlated view is v1
 	JSON          map[string]any
+	Text          map[string]any
+	Unprefixed    bool // raw text: Raw has no GitHub Actions prefix, so none may be looked for or cut, even if it starts like one
 	Malformed     bool
 	Important     bool
 }

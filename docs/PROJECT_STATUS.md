@@ -83,7 +83,7 @@ Jim's review of this branch, fixed by section. Each commit names the
 tests that failed before its fix.
 
 - §1.1 (`ac7a073`): a record DuckDB refuses, such as a time outside
-  1677–2262, no longer sends the session to memory. Such a time is
+  1678–2262, no longer sends the session to memory. Such a time is
   stored as NULL (`_raw` keeps it); a failed batch is tried in memory to
   find the cause, then stored row by row, skipping only refused records
   with one warning.
@@ -187,6 +187,14 @@ No Critical findings. Fixed:
   comments fixed; unused `FileOptions.Now` removed.
 
 Left as known limits: below.
+
+### Imports as Parquet (2026-12-25, D-059)
+
+GitHub imports write a scratch DuckDB file in `duckdb-import/` and publish
+it as `.i<gen>` Parquet files, off the writer; five imports of a 213 MB build
+on one day grew `loghorn.duckdb` by no more than the live records' own
+share, and the worst live `Add` went from 0.13 to 1.05 ms, far under the
++50 ms bound (`TestImportAtScale`, `TestImportFilesSurviveRestart`).
 
 ### Known limits and gaps
 

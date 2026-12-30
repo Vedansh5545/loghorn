@@ -3,7 +3,10 @@
 package identity
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -82,7 +85,8 @@ func Run(environ []string, host string, g Git, inGit bool) []otlp.ResourceAttr {
 // Run's, and on GitHub Actions (GITHUB_ACTIONS=true) the branch from GitHub,
 // since a CI checkout has a detached HEAD; no commit for a pull request, where
 // the checkout is GitHub's temporary merge commit; GitHub's repository when
-// git gives none; and the workflow run. The user's values win, as in Run.
+// git gives none; the workflow run; and a matrix job's values, each as
+// github.matrix.<key>. The user's values win, as in Run.
 func Collect(environ []string, host string, g Git, inGit bool) []otlp.ResourceAttr {
 	env := lastValues(environ)
 	if env["GITHUB_ACTIONS"] != "true" {
@@ -113,6 +117,46 @@ func Collect(environ []string, host string, g Git, inGit bool) []otlp.ResourceAt
 		runURL = repoURL + "/actions/runs/" + id + "/attempts/" + attempt
 	}
 	add("cicd.pipeline.run.url.full", runURL)
+	for _, a := range matrixAttrs(env[MatrixVar]) {
+		add(a.Key, a.Value)
+	}
+	return out
+}
+
+// MatrixVar holds the job's matrix values as a JSON object, or null. The GitHub
+// action sets it for collect, since GitHub gives a job no variable with them.
+const MatrixVar = "LOGHORN_CI_MATRIX"
+
+// matrixAttrs is the matrix in v, by key: a string as it is, any other value as
+// compact JSON. A key's characters that would need quoting in
+// OTEL_RESOURCE_ATTRIBUTES are made "-". It is empty when v isn't an object:
+// a missing label must not stop the command.
+func matrixAttrs(v string) []otlp.ResourceAttr {
+	var m map[string]json.RawMessage
+	if json.Unmarshal([]byte(v), &m) != nil {
+		return nil
+	}
+	var out []otlp.ResourceAttr
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		raw := m[k]
+		if string(raw) == "null" {
+			continue
+		}
+		var s string
+		if json.Unmarshal(raw, &s) != nil {
+			var b bytes.Buffer
+			_ = json.Compact(&b, raw) // raw is valid: it was just decoded
+			s = b.String()
+		}
+		key := strings.Map(func(r rune) rune {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '-', r == '.':
+				return r
+			}
+			return '-'
+		}, k)
+		out = append(out, otlp.ResourceAttr{Key: "github.matrix." + key, Value: s})
+	}
 	return out
 }
 

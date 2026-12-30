@@ -248,7 +248,7 @@ func (m migrator) chain(e *Engine, from int, oldRows string, put func([]record.R
 				return err
 			}
 			defer e.exec("DROP TABLE IF EXISTS " + next)
-			out = func(recs []record.Record) error { return e.appendTo("memory", name, recs, nil) }
+			out = func(recs []record.Record) error { return e.appendTo(e.wc, "memory", name, recs, nil) }
 		}
 		if err := s.apply(e, src, out); err != nil {
 			return err
@@ -330,7 +330,7 @@ func (m migrator) copyArchive(e *Engine, f storedFile, old, tmp string, kv []str
 		}
 		src = "SELECT * FROM read_parquet(" + lit(out) + ")"
 	}
-	if err := e.exportParquet("SELECT "+columnList()+" FROM ("+src+")", tmp, kvMetadata(m.target, kv...)); err != nil {
+	if err := e.exportParquet(e.wc, "SELECT "+columnList()+" FROM ("+src+")", tmp, kvMetadata(m.target, kv...)); err != nil {
 		return err
 	}
 	return m.failHere(i)
@@ -361,7 +361,7 @@ func (m migrator) rebuildArchive(e *Engine, f storedFile, old, tmp string, kv []
 	}
 	defer e.exec("DROP TABLE IF EXISTS " + ref)
 	put := func(recs []record.Record) error {
-		if err := e.appendTo("memory", name, recs, nil); err != nil {
+		if err := e.appendTo(e.wc, "memory", name, recs, nil); err != nil {
 			return err
 		}
 		p.add(len(recs))
@@ -373,7 +373,7 @@ func (m migrator) rebuildArchive(e *Engine, f storedFile, old, tmp string, kv []
 	if err := m.failHere(i); err != nil {
 		return err
 	}
-	return e.exportParquet("SELECT "+columnList()+" FROM "+ref, tmp, kvMetadata(m.target, kv...))
+	return e.exportParquet(e.wc, "SELECT "+columnList()+" FROM "+ref, tmp, kvMetadata(m.target, kv...))
 }
 
 // migAlias is the catalog the migration attaches the DuckDB file as.
@@ -447,7 +447,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	}
 	tl := tallies{}
 	put := func(recs []record.Record) error {
-		if err := e.appendTo(migAlias, newName, recs, nil); err != nil {
+		if err := e.appendTo(e.wc, migAlias, newName, recs, nil); err != nil {
 			return err
 		}
 		tl.add(recs)
@@ -461,7 +461,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	if err := m.failHere(i); err != nil {
 		return err
 	}
-	if err := e.compareRows(old, "SELECT * FROM "+newRef, false, false); err != nil {
+	if err := e.compareRows(e.wc, old, "SELECT * FROM "+newRef, false, false); err != nil {
 		return err
 	}
 	if err := e.checkStored("SELECT * FROM " + newRef); err != nil {
@@ -483,7 +483,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 	// two are the same. A day still in the table as well (a crash between
 	// publishing its archive and deleting its rows) is counted once, as
 	// archiveSelects reads it.
-	archives, err := listArchives(filepath.Join(filepath.Dir(f.path), ArchiveDir))
+	archives, _, err := listArchives(filepath.Join(filepath.Dir(f.path), ArchiveDir))
 	if err != nil {
 		return err
 	}
@@ -499,7 +499,7 @@ func (m migrator) fillFile(e *Engine, f storedFile, p *progress, i int) error {
 			return err
 		}
 	}
-	if err := e.insertTallies(pt, tl); err != nil {
+	if err := e.insertTallies(e.wc, pt, tl); err != nil {
 		return err
 	}
 	return m.stamp(e, f)

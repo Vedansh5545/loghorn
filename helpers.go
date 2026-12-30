@@ -27,15 +27,28 @@ func configuredFrame(cfg config.Config) func(io.Reader, func([]byte)) error {
 
 // notifier turns -notify into the recorder's Alert, or nil without it. The
 // recorder calls it under its lock, so the coalescer needs none of its own.
-func notifier(o opts) func(entry.Entry) {
+func notifier(o opts, stderr io.Writer) func(entry.Entry) {
 	if !o.notify {
 		return nil
 	}
-	c := alert.NewCoalescer(o.notifyMaxAge, o.notifyReset, nil)
-	n := alert.BeeepNotifier{Sound: o.notifySound}
+	return alertTo(alert.NewCoalescer(o.notifyMaxAge, o.notifyReset, nil),
+		alert.BeeepNotifier{Sound: o.notifySound}, stderr)
+}
+
+// alertTo sends the notifications c decides on to n. The first error
+// is reported on stderr; a notifier that can't work would fail on every burst.
+// An error doesn't prove nothing was shown: beeep also returns one when only
+// the sound, or the first of two ways to deliver, failed.
+func alertTo(c *alert.Coalescer, n alert.Notifier, stderr io.Writer) func(entry.Entry) {
+	warned := false
 	return func(e entry.Entry) {
-		if fire, title, body := c.Observe(e); fire {
-			_ = n.Notify(title, body)
+		fire, title, body := c.Observe(e)
+		if !fire {
+			return
+		}
+		if err := n.Notify(title, body); err != nil && !warned {
+			warned = true
+			fmt.Fprintln(stderr, "loghorn: warning: sending a desktop notification failed:", err)
 		}
 	}
 }
