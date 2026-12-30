@@ -47,6 +47,10 @@ the page uses the loopback port, with the Host and Origin checks in
 
 ## Behavior
 
+Since 2026-12-29 a filter follows D-076: rows are ANDed, and the values of one row
+are ORed (`=` with two values is `IN`). `show_view` takes the same rows, and has no
+"or" of its own. Its links are page URLs (D-062), built by `internal/pageurl`.
+
 `loghorn mcp` serves MCP on stdin and stdout, started and stopped by the client.
 
 - `list_fields` gives the apps, one app's environments, its field names and
@@ -82,7 +86,7 @@ load. A tab's use is kept in `sessionStorage`, so a reload keeps its place.
 - A limit below 0 or above 10000; 0 is the default.
 - Trace ids of which none has records. When only some have, a note names the rest.
 
-# Part 2: SQL (proposed)
+# Part 2: SQL (built)
 
 ## Goals
 
@@ -120,10 +124,12 @@ load. A tab's use is kept in `sessionStorage`, so a reload keeps its place.
 
 ## 2a. The SQL view
 
-`state.view` gains `sql`. `q` gains `sql`, only while that view is on show:
+`state.view` gains `sql`. A SQL view's URL is `/app?view=sql&q=…` (`/tests?…` for
+test data), with no app, since it reads every app; the page adds the app that its
+header shows. `q` gains `sql`, only while that view is on show:
 
 ```json
-{"view": "sql", "sql": {"text": "SELECT …", "title": "Failures by service",
+{"sql": {"text": "SELECT …", "title": "Failures by service",
  "base": "main", "chart": {"type": "line", "x": "minute", "y": ["failed"], "series": "svc"}}}
 ```
 
@@ -132,7 +138,7 @@ which `query -sql` sends too.
 
 - **Query pane:** a SQL box, Apply, and the chart's type and columns. Filters,
   From, To, search and grouping are hidden. The page's mode (app or test data)
-  applies; app, environment and worktree don't, and the pane says so. An edit
+  applies; app, environment and branch don't, and the pane says so. An edit
   makes Apply pending, so an offered view won't replace it.
 - **Result:** a table of the columns as they come. Values are set as text, never
   as HTML. A cell of a column named `trace_id` links to the Trace view.
@@ -169,7 +175,9 @@ hand-written URLs wait.
 ### Charts
 
 Types are `table` (default), `line` and `bar`, each `{type, x, y, series}`, and
-`timeline`, `{type, label, start, end}`. `line` takes a time or a number for x, `bar` a
+`timeline`, `{type, label, start, end}`. A line over time and a timeline also take
+`from` and `to`, the range that the query read: the axis covers it, so a service that
+stopped for good shows as a line that ends early. `line` takes a time or a number for x, `bar` a
 text or a whole number. serve checks the chart against the columns, for the
 tool and the page alike. When it doesn't fit, the page shows the table and
 says why.
