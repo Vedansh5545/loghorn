@@ -650,25 +650,25 @@ func TestEdgeInferredSchemas(t *testing.T) {
 		// alpha's log lines of every old stream: its 53 api lines (i even
 		// and i%3 != 0) and its 27 worker lines merge into one schema.
 		{"alpha", "log", schema.Schema{Source: "log",
-			Columns: []string{"timestamp", "severity", "message", "latency", "b", "d", "f", "mixed"},
+			Columns: []string{"timestamp", "severity_text", "message", "latency", "b", "d", "f", "mixed"},
 			Fields: []schema.Field{
 				fld("a.b", str, "raw", 27), fld("b", schema.TBool, "raw", 80), fld("d", schema.TDuration, "duration", 80),
 				fld("empty", str, "raw", 27), fld("f", schema.TFloat, "number", 80), fld("labels.schema", str, "raw", 80),
 				fld("latency", num, "number", 80), fld("message", str, "raw", 80), fld("mixed", num, "number", 80),
 				fld("n", num, "number", 72), fld("nul", str, "raw", 27), fld("receiveTimestamp", ts, "local-time", 13),
-				fld("service.name", str, "raw", 80), fld("severity", str, "severity", 80), fld("tags", schema.TJSON, "json", 40),
+				fld("service.name", str, "raw", 80), fld("severity_number", num, "number", 80), fld("severity_text", str, "severity", 80), fld("tags", schema.TJSON, "json", 40),
 				fld("timestamp", ts, "local-time", 74), fld("userID", str, "raw", 16), fld("userId", num, "number", 16),
 			}}},
 		// shop's spans of every kind (53): duration_ms merges numbers with
 		// "9ms", so it is a string.
 		{"shop", "otel", schema.Schema{Source: "otel",
-			Columns: []string{"timestamp", "name", "duration_ms", "severity", "span_id", "kind", "db.statement", "db.system", "http.request.method", "http.route", "job"},
+			Columns: []string{"timestamp", "name", "duration_ms", "span_id", "kind", "db.statement", "db.system", "http.request.method", "http.route", "job"},
 			Fields: []schema.Field{
 				fld("db.statement", str, "sql", 13), fld("db.system", str, "raw", 13), fld("duration_ms", str, "raw", 47),
 				fld("end", ts, "local-time", 53), fld("events", schema.TJSON, "json", 8), fld("http.request.method", str, "raw", 13),
 				fld("http.route", str, "raw", 13), fld("job", str, "raw", 14), fld("kind", str, "raw", 53),
 				fld("name", str, "raw", 53), fld("parent_span_id", str, "raw", 40), fld("service.name", str, "raw", 53),
-				fld("severity", str, "severity", 53), fld("span.event_count", num, "number", 53),
+				fld("span.event_count", num, "number", 53),
 				fld("span_id", str, "raw", 53), fld("start", ts, "local-time", 53), fld("status", str, "raw", 53),
 				fld("timestamp", ts, "local-time", 53), fld("trace_id", str, "raw", 53),
 			}}},

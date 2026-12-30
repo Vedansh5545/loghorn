@@ -17,22 +17,22 @@ archive grows past `archive-cap` (10 GiB), `serve` deletes whole files until it 
 test files first, oldest first, never the newest; then app files the same way. Each
 deletion is logged, and `loghorn status` shows the archive's size, with each kind's
 bytes, its oldest day and whether the cap cut it short (`GET /api/storage` on the socket
-has the same as JSON). The first start after upgrading from a version without test mode
-marks the rows of test processes already stored and splits the older archive files into
-app and test files; its progress is on `serve`'s log. Text logs an older
-`serve` left in the folder (`loghorn.log`, `loghorn.traces.jsonl` and their dated
-copies) are imported if the database lacks them, then deleted, at the first start.
+has the same as JSON). Text logs an older `serve` left in the folder (`loghorn.log`,
+`loghorn.traces.jsonl` and their dated copies) are imported if the database lacks them,
+then deleted, at the first start.
 
 Runs spooled while `serve` was down (`run -spool`) wait in `incoming/<run id>/` until `serve`
 adopts them.
 
-## Upgrades can't be undone
+## The format of the records
 
-The first `serve` of a new version may upgrade the data folder in place, and an older
-loghorn then refuses to start on it. To go back to an older version, stop `serve` and
-move the data folder aside: the older version can't read the records in it. This holds
-for the [nightly](https://github.com/jimbeveridge/loghorn/releases/tag/nightly) build
-too: after it, a stable release may not start until it catches up.
+A new version may store records in a new format, and loghorn doesn't convert old ones:
+`serve` then refuses to start on the data folder, leaves it as it is, and says to delete
+it and import your logs again. An older version refuses a newer one's folder in the same
+way. To keep the records for the version that wrote them, stop `serve` and move the data
+folder aside instead. The
+[nightly](https://github.com/jimbeveridge/loghorn/releases/tag/nightly) build may have a
+newer format than the latest stable release.
 
 ## A second instance
 

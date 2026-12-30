@@ -15,7 +15,7 @@ import (
 
 // TraceColumns are the columns of the flat Trace export: one row per node
 // of the tree, in the tree's pre-order.
-var TraceColumns = []string{"depth", "name", "kind", "app", "offset_ms", "start", "end", "duration_ms", "self_ms", "wait_ms", "critical", "serial", "error", "severity", "message", "skew_ms", "span_id", "parent_id", "trace_id"}
+var TraceColumns = []string{"depth", "name", "kind", "app", "offset_ms", "start", "end", "duration_ms", "self_ms", "wait_ms", "critical", "serial", "error", "severity_text", "severity_number", "message", "skew_ms", "span_id", "parent_id", "trace_id"}
 
 // WriteTraces writes the trace trees ts, ordered by start then trace ID, in
 // format f: tsv, csv, jsonl (one row per node, trace_id on each), md or
@@ -119,16 +119,19 @@ func traceRows(t *trace.Trace) [][]any {
 			if s, ok := serial[n.ID]; ok {
 				row[11] = s
 			}
-			row[15] = ms(n.SkewMs)
-			row[16] = n.ID
+			row[16] = ms(n.SkewMs)
+			row[17] = n.ID
 		} else if n.Kind == trace.KindMissing {
-			row[16] = idText(n.ID)
+			row[17] = idText(n.ID)
 		}
 		row[12] = n.Error
-		row[13] = nilIfEmpty(n.Severity)
-		row[14] = nilIfEmpty(n.Message)
-		row[17] = nilIfEmpty(idText(n.Parent))
-		row[18] = t.TraceID
+		row[13] = nilIfEmpty(n.SeverityText)
+		if n.SeverityNumber != 0 {
+			row[14] = int64(n.SeverityNumber)
+		}
+		row[15] = nilIfEmpty(n.Message)
+		row[18] = nilIfEmpty(idText(n.Parent))
+		row[19] = t.TraceID
 		rows = append(rows, row)
 	}
 	return rows

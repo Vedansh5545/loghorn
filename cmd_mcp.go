@@ -318,7 +318,7 @@ func dialServe() (serveConn, error) {
 	sess, err := sock.Probe(path)
 	switch {
 	case errors.Is(err, sock.ErrNotRunning):
-		return serveConn{}, errors.New(downMessage(path))
+		return serveConn{}, errors.New(notRunningMessage(path))
 	case err != nil:
 		return serveConn{}, fmt.Errorf("serve on %s: %w", path, err)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
@@ -24,46 +25,49 @@ func TestParseLineAtTextFormats(t *testing.T) {
 	for _, c := range []struct {
 		name, line string
 		ref        textformat.Reference
-		sev        entry.Severity
+		level      string
 		at         time.Time
 		text       map[string]any // nil: plain text
 		unprefixed bool
 	}{
-		{"glog", "W1227 15:59:01.000250 42 server.go:10] slow", arrival, entry.SevWarning,
+		{"glog", "W1227 15:59:01.000250 42 server.go:10] slow", arrival, "WARNING",
 			time.Date(2026, 12, 27, 15, 59, 1, 250e3, la),
 			map[string]any{"message": "slow", "thread.id": json.Number("42"), "code.file.path": "server.go", "code.line.number": json.Number("10")}, true},
-		{"glog, no reference", "I1227 15:59:01.000250 42 server.go:10] ok", textformat.Reference{}, entry.SevInfo, time.Time{},
+		{"glog, no reference", "I1227 15:59:01.000250 42 server.go:10] ok", textformat.Reference{}, "INFO", time.Time{},
 			map[string]any{"message": "ok", "thread.id": json.Number("42"), "code.file.path": "server.go", "code.line.number": json.Number("10")}, true},
-		{"glog, indented", "  I1227 15:59:01.000250 42 server.go:10] ok\r\n", stored, entry.SevInfo, stored.Time,
+		{"glog, indented", "  I1227 15:59:01.000250 42 server.go:10] ok\r\n", stored, "INFO", stored.Time,
 			map[string]any{"message": "ok", "thread.id": json.Number("42"), "code.file.path": "server.go", "code.line.number": json.Number("10")}, true},
-		{"glog behind a prefix", "2026-12-28T00:00:00.5Z E1227 15:59:01.000250 42 server.go:10] bad", arrival, entry.SevError, prefix,
+		{"glog behind a prefix", "2026-12-28T00:00:00.5Z E1227 15:59:01.000250 42 server.go:10] bad", arrival, "ERROR", prefix,
 			map[string]any{"message": "bad", "thread.id": json.Number("42"), "code.file.path": "server.go", "code.line.number": json.Number("10")}, false},
-		{"logfmt", `time=2026-12-27T15:59:01.5-08:00 level=ERROR msg="it broke" n=3`, arrival, entry.SevError,
+		{"logfmt", `time=2026-12-27T15:59:01.5-08:00 level=ERROR msg="it broke" n=3`, arrival, "ERROR",
 			time.Date(2026, 12, 27, 15, 59, 1, 5e8, la), map[string]any{"message": "it broke", "n": json.Number("3")}, true},
-		{"Logback", "15:59:01.123 [main] DEBUG com.example.App -- hi", arrival, entry.SevDebug,
+		{"Logback", "15:59:01.123 [main] DEBUG com.example.App -- hi", arrival, "DEBUG",
 			time.Date(2026, 12, 27, 15, 59, 1, 123e6, la), map[string]any{"message": "hi", "thread.name": "main", "logger": "com.example.App"}, true},
-		{"Spring Boot in UTC, like a prefix", "2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : msg", arrival, entry.SevInfo,
+		{"Spring Boot in UTC, like a prefix", "2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : msg", arrival, "INFO",
 			time.Date(2026, 12, 27, 15, 59, 1, 123e6, time.UTC),
 			map[string]any{"message": "msg", "pid": json.Number("1234"), "thread.name": "main", "logger": "c.e.App"}, true},
-		{"Spring Boot behind a prefix", "2026-12-28T00:00:00.5Z 2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : msg", arrival, entry.SevInfo,
+		{"Spring Boot behind a prefix", "2026-12-28T00:00:00.5Z 2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : msg", arrival, "INFO",
 			time.Date(2026, 12, 27, 15, 59, 1, 123e6, time.UTC),
 			map[string]any{"message": "msg", "pid": json.Number("1234"), "thread.name": "main", "logger": "c.e.App"}, false},
 
-		{"stack behind prefixes", "2026-12-28T00:00:00.5Z start\n2026-12-28T00:00:01Z Error: x\n2026-12-28T00:00:01Z     at f (/a.js:1:2)", arrival, entry.SevDefault, prefix,
+		{"stack behind prefixes", "2026-12-28T00:00:00.5Z start\n2026-12-28T00:00:01Z Error: x\n2026-12-28T00:00:01Z     at f (/a.js:1:2)", arrival, "", prefix,
 			map[string]any{"message": "start", "exception.type": "Error", "exception.message": "x", "exception.stacktrace": "Error: x\n    at f (/a.js:1:2)"}, false},
-		{"stack led by a Spring Boot line in UTC", "start\n2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : failed\n\tat a.B.c(D.java:1)", stored, entry.SevDefault, stored.Time,
+		{"stack led by a Spring Boot line in UTC", "start\n2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : failed\n\tat a.B.c(D.java:1)", stored, "", stored.Time,
 			map[string]any{"message": "start\n2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : failed", "exception.stacktrace": "\tat a.B.c(D.java:1)"}, true},
-		{"stack, stored", "Error: x\n2026-12-28T00:00:01Z     at f (/a.js:1:2)", stored, entry.SevDefault, stored.Time,
+		{"stack, stored", "Error: x\n2026-12-28T00:00:01Z     at f (/a.js:1:2)", stored, "", stored.Time,
 			map[string]any{"message": "Error: x", "exception.type": "Error", "exception.message": "x", "exception.stacktrace": "Error: x\n    at f (/a.js:1:2)"}, true},
-		{"plain", "error=5 while reading", arrival, entry.SevDefault, time.Time{}, nil, false},
-		{"plain, stored", "plain", stored, entry.SevDefault, stored.Time, nil, true},
-		{"plain behind a prefix", "2026-12-28T00:00:00.5Z plain", arrival, entry.SevDefault, prefix, nil, false},
-		{"a stored line that starts like a prefix", "2026-12-28T00:00:00.5Z plain", stored, entry.SevDefault, stored.Time, nil, true},
+		{"plain", "error=5 while reading", arrival, "", time.Time{}, nil, false},
+		{"plain, stored", "plain", stored, "", stored.Time, nil, true},
+		{"plain behind a prefix", "2026-12-28T00:00:00.5Z plain", arrival, "", prefix, nil, false},
+		{"a stored line that starts like a prefix", "2026-12-28T00:00:00.5Z plain", stored, "", stored.Time, nil, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := p.ParseLineAt([]byte(c.line), c.ref)
-			if e.Severity != c.sev || !e.Timestamp.Equal(c.at) || e.Unprefixed != c.unprefixed {
-				t.Errorf("severity %v, time %v, unprefixed %v; want %v, %v, %v", e.Severity, e.Timestamp, e.Unprefixed, c.sev, c.at, c.unprefixed)
+			if !e.Timestamp.Equal(c.at) || e.Unprefixed != c.unprefixed {
+				t.Errorf("time %v, unprefixed %v; want %v, %v", e.Timestamp, e.Unprefixed, c.at, c.unprefixed)
+			}
+			if e.SeverityText != c.level || e.SeverityNumber != severity.Number(c.level) {
+				t.Errorf("level %q, %d; want %q", e.SeverityText, e.SeverityNumber, c.level)
 			}
 			if !reflect.DeepEqual(e.Text, c.text) {
 				t.Errorf("text %v, want %v", e.Text, c.text)

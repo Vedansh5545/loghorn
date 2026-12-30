@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/ghjob"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 	"github.com/jimbeveridge/loghorn/internal/textformat"
@@ -86,7 +88,13 @@ func relation(source, app string, tests bool, cols []schema.Field, cond string, 
 		}
 		col, form := readOf(source, f)
 		if form != readJSON {
-			inner = append(inner, ident(col)+" AS "+c)
+			ref := ident(col)
+			if col == "severity_number" {
+				// An INTEGER, where a field of type int is a BIGINT. A
+				// filter on it still runs in the scan, as an expression.
+				ref = "CAST(" + ref + " AS BIGINT)"
+			}
+			inner = append(inner, ref+" AS "+c)
 		}
 		switch form {
 		case readColumn:
@@ -128,8 +136,8 @@ const (
 	// readJSON: from the attributes JSON.
 	readJSON = iota
 	// readColumn: the column is the value, never bad. For a promoted column
-	// that is every value the field can hold; for severity and a span's IDs,
-	// every string (storedRead).
+	// that is every value the field can hold; for a level and a span's
+	// status and IDs, every one the writer makes (storedRead).
 	readColumn
 	// readPromotedJSON: the column as JSON, converted as the attribute
 	// would be: a promoted column whose type is not the field's.
@@ -158,12 +166,21 @@ var durationField = schema.Field{Path: "duration_ms", Type: schema.TFloat}
 //     resource first; it is never "", so it is read as it is when its type
 //     is the field's.
 //   - duration_ms of a span is schema.Convert's float (durationField).
-//   - severity and a span's IDs (record.SpanIDs; NormalizeSpan writes them
-//     normalized) hold the field when it is a string, and are read bare, so
-//     a filter on them reaches the scan. A value of another kind, or an ID
-//     that doesn't normalize (all zeros, as some tools write a root's
-//     parent), leaves the column, and so the field, NULL, from any source;
-//     its raw value stays in attributes.
+//   - severity_text and severity_number hold a log's level, a string and an
+//     integer: only package record writes the two fields (setLevel), and no
+//     span has either. The text is read bare and the number through a cast to
+//     BIGINT (relation); a filter on either reaches the scan. A value of
+//     another kind would be NULL.
+//   - a span's status is a string ("error", "ok") or missing, and is read
+//     bare too, so a query for errors reads no attributes. A value of another
+//     kind (a span attribute named status, on a span with none of its own)
+//     leaves the column, and so the field, NULL; attributes still hold it. A
+//     log's status is a field of its own (an HTTP status, say): read from JSON.
+//   - a span's IDs (record.SpanIDs; NormalizeSpan writes them normalized)
+//     hold the field when it is a string, and are read bare too. A value of
+//     another kind, or an ID that doesn't normalize (all zeros, as some tools
+//     write a root's parent), leaves the column, and so the field, NULL, from
+//     any source; its raw value stays in attributes.
 //   - a log's message holds the field when it is a string, and is read
 //     column first (readColumnElseJSON): a JSON log may carry a number or a
 //     bool as its message, and the Logs table must show it.
@@ -187,8 +204,16 @@ func storedRead(source string, f schema.Field) (string, int) {
 		if spans && t == schema.TFloat {
 			return f.Path, readColumnOrBad
 		}
-	case "severity":
+	case "severity_text":
 		if text {
+			return f.Path, readColumn
+		}
+	case "severity_number":
+		if t == schema.TInt {
+			return f.Path, readColumn
+		}
+	case "status":
+		if text && spans {
 			return f.Path, readColumn
 		}
 	case "message":
@@ -322,12 +347,6 @@ func (e *Engine) rowsToRecords(ctx context.Context, q string, args ...any) ([]re
 	if err != nil {
 		return nil, err
 	}
-	return e.scanRecords(rows)
-}
-
-// scanRecords rebuilds the records of rows (as for rowsToRecords) and
-// closes them.
-func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 	defer rows.Close()
 	var out []record.Record
 	for rows.Next() {
@@ -352,7 +371,8 @@ func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 // a zone, resolves to, so that the record equals the one first stored. A line
 // that no longer normalizes, or normalizes as another source (the input
 // config changed, or a record made by hand), keeps the row's source with no
-// fields but the run id.
+// fields but the run id. A GitHub line an earlier loghorn gave an INFO of its
+// own has no level (madeUpLevel).
 func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record {
 	var ref textformat.Reference
 	if !inherited && !t.IsZero() {
@@ -362,11 +382,27 @@ func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw
 	if !ok || r.SourceOrLog() != source {
 		r = record.Record{Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
 	}
+	if madeUpLevel(r) {
+		delete(r.Fields, "severity_text")
+		delete(r.Fields, "severity_number")
+	}
 	if _, has := r.Fields[record.RunIDField]; !has && runID != "" {
 		r.Fields[record.RunIDField] = runID
 	}
 	r.Seq, r.AppKey, r.TimeInherited, r.Time = int(id), app, inherited, t
 	return r
+}
+
+// madeUpLevel reports whether r is a job log line stored before schema 6 with
+// the "severity":"INFO" that ghjob.LogEntries then wrote into every line
+// without a marker. A line stored since says severity_text, and only when it
+// has a marker, so this can go once no record from before is kept. It works
+// only when a record is read back: an old GitHub capture imported since is
+// stored with INFO in its level columns, which SQL and filters see, and is
+// shown with none.
+func madeUpLevel(r record.Record) bool {
+	return r.Fields["severity_text"] == "INFO" && r.Fields["labels.schema"] == ghjob.EntriesStream &&
+		bytes.Contains(r.Raw, []byte(`"severity":"INFO"`))
 }
 
 // Tallies merges the per-path tallies of source for one app ("" or "*":

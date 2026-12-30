@@ -30,8 +30,10 @@ spool = false           # true: with serve down, record to the data folder
   still joined.
 - **`field-naming`** — `auto` accepts either spelling of a `LogEntry` field name;
   `camel` and `snake` restrict it to one.
-- **`severity`** — `auto` accepts a string name or a numeric code; `string` and
-  `numeric` restrict it to one.
+- **`severity`** — which values of a JSON or YAML entry's `severity` are read as its
+  level: `auto` accepts a name or gcloud's numeric code; `string` and `numeric` restrict
+  it to one. A value it refuses is still stored as `severity_text`, with no
+  `severity_number`.
 - **`[serve]`** — the ports `serve` binds; `serve -web-port`, `-otlp-http-port` and
   `-otlp-grpc-port` override them for one start. Clients ask `serve` which ports it bound, so they follow
   an override.
@@ -86,5 +88,5 @@ plain-text line. A tail stopped with `Ctrl-C` leaves its last entry cut off mid-
 that partial record is kept and flagged rather than dropped.
 
 gcloud also names `LogEntry` fields in snake_case (`json_payload`, `http_request`)
-and encodes severity numerically (`200` for `INFO`, `500` for `ERROR`). Both are
-accepted by default, alongside the canonical camelCase-and-string schema.
+and encodes severity numerically (`200` for `INFO`, `500` for `ERROR`; loghorn stores
+the name). Both are accepted by default, alongside the canonical camelCase-and-string schema.

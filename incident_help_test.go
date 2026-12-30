@@ -266,7 +266,7 @@ func TestIncidentHelpCrash(t *testing.T) {
 	if len(logs) != 1 {
 		t.Errorf("only warnings and worse: %v", logs)
 	}
-	wantCells(t, "the suspect's logs", logs[0], "pricing WARNING connection pool 96/100 in use 1 0", "service", "severity", "latest_message", "n_before", "n_after")
+	wantCells(t, "the suspect's logs", logs[0], "pricing WARNING connection pool 96/100 in use 1 0", "service", "severity_text", "latest_message", "n_before", "n_after")
 }
 
 // inventory turned slow, and orders tries five times: the retries keep it so.

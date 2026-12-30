@@ -50,8 +50,9 @@ func repoConfigNotice(start, base string) string {
 	if cerr := f.Close(); werr != nil || cerr != nil {
 		return ""
 	}
-	return "loghorn: " + dir + " is no longer read; pins, favorites and field settings now live in " +
-		filepath.Join(base, "services") + "/<service>/ (see docs/guide/web-view.md)"
+	return "loghorn: " + dir + " is no longer read; pins and favorites now live in " +
+		filepath.Join(base, "services") + "/<service>/, field settings in " +
+		filepath.Join(base, "fields-log.toml") + " and fields-otel.toml (see docs/guide/web-view.md)"
 }
 
 func exists(path string) bool {

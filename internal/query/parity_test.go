@@ -33,7 +33,7 @@ func BenchmarkRunSQLSmall(b *testing.B) {
 	now := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 	for _, q := range []Query{
 		{Source: "log"},
-		{Source: "log", View: "table", GroupBy: []string{"severity"}},
+		{Source: "log", View: "table", GroupBy: []string{"severity_text"}},
 	} {
 		b.Run(q.View, func(b *testing.B) {
 			for b.Loop() {
@@ -136,31 +136,6 @@ func TestRunSQLTimestampUnitOverride(t *testing.T) {
 		if fmt.Sprint(got) != fmt.Sprint(groups) {
 			t.Errorf("unit %q groups:\n got %v\nwant %v", c.unit, got, groups)
 		}
-	}
-}
-
-// TestErrorRateTrimsLikeGo: error_rate counts a severity with tabs,
-// newlines or Unicode spaces around it (strings.TrimSpace), not only
-// spaces (review §2.4). Ingest normalizes severity, so the records here
-// carry the text directly: three of the four are errors.
-func TestErrorRateTrimsLikeGo(t *testing.T) {
-	var recs []record.Record
-	for _, r := range parityRecords(t) {
-		if r.SourceOrLog() == record.SourceLog && r.Fields["labels.schema"] == "api" && len(recs) < 4 {
-			r.Fields["severity"] = []string{"ERROR\n", "\tfatal", "ERROR\u00a0", "INFO"}[len(recs)]
-			recs = append(recs, r)
-		}
-	}
-	b := newBackend(t, recs)
-	sch := b.schema(t, "*", "log")
-	q := Query{Source: "log", View: "table", Aggregates: []Aggregate{{Op: "error_rate"}}}
-	now := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
-	res, err := RunSQL(context.Background(), b, sch, q, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Rows) != 1 || fmt.Sprint(cellsOf(res, 0)) != "[4 0.75]" {
-		t.Fatalf("error_rate rows = %+v, want one row [4 0.75]", res.Rows)
 	}
 }
 

@@ -105,7 +105,7 @@ func cmdStatus(args []string, env cliEnv) int {
 		fmt.Fprint(env.stdout, storageLines(path))
 	} else {
 		if errors.Is(err, sock.ErrNotRunning) {
-			fmt.Fprintln(env.stderr, "loghorn: "+downMessage(path))
+			fmt.Fprintln(env.stderr, "loghorn: "+notRunningMessage(path))
 		} else {
 			fmt.Fprintf(env.stderr, "loghorn: serve on %s: %v\n", path, err)
 		}

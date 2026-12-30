@@ -105,12 +105,12 @@ func TestInferNullsIgnored(t *testing.T) {
 }
 
 func TestDefaultColumns(t *testing.T) {
-	f := map[string]any{"timestamp": "2026-11-17T17:00:01Z", "severity": "INFO", "message": "m", "labels.schema": "a", "tags": []any{"x"}}
+	f := map[string]any{"timestamp": "2026-11-17T17:00:01Z", "severity_text": "INFO", "message": "m", "labels.schema": "a", "tags": []any{"x"}}
 	for i := 0; i < 10; i++ {
 		f[fmt.Sprintf("f%02d", i)] = "v"
 	}
 	s := tallied(f, map[string]any{"f09": "v", "f08": "v"})
-	want := []string{"timestamp", "severity", "message", "f08", "f09", "f00", "f01", "f02"}
+	want := []string{"timestamp", "severity_text", "message", "f08", "f09", "f00", "f01", "f02"}
 	if !reflect.DeepEqual(s.Columns, want) {
 		t.Fatalf("columns=%v want %v", s.Columns, want)
 	}
@@ -126,7 +126,7 @@ func TestDefaultVisualizer(t *testing.T) {
 		p string
 		t Type
 		w string
-	}{{"x", TInt, VNumber}, {"x", TFloat, VNumber}, {"x", TDuration, VDuration}, {"x", TTimestamp, VLocalTime}, {"x", TJSON, VJSON}, {"severity", TString, VSeverity}, {"x", TString, VRaw}, {"x", TBool, VRaw}} {
+	}{{"x", TInt, VNumber}, {"x", TFloat, VNumber}, {"x", TDuration, VDuration}, {"x", TTimestamp, VLocalTime}, {"x", TJSON, VJSON}, {"severity_text", TString, VSeverity}, {"x", TString, VRaw}, {"x", TBool, VRaw}} {
 		if got := DefaultVisualizer(c.p, c.t); got != c.w {
 			t.Errorf("%s/%s=%s want %s", c.p, c.t, got, c.w)
 		}
@@ -137,7 +137,7 @@ func TestDefaultVisualizerLogEntry(t *testing.T) {
 	for p, w := range map[string]string{
 		"pid": VPlain, "httpRequest.status": VPlain,
 		"insertId": VRaw, "trace": VRaw, "spanId": VRaw, "hostname": VRaw, "labels.schema": VRaw,
-		"timestamp": VLocalTime, "receiveTimestamp": VLocalTime, "severity": VSeverity,
+		"timestamp": VLocalTime, "receiveTimestamp": VLocalTime, "severity_text": VSeverity,
 		"httpRequest.latency": VDuration, "httpRequest.requestUrl": VLink,
 	} {
 		if got := DefaultVisualizer(p, TString); got != w {
@@ -156,7 +156,7 @@ func TestDefaultVisualizerLogEntry(t *testing.T) {
 
 func TestDefaultColumnsSpanLead(t *testing.T) {
 	var fs []Field
-	for i, p := range []string{"timestamp", "name", "duration_ms", "severity", "trace_id"} {
+	for i, p := range []string{"timestamp", "name", "duration_ms", "severity_text", "trace_id"} {
 		fs = append(fs, Field{Path: p, Type: TString, Count: 10 - i})
 	}
 	got := DefaultColumns("otel", fs)
@@ -164,7 +164,7 @@ func TestDefaultColumnsSpanLead(t *testing.T) {
 		t.Fatalf("otel lead = %v", got)
 	}
 	got = DefaultColumns("", fs)
-	if got[0] != "timestamp" || got[1] != "severity" {
+	if got[0] != "timestamp" || got[1] != "severity_text" {
 		t.Fatalf("log lead = %v", got)
 	}
 }
@@ -175,7 +175,7 @@ func TestDefaultColumnsAlways(t *testing.T) {
 	var fs []Field
 	add := func(p string, n int) { fs = append(fs, Field{Path: p, Type: TString, Count: n}) }
 	add("timestamp", 100)
-	add("severity", 100)
+	add("severity_text", 100)
 	add("message", 100)
 	add("otel.resource.host.name", 100)
 	add("loghorn.run.id", 100)
@@ -188,7 +188,7 @@ func TestDefaultColumnsAlways(t *testing.T) {
 	fs = append(fs, Field{Path: "otel.attributes.hidden", Type: TString, Count: 5, Hidden: true})
 	fs = append(fs, Field{Path: "otel.attributes.obj", Type: TJSON, Count: 5})
 	got := DefaultColumns("", fs)
-	want := []string{"timestamp", "severity", "message", "latency", "duration_ms", "span_id",
+	want := []string{"timestamp", "severity_text", "message", "latency", "duration_ms", "span_id",
 		"otel.attributes.a.b", "otel.attributes.c", "otel.attributes.d", "otel.attributes.e", "otel.attributes.f", "otel.attributes.z"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("columns=%v\nwant     %v", got, want)
@@ -207,9 +207,9 @@ func TestDefaultColumnsAlways(t *testing.T) {
 	// Spans keep their lead, then the always-shown fields.
 	got = DefaultColumns("otel", []Field{
 		{Path: "timestamp", Count: 9}, {Path: "name", Count: 9}, {Path: "duration_ms", Count: 9},
-		{Path: "severity", Count: 9}, {Path: "span_id", Count: 9}, {Path: "trace_id", Count: 9},
+		{Path: "severity_text", Count: 9}, {Path: "span_id", Count: 9}, {Path: "trace_id", Count: 9},
 	})
-	want = []string{"timestamp", "name", "duration_ms", "severity", "span_id", "trace_id"}
+	want = []string{"timestamp", "name", "duration_ms", "severity_text", "span_id", "trace_id"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("otel columns=%v\nwant     %v", got, want)
 	}
@@ -218,13 +218,13 @@ func TestDefaultColumnsAlways(t *testing.T) {
 // Spans always show kind, span_id and every attribute, after the span lead.
 func TestDefaultColumnsSpanAttributes(t *testing.T) {
 	var fs []Field
-	for _, p := range []string{"timestamp", "name", "duration_ms", "severity", "trace_id", "parent_span_id",
+	for _, p := range []string{"timestamp", "name", "duration_ms", "severity_text", "trace_id", "parent_span_id",
 		"kind", "span_id", "end", "otel.resource.host.name", "otel.scope.name",
 		"db.system.name", "db.query.text", "db.namespace", "db.operation.name", "db.collection.name", "db.response.returned_rows", "attributes.name"} {
 		fs = append(fs, Field{Path: p, Type: TString, Count: 10})
 	}
 	got := DefaultColumns("otel", fs)
-	want := []string{"timestamp", "name", "duration_ms", "severity", "span_id", "kind",
+	want := []string{"timestamp", "name", "duration_ms", "severity_text", "span_id", "kind",
 		"attributes.name", "db.collection.name", "db.namespace", "db.operation.name", "db.query.text", "db.response.returned_rows", "db.system.name"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("columns=%v\nwant     %v", got, want)
@@ -269,9 +269,9 @@ func TestInferMultilineStrings(t *testing.T) {
 		t.Errorf("n=%s want number", v)
 	}
 	// A path with its own visualizer keeps it.
-	s = tallied(map[string]any{"severity": "ERROR\nmore", "db.statement": "select 1\nfrom t"})
-	if v := vis("severity"); v != VSeverity {
-		t.Errorf("severity=%s", v)
+	s = tallied(map[string]any{"severity_text": "ERROR\nmore", "db.statement": "select 1\nfrom t"})
+	if v := vis("severity_text"); v != VSeverity {
+		t.Errorf("severity_text=%s", v)
 	}
 	if v := vis("db.statement"); v != VSQL {
 		t.Errorf("db.statement=%s", v)
@@ -309,17 +309,17 @@ func TestFillRankingHalfRule(t *testing.T) {
 
 // A basic field is exempt from the half rule.
 func TestFillRankingBasicExempt(t *testing.T) {
-	fs := []Field{{Path: "timestamp", Type: TString, Count: 10}, {Path: "severity", Type: TString, Count: 1}}
+	fs := []Field{{Path: "timestamp", Type: TString, Count: 10}, {Path: "severity_text", Type: TString, Count: 1}}
 	got := FillRanking("log", fs, 10)
 	for _, c := range got {
-		if c.Path == "severity" {
+		if c.Path == "severity_text" {
 			if !c.Basic {
-				t.Errorf("severity not Basic")
+				t.Errorf("severity_text not Basic")
 			}
 			return
 		}
 	}
-	t.Fatalf("severity dropped: %v", fillPaths(got))
+	t.Fatalf("severity_text dropped: %v", fillPaths(got))
 }
 
 // With every field in every matched record, the ranking starts with
@@ -344,15 +344,15 @@ func TestFillRankingOrderMatchesDefault(t *testing.T) {
 		src string
 		fs  []Field
 	}{
-		{"", append(str("timestamp", "severity", "message", "otel.resource.host.name", "loghorn.run.id", "latency", "span_id", "duration_ms",
+		{"", append(str("timestamp", "severity_text", "message", "otel.resource.host.name", "loghorn.run.id", "latency", "span_id", "duration_ms",
 			"otel.attributes.z", "otel.attributes.a.b", "otel.attributes.c", "otel.attributes.d", "otel.attributes.e", "otel.attributes.f"),
 			Field{Path: "otel.attributes.hidden", Type: TString, Hidden: true}, Field{Path: "otel.attributes.obj", Type: TJSON})},
 		{"", str("timestamp", "message", "otel.attributes.x", "a", "b", "c", "d", "e", "f")},
-		{"otel", str("timestamp", "name", "duration_ms", "severity", "span_id", "trace_id")},
-		{"otel", str("timestamp", "name", "duration_ms", "severity", "trace_id", "parent_span_id",
+		{"otel", str("timestamp", "name", "duration_ms", "severity_text", "span_id", "trace_id")},
+		{"otel", str("timestamp", "name", "duration_ms", "severity_text", "trace_id", "parent_span_id",
 			"kind", "span_id", "end", "otel.resource.host.name", "otel.scope.name",
 			"db.system.name", "db.query.text", "db.namespace", "db.operation.name", "db.collection.name", "db.response.returned_rows", "attributes.name")},
-		{"", str("timestamp", "severity", "message", "labels.schema", "f00", "f01", "f02", "f03", "f04", "f05", "f06", "f07", "f08", "f09")},
+		{"", str("timestamp", "severity_text", "message", "labels.schema", "f00", "f01", "f02", "f03", "f04", "f05", "f06", "f07", "f08", "f09")},
 	}
 	for i, c := range cases {
 		fs := all(c.fs)
@@ -362,6 +362,34 @@ func TestFillRankingOrderMatchesDefault(t *testing.T) {
 		if len(got) < n || !reflect.DeepEqual(got[:n], want[:n]) {
 			t.Errorf("case %d: ranking %v\nwant prefix %v", i, got, want[:n])
 		}
+	}
+}
+
+// A log with a level number and no text holds the severity_text column too,
+// which shows the number's name, so the number is never a column of its own
+// unless asked for. Spans have no level.
+func TestLevelNumberHoldsSeverityText(t *testing.T) {
+	fs := []Field{{Path: "timestamp", Count: 10}, {Path: "message", Count: 10}, {Path: "severity_number", Type: TInt, Count: 10}}
+	want := []string{"timestamp", "severity_text", "message"}
+	if got := DefaultColumns("log", fs); !slices.Equal(got, want) {
+		t.Errorf("columns = %v, want %v", got, want)
+	}
+	if got := fillPaths(FillRanking("log", fs, 10)); !slices.Equal(got, want) {
+		t.Errorf("fill = %v, want %v", got, want)
+	}
+	both := append(slices.Clone(fs), Field{Path: "severity_text", Type: TString, Count: 10})
+	if got := DefaultColumns("log", both); !slices.Equal(got, want) {
+		t.Errorf("columns with text = %v, want %v", got, want)
+	}
+	if got := fillPaths(FillRanking("log", both, 10)); !slices.Equal(got, want) {
+		t.Errorf("fill with text = %v, want %v", got, want)
+	}
+	if got := DefaultColumns("otel", fs); slices.Contains(got, "severity_text") {
+		t.Errorf("span columns = %v", got)
+	}
+	counts := map[string]int{"severity_text": 2, "severity_number": 5}
+	if got := LevelCounts("log", counts); got["severity_text"] != 5 || counts["severity_text"] != 2 {
+		t.Errorf("counts = %v from %v", got, counts)
 	}
 }
 

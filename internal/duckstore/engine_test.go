@@ -140,7 +140,7 @@ func TestTallies(t *testing.T) {
 		src, svc string
 		want     map[string]tally
 	}{
-		{record.SourceLog, "*", map[string]tally{"n": {3, schema.TString}, "x": {1, schema.TString}, "w": {1, schema.TInt}, "severity": {4, schema.TString}, "duration_ms": none}},
+		{record.SourceLog, "*", map[string]tally{"n": {3, schema.TString}, "x": {1, schema.TString}, "w": {1, schema.TInt}, "severity_text": {4, schema.TString}, "severity_number": {4, schema.TInt}, "duration_ms": none}},
 		{record.SourceLog, "", map[string]tally{"n": {3, schema.TString}, "w": {1, schema.TInt}}},
 		{record.SourceLog, "s1", map[string]tally{"n": {2, schema.TFloat}, "x": {1, schema.TString}, "w": {1, schema.TInt}}},
 		{record.SourceLog, "s2", map[string]tally{"n": {1, schema.TString}, "x": none, "w": none}},
@@ -223,29 +223,30 @@ func spanRec(t *testing.T, line string) record.Record {
 func TestCommonColumns(t *testing.T) {
 	g := newRig(t)
 	g.add(
-		spanRec(t, `{"trace_id":"0AF7651916CD43DD8448EB211C80319C","span_id":"A000000000000002","parent_span_id":"a000000000000001","name":"chat","kind":"client","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.500Z","duration_ms":1500,"status":"error","service.name":"svc"}`),
+		spanRec(t, `{"trace_id":"0AF7651916CD43DD8448EB211C80319C","span_id":"A000000000000002","parent_span_id":"a000000000000001","name":"chat","kind":"client","start":"2026-11-17T17:01:01.000Z","end":"2026-11-17T17:01:02.500Z","duration_ms":1500,"status":"error","service.name":"svc","attributes":{"severity_text":"FATAL","severity_number":21}}`),
 		logRec(t, "s", "api", `,"trace_id":"0af7651916cd43dd8448eb211c80319c","span_id":"a000000000000002"`),
 	)
 	type row struct {
-		trace, span, parent, sev, msg sql.NullString
-		dur                           sql.NullFloat64
+		trace, span, parent, level, msg sql.NullString
+		number                          sql.NullInt64
+		dur                             sql.NullFloat64
 	}
 	read := func(src string) row {
 		var r row
-		if err := g.e.DB().QueryRow(`SELECT trace_id, span_id, parent_span_id, severity, message, duration_ms FROM all_records WHERE _source = ?`, src).
-			Scan(&r.trace, &r.span, &r.parent, &r.sev, &r.msg, &r.dur); err != nil {
+		if err := g.e.DB().QueryRow(`SELECT trace_id, span_id, parent_span_id, severity_text, severity_number, message, duration_ms FROM all_records WHERE _source = ?`, src).
+			Scan(&r.trace, &r.span, &r.parent, &r.level, &r.number, &r.msg, &r.dur); err != nil {
 			t.Fatal(err)
 		}
 		return r
 	}
 	sp := read(record.SourceOtel)
 	if sp.trace.String != "0af7651916cd43dd8448eb211c80319c" || sp.span.String != "a000000000000002" || sp.parent.String != "a000000000000001" ||
-		sp.sev.String != "ERROR" || sp.msg.String != "chat" || sp.dur.Float64 != 1500 {
+		sp.level.Valid || sp.number.Valid || sp.msg.String != "chat" || sp.dur.Float64 != 1500 {
 		t.Errorf("span row %+v", sp)
 	}
 	lg := read(record.SourceLog)
 	if lg.trace.String != "0af7651916cd43dd8448eb211c80319c" || lg.span.String != "a000000000000002" || lg.parent.Valid ||
-		lg.sev.String != "INFO" || lg.msg.String != "m" || lg.dur.Valid {
+		lg.level.String != "INFO" || lg.number.Int64 != 9 || lg.msg.String != "m" || lg.dur.Valid {
 		t.Errorf("log row %+v", lg)
 	}
 }
@@ -633,9 +634,8 @@ func TestRelationReadsPromotedColumn(t *testing.T) {
 }
 
 // TestRebuildKeepsStoredRunID: a plain-text record's run id, which the
-// recorder adds and its line can't carry, reads back from Records, from the
-// migration's batches and from a row whose line no longer normalizes; a JSON
-// record's own run id still comes from its line.
+// recorder adds and its line can't carry, reads back from Records and from a
+// row whose line no longer normalizes; a JSON record's own run id still comes from its line.
 func TestRebuildKeepsStoredRunID(t *testing.T) {
 	g := newRig(t)
 	plain, ok := record.Normalize(adapter.New(config.Input{}).ParseLine([]byte("plain text line")), config.Input{})
@@ -657,21 +657,31 @@ func TestRebuildKeepsStoredRunID(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Records run ids %v, want %v", got, want)
 	}
-	got = nil
-	if err := g.e.recordBatches("SELECT * FROM "+sessionSchema+"all_records", func(recs []record.Record) error {
-		for _, r := range recs {
-			got = append(got, r.Fields[record.RunIDField])
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("recordBatches run ids %v, want %v", got, want)
-	}
 	r := g.e.Rebuild(1, time.Time{}, false, "shop-api", record.SourceOtel, "not a span", "r1")
 	if !reflect.DeepEqual(r.Fields, map[string]any{record.RunIDField: "r1"}) {
 		t.Errorf("unnormalized row fields %v", r.Fields)
+	}
+}
+
+// TestRebuildDropsMadeUpLevel: a job log line that an earlier loghorn gave an
+// INFO of its own reads back with no level; a marked line, and a line of
+// another stream, keep theirs.
+func TestRebuildDropsMadeUpLevel(t *testing.T) {
+	g := newRig(t)
+	for _, c := range []struct {
+		line   string
+		text   any
+		number any
+	}{
+		{`{"severity":"INFO","message":"ok","labels":{"schema":"github-actions"}}`, nil, nil},
+		{`{"severity":"ERROR","message":"bad","labels":{"schema":"github-actions"}}`, "ERROR", json.Number("17")},
+		{`{"severity_text":"INFO","message":"ok","labels":{"schema":"github-actions"}}`, "INFO", json.Number("9")},
+		{`{"severity":"INFO","message":"ok","labels":{"schema":"shop"}}`, "INFO", json.Number("9")},
+	} {
+		r := g.e.Rebuild(1, time.Time{}, false, "shop-api", record.SourceLog, c.line, "")
+		if r.Fields["message"] == nil || fmt.Sprint(r.Fields["severity_text"], r.Fields["severity_number"]) != fmt.Sprint(c.text, c.number) {
+			t.Errorf("%s: level %v %v, want %v %v", c.line, r.Fields["severity_text"], r.Fields["severity_number"], c.text, c.number)
+		}
 	}
 }
 

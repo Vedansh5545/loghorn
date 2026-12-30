@@ -205,14 +205,16 @@ One read-only DuckDB query over the running serve's records; its rows print
 as TSV (-format csv, md, json or jsonl). SQL string literals take single
 quotes, so pass such SQL on stdin:
   loghorn query -sql @- <<'SQL'
-  SELECT time, message FROM logs WHERE severity = 'ERROR' ORDER BY seq DESC LIMIT 20
+  SELECT time, message FROM logs WHERE severity_number >= 17 ORDER BY seq DESC LIMIT 20
   SQL
 
 Tables: logs for log records and spans for spans. Each has seq (store
 order), time (TIMESTAMPTZ, printed in UTC), app_key, raw (the original
 line, which the page's search matches), env_key (the environment), test
 (BOOLEAN, the mode), then the fixed columns "service.namespace", "otel.scope.name",
-trace_id, span_id, parent_span_id, "span.kind", severity, message and
+trace_id, span_id, parent_span_id, "span.kind", severity_text and
+severity_number (a log's level as written, and OpenTelemetry's number for it:
+17 or higher is an error; NULL on spans), message and
 duration_ms, then one typed column per other field, named by its path, and
 attributes (JSON, the stored object: attributes->>'a.b'). "span.kind" is client, server,
 internal, producer or consumer (lower case) for spans. Both tables also have
@@ -239,8 +241,9 @@ Span columns: name (the span's name; message is NULL on spans), kind (as
 (DOUBLE, milliseconds), status ('error', 'ok', or NULL when unset: use
 status IS DISTINCT FROM 'error' for the rest), status_message, trace_id, span_id,
 parent_span_id (NULL at the root), events (JSON array) and
-"span.event_count". severity on spans is made from status (ERROR or INFO),
-not logged. timestamp is a copy of start, as logs have their own timestamp;
+"span.event_count". A failed span is status = 'error', as spans have no severity:
+  loghorn query -sql "SELECT time, name, status_message FROM spans WHERE status = 'error' ORDER BY seq DESC LIMIT 20"
+timestamp is a copy of start, as logs have their own timestamp;
 use the time column to line up logs and spans and to bound a range: a range
 on time skips archived records outside it unread, where start, end and timestamp
 are read from every record. A log written inside a span carries
@@ -294,16 +297,15 @@ row's key. For loghorn.favorites, the favorites' views and loghorn.fields see
 
 Fast columns: a few columns are stored on their own, and a query that filters,
 sorts or groups on them alone reads millions of records in under a second:
-time, seq, app_key, env_key, severity, "service.name" and other well-known
-OpenTelemetry attributes, trace_id, span_id, and on spans "span.kind" and
-duration_ms.
+time, seq, app_key, env_key, "service.name" and other well-known
+OpenTelemetry attributes, trace_id, span_id, on logs severity_text and
+severity_number, and on spans "span.kind", status and duration_ms.
 List them all:
   loghorn query -sql 'SELECT source, sql_name, sql_type FROM loghorn.columns WHERE fast'
 Every other column is parsed from each record's JSON, 5 to 40 times slower:
-the app's own attributes, but also name, status, start, "host.name" and
+the app's own attributes, but also name, start, "host.name" and
 "http.route". So filter on fast columns first: the rest are then parsed only
-for the rows that match. Use time for start, and severity = 'ERROR' for
-status = 'error' on spans.
+for the rows that match. Use time for start.
 
 When picking the rows takes a sort, a window function or a join, pick their
 seq in a subquery that names only fast columns, and read the other columns
@@ -462,7 +464,7 @@ some errors are always there. More requests to an inner service can be
 retries, and fewer a caller that stopped. For a long range take wider buckets.
   loghorn query -sql @- <<'SQL'
   SELECT time_bucket(INTERVAL 1 MINUTE, time) AS minute, "service.name" AS service, count(*) AS requests,
-    count(*) FILTER (severity = 'ERROR') AS errors, round(quantile_cont(duration_ms, 0.95)) AS p95_ms
+    count(*) FILTER (status = 'error') AS errors, round(quantile_cont(duration_ms, 0.95)) AS p95_ms
   FROM spans
   WHERE time >= TIMESTAMPTZ '2026-01-31 13:30:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
     AND app_key = 'shop' AND "span.kind" IN ('server', 'consumer')
@@ -472,8 +474,8 @@ The user's time can be wrong. If nothing changed then, look wider; if the
 change is elsewhere, tell the user and use its time; if there is none, say
 that and stop. Then find the start to the second:
   loghorn query -sql @- <<'SQL'
-  SELECT "service.name" AS service, name, min(time) FILTER (severity = 'ERROR') AS first_failure,
-    max(time) FILTER (severity IS DISTINCT FROM 'ERROR') AS last_success
+  SELECT "service.name" AS service, name, min(time) FILTER (status = 'error') AS first_failure,
+    max(time) FILTER (status IS DISTINCT FROM 'error') AS last_success
   FROM spans
   WHERE time >= TIMESTAMPTZ '2026-01-31 13:30:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
     AND app_key = 'shop' AND "span.kind" IN ('server', 'consumer')
@@ -494,7 +496,7 @@ lost calls for their size, and the slowest new ones. So read every row, not
 only the first: a small operation that stopped can be the cause.
   loghorn query -sql @- <<'SQL'
   WITH s AS (
-    SELECT "service.name" AS service, name, duration_ms AS ms, severity = 'ERROR' AS failed,
+    SELECT "service.name" AS service, name, duration_ms AS ms, status IS NOT DISTINCT FROM 'error' AS failed,
       time >= TIMESTAMPTZ '2026-01-31 14:00:00Z' AS after
     FROM spans
     WHERE time >= TIMESTAMPTZ '2026-01-31 13:30:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
@@ -529,7 +531,7 @@ listened there, so look at its instances (step 5).
       time >= TIMESTAMPTZ '2026-01-31 14:00:00Z' AS after
     FROM spans
     WHERE time >= TIMESTAMPTZ '2026-01-31 13:30:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
-      AND app_key = 'shop' AND severity = 'ERROR'),
+      AND app_key = 'shop' AND status = 'error'),
   below AS (SELECT DISTINCT trace_id, parent_span_id FROM e WHERE parent_span_id IS NOT NULL)
   SELECT service, name, callee, max_by(coalesce(status_message, ''), time) AS latest_message,
     count(*) FILTER (NOT after) AS fails_before, count(*) FILTER (after) AS fails_after,
@@ -572,7 +574,7 @@ Read one bad trace whole, here the first that failed after the start:
   FROM spans WHERE trace_id = (
     SELECT trace_id FROM spans
     WHERE time >= TIMESTAMPTZ '2026-01-31 14:00:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
-      AND app_key = 'shop' AND severity = 'ERROR' AND "span.kind" IN ('server', 'consumer') ORDER BY time LIMIT 1)
+      AND app_key = 'shop' AND status = 'error' AND "span.kind" IN ('server', 'consumer') ORDER BY time LIMIT 1)
   ORDER BY time, parent IS NOT NULL
   SQL
 The inner SELECT with -view trace in place of the outer one prints that trace
@@ -584,7 +586,7 @@ failed at every try. An empty consumer means that none sends spans or names
 the message that it read.
   loghorn query -sql @- <<'SQL'
   WITH s AS (
-    SELECT trace_id, span_id, parent_span_id, "service.name" AS service, name, "span.kind" AS kind, severity = 'ERROR' AS failed,
+    SELECT trace_id, span_id, parent_span_id, "service.name" AS service, name, "span.kind" AS kind, status IS NOT DISTINCT FROM 'error' AS failed,
       attributes, time >= TIMESTAMPTZ '2026-01-31 14:00:00Z' AS after
     FROM spans
     WHERE time >= TIMESTAMPTZ '2026-01-31 13:30:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
@@ -660,7 +662,7 @@ Each instance of the suspect, here cart, the newest first. Do the failures
 fall in the gaps when one was gone?
   loghorn query -sql @- <<'SQL'
   SELECT "service.instance.id" AS instance, min(time) AS started, max(time) AS last_seen, count(*) AS n,
-    count(*) FILTER (severity = 'ERROR') AS errors
+    count(*) FILTER (status = 'error') AS errors
   FROM spans
   WHERE time >= TIMESTAMPTZ '2026-01-31 13:30:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
     AND app_key = 'shop' AND "service.name" = 'cart'
@@ -690,12 +692,12 @@ Warnings and errors in the logs, the earliest first. What the suspect wrote
 before the trouble matters most; add "service.name" = '...' for it alone. No
 rows can also mean that it sends no logs (step 1).
   loghorn query -sql @- <<'SQL'
-  SELECT "service.name" AS service, severity, max_by(message, time) AS latest_message, min(time) AS first_seen,
+  SELECT "service.name" AS service, severity_text, max_by(message, time) AS latest_message, min(time) AS first_seen,
     count(*) FILTER (time < TIMESTAMPTZ '2026-01-31 14:00:00Z') AS n_before, count(*) FILTER (time >= TIMESTAMPTZ '2026-01-31 14:00:00Z') AS n_after
   FROM logs
   WHERE time >= TIMESTAMPTZ '2026-01-31 13:30:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
-    AND app_key = 'shop' AND severity IN ('WARNING', 'ERROR', 'CRITICAL', 'ALERT', 'EMERGENCY')
-  GROUP BY service, severity, regexp_replace(message, '\b[0-9a-fA-F-]*[0-9][0-9a-fA-F-]*\b', '#', 'g')
+    AND app_key = 'shop' AND severity_number >= 13
+  GROUP BY service, severity_text, regexp_replace(message, '\b[0-9a-fA-F-]*[0-9][0-9a-fA-F-]*\b', '#', 'g')
   ORDER BY first_seen LIMIT 60
   SQL
 
@@ -706,7 +708,7 @@ postgres. If only one caller is slow, suspect that caller's queries or pool.
 (One address in two apps can be two servers.)
   loghorn query -sql @- <<'SQL'
   WITH s AS (
-    SELECT app_key, "service.name" AS caller, name, duration_ms AS ms, severity = 'ERROR' AS failed,
+    SELECT app_key, "service.name" AS caller, name, duration_ms AS ms, status IS NOT DISTINCT FROM 'error' AS failed,
       time >= TIMESTAMPTZ '2026-01-31 14:00:00Z' AS after
     FROM spans
     WHERE time >= TIMESTAMPTZ '2026-01-31 13:30:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:30:00Z'
@@ -722,7 +724,7 @@ before the new one began. If they never ran together, only running the old
 version again tells.
   loghorn query -sql @- <<'SQL'
   SELECT "service.name" AS service, name, loghorn.attr(attributes, 'otel.resource.service.version') AS version, count(*) AS n,
-    count(*) FILTER (severity = 'ERROR') AS errors, round(median(duration_ms)) AS p50_ms
+    count(*) FILTER (status = 'error') AS errors, round(median(duration_ms)) AS p50_ms
   FROM spans
   WHERE time >= TIMESTAMPTZ '2026-01-31 14:00:00Z' AND time < TIMESTAMPTZ '2026-01-31 14:04:00Z'
     AND app_key = 'shop' AND "span.kind" IN ('server', 'consumer')
@@ -792,8 +794,9 @@ test result: a span with test.case.result.status, a log with it and
 test.case.name, or a span named after its own test.case.name (a span that
 only carries the name is not one). Report each result once, on the span
 or as a log. Its test is test.case.name, else the span's name; its status
-is test.case.result.status lowercased (pass, fail, skip…), else fail at
-ERROR severity or worse; its error is status_message, else
+is test.case.result.status lowercased (pass, fail, skip…), else fail for a
+span with status error or a log with severity_number 17 or higher, else
+pass; its error is status_message, else
 exception.message, else exception.type.
   loghorn query -tests -sql 'SELECT test, status, error, branch FROM loghorn.test_cases WHERE status = '\''fail'\'' ORDER BY time DESC LIMIT 20'
 loghorn.flaky_tests lists the tests that both passed and failed on one
@@ -853,7 +856,8 @@ start. Columns: depth, name, kind (span, log, event or missing), app,
 offset_ms (from the trace's start), start, end, duration_ms, self_ms,
 wait_ms, critical (on the path that set the trace's length), serial (the
 number of its run of queries one after another, as in the serial runs of
-json and md; empty outside one), error, severity, message, skew_ms (a clock
+json and md; empty outside one), error, severity_text and
+severity_number (a log's level), message, skew_ms (a clock
 correction moved the span), span_id, parent_id and trace_id. wait_ms is the
 time a span waited in its parent: its start minus the latest of its parent's
 start and the end of every earlier sibling, never below 0; it is 0 while a

@@ -27,12 +27,14 @@ var duckLogSchema = schema.Schema{Fields: []schema.Field{
 	{Path: "latency", Type: schema.TDuration},
 	{Path: "method", Type: schema.TString},
 	{Path: "ok", Type: schema.TBool},
-	{Path: "severity", Type: schema.TString},
+	{Path: "severity_text", Type: schema.TString},
+	{Path: "severity_number", Type: schema.TInt},
 }}
 
 var duckSpanSchema = schema.Schema{Source: record.SourceOtel, Fields: []schema.Field{
 	{Path: "duration_ms", Type: schema.TFloat},
 	{Path: "name", Type: schema.TString},
+	{Path: "status", Type: schema.TString},
 }}
 
 // duckRecords is a fixed record set with no bad values: logs every 53
@@ -41,6 +43,8 @@ var duckSpanSchema = schema.Schema{Source: record.SourceOtel, Fields: []schema.F
 func duckRecords() []record.Record {
 	methods := []any{"GET", "POST", "PUT", nil, "get", "DELETE"}
 	sevs := []any{"INFO", "error", "WARN", " Fatal\t", "DEBUG", nil, "critical"}
+	nums := []any{json.Number("9"), json.Number("17"), json.Number("13"), json.Number("21"), nil, json.Number("5")}
+	statuses := []any{"error", "ok", nil}
 	codes := []any{json.Number("200"), json.Number("404"), json.Number("500"), json.Number("201")}
 	base := time.Date(2026, 3, 7, 12, 0, 0, 0, time.UTC)
 	var recs []record.Record
@@ -48,11 +52,14 @@ func duckRecords() []record.Record {
 	for i := 0; i < 64; i++ {
 		seq++
 		f := map[string]any{
-			"method":   methods[i%len(methods)],
-			"severity": sevs[i%len(sevs)],
-			"code":     codes[(i/2)%len(codes)],
-			"ok":       i%3 == 0,
-			"latency":  fmt.Sprintf("%dms", (i*17)%40+1),
+			"method":        methods[i%len(methods)],
+			"severity_text": sevs[i%len(sevs)],
+			"code":          codes[(i/2)%len(codes)],
+			"ok":            i%3 == 0,
+			"latency":       fmt.Sprintf("%dms", (i*17)%40+1),
+		}
+		if n := nums[i%len(nums)]; n != nil {
+			f["severity_number"] = n
 		}
 		if i%11 != 0 {
 			f["duration_ms"] = json.Number(strconv.FormatFloat(float64((i*37)%100)+0.25, 'f', -1, 64))
@@ -74,6 +81,9 @@ func duckRecords() []record.Record {
 		f := map[string]any{
 			"name":        names[i%len(names)],
 			"duration_ms": json.Number(strconv.FormatFloat(d, 'g', -1, 64)),
+		}
+		if s := statuses[(i/2)%len(statuses)]; s != nil {
+			f["status"] = s
 		}
 		at := base.Add(time.Duration(i) * 7 * time.Minute)
 		recs = append(recs, record.Record{Seq: seq, Time: at, Source: record.SourceOtel, Fields: f,
@@ -277,6 +287,10 @@ func duckCases() []duckCase {
 			Filters: []Filter{{Field: field, Op: op, Values: vals}}}
 	}
 	return []duckCase{
+		{"span error rate by name", Query{Source: record.SourceOtel, Range: Range{From: "all"}, View: "table", GroupBy: []string{"name"},
+			Aggregates: []Aggregate{{Op: "error_rate"}}, Order: &Order{Op: "error_rate"}}},
+		{"span error rate graph", Query{Source: record.SourceOtel, Range: Range{From: "all"}, View: "graph", Bucket: "1h",
+			Aggregates: []Aggregate{{Op: "error_rate"}}, Plot: &Aggregate{Op: "error_rate"}}},
 		{"table by method", Query{Range: all, View: "table", GroupBy: []string{"method"},
 			Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}, {Op: "p95", Field: "duration_ms"}, {Op: "error_rate"}, {Op: "sum", Field: "latency"}, {Op: "sum", Field: "code"}},
 			Top:        10}},
@@ -307,7 +321,7 @@ func duckCases() []duckCase {
 		{"table or", Query{Range: all, View: "table", GroupBy: []string{"method"},
 			Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}}, Top: 10,
 			Filters: []Filter{{Field: "method", Op: "=", Values: []string{"GET"}, Or: []Filter{{Field: "code", Op: ">=", Values: []string{"500"}}, {Field: "ok", Op: "=", Values: []string{"true"}}}},
-				{Field: "severity", Op: "not-empty"}}}},
+				{Field: "severity_text", Op: "not-empty"}}}},
 		{"table = two", two("method", "=", "GET", "get")},
 		{"table != two", two("method", "!=", "GET", "PUT")},
 		{"table int = two", two("code", "=", "200", "404")},

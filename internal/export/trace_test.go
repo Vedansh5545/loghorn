@@ -23,7 +23,7 @@ func exportFixture() []trace.Trace {
 		Nodes: []trace.Node{
 			{ID: "s1", Kind: trace.KindSpan, Name: "GET /cart", App: "shop-api", DurationMs: 100.5, SelfMs: 20, Critical: true, Children: 3},
 			{ID: "s2", Parent: "s1", Depth: 1, Kind: trace.KindSpan, Name: "query", App: "db", StartMs: 10, DurationMs: 10, SelfMs: 10},
-			{ID: "log:1", Parent: "s1", Depth: 1, Kind: trace.KindLog, App: "shop-api", StartMs: 15, Severity: "WARN", Message: "slow|pipe"},
+			{ID: "log:1", Parent: "s1", Depth: 1, Kind: trace.KindLog, App: "shop-api", StartMs: 15, SeverityText: "warn", SeverityNumber: 14, Message: "slow|pipe"},
 			{ID: "missing:s7", Parent: "s1", Depth: 1, Kind: trace.KindMissing, Name: "s7", StartMs: 30, DurationMs: 5},
 			{ID: "s3", Parent: "missing:s7", Depth: 2, Kind: trace.KindSpan, Name: "child", StartMs: 31, DurationMs: 2, SelfMs: 2, Error: true},
 		},
@@ -74,6 +74,14 @@ func TestWriteTracesFlat(t *testing.T) {
 	}
 	if got := col(lines[3], "span_id"); got != "" {
 		t.Errorf("log span_id = %q", got)
+	}
+	for i, want := range map[int][3]string{2: {"", "", ""}, 3: {"warn", "14", "slow|pipe"}} {
+		if got := [3]string{col(lines[i], "severity_text"), col(lines[i], "severity_number"), col(lines[i], "message")}; got != want {
+			t.Errorf("line %d level and message = %q, want %q", i, got, want)
+		}
+	}
+	if strings.Contains(lines[0]+"\t", "\tseverity\t") {
+		t.Errorf("a severity column: %q", lines[0])
 	}
 	if got := col(lines[2], "serial"); got != "1" {
 		t.Errorf("serial = %q, want 1", got)

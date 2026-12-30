@@ -17,7 +17,7 @@ type Usage struct {
 
 // TagUsage is the files of one tag.
 type TagUsage struct {
-	Tag    string // app, test or mixed (a file of both, from before the split)
+	Tag    string // app, test or mixed (a file of both, from an earlier version)
 	Bytes  int64
 	Oldest int  // day number of its oldest file
 	Capped bool // a file of it was evicted by the cap since serve started

@@ -10,22 +10,17 @@
 - `serve` (`internal/serve`): take the data folder's lock
   (`logfile.LockDir`; serve writes no text logs), then open the store, then
   bind the socket and both ports, and only then serve. Consequence: serve
-  is unreachable while the store opens (an upgrade can take a while), so
-  clients see no socket until it ends.
-- `store.Open` (`openWriter`): `upgradeText` (one-time: deletes text logs
-  an earlier serve left, importing them first when the store isn't marked
-  imported) → `duckstore.Migrate` (always; progress on serve's log: the
-  per-file steps, then the v5 finish, `finishSplit` in `split.go`, while
-  `splitPending`: the test-process rule over stored rows and the split of
-  mixed archives into app and test files, one commit per group) →
-  `OpenFiles` → `Archive` → `ensureInstances` → `ready`. A newer-schema file
-  or a failed migration (`store.SchemaFailure`) fails serve's start, so the
-  next start resumes; any other store failure keeps the memory fallback (an
-  empty store, for that session only). In `run -serve` this all happens in
-  `startOneShot`, before the child.
-- While a migration runs, `loghorn.migrating` in the data folder (fresh for
-  two minutes, `duckstore.ReadMigrating`) is how clients that find no socket
-  tell "upgrading" from "not running" (`downMessage` in `cmd_run.go`).
+  is unreachable while the store opens (indexing the runs again can take a
+  while), so clients see no socket until it ends.
+- `store.Open` (`openWriter`): `duckstore.CheckVersions` (reads every stored
+  file's schema version and changes nothing) → `upgradeText` (one-time:
+  deletes text logs an earlier serve left, importing them first when the
+  store isn't marked imported) → `OpenFiles` → `Archive` →
+  `ensureInstances` → `ready`. There is no migration: a file of a newer or an
+  older schema (`store.SchemaFailure`) fails serve's start with every file
+  unchanged, so nothing that writes may run before the check. Any other store
+  failure keeps the memory fallback (an empty store, for that session only).
+  In `run -serve` this all happens in `startOneShot`, before the child.
 - A failure in `serve` undoes what came before it, so a supervisor can
   restart serve cleanly. serve never forks.
 
@@ -118,7 +113,7 @@
   used tab while hidden too: `tabuse.js`), so stop a
   web `http.Server` with `Close`: `Shutdown` would wait for the streams.
 - `loghorn mcp` (`cmd_mcp.go`) prints only the protocol on stdout, and its
-  tools never return record contents (D-078): counts, names and the URL only.
+  tools never return record contents (D-080): counts, names and the URL only.
   An error a SQL view returns to it goes through `store.SafeSQLError`, since
   DuckDB quotes values in some messages.
   A key added to the page's `q` that a model should set needs an argument in
@@ -239,7 +234,7 @@
   `python packaging/windows/make-icon.py` after a change.
 - The SQL view (`state.view` `sql`, `sqlview.js`) keeps `state.sql` out of
   `/api/query` and in `q` only while it shows. A link must never run SQL
-  (D-079): `mayRunSQL` (`viewstate.js`) lets it run only when the history
+  (D-081): `mayRunSQL` (`viewstate.js`) lets it run only when the history
   entry's `ranSQL` equals the text, so call `showSQL` through `runResultsIn`
   only, and put values into the page with `textContent`.
 - A SQL view's chart is worked out in serve (`buildChart`, `sqlchart.go`), for
@@ -250,14 +245,21 @@
   "address already in use" while the browser keeps showing the old build.
   Find it with `lsof -nP -iTCP:<port> -sTCP:LISTEN` and kill it by PID.
 - Saved TOML: BurntSushi/toml's `omitempty` keeps a zero int; add `omitzero`
-  to any optional int field (see `schema.Field.Width`).
+  to any optional int field.
 - Schema edits from the page queue one after another; each must re-apply its
   patch when it runs, because the previous save's reload replaces
   `schemaData` (see `saveFieldFormat`).
-- Field settings in `fields-<source>.toml` apply to every record of that
-  source, so a field save must send only what the user changed. Send `type`
-  and `visualizer` only when the user set them; otherwise a width or label
-  edit freezes the type inferred now for every record.
+- Field settings in `<config base>/fields-<source>.toml` are per column
+  name: they apply to every record of that source, in every app (D-079), so
+  a field save must send only what the user changed. Send `type` and
+  `visualizer` only when the user set them; otherwise a label edit
+  freezes the type inferred now for every record.
+  Any loaded `schemaData` can be stale after a save, also one made under
+  another app, and a save sends the whole field: build it from a schema that
+  includes the earlier saves, or it undoes them.
+- A new way for a Samples or Heatmap list query to fail must call
+  `dropToggles()` (`app.js`), or the Columns tab keeps showing clicks that
+  never took effect.
 - Every async loader in `app.js` (`loadLists`, `loadSchema`,
   `runQuery`) takes a sequence number and drops its answer when a newer call
   superseded it, and its callers bail out on a superseded load. A new loader
@@ -268,10 +270,11 @@
 - A column edit that pins must write `fill` explicitly (see `fillOn` in
   `columns.js`). `columns.js` holds the page's pure column logic; its tests
   (`internal/web/jstest/`) run under `go test` as `TestColumnsJS`.
-- App favorites and field settings belong to the selected app. Read and
-  write them for `state.app` only. Under All (`*`) the favorites list shows
-  every app's favorites, but writes to app favorites (and field settings)
-  stay refused; global favorites can be written under any app.
+- App favorites belong to the selected app. Read and write them for
+  `state.app` only. Under All (`*`) the favorites list shows every app's
+  favorites, but writes to app favorites stay refused; global favorites can be
+  written under any app. Field settings are every app's and are saved under
+  any app, All included.
 - Page URLs (`/<app|tests>/<app>[/logs | /<span name>]?…`, D-062) are built
   and read only by `pageurl.js` and `internal/pageurl`, which share
   `internal/pageurl/testdata/cases.json`: add a case there with any change. A
@@ -439,8 +442,8 @@ float64 math.
   stored so a `time` filter prunes. Every writer of `_time` sets `_ts`
   too: `row()` through `tsMicros` (half away from zero, as DuckDB casts),
   and SQL as `CAST(timezone('UTC', <new _time>) AS TIMESTAMPTZ)` — in an
-  `UPDATE`, from the new value, not the column. `validateRows` and
-  `TestTsMatchesTime` check it.
+  `UPDATE`, from the new value, not the column.
+  `TestTsMatchesTime` checks it.
 - Generated SQL holds the focus as literal column comparisons over the
   model views (`Focus.ModelCond`: `env_key` and the vcs columns, NULL as
   `IS NULL`); `TestFocusCondParity` keeps it equal to `Focus.Bound`.
@@ -483,8 +486,7 @@ float64 math.
   (`.app.`: `_test` false, `.test.`: true; `archiveName`), and `commit`
   refuses an untagged name; untagged (mixed) files come only from earlier
   versions and are superseded once a higher-gen tagged file contains their
-  range (rule 4). A current mixed file blocks its week's merges until the
-  v5 finish splits it.
+  range (rule 4). A current mixed file blocks its week's merges.
 - Stored rows are deleted one by one only by `Engine.RemoveReplaced`
   (`remove.go`, `import -replace`), after their newer copy is stored. It
   rewrites whole archive groups through `commit`, the groups
@@ -498,9 +500,9 @@ float64 math.
   files: export, journal, rename, side tables once under the
   `import-applied:<gen>` marker, then the scratch file and marker go;
   recovery at open finishes or re-attaches what a crash left. Scratch
-  parts are outside schema migration (`checkVersions` never sees
-  `duckdb-import/`): a `SchemaVersion` bump must publish or migrate any
-  pending part first, or it is read with the old columns. Lock order:
+  parts carry no version of their own (`CheckVersions` never sees
+  `duckdb-import/`): the DuckDB file beside them stands for them, so a part
+  of an older schema is refused with its store. Lock order:
   sink mutex → `impMu` → `wmu` → `schemaMu` (`e.mu` a leaf); never take
   the sink mutex under `wmu` or `schemaMu`.
 - Each mode reads its own view: `all_app_records` / `all_test_records`
@@ -536,6 +538,17 @@ float64 math.
   archives (`timeBound` in `internal/query/sqlrun.go`). A test of it must
   not wrap the query in `count(*)`: that drops the wide columns, and it
   looks fast.
+- A log's level is `severity_text` (as the source wrote it) and
+  `severity_number` (OpenTelemetry's 1 to 24); a span has neither (D-078).
+  `adapter.LevelOf` and `textformat` read it, `internal/severity` is the one
+  table of names, and `reservedLevel` keeps other values off both names. An
+  error is `severity_number >= severity.Error` on logs and `status = 'error'`
+  on spans: never test the text, and never give a record a level its source
+  didn't. The one exception: Go's failure lines in a failed GitHub job get
+  the number 17 and no text (`ghjob.GoFailure`).
+- The `status` column is a span's status, stored so that the error test reads
+  no `attributes`; a value that isn't a string reads as NULL. On logs it is
+  NULL: a log's own `status` (an HTTP status, say) is read from JSON.
 - `loghorn.columns` (`columnsView`) marks a column `fast` when `storedRead`
   or `isLogID` reads it from a stored column; the help and the out-of-memory
   hint send callers there, so never hand-write that list elsewhere.
@@ -556,7 +569,7 @@ float64 math.
   its own `CASE WHEN c IS NULL THEN json_extract(…) END`, never in the shared
   `json_extract(attributes, [...])` list: that one sits below every filter
   and parses each row's attributes (a trace lookup stayed at 7 s).
-- A full-table scan over `attributes` (validation, a migration check) must
+- A full-table scan over `attributes` (a check, a removal) must
   walk bounded `_id` ranges, or the 256 MB low-memory tests run out of
   memory.
 

@@ -25,7 +25,7 @@ func (c *countingBackend) QueryContext(ctx context.Context, q string, args ...an
 
 func countRecs() ([]record.Record, schema.Schema) {
 	s := sch(
-		schema.Field{Path: "severity", Type: schema.TString},
+		schema.Field{Path: "severity_text", Type: schema.TString},
 		schema.Field{Path: "code", Type: schema.TInt},
 		schema.Field{Path: "a", Type: schema.TString},
 		schema.Field{Path: "b", Type: schema.TString},
@@ -36,11 +36,11 @@ func countRecs() ([]record.Record, schema.Schema) {
 		return r
 	}
 	return []record.Record{
-		mk(1, "shop-api", "severity", "ERROR", "code", json.Number("500"), "a", "x"),
-		mk(2, "shop-api", "severity", "INFO", "code", json.Number("200"), "b", "y"),
-		mk(3, "mail-worker", "severity", "ERROR", "code", json.Number("502")),
-		mk(4, "mail-worker", "severity", "INFO", "code", json.Number("200")),
-		mk(5, "mail-worker", "severity", "INFO", "code", json.Number("200"), "a", "z"),
+		mk(1, "shop-api", "severity_text", "ERROR", "code", json.Number("500"), "a", "x"),
+		mk(2, "shop-api", "severity_text", "INFO", "code", json.Number("200"), "b", "y"),
+		mk(3, "mail-worker", "severity_text", "ERROR", "code", json.Number("502")),
+		mk(4, "mail-worker", "severity_text", "INFO", "code", json.Number("200")),
+		mk(5, "mail-worker", "severity_text", "INFO", "code", json.Number("200"), "a", "z"),
 	}, s
 }
 
@@ -48,7 +48,7 @@ func TestCounts(t *testing.T) {
 	recs, s := countRecs()
 	cb := &countingBackend{Backend: newBackend(t, recs)}
 	specs := []CountSpec{
-		{Filters: []Filter{{Field: "severity", Op: "in", Values: []string{"ERROR"}}}},
+		{Filters: []Filter{{Field: "severity_text", Op: "in", Values: []string{"ERROR"}}}},
 		{App: "shop-api"},
 		{Filters: []Filter{{Field: "a", Op: "not-empty", Or: []Filter{{Field: "b", Op: "not-empty"}}}}},
 		{App: "mail-worker", Search: "nothing like this"},

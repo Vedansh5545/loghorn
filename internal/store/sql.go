@@ -559,17 +559,17 @@ func StoredSpansSQL(ids []string, from, to time.Time) string {
 // StoredImportsSQL is the SQL an import asks /api/sql to learn what the import
 // records say is stored, as distinct rows of a kind and an id: "started" and
 // "finished" with an artifact's ID ("empty" for one finished with no telemetry
-// in it, whose record is a DEBUG one), and a loghorn.run.id a finished import
+// in it, whose record is below INFO, 9), and a loghorn.run.id a finished import
 // stored: "run" from an artifact, "local" from a folder or file. Those rows
 // also have the seq of the import's start record (first; the start of the day
 // when that has expired) and of its finish record (last): what it stored lies
 // between them (HeldRunsSQL). A row that holds a job's ID, whatever its value, is a job's log line that claims to be
 // an import record, and doesn't count.
 const StoredImportsSQL = `WITH found AS MATERIALIZED (
-SELECT seq, "service.instance.id" AS import, attributes, severity FROM logs WHERE "otel.scope.name" = '` + duckstore.ImportScope + `'),
+SELECT seq, "service.instance.id" AS import, attributes, severity_number FROM logs WHERE "otel.scope.name" = '` + duckstore.ImportScope + `'),
 marks AS MATERIALIZED (
 SELECT attributes ->> '/event.name' AS event, attributes ->> '/` + duckstore.ArtifactResourceKey + `' AS artifact,
-  attributes -> '/` + duckstore.ImportRunIDs + `' AS runs, severity, seq, import
+  attributes -> '/` + duckstore.ImportRunIDs + `' AS runs, severity_number, seq, import
 FROM found
 WHERE NOT ` + duckstore.HoldsJobSQL + `),
 starts AS MATERIALIZED (
@@ -577,7 +577,7 @@ SELECT import, min(seq) AS first FROM marks WHERE event = '` + duckstore.ImportS
 SELECT DISTINCT kind, id, first, last FROM (
 SELECT 'started' AS kind, artifact AS id, 0 AS first, 0 AS last FROM marks WHERE event = '` + duckstore.ImportStarted + `'
 UNION ALL
-SELECT CASE WHEN severity = 'DEBUG' THEN 'empty' ELSE 'finished' END, artifact, 0, 0 FROM marks WHERE event = '` + duckstore.ImportFinished + `'
+SELECT CASE WHEN severity_number < 9 THEN 'empty' ELSE 'finished' END, artifact, 0, 0 FROM marks WHERE event = '` + duckstore.ImportFinished + `'
 UNION ALL
 SELECT CASE WHEN artifact IS NULL THEN 'local' ELSE 'run' END, unnest(json_extract_string(runs, '$[*]')), coalesce(starts.first, (seq >> 32) << 32), seq
 FROM marks LEFT JOIN starts USING (import) WHERE event = '` + duckstore.ImportFinished + `' AND json_type(runs) = 'ARRAY')
