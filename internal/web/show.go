@@ -245,9 +245,9 @@ func (s *server) show(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var own struct {
-		View  string   `json:"view"`
+		View  string        `json:"view"`
 		Trace pageurl.Trace `json:"trace"`
-		SQL   sqlView  `json:"sql"`
+		SQL   sqlView       `json:"sql"`
 		Focus struct {
 			Tests bool `json:"tests"`
 		} `json:"focus"`
