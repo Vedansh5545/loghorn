@@ -160,13 +160,33 @@ func load(path string) ([]Favorite, error) {
 	if err := toml.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	return f.Favorites, nil
+	return canonOps(f.Favorites), nil
+}
+
+// canonOps is favs with every filter under its operator's current name
+// (query.CanonOp), so what is listed or written never says in or not-in. It
+// copies what it changes: the caller's filters stay as they are.
+func canonOps(favs []Favorite) []Favorite {
+	favs = slices.Clone(favs)
+	for i := range favs {
+		favs[i].Query.Filters = canonFilters(favs[i].Query.Filters)
+	}
+	return favs
+}
+
+func canonFilters(fs []query.Filter) []query.Filter {
+	fs = slices.Clone(fs) // nil stays nil, so TOML leaves the key out
+	for i := range fs {
+		fs[i].Op = query.CanonOp(fs[i].Op)
+		fs[i].Or = canonFilters(fs[i].Or)
+	}
+	return fs
 }
 
 // save replaces one favorites file atomically.
 func save(path string, favs []Favorite) error {
 	return svcconf.WriteAtomic(path, func(w io.Writer) error {
-		return toml.NewEncoder(w).Encode(bookFile{Format: FormatVersion, Favorites: favs})
+		return toml.NewEncoder(w).Encode(bookFile{Format: FormatVersion, Favorites: canonOps(favs)})
 	})
 }
 

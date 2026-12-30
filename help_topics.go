@@ -18,9 +18,10 @@ type helpTopic struct {
 // helpTopics are the topics in the order the help lists them.
 var helpTopics = []helpTopic{
 	{"query", "sql", "the tables and columns, quoting, wide columns and the output caps", sqlHelp},
+	{"query", "views", "the Trace and Aggregate views of a set of traces: -view, -trace, -sql", viewsHelp},
 	{"query", "favorites", "favorites and field statistics as SQL", favoritesHelp},
 	{"query", "incident", "investigating an incident in SQL, step by step", incidentHelp},
-	{"", "focus", "the focus: app, environment, worktree; one process or one run as a filter", focusHelp},
+	{"", "focus", "the focus: app, environment, branch; one process or one run as a filter", focusHelp},
 	{"", "tests", "test data: a mode apart from app data, -tests on query, ui and here", testsHelp},
 }
 
@@ -65,7 +66,7 @@ type helpNode struct {
 }
 
 // helpOrder is the commands in topHelp's order.
-var helpOrder = []string{"serve", "service", "run", "collect", "import", "ui", "mcp", "here", "query", "status", "config", "docs"}
+var helpOrder = []string{"serve", "service", "run", "collect", "import", "ui", "mcp", "here", "query", "status", "config", "docs", "bug"}
 
 // helpTree is the whole help: loghorn, then its commands, each with its own
 // topics under it, then the shared topics.
@@ -209,14 +210,16 @@ quotes, so pass such SQL on stdin:
 
 Tables: logs for log records and spans for spans. Each has seq (store
 order), time (TIMESTAMPTZ, printed in UTC), app_key, raw (the original
-line), then the fixed columns "service.namespace", "otel.scope.name",
+line, which the page's search matches), env_key (the environment), test
+(BOOLEAN, the mode), then the fixed columns "service.namespace", "otel.scope.name",
 trace_id, span_id, parent_span_id, "span.kind", severity, message and
 duration_ms, then one typed column per other field, named by its path, and
 attributes (JSON, the stored object: attributes->>'a.b'). "span.kind" is client, server,
 internal, producer or consumer (lower case) for spans. Both tables also have
 identity columns, read from the resource first: "service.instance.id",
 "process.pid", "service.name", "deployment.environment.name", "host.name",
-"vcs.repository.url.full", "vcs.ref.head.name" and "vcs.ref.head.revision".
+"vcs.repository.url.full", "vcs.ref.head.name", "vcs.ref.head.revision" and
+"loghorn.run.id" (all VARCHAR but "process.pid", a BIGINT).
 List the tables (SHOW TABLES lists internal ones that -sql cannot read):
   loghorn query -sql 'SELECT name FROM loghorn.tables'
 logs and spans can have hundreds of columns, most of them NULL in most rows.
@@ -246,16 +249,54 @@ its trace_id and span_id. One trace, root first:
   SELECT span_id, parent_span_id, name, duration_ms, status FROM spans
   WHERE trace_id = (SELECT trace_id FROM spans ORDER BY seq DESC LIMIT 1) ORDER BY start
   SQL
+To read a trace as a tree, with self time, waits and serial runs, use
+'loghorn query -view trace -trace <id>' instead ('loghorn help query views').
 TSV prints NULL as NULL, so an empty cell is the empty string.
 
 Quote dotted names and reserved words: "http.route", "end"; service.name unquoted
 is table service. loghorn.attr(attributes, 'key') reads a flat dotted key of
 attributes; attributes->>'$.a.b' reads the nested form, which is not stored.
 
+Types and NULL: a string field is VARCHAR, int BIGINT, float DOUBLE, duration
+DOUBLE (milliseconds), bool BOOLEAN, time TIMESTAMPTZ and json JSON. A missing
+value, a null and an empty string are all NULL, and so is a bad value, one
+that does not fit its field's type. time is the effective time, inherited
+times included, and NULL when the record has none. A field named like one of
+the tables' own columns (seq, time, app_key, env_key, test, raw or attributes,
+in any case) has no column; read it with loghorn.attr.
+
+SQL from a page URL ('loghorn query -to-sql <url>') selects the rows that the
+page shows, with these notes:
+- A bad value matches only not-empty on the page. In SQL it is NULL: it fails
+  not-empty and matches empty, !=, not-contains and not-like.
+- Durations are milliseconds rounded to 15 significant digits, and so is the
+  value that a filter compares with, so one within rounding of a filter's
+  edge can fall on the other side.
+- On logs the trace_id and span_id columns are the log's IDs, bare and
+  lower-case, whichever keys the line gives them with (such as trace and
+  spanId). The page reads the log's own field of that name, so SQL made from
+  a URL reads it from attributes: the column can select other rows.
+- Every sort breaks ties on seq.
+- With no LIMIT in the link, SQL of a link to log samples takes the page's
+  2500 rows, where 'loghorn query <url>' prints 100.
+- On logs with no sort chosen, the SQL is newest first where the page shows
+  the rows oldest first.
+- A query on a field named "host.name", "loghorn.run.id" or
+  "vcs.ref.head.revision" (an identity column takes the name), or like one of
+  the tables' own columns, is refused.
+
+loghorn.instances has a row per instance, launch and group of records, by
+identity. Its run_key is run:<value> for an app's run attribute, else
+test:<test_run> for a test row with a test run (the first of
+cicd.pipeline.run.id, test.run.id, test.run_id and loghorn.run.id), else the
+row's key. For loghorn.favorites, the favorites' views and loghorn.fields see
+'loghorn help query favorites'.
+
 Fast columns: a few columns are stored on their own, and a query that filters,
 sorts or groups on them alone reads millions of records in under a second:
 time, seq, app_key, env_key, severity, "service.name" and other well-known
-OpenTelemetry attributes, and on spans trace_id, "span.kind" and duration_ms.
+OpenTelemetry attributes, trace_id, span_id, and on spans "span.kind" and
+duration_ms.
 List them all:
   loghorn query -sql 'SELECT source, sql_name, sql_type FROM loghorn.columns WHERE fast'
 Every other column is parsed from each record's JSON, 5 to 40 times slower:
@@ -311,14 +352,23 @@ subtract from the day to reach back further:
 A range on the time column skips older records unread too.
 `
 
-const focusHelp = `loghorn help focus: the focus: app, environment, worktree; one process or one run as a filter
+const focusHelp = `loghorn help focus: the focus: app, environment, branch; one process or one run as a filter
 
-A focus narrows a query to one app's records in one environment and, within
-it, one worktree (a repo and a branch). ui, query and here fill it from the
-git checkout they run in: the app whose records came from that checkout,
-its most recently active environment, and the checkout's repo and branch;
-query notes it on stderr. 'loghorn here' shows the focus of the current
-directory. A focus is always in one mode, app data or test data (-tests;
+A focus narrows a query to one app's records in one environment and,
+optionally, one branch or one worktree (a repo and a branch). A page URL
+names the mode and app in its path (/app/shop, /tests/shop), and the
+environment and branch as parameters:
+  loghorn query '/app/shop?env=local/dev&branch=main'
+With env= and no branch= it reads every branch, and the records with none.
+With branch= and no env= it reads that branch in every environment, and
+query says so on stderr.
+
+In a git checkout, query reads the checkout's worktree when the URL has no
+env and no branch: the app whose records came from that checkout, its most
+recently active environment, and the checkout's repo and branch; it notes that
+on stderr. ui opens on the checkout's branch or, with nothing from it yet, on
+all branches. 'loghorn here' shows the checkout's match and ui's URL. A
+focus is always in one mode, app data or test data (-tests;
 'loghorn help tests').
 
 query's -focus sets the focus of a URL's query, winning over the URL's own:
@@ -373,7 +423,8 @@ type. The most common span fields:
 const incidentHelp = `loghorn help query incident: investigate an incident in SQL
 
 Find the favorite, count by minute, break down, compare with a baseline,
-then read samples. ('loghorn help query sql' explains the tables.)
+then read samples and see where their time went. ('loghorn help query sql'
+explains the tables.)
 1. Which favorites are there, and what do they select?
   loghorn query -sql 'SELECT id, name, source, where_sql FROM loghorn.favorites'
 2. The rate of what kind_server selects (its where_sql, pasted), per minute:
@@ -399,7 +450,17 @@ then read samples. ('loghorn help query sql' explains the tables.)
   SELECT time, trace_id, "http.route", duration_ms, message FROM spans
   WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 20
   SQL
-6. A favorite view (here favorites.slow_cart), narrowed to one worktree's
+6. Where the slow requests spend their time: the aggregate of their traces,
+then the slowest one as a tree ('loghorn help query views'):
+  loghorn query -view aggregate -sql @- <<'SQL'
+  SELECT trace_id FROM spans
+  WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 200
+  SQL
+  loghorn query -view trace -sql @- <<'SQL'
+  SELECT trace_id FROM spans
+  WHERE time >= now() - INTERVAL 1 HOUR AND "span.kind" = 'server' ORDER BY duration_ms DESC LIMIT 1
+  SQL
+7. A favorite view (here favorites.slow_cart), narrowed to one worktree's
 app records by joining spans on seq ('loghorn help focus'):
   loghorn query -sql @- <<'SQL'
   SELECT f.time, f."http.route", f.duration_ms FROM favorites.slow_cart f
@@ -418,27 +479,29 @@ reads one mode, never both. App data is the default; -tests switches
 query, ui and here to test data:
   loghorn ui -tests
   loghorn here -tests
-  loghorn query -tests '/?app=shop&mode=tests&q=…'
-A page link carries its mode (mode=tests), and query refuses a link whose
-mode -tests contradicts, naming the fix. A query that finds nothing says
-on stderr when the other mode has records.
+  loghorn query -tests -sql 'SELECT count(*) FROM spans'
+A page link names its mode in the path (/app/… or /tests/…), so query needs no
+-tests with one, and refuses -tests with an /app/ link. A query that finds
+nothing says on stderr when the other mode has records.
+  loghorn query '/tests/shop?from=1h'
 
 What makes a test: a record marks one when it has a key starting test.
 (test.case.name, test.suite.name, or the resource's otel.resource.test.*),
-or one of gh.job_id, gh.run_attempt or loghorn.test (whatever its value; a
-GitHub import's records carry the first two, and 'loghorn import -tests'
-adds the last), or its deployment.environment.name is test. The process is
+or one of gh.job_id, gh.run_attempt, gh.artifact_id or loghorn.test
+(whatever its value; a GitHub import's records carry the first two, or for
+a run's artifacts gh.artifact_id, and 'loghorn import -tests' adds the
+last), or its deployment.environment.name is test. The process is
 the unit: once one record of a process (its service.instance.id, else its pid,
 else its loghorn run) marks a test, all of that process's records are test
 records, those that it sent before the mark included.
 
 The environment stays a facet in either mode ('loghorn help focus'):
-  loghorn query -tests -focus env=gcp/staging '…'
+  loghorn query -focus env=gcp/staging '/tests/shop'
 
 With -sql, logs, spans and loghorn.instances hold the mode's records and
 processes only, and the favorites' views follow them; loghorn.fields counts
 the fields of both modes. Traces opened by id show both. The SQL that
-query -tests -to-sql prints runs under -tests -sql.
+query -to-sql prints for a /tests/ link runs under -tests -sql.
   loghorn query -tests -sql 'SELECT app_key, env_key, count(*) AS n FROM spans GROUP BY ALL ORDER BY ALL'
   loghorn query -tests -sql 'SELECT app_key, kind, key, last_time FROM loghorn.instances ORDER BY last_time DESC LIMIT 10'
 
@@ -458,7 +521,93 @@ failed while their latest on the base branch (origin's HEAD of the checkout
 that query runs in, else main) passed.
   loghorn query -tests -sql 'SELECT test, "commit", passed, failed FROM loghorn.flaky_tests ORDER BY failed DESC'
   loghorn query -tests -sql 'SELECT test, branch, failed_at, error, base_passed_at FROM loghorn.test_regressions ORDER BY failed_at DESC'
+`
 
-Older links named the mode as an environment: env=dev/test reads as test
-mode and env=dev/app as app mode, for one more release. -focus refuses both.
+const viewsHelp = `loghorn help query views: the Trace and Aggregate views of a set of traces
+
+'loghorn query -view trace' prints the page's Trace view and '-view aggregate'
+its Aggregate view, for a set of traces that you name or pick:
+  loghorn query -view trace -trace 4bf92f,0af765
+  loghorn query -view aggregate -trace @ids.txt
+  loghorn query -view aggregate -sql 'SELECT trace_id FROM spans WHERE duration_ms > 500'
+-trace without -view means -view trace.
+
+Use these views rather than rebuilding a trace in SQL: self time needs the
+union of overlapping child spans, the merge needs the path of span names, and
+a filter or LIMIT that drops spans leaves a tree that looks complete.
+
+A page URL of either view (copied from the address bar) works as is, with no
+-view or -trace: 'loghorn query <url>'. A Trace URL (view=trace) names its
+traces by the IDs in its trace_id row; they are read whole, in both modes and
+every app. An Aggregate URL is its query: the range, search, filters, app and
+focus select spans, and the traces holding one are merged, as on the page, in the focus's
+mode. -focus narrows it as it does the other views (and a URL with no env or
+branch reads this checkout's worktree). At most 1000 traces are merged, the
+newest; stderr says when more matched.
+
+The set. -trace takes trace IDs separated by commas, spaces or newlines, or
+@file or @- to read them (a list pasted from a log or a ticket works, and so
+does Cloud Trace's projects/x/traces/<id> form). The order and duplicates
+don't change the output. A set holds at most 1000 traces: a bigger one is
+refused with its count, never cut. -sql gives the same set as a query: its
+rows pick the traces and only its trace_id column is read (the name is
+case-blind; NULLs and repeats are dropped), so other columns and a LIMIT on
+spans inside the query do not cut a trace. A -sql with no trace_id column is
+refused. Give -trace or -sql, not both.
+
+Traces named by -trace or picked by -sql are read whole, in both modes and
+every app, with no range: the set is chosen by ID. So -focus is refused, and
+-tests picks only the tables -sql reads (it is refused with -trace).
+
+An ID is a prefix. Each entry matches the trace IDs that start with it, as
+git matches short hashes: give at least 6 hex digits, a prefix must match
+exactly one trace (the error lists the first few matches and asks for more
+digits), and a prefix that matches nothing is an error, not a smaller set.
+A full ID goes through the same rule. When an entry was shorter than its
+ID, stderr says what was resolved, as '3 prefixes → 3 traces'. Only trace
+IDs match, never span IDs.
+
+-view trace prints one row per node of each trace, in tree order, traces by
+start. Columns: depth, name, kind (span, log, event or missing), app,
+offset_ms (from the trace's start), start, end, duration_ms, self_ms,
+wait_ms, critical (on the path that set the trace's length), serial (the
+number of its run of queries one after another, as in the serial runs of
+json and md; empty outside one), error, severity, message, skew_ms (a clock
+correction moved the span), span_id, parent_id and trace_id. wait_ms is the
+time a span waited in its parent: its start minus the latest of its parent's
+start and the end of every earlier sibling, never below 0; it is 0 while a
+sibling still ran (parallel work is not waiting) and empty for logs, events
+and missing nodes. Summed under one parent it is the parent's self time up to
+its last child's start; self_ms says how much, wait_ms where. json has one
+object per trace, with its serial runs and its self time by name.
+
+-view aggregate merges the traces by name path, one row per merged node:
+depth, name, type, apps, traces, calls, calls_per_trace, p50_ms, p95_ms,
+total_ms, total_pct, self_ms, self_pct, errors, serial_calls, serial_pct and
+the slowest call's slowest_trace_id, slowest_span_id and slowest_ms. Over one
+trace duration_ms, the mean per call, replaces p50_ms and p95_ms. What was cut
+or partial (traces missing from the store, truncated traces, nodes) is told on
+stderr.
+
+Which traces a slow operation has, then the aggregate of them:
+  loghorn query -view aggregate -sql 'SELECT trace_id FROM spans WHERE "span.kind" = '\''server'\'' AND duration_ms > 500 ORDER BY time DESC LIMIT 200'
+  loghorn query -view trace -sql 'SELECT trace_id FROM spans ORDER BY duration_ms DESC LIMIT 3'
+Quote SQL that holds single quotes on stdin, as 'loghorn help query sql' does:
+  loghorn query -view trace -sql @- <<'SQL'
+  SELECT DISTINCT trace_id FROM spans WHERE "http.route" = '/cart' LIMIT 5
+  SQL
+
+Flags:
+  -view       trace or aggregate
+  -trace      the set: IDs or prefixes, @file, @-
+  -sql        a query whose trace_id column picks the set
+  -tests      with -sql: its tables hold test data
+  -focus      an Aggregate URL's query only
+  -format     tsv (default), csv, md, json or jsonl; -o picks it by extension
+  -o          write the output to this file
+  -timeout    stop after this long (default 10 s, at most 60 s); a stopped
+              export prints nothing and leaves an -o file as it was
+
+-limit, -to-sql, -max-cell and -max-bytes do not apply to these views. stdout
+holds only the view's data.
 `

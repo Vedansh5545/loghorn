@@ -23,6 +23,7 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // Mode says where the session's records come from.
@@ -36,8 +37,8 @@ const (
 )
 
 // readWait is how long a read waits for records added before it to be
-// written (D-015).
-const readWait = 250 * time.Millisecond
+// written (D-015). Tests, which add and then read, set it longer.
+var readWait = 250 * time.Millisecond
 
 // Info summarises the session.
 type Info struct {
@@ -114,10 +115,7 @@ func (s *Store) SetFallbackApp(key string) {
 }
 
 // DayNumber is the local date of t as days since 1970-01-01.
-func DayNumber(t time.Time) int {
-	y, m, d := t.Date()
-	return int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
-}
+func DayNumber(t time.Time) int { return duckstore.DayNumber(t) }
 
 // Add numbers r and gives it its effective time. A zero r.Time takes
 // received when non-zero, else the previous record's Time; with neither it
@@ -149,11 +147,24 @@ func (s *Store) AddWait(r record.Record, received time.Time) {
 const liveDay = -1
 
 // add is Add with the id's day given; wait makes it wait for room in the
-// writer's queue rather than skip (input that must not be lost: replays, the text upgrade).
+// writer's queue rather than skip (input that must not be lost: replays, the
+// text upgrade). The wait is a reservation taken before s.mu: waiting under
+// s.mu would hold up every live Add (D-058). Ids and SetTime fills still
+// reach the writer in order, because both are queued under s.mu.
 func (s *Store) add(r record.Record, received time.Time, day int, wait bool) {
 	put := s.e.Add
 	if wait {
-		put = s.e.AddWait
+		s.e.Reserve()
+		used := false
+		defer func() {
+			if !used {
+				s.e.Unreserve()
+			}
+		}()
+		put = func(r record.Record) {
+			used = true
+			s.e.AddReserved(r)
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -203,6 +214,28 @@ func (s *Store) add(r record.Record, received time.Time, day int, wait bool) {
 // both fail to read the same day still start here alike.)
 const seqUnread = 1 << 31
 
+// importIDBlock is how many ids an import request takes at a time
+// (TakeIDs): its records number within the block, so a request never takes
+// s.mu per record, and ids still follow arrival across requests and live
+// records.
+const importIDBlock = 4096
+
+// TakeIDs gives out the next importIDBlock ids of the arrival day: the
+// caller numbers records day<<32 + first .. first+n-1. Live records and later
+// blocks number after them.
+func (s *Store) TakeIDs() (day, first, n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	day = max(DayNumber(s.now()), s.liveDay) // never back: the clock can step
+	s.liveDay = day
+	if !s.seqRead[day] {
+		s.readSeq(day)
+	}
+	first = s.seq[day] + 1
+	s.seq[day] += importIDBlock
+	return day, first, importIDBlock
+}
+
 // readSeq continues day's ids after the ones stored for it: a day first
 // seen here may hold ids from an earlier run (a clock that was ahead). When
 // they can't be read, the day's ids continue after the highest given out
@@ -232,6 +265,14 @@ func (s *Store) Synced() bool { return s.e.Sync(0) }
 
 // SetMaxQueue changes the writer's queue bound (for tests and tuning).
 func (s *Store) SetMaxQueue(n int) { s.e.SetMaxQueue(n) }
+
+// SetImportIdle changes how long imports wait, once none is under way,
+// before they are published (duckstore.Engine.SetImportIdle; for tests).
+func (s *Store) SetImportIdle(d time.Duration) { s.e.SetImportIdle(d) }
+
+// SetRejectRow makes the writers refuse the rows reject matches as bad data
+// (duckstore.Engine.SetRejectRow; for tests).
+func (s *Store) SetRejectRow(reject func(record.Record) bool) { s.e.SetRejectRow(reject) }
 
 // HasMode reports whether the store holds a record of a process in the mode
 // (tests: a test process; else an app one), by the instance index. An error
@@ -329,7 +370,8 @@ func (s *Store) Info() (Info, error) {
 }
 
 // Preload reads stored log or span files into s, in order, with no received
-// time, and waits until they are written.
+// time, and waits until they are written. A time a line prints only in part
+// is completed from its file's modification time.
 func Preload(s *Store, paths []string, in config.Input) error {
 	p := adapter.New(in)
 	defer s.Flush()
@@ -338,8 +380,14 @@ func Preload(s *Store, paths []string, in config.Input) error {
 		if err != nil {
 			return err
 		}
+		fi, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return err
+		}
+		ref := textformat.Reference{Time: fi.ModTime()}
 		err = ingest.Stored(f, func(rec []byte) {
-			e := p.ParseLine(bytes.Clone(rec))
+			e := p.ParseLineAt(bytes.Clone(rec), ref)
 			if r, ok := record.Normalize(e, in); ok {
 				s.Add(r, time.Time{})
 			}
@@ -350,6 +398,40 @@ func Preload(s *Store, paths []string, in config.Input) error {
 		}
 	}
 	return nil
+}
+
+// LiveState says how far the live writer has got (duckstore.Engine).
+type LiveState struct {
+	Written, Base int64 // the highest _id finished with, now and at open
+	Skipped       int   // records skipped this run
+}
+
+// LiveState reads it without the read lock and without waiting for the
+// writer, so a page's event stream never holds up, or waits for, either.
+func (s *Store) LiveState() LiveState {
+	return LiveState{Written: s.e.Written(), Base: s.e.BaseID(), Skipped: s.e.Skipped()}
+}
+
+// Live answers r over the records q selects (query.Live), in one read-only
+// transaction. It asks for a reset when r's ids may name other records than
+// the page saw: ids past what was stored at open, taken from an earlier
+// serve, or a cursor past everything written.
+func (s *Store) Live(ctx context.Context, sch schema.Schema, q query.Query, r query.LiveRequest) (res query.LiveResult, err error) {
+	// Read before the transaction opens, so it holds every row up to
+	// Written. The lock is taken without catchUp: records still queued are
+	// past Written, and the page's next request finds them.
+	st := s.LiveState()
+	if r.Restarted && (r.After > st.Base || r.Upto > st.Base) || r.After > st.Written {
+		return query.LiveResult{Columns: []query.Column{}, Rows: []query.LiveRow{},
+			Written: st.Written, Skipped: st.Skipped, Reset: true}, nil
+	}
+	defer s.e.ReadLock()()
+	err = s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
+		res, err = query.Live(ctx, queryBackend(onConn{s.e, conn}), sch, q, r, st.Written)
+		return err
+	})
+	res.Skipped = st.Skipped
+	return res, err
 }
 
 // Count is a name and how many records carry it.
@@ -566,6 +648,30 @@ func (s *Store) TraceRecords(traceID string) ([]record.Record, error) {
 	return s.e.Records(context.Background(), "trace_id = ?", id)
 }
 
+// TracesRecords returns the records of every trace ids names (normalized;
+// empty and duplicate IDs dropped), of both modes and every app, as
+// TraceRecords does for one: the export of a set of traces chosen by ID.
+func (s *Store) TracesRecords(ctx context.Context, ids []string) ([]record.Record, error) {
+	var args []any
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if n := record.NormalizeTraceID(id); n != "" && !seen[n] {
+			seen[n] = true
+			args = append(args, n)
+		}
+	}
+	if len(args) == 0 {
+		return nil, nil
+	}
+	defer s.read()()
+	return s.e.Records(ctx, inList("trace_id", len(args)), args...)
+}
+
+// inList is "col IN (?, …)" for n arguments (n > 0).
+func inList(col string, n int) string {
+	return col + " IN (?" + strings.Repeat(",?", n-1) + ")"
+}
+
 // AggregateSet is what trace.Aggregate merges for a query (AggregateRecords).
 type AggregateSet struct {
 	// Records are every span of the traces in TraceIDs, of every app but
@@ -616,6 +722,42 @@ func (s *Store) AggregateRecords(ctx context.Context, sch schema.Schema, q query
 	args = append(args, boundArgs...)
 	out.Records, err = s.e.ModeRecords(ctx, q.Focus.Mode(), where, args...)
 	return out, err
+}
+
+// MatchTracePrefixes returns, for each prefix (lower-case hex), the sorted
+// IDs of the stored traces that start with it, at most 4 (enough to tell
+// "several" apart and name three), from every mode and app. It reads the
+// trace_id column only, once for all prefixes. The join also keys on the
+// first 6 digits (every prefix has at least that many, trace.MinPrefix), so
+// DuckDB hashes instead of testing every trace against every prefix.
+func (s *Store) MatchTracePrefixes(ctx context.Context, prefixes []string) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(prefixes) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(prefixes))
+	for i, p := range prefixes {
+		args[i] = p
+	}
+	defer s.read()()
+	q := "WITH t AS (SELECT DISTINCT trace_id FROM all_records WHERE trace_id IS NOT NULL)," +
+		" p(prefix) AS (VALUES (CAST(? AS VARCHAR))" + strings.Repeat(",(CAST(? AS VARCHAR))", len(prefixes)-1) + ")" +
+		" SELECT prefix, trace_id FROM (SELECT p.prefix, t.trace_id," +
+		" row_number() OVER (PARTITION BY p.prefix ORDER BY t.trace_id) AS n" +
+		" FROM t JOIN p ON left(t.trace_id, 6) = left(p.prefix, 6) AND starts_with(t.trace_id, p.prefix)) WHERE n <= 4 ORDER BY prefix, trace_id"
+	rows, err := s.e.DB().QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p, id string
+		if err := rows.Scan(&p, &id); err != nil {
+			return nil, err
+		}
+		out[p] = append(out[p], id)
+	}
+	return out, rows.Err()
 }
 
 // outerBound is the time bound of AggregateRecords' read of whole traces

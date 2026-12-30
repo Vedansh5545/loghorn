@@ -1,0 +1,93 @@
+name: loghorn
+description: Run a command and save the OpenTelemetry logs, spans and metrics it exports as an artifact.
+
+# Used as jimbeveridge/loghorn/loghorn-ci@<tag>. The scripts get the inputs
+# through env: only. An input pasted into a run: line could change what the line
+# does.
+inputs:
+  run:
+    description: The command, one or more lines, run by 'bash -eo pipefail' on every OS. Without it the action only installs loghorn-ci on the PATH.
+  working-directory:
+    description: Where the command runs. The default is the workspace.
+  output-dir:
+    description: The folder for the files, relative to the workspace. All of it is uploaded. The default is a new folder under RUNNER_TEMP.
+  grpc:
+    description: Tell the command's OpenTelemetry SDK to use gRPC instead of HTTP.
+    default: "false"
+  otlp-http-port:
+    description: The port loghorn-ci receives OTLP/HTTP on, for a command that opens 4318 itself. 0 picks a free one. The default is 4318.
+  otlp-grpc-port:
+    description: The port loghorn-ci receives OTLP/gRPC on, for a command that opens 4317 itself. 0 picks a free one. The default is 4317.
+  upload:
+    description: Upload the folder as an artifact, whether or not the command passed.
+    default: "true"
+  artifact-name:
+    description: The artifact's name, unique in the workflow run. The default is loghorn-<job>-<8 hex digits>, with the matrix values after the job in a matrix job.
+  retention-days:
+    description: How long GitHub keeps the artifact. The default is the repository's setting.
+  version:
+    description: The release of loghorn-ci to install. The default is the tag the action is used at (nightly included), or the latest release at latest or a branch. Required when the action is pinned to a commit.
+
+outputs:
+  output-dir:
+    description: The folder with the files, as an absolute path.
+    value: ${{ steps.prepare.outputs.output-dir }}
+  artifact-name:
+    description: The artifact's name.
+    value: ${{ steps.prepare.outputs.artifact-name }}
+  version:
+    description: The release of loghorn-ci that was installed. Empty when GitHub was down and the command ran without it.
+    value: ${{ steps.install.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install loghorn-ci
+      id: install
+      shell: bash
+      run: exec bash "$GITHUB_ACTION_PATH/install.sh"
+      env:
+        LOGHORN_ACTION_VERSION: ${{ inputs.version }}
+        LOGHORN_ACTION_REF: ${{ github.action_ref }}
+        LOGHORN_ACTION_HAS_RUN: ${{ inputs.run != '' }}
+
+    - name: Prepare the output folder
+      id: prepare
+      shell: bash
+      run: exec bash "$GITHUB_ACTION_PATH/prepare.sh"
+      env:
+        LOGHORN_ACTION_OUTPUT_DIR: ${{ inputs.output-dir }}
+        LOGHORN_ACTION_ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        LOGHORN_ACTION_GRPC: ${{ inputs.grpc }}
+        LOGHORN_ACTION_HTTP_PORT: ${{ inputs.otlp-http-port }}
+        LOGHORN_ACTION_GRPC_PORT: ${{ inputs.otlp-grpc-port }}
+        LOGHORN_ACTION_UPLOAD: ${{ inputs.upload }}
+        LOGHORN_ACTION_MATRIX_VALUES: ${{ join(matrix.*, '-') }}
+
+    - name: Run the command
+      if: inputs.run != ''
+      shell: bash
+      run: exec bash "$GITHUB_ACTION_PATH/run.sh"
+      env:
+        LOGHORN_ACTION_RUN: ${{ inputs.run }}
+        LOGHORN_ACTION_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        LOGHORN_ACTION_INSTALLED: ${{ steps.install.outputs.installed }}
+        LOGHORN_ACTION_OUTPUT_DIR: ${{ steps.prepare.outputs.output-dir }}
+        LOGHORN_ACTION_GRPC: ${{ inputs.grpc }}
+        LOGHORN_ACTION_HTTP_PORT: ${{ inputs.otlp-http-port }}
+        LOGHORN_ACTION_GRPC_PORT: ${{ inputs.otlp-grpc-port }}
+        LOGHORN_ACTION_MATRIX: ${{ toJSON(matrix) }}
+        LOGHORN_ACTION_LABEL: ${{ steps.prepare.outputs.label }}
+
+    # Without output-dir the install or the inputs failed, and there is
+    # nothing to upload.
+    - name: Upload the telemetry
+      if: always() && inputs.run != '' && inputs.upload == 'true' && steps.prepare.outputs.output-dir != ''
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.prepare.outputs.artifact-name }}
+        path: ${{ steps.prepare.outputs.output-dir }}
+        if-no-files-found: warn
+        include-hidden-files: true
+        retention-days: ${{ inputs.retention-days }}

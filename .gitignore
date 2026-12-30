@@ -56,5 +56,5 @@ go.work.sum
 # macOS Finder metadata
 .DS_Store
 
-# What the action's test program installs (action/testdata/node).
-/action/testdata/node/node_modules/
+# What the action's test program installs (loghorn-ci/testdata/node).
+/loghorn-ci/testdata/node/node_modules/

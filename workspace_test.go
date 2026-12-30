@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/jimbeveridge/loghorn/internal/identity"
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 	"github.com/jimbeveridge/loghorn/internal/sock/socktest"
 )
@@ -83,22 +84,24 @@ func newFakeServe(t *testing.T) *fakeServe {
 		}
 		// As serve's: a worktree focus (no host, no commit).
 		focus := map[string]any{}
-		u := "/?app=" + url.QueryEscape(q.Get("app"))
+		page := pageurl.New(q.Get("app"), q.Get("tests") == "1")
 		f.mu.Lock()
 		if f.env != "" {
 			focus["env"] = f.env
-			u += "&env=" + url.QueryEscape(f.env)
+			page.Env = &f.env
 		}
 		f.mu.Unlock()
 		for _, k := range []string{"repo", "branch"} {
 			if q.Has(k) {
 				focus[k] = q.Get(k)
-				u += "&" + k + "=" + url.QueryEscape(q.Get(k))
 			}
+		}
+		if q.Has("branch") {
+			branch := q.Get("branch")
+			page.Branch, page.HasBranch = &branch, true
 		}
 		if q.Get("tests") == "1" {
 			focus["tests"] = true
-			u += "&mode=tests"
 		}
 		step := "branch"
 		f.mu.Lock()
@@ -111,7 +114,7 @@ func newFakeServe(t *testing.T) *fakeServe {
 			cands = []any{}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"step": step, "app": q.Get("app"), "focus": focus, "candidates": cands, "url": u,
+			"step": step, "app": q.Get("app"), "focus": focus, "candidates": cands, "url": page.String(),
 		})
 	})
 	mux.HandleFunc("POST /api/query", func(w http.ResponseWriter, r *http.Request) {

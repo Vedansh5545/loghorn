@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -131,13 +132,13 @@ func TestCapOrder(t *testing.T) {
 	test2, app3, test3 := f(2, tagTest, 5), f(3, tagApp, 6), f(3, tagTest, 7)
 	files := sortArchives([]archiveFile{app1, test1, mixed2, test2, app3, test3, old})
 	for i, want := range []archiveFile{old, test1, test2, app1, mixed2} {
-		got, ok := capVictim(files)
+		got, ok := capVictim(files, 100)
 		if !ok || got.path != want.path {
 			t.Fatalf("pick %d: %q (%v), want %q", i, got.path, ok, want.path)
 		}
 		files = slices.DeleteFunc(files, func(g archiveFile) bool { return g.path == got.path })
 	}
-	if got, ok := capVictim(files); ok {
+	if got, ok := capVictim(files, 100); ok {
 		t.Errorf("victim %q, want none: only the newest of each class is left", got.path)
 	}
 }
@@ -297,9 +298,41 @@ func TestCapVictimTies(t *testing.T) {
 			archiveName(2, 2, tagApp, 1)},
 		{"nothing but the newest file", []archiveFile{f(1, 1, 1, 100)}, ""},
 	} {
-		got, ok := capVictim(sortArchives(c.files))
+		got, ok := capVictim(sortArchives(c.files), 100)
 		if (c.want == "") == ok || (ok && got.path != c.want) {
 			t.Errorf("%s: victim %q (%v), want %q", c.name, got.path, ok, c.want)
 		}
 	}
+}
+
+func TestCapSparesToday(t *testing.T) {
+	r := &capRig{dir: t.TempDir()}
+	writeImport(t, r.dir, archDay-1, tagTest, 1, testDays(t, archDay-1))
+	writeImport(t, r.dir, archDay, tagTest, 2, dated(tagRows(t, archDay, 1, 3, true)))
+	writeImport(t, r.dir, archDay, tagTest, 3, dated(tagRows(t, archDay, 11, 3, true)))
+	writeImport(t, r.dir, archDay, tagApp, 4, dated(tagRows(t, archDay, 21, 3, false)))
+	r.open(t, 1, true)
+	r.archive(t)
+	check := func() {
+		t.Helper()
+		var got []string
+		for _, f := range r.e.arch.files {
+			got = append(got, filepath.Base(f.path))
+		}
+		slices.Sort(got)
+		want := []string{
+			importArchiveName(archDay, tagApp, 4),
+			importArchiveName(archDay, tagTest, 2),
+			importArchiveName(archDay, tagTest, 3),
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("archives %v, want %v", got, want)
+		}
+		if w := r.warned("over its cap; raise"); len(w) != 1 {
+			t.Errorf("warnings %q, want one that the archive is still over", w)
+		}
+	}
+	check()
+	r.archive(t)
+	check()
 }

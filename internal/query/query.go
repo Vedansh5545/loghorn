@@ -4,9 +4,11 @@ package query
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +21,10 @@ import (
 const (
 	DefaultLimit = 100
 	MaxLimit     = 10000
+	// LogPageLimit is how many logs the page's Samples shows with no LIMIT,
+	// which SQL from a page URL takes too (ToSQL). The page's twin is
+	// LOG_LIMIT in internal/web/static/reading.js.
+	LogPageLimit = 2500
 )
 
 // Group limits (Top): how many groups the table shows and the graph draws
@@ -34,7 +40,9 @@ type Range struct {
 	To   string `json:"to" toml:"to"`
 }
 
-// Filter is one field condition; filters combine with AND.
+// Filter is one field condition; filters combine with AND. Several values are
+// alternatives: any of them matches, or for !=, not-contains and not-like none
+// may. MultiValue says which operators take more than one.
 type Filter struct {
 	Field  string   `json:"field" toml:"field"`
 	Op     string   `json:"op" toml:"op"`
@@ -48,6 +56,19 @@ type Filter struct {
 type Sort struct {
 	Field string `json:"field" toml:"field"`
 	Desc  bool   `json:"desc" toml:"desc"`
+}
+
+// newestByTime reports whether s is Samples' newest-first time order, the
+// only one a Cursor or Reading works in.
+func (s Sort) newestByTime() bool {
+	return s.Field == "" || s.Field == "timestamp" && s.Desc
+}
+
+// Cursor pages a samples query in newest-first time order from a record
+// instead of an offset: the records older than it, or, with Include, it too.
+type Cursor struct {
+	Seq     int64 `json:"seq"`
+	Include bool  `json:"include,omitempty"`
 }
 
 // Aggregate is one metric: an operator over a numeric field. Op "count"
@@ -70,8 +91,8 @@ type Query struct {
 	Filters []Filter `json:"filters" toml:"filters"`
 	Search  string   `json:"search" toml:"search"`
 	// Columns are the samples view's pinned columns, shown in this order
-	// when some matched record holds them (a pin no matched record holds is
-	// dropped).
+	// first. One that no matched record holds shows empty, except a pin of
+	// the built-in favorites (droppedWhenAbsent), which is left out.
 	Columns []string `json:"columns" toml:"columns"`
 	// Hide lists paths fill never adds; a pinned path in it is still shown.
 	Hide []string `json:"hide,omitempty" toml:"hide,omitempty"`
@@ -85,6 +106,18 @@ type Query struct {
 	// Offset skips that many sorted rows of a samples query, for the page's
 	// "load more". It is not saved with a favorite.
 	Offset int `json:"offset,omitempty" toml:"-"`
+	// Cursor pages a samples query from a record instead of an offset. It
+	// is not saved with a favorite.
+	Cursor *Cursor `json:"cursor,omitempty" toml:"-"`
+	// Reading returns a samples page's rows oldest first. Which records the
+	// page holds doesn't change. It is not saved with a favorite.
+	Reading bool `json:"reading,omitempty" toml:"-"`
+	// Keep lists the columns the page has on show, so an edited query keeps
+	// them: a pin in it shows even when no matched record holds it, and any
+	// other path stays, as an adaptive column, while some matched record
+	// holds it, past the column limit too (past the tally of the newest
+	// matches nothing can tell, so it stays). It is not saved with a favorite.
+	Keep []string `json:"keep,omitempty" toml:"-"`
 
 	// Explore views. View is samples (default), table, graph or heatmap
 	// (spans only). GroupBy and
@@ -147,11 +180,12 @@ func (q *Query) UnmarshalJSON(b []byte) error {
 }
 
 // MatchOnly returns q without what only shapes a result (the view, sort,
-// groups, metrics, graph settings, columns, limit and offset), leaving how
-// it matches records: range, search, filters and focus.
+// groups, metrics, graph settings, columns and paging), leaving how it
+// matches records: range, search, filters and focus.
 func (q Query) MatchOnly() Query {
 	q.View, q.Sort, q.GroupBy, q.Aggregates, q.Plot, q.Order = "", Sort{}, nil, nil, nil, nil
 	q.Top, q.Columns, q.Limit, q.Offset, q.Bucket, q.Chart = 0, nil, 0, 0, "", ""
+	q.Cursor, q.Reading = nil, false
 	return q
 }
 
@@ -182,13 +216,45 @@ func OpsFor(t schema.Type) []string {
 	case schema.TInt, schema.TFloat, schema.TDuration, schema.TTimestamp:
 		ops = []string{"=", "!=", "<", "<=", ">", ">="}
 	case schema.TString:
-		ops = []string{"=", "!=", "in", "not-in", "contains", "not-contains", "regex"}
+		ops = []string{"=", "!=", "contains", "not-contains", "starts-with", "like", "not-like", "regex"}
 	case schema.TBool:
 		ops = []string{"="}
 	case schema.TJSON:
 		ops = []string{"contains", "not-contains", "regex"}
 	}
 	return append(ops, "empty", "not-empty")
+}
+
+// CanonOp is op under its current name: "in" is "=" and "not-in" is "!=",
+// which take several values. Old links, saved favorites and clients still send
+// them.
+func CanonOp(op string) string {
+	switch op {
+	case "in":
+		return "="
+	case "not-in":
+		return "!="
+	}
+	return op
+}
+
+// MultiValue reports whether op, under its current name (CanonOp), takes
+// several values on a field of type t. It doesn't say that op is valid for t:
+// OpsFor does.
+func MultiValue(t schema.Type, op string) bool {
+	switch op {
+	case "=", "!=":
+		return t != schema.TBool && t != schema.TTimestamp
+	case "contains", "not-contains", "starts-with", "like", "not-like":
+		return true
+	}
+	return false
+}
+
+// endsInLoneBackslash reports whether a LIKE pattern ends in an escape
+// character with nothing to escape, which DuckDB fails a query on.
+func endsInLoneBackslash(v string) bool {
+	return (len(v)-len(strings.TrimRight(v, `\`)))%2 == 1
 }
 
 func hasOp(t schema.Type, op string) bool {
@@ -201,6 +267,10 @@ func hasOp(t schema.Type, op string) bool {
 }
 
 func fieldType(s schema.Schema, path string) schema.Type {
+	// Read as text, whatever a log's own values made the schema infer.
+	if schema.IsOriginal(s.Source, path) {
+		return schema.TString
+	}
 	if f, ok := s.Field(path); ok && f.Type != "" {
 		return f.Type
 	}
@@ -312,6 +382,7 @@ func validateFilters(s schema.Schema, filters []Filter) error {
 
 // validateFilter checks one filter's operator and values against its field.
 func validateFilter(s schema.Schema, f Filter) error {
+	f.Op = CanonOp(f.Op)
 	t := fieldType(s, f.Field)
 	if !hasOp(t, f.Op) {
 		return fmt.Errorf("operator %q is not valid for %s field %q", f.Op, t, f.Field)
@@ -322,18 +393,20 @@ func validateFilter(s schema.Schema, f Filter) error {
 			return fmt.Errorf("operator %q takes no value", f.Op)
 		}
 		return nil
-	case "in", "not-in":
+	}
+	if MultiValue(t, f.Op) {
 		if len(f.Values) == 0 {
 			return fmt.Errorf("operator %q needs at least one value", f.Op)
 		}
-	default:
-		if len(f.Values) != 1 {
-			return fmt.Errorf("operator %q on %q needs exactly one value", f.Op, f.Field)
-		}
+	} else if len(f.Values) != 1 {
+		return fmt.Errorf("operator %q on %q needs exactly one value", f.Op, f.Field)
 	}
 	for _, v := range f.Values {
 		if _, err := parseOperand(t, v); err != nil {
 			return fmt.Errorf("field %q: %w", f.Field, err)
+		}
+		if (f.Op == "like" || f.Op == "not-like") && endsInLoneBackslash(v) {
+			return fmt.Errorf(`field %q: the pattern ends in a single \ (write \\ for a backslash)`, f.Field)
 		}
 	}
 	if f.Op == "regex" {
@@ -347,13 +420,13 @@ func validateFilter(s schema.Schema, f Filter) error {
 
 func (q Query) validateExplore(s schema.Schema) error {
 	switch q.View {
-	case "", "samples", "table", "graph":
+	case "", "samples", "table", "graph", "live":
 	case "heatmap":
 		if src, _ := record.ParseSource(q.Source); src != record.SourceOtel {
 			return fmt.Errorf("view heatmap needs spans (source otel)")
 		}
 	default:
-		return fmt.Errorf("view %q: want samples, table, graph or heatmap", q.View)
+		return fmt.Errorf("view %q: want samples, table, graph, heatmap or live", q.View)
 	}
 	if q.Cell != nil {
 		if err := q.Cell.validate(); err != nil {
@@ -364,6 +437,9 @@ func (q Query) validateExplore(s schema.Schema) error {
 		if err := q.Focus.Validate(); err != nil {
 			return err
 		}
+	}
+	if err := q.refuseOriginal(s); err != nil {
+		return err
 	}
 	for _, g := range q.GroupBy {
 		if g == "" {
@@ -389,6 +465,12 @@ func (q Query) validateExplore(s schema.Schema) error {
 	}
 	if q.Offset < 0 {
 		return fmt.Errorf("offset %d: want 0 or more", q.Offset)
+	}
+	if q.Cursor != nil && q.Offset > 0 {
+		return errors.New("cursor and offset: want one of them")
+	}
+	if (q.Cursor != nil || q.Reading) && !q.Sort.newestByTime() {
+		return errors.New("cursor and reading: want the newest-first time order")
 	}
 	if q.Top < 0 || q.Top > MaxLimit {
 		return fmt.Errorf("top %d: want 1 to %d", q.Top, MaxLimit)
@@ -419,6 +501,22 @@ func (q Query) validateExplore(s schema.Schema) error {
 		}
 		if !found {
 			return fmt.Errorf("order %s(%s) must be count or one of the aggregates", o.Op, o.Field)
+		}
+	}
+	return nil
+}
+
+// refuseOriginal refuses a log's line as emitted (schema.OriginalPath) as a
+// group, a sort or a metric's field: nearly every value is unique.
+func (q Query) refuseOriginal(s schema.Schema) error {
+	source := orSource(q.Source, s.Source)
+	paths := append(slices.Clone(q.GroupBy), q.Sort.Field)
+	for _, a := range q.Aggregates {
+		paths = append(paths, a.Field)
+	}
+	for _, p := range paths {
+		if schema.IsOriginal(source, p) {
+			return fmt.Errorf("%s (%s) can only be a column or a filter", schema.OriginalLabel, schema.OriginalPath)
 		}
 	}
 	return nil

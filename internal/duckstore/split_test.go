@@ -54,7 +54,7 @@ func exportMixed(t *testing.T, from, to string, del bool, files ...mixFile) {
 	}
 	var conds []string
 	for _, f := range files {
-		if err := e.exportParquet("SELECT "+columnList()+" FROM s.main.records WHERE "+f.cond, filepath.Join(to, ArchiveDir, f.name), kvMetadata(SchemaVersion)); err != nil {
+		if err := e.exportParquet(e.wc, "SELECT "+columnList()+" FROM s.main.records WHERE "+f.cond, filepath.Join(to, ArchiveDir, f.name), kvMetadata(SchemaVersion)); err != nil {
 			t.Fatal(err)
 		}
 		conds = append(conds, "("+f.cond+")")
@@ -102,7 +102,7 @@ type splitState struct {
 
 func readSplit(t *testing.T, dir string) splitState {
 	t.Helper()
-	files, err := listArchives(filepath.Join(dir, ArchiveDir))
+	files, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func noMixed(t *testing.T, st splitState) {
 		if strings.HasSuffix(n, " (superseded)") {
 			continue
 		}
-		if _, _, tag, _, _, _ := parseArchiveName(n); tag == "" {
+		if _, _, tag, _, _, _, _ := parseArchiveName(n); tag == "" {
 			t.Errorf("mixed file %s left", n)
 		}
 	}
@@ -394,7 +394,7 @@ func TestSplitResumesAfterCrash(t *testing.T) {
 	st := readSplit(t, dir)
 	mixed := 0
 	for _, n := range st.names {
-		if _, _, tag, _, _, _ := parseArchiveName(n); tag == "" {
+		if _, _, tag, _, _, _, _ := parseArchiveName(n); tag == "" {
 			mixed++
 		}
 	}
@@ -562,7 +562,7 @@ func TestSplitLowMemory(t *testing.T) {
 	// file's, as the earlier layout held them.
 	app, test := filepath.Join(dir, ArchiveDir, archiveName(d, d, tagApp, 1)), filepath.Join(dir, ArchiveDir, archiveName(d, d, tagTest, 1))
 	raw := rawEngine(t)
-	if err := raw.exportParquet(archiveSelect([]string{app, test}), filepath.Join(dir, ArchiveDir, mixName(d, d, 1)), kvMetadata(SchemaVersion)); err != nil {
+	if err := raw.exportParquet(raw.wc, archiveSelect([]string{app, test}), filepath.Join(dir, ArchiveDir, mixName(d, d, 1)), kvMetadata(SchemaVersion)); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{app, test} {

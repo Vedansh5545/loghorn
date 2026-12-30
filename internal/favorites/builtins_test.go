@@ -9,6 +9,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
@@ -181,6 +182,19 @@ func TestBuiltinShownPinsWithinLimit(t *testing.T) {
 		}
 		if n > schema.MaxColumns {
 			t.Errorf("%s shows %d pinned columns, limit %d: %s", b.ID, n, schema.MaxColumns, strings.Join(b.Query.Columns, ", "))
+		}
+	}
+}
+
+// TestBuiltinPinsDropWhenAbsent: a built-in's pin that not every record holds
+// must be left out when absent, or both names of a renamed attribute show.
+func TestBuiltinPinsDropWhenAbsent(t *testing.T) {
+	basic := map[string]bool{"timestamp": true, "name": true, "duration_ms": true, "severity": true, "message": true}
+	for _, b := range Builtins() {
+		for _, c := range b.Query.Columns {
+			if !basic[c] && !query.DroppedWhenAbsent(c) {
+				t.Errorf("%s pins %s: add it to query's droppedWhenAbsent", b.ID, c)
+			}
 		}
 	}
 }

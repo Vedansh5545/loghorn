@@ -2,7 +2,6 @@ package query
 
 import (
 	"encoding/json"
-	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -85,20 +84,6 @@ func TestFocusJSONIgnoresLegacyKeys(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"run":1,"at":null}`), &f); err != nil || f.Constraints != nil {
 		t.Errorf("odd legacy values = %+v, %v", f, err)
 	}
-	for _, v := range []url.Values{
-		{"run": {"this"}},
-		{"run": {"all"}, "at": {"yesterday"}},
-		{"run": {"this"}, "service": {"shop"}}, // service alone is the app alias
-		{"host": {"laptop"}, "commit": {"abc"}},
-	} {
-		if f, err := FocusFromValues(v); f != nil || err != nil {
-			t.Errorf("FocusFromValues(%v) = %+v, %v; want nil, nil", v, f, err)
-		}
-	}
-	f2, err := FocusFromValues(url.Values{"run": {"this"}, "at": {"x"}, "host": {"laptop"}, "service": {"shop-api"}, "commit": {"abc"}, "branch": {"main"}})
-	if err != nil || f2 == nil || !reflect.DeepEqual(*f2, want) {
-		t.Errorf("FocusFromValues with a branch = %+v, %v; want %+v", f2, err, want)
-	}
 	for _, k := range []string{"run", "at", "host", "service", "commit"} {
 		found := false
 		for _, l := range LegacyFocusKeys {
@@ -138,35 +123,11 @@ func TestFocusValidate(t *testing.T) {
 	}
 }
 
-func TestFocusValuesAndFlag(t *testing.T) {
-	v, _ := url.ParseQuery("repo=https://x/shop.git&branch=")
-	f, err := FocusFromValues(v)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := Focus{Constraints: map[Facet]*string{FacetRepo: sp("https://x/shop.git"), FacetBranch: nil}}
-	if f == nil || !reflect.DeepEqual(*f, want) {
-		t.Errorf("FocusFromValues = %+v; want %+v", f, want)
-	}
-	if f, err := FocusFromValues(url.Values{"app": {"shop"}, "q": {"{}"}}); f != nil || err != nil {
-		t.Errorf("no focus parameters = %+v, %v; want nil, nil", f, err)
-	}
-	// service alone is still the legacy app alias.
-	if f, err := FocusFromValues(url.Values{"service": {"shop"}}); f != nil || err != nil {
-		t.Errorf("service alone = %+v, %v; want nil, nil", f, err)
-	}
-	if f, _ := FocusFromValues(url.Values{"service": {"shop-api"}, "branch": {"main"}}); f == nil || len(f.Constraints) != 1 {
-		t.Errorf("service with a branch = %+v; want the branch only", f)
-	}
-
+func TestFocusFlagAndKey(t *testing.T) {
 	flag, err := ParseFocusFlag("env=local/dev,repo=git@github.com:me/shop.git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	v, _ = url.ParseQuery("env=local/dev&repo=git@github.com:me/shop.git")
-	fv, _ := FocusFromValues(v)
-	if !reflect.DeepEqual(flag, *fv) {
-		t.Errorf("flag = %+v; values = %+v", flag, *fv)
+	want := Focus{Constraints: map[Facet]*string{FacetEnv: sp("local/dev"), FacetRepo: sp("git@github.com:me/shop.git")}}
+	if err != nil || !reflect.DeepEqual(flag, want) {
+		t.Errorf("flag = %+v, %v; want %+v", flag, err, want)
 	}
 	if _, err := ParseFocusFlag("bogus=1"); err == nil {
 		t.Error("bogus facet parsed")
@@ -180,13 +141,6 @@ func TestFocusValuesAndFlag(t *testing.T) {
 	}
 
 	full := Focus{Constraints: map[Facet]*string{FacetRepo: sp("r"), FacetBranch: nil, FacetEnv: sp("dev")}}
-	back, err := FocusFromValues(full.Values())
-	if err != nil || !reflect.DeepEqual(*back, full) {
-		t.Errorf("Values round trip = %+v, %v; want %+v", back, err, full)
-	}
-	if got := (Focus{}).Values(); len(got) != 0 {
-		t.Errorf("zero Values = %v; want none", got)
-	}
 	if got, want := full.String(), "env=dev repo=r branch=(none)"; got != want {
 		t.Errorf("String = %q; want %q", got, want)
 	}

@@ -32,7 +32,7 @@ func TestArchiveNameRoundTrip(t *testing.T) {
 				t.Errorf("archiveName = %q, want %q", got, c.name)
 			}
 		}
-		first, last, tag, legacy, gen, ok := parseArchiveName(c.name)
+		first, last, tag, legacy, gen, _, ok := parseArchiveName(c.name)
 		if !ok || first != c.first || last != c.last || tag != c.tag || legacy != c.legacyProducer || gen != c.gen {
 			t.Errorf("parseArchiveName(%q) = %d %d %q %v %d %v", c.name, first, last, tag, legacy, gen, ok)
 		}
@@ -46,7 +46,7 @@ func TestArchiveNameRoundTrip(t *testing.T) {
 		"records-2025-11-23_2025-11-22.g4.parquet",
 		"records-2025-11-23_2025-11-29.parquet", "records-x.g1.parquet", "other.parquet", "commit-4.json",
 	} {
-		if _, _, _, _, _, ok := parseArchiveName(bad); ok {
+		if _, _, _, _, _, _, ok := parseArchiveName(bad); ok {
 			t.Errorf("parseArchiveName(%q) accepted", bad)
 		}
 	}
@@ -115,7 +115,7 @@ func crashCommit(t *testing.T, stop int, run func(e *Engine) error) {
 	}
 	gens := map[string]bool{}
 	for _, name := range dayFiles(t, dir, archDay-1) {
-		_, _, _, _, g, ok := parseArchiveName(name)
+		_, _, _, _, g, _, ok := parseArchiveName(name)
 		if !ok {
 			t.Errorf("stray file %s", name)
 		}
@@ -394,5 +394,46 @@ func TestCommitRefusesUntagged(t *testing.T) {
 	}
 	if hotCount(t, e) != 3 {
 		t.Errorf("hot rows %d, want 3", hotCount(t, e))
+	}
+}
+
+func TestImportArchiveNameRoundTrip(t *testing.T) {
+	name := importArchiveName(archDay, tagTest, 7)
+	if want := "records-2025-11-23.test.i7.parquet"; name != want {
+		t.Errorf("importArchiveName = %q, want %q", name, want)
+	}
+	first, last, tag, legacy, gen, imported, ok := parseArchiveName(name)
+	if !ok || first != archDay || last != archDay || tag != tagTest || legacy || gen != 7 || !imported {
+		t.Errorf("parseArchiveName(%q) = %d %d %q %v %d %v %v", name, first, last, tag, legacy, gen, imported, ok)
+	}
+	if _, _, _, _, _, imported, _ := parseArchiveName(archiveName(archDay, archDay, tagTest, 7)); imported {
+		t.Error("a .g name reads as imported")
+	}
+	for _, bad := range []string{
+		"records-2025-11-23_2025-11-24.test.i7.parquet", "records-2025-11-23.i7.parquet",
+		"records-2025-11-23.app.i0.parquet", "records-2025-11-23.app.i07.parquet",
+		"records-2025-11-23.0123456789ab.i7.parquet",
+	} {
+		if _, _, _, _, _, _, ok := parseArchiveName(bad); ok {
+			t.Errorf("parseArchiveName(%q) accepted", bad)
+		}
+	}
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	if err := os.MkdirAll(e.archiveDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.archiveDir(), name), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.wmu.Lock()
+	defer e.wmu.Unlock()
+	if g := e.nextGen(); g != 8 {
+		t.Errorf("nextGen = %d, want 8", g)
+	}
+	// Only a publish writes an import file.
+	_, err := e.writeCommit([]newFile{{name: importArchiveName(archDay, tagApp, 9), src: "SELECT 1"}}, &commitMeta{})
+	if err == nil || !strings.Contains(err.Error(), "bad file name") {
+		t.Errorf("writeCommit of an import name: %v, want it refused", err)
 	}
 }

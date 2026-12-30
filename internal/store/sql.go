@@ -53,14 +53,58 @@ type SQLOptions struct {
 	BaseBranch string
 }
 
-// SQL runs a read-only query over the table model of query.SQLHeader, in
+// SQL runs a read-only query over the table model of 'loghorn help query sql', in
 // opt's mode:
 // logs and spans, built from the stored records and the schema inferred now,
 // and loghorn.favorites, one row per favorite of favs (of logs or spans). Anything but one
 // query over those tables is refused. At most max rows are read: the row cap
 // is part of the query, and a query it cannot wrap is refused.
 func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite, opt SQLOptions) (SQLResult, error) {
-	q = strings.TrimRight(q, "; \t\r\n\f\v")
+	q = trimSQL(q)
+	var res SQLResult
+	columns := 0 // of a result that ran out of memory
+	err := s.withSQLModel(ctx, q, favs, opt, func(ctx context.Context) error {
+		done := false
+		err := s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
+			if err := duckstore.CheckReadOnly(ctx, conn, q); err != nil {
+				return err
+			}
+			// DuckDB builds the whole answer before the first row is read,
+			// so the row cap goes into the query. Text the wrapper cannot
+			// hold (such as a comment after a ;) is refused, never run
+			// without the cap.
+			if duckstore.CheckReadOnly(ctx, conn, capped(q, max)) != nil {
+				return errTrailingText
+			}
+			var err error
+			res, done, err = runTopN(ctx, conn, q, max)
+			return err
+		})
+		if done || err != nil {
+			return err
+		}
+		// A transaction of its own: a failed step has ended the first.
+		err = s.e.ReadOnly(ctx, func(conn *sql.Conn) (err error) {
+			res, err = runCapped(ctx, conn, q, max)
+			return err
+		})
+		if outOfMemory(err) {
+			columns = s.countColumns(ctx, q)
+		}
+		return err
+	})
+	return res, memoryHint(err, q, columns)
+}
+
+// trimSQL drops the semicolons and space a query may end with.
+func trimSQL(q string) string { return strings.TrimRight(q, "; \t\r\n\f\v") }
+
+// withSQLModel builds SQL's table model (favs, opt's mode), takes the
+// store's read lock and calls fn while the model is in place; fn opens its
+// own read-only transactions (s.e.ReadOnly) and must run q, already trimmed
+// by trimSQL, only after duckstore.CheckReadOnly has passed it. A ctx with
+// no deadline gets SQLTimeout. fn's error comes back with dottedHint's hint.
+func (s *Store) withSQLModel(ctx context.Context, q string, favs []SQLFavorite, opt SQLOptions, fn func(ctx context.Context) error) error {
 	// A favorite whose text no literal can hold is left out before its
 	// paths can reach the tables' DDL. One of a source no table holds (the
 	// retired runs source) is left out without a word: it stays saved.
@@ -77,7 +121,7 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite, 
 	}
 	tables, err := s.modelTables(valid)
 	if err != nil {
-		return SQLResult{}, err
+		return err
 	}
 	fields := map[string][]schema.Field{}
 	for _, t := range tables {
@@ -115,39 +159,101 @@ func (s *Store) SQL(ctx context.Context, q string, max int, favs []SQLFavorite, 
 	}
 	core, views := duckstore.ModelDDL(model)
 	defer s.read()()
-	var res SQLResult
-	columns := 0 // of a result that ran out of memory
-	err = s.e.WithModel(ctx, core, views, func() error {
-		done := false
-		err := s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
+	err = s.e.WithModel(ctx, core, views, func() error { return fn(ctx) })
+	return dottedHint(err, q, tables)
+}
+
+// wrapSQL is q inside a wrapper (prefix, q, suffix) that CheckReadOnly
+// passes, else errTrailingText: text the wrapper cannot hold (such as a
+// comment after a ;) is refused, never run without the wrapper.
+func wrapSQL(ctx context.Context, conn *sql.Conn, prefix, q, suffix string) (string, error) {
+	run := prefix + "\n" + q + "\n" + suffix
+	if duckstore.CheckReadOnly(ctx, conn, run) != nil {
+		return "", errTrailingText
+	}
+	return run, nil
+}
+
+// ErrNoTraceID is SQLTraceIDs' answer to a query with no trace_id column.
+var ErrNoTraceID = errors.New("the query must return a trace_id column: it picks the traces, and loghorn reads each one whole")
+
+// SQLTraceIDs runs q over SQL's table model (same checks, same refusals)
+// and returns the distinct, normalized trace IDs of its trace_id column
+// (found case-insensitively; else ErrNoTraceID), NULL, empty and all-zero
+// dropped, at most max+1 of them in no set order, so a caller can tell a set
+// over max. matched is how many distinct IDs q returns in all.
+// The caller passes max (trace.AggCap): package store can't import
+// internal/trace, a cycle through trace's in-package tests.
+func (s *Store) SQLTraceIDs(ctx context.Context, q string, favs []SQLFavorite, opt SQLOptions, max int) (ids []string, matched int, err error) {
+	q = trimSQL(q)
+	err = s.withSQLModel(ctx, q, favs, opt, func(ctx context.Context) error {
+		return s.e.ReadOnly(ctx, func(conn *sql.Conn) error {
 			if err := duckstore.CheckReadOnly(ctx, conn, q); err != nil {
 				return err
 			}
-			// DuckDB builds the whole answer before the first row is read,
-			// so the row cap goes into the query. Text the wrapper cannot
-			// hold (such as a comment after a ;) is refused, never run
-			// without the cap.
-			if duckstore.CheckReadOnly(ctx, conn, capped(q, max)) != nil {
-				return errTrailingText
+			probe, err := wrapSQL(ctx, conn, "SELECT * FROM (", q, ") LIMIT 0")
+			if err != nil {
+				return err
 			}
-			var err error
-			res, done, err = runTopN(ctx, conn, q, max)
-			return err
+			rows, err := conn.QueryContext(ctx, probe)
+			if err != nil {
+				return unwrapLines(err)
+			}
+			cols, err := rows.Columns()
+			rows.Close()
+			if err != nil {
+				return err
+			}
+			col := ""
+			for _, c := range cols {
+				if strings.EqualFold(c, "trace_id") {
+					col = c
+					break
+				}
+			}
+			if col == "" {
+				return ErrNoTraceID
+			}
+			// Normalize and drop empty IDs in SQL, before the LIMIT: filtered in Go
+			// afterwards, max+1 rows could shrink to max and hide a set over max.
+			qc := `"` + strings.ReplaceAll(col, `"`, `""`) + `"`
+			run, err := wrapSQL(ctx, conn,
+				"SELECT trace_id, count(*) OVER () FROM (SELECT DISTINCT lower(trim(CAST("+qc+" AS VARCHAR))) AS trace_id FROM (",
+				q, ")) WHERE NOT regexp_full_match(trace_id, '0*') LIMIT "+strconv.Itoa(max+1))
+			if err != nil {
+				return err
+			}
+			rows, err = conn.QueryContext(ctx, run)
+			if err != nil {
+				return unwrapLines(err)
+			}
+			defer rows.Close()
+			seen := map[string]bool{}
+			read := 0
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id, &matched); err != nil {
+					return err
+				}
+				read++
+				if n := record.NormalizeTraceID(id); n != "" && !seen[n] {
+					seen[n] = true
+					ids = append(ids, n)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return unwrapLines(err)
+			}
+			if read <= max {
+				matched = len(ids) // every row read: the count after normalizing
+			}
+			return nil
 		})
-		if done || err != nil {
-			return err
-		}
-		// A transaction of its own: a failed step has ended the first.
-		err = s.e.ReadOnly(ctx, func(conn *sql.Conn) (err error) {
-			res, err = runCapped(ctx, conn, q, max)
-			return err
-		})
-		if outOfMemory(err) {
-			columns = s.countColumns(ctx, q)
-		}
-		return err
 	})
-	return res, memoryHint(dottedHint(err, q, tables), q, columns)
+	if err != nil {
+		return nil, 0, err
+	}
+	return ids, matched, nil
 }
 
 // countColumns is how many columns q's result has, without running q, or 0
@@ -217,7 +323,18 @@ func runTopN(ctx context.Context, conn *sql.Conn, q string, max int) (res SQLRes
 	if !ok {
 		return SQLResult{}, false, ctx.Err()
 	}
-	ids, err := queryIDs(ctx, conn, top.IDs)
+	// The guard passed q, not the text Rows makes of it by the parser's
+	// positions, so that is checked too, with no ids: integers can't change
+	// how the rest reads, and parsing 100,000 of them is slow.
+	rows := top.Rows(nil)
+	err = duckstore.CheckReadOnly(ctx, conn, rows)
+	if err == nil {
+		err = duckstore.CheckReadOnly(ctx, conn, capped(rows, max))
+	}
+	var ids []int64
+	if err == nil {
+		ids, err = queryIDs(ctx, conn, top.IDs)
+	}
 	if err == nil {
 		res, err = runCapped(ctx, conn, top.Rows(ids), max)
 	}
@@ -340,7 +457,7 @@ func favoriteTextOK(f SQLFavorite) bool {
 		}
 	}
 	for _, t := range texts {
-		if !duckstore.FavoriteText(t) {
+		if !duckstore.SQLText(t) {
 			return false
 		}
 	}
@@ -409,15 +526,64 @@ func keepReadOnly(ctx context.Context, db *sql.DB, bodies map[string]string, war
 
 // StoredSpansSQL is the SQL a stored GitHub import asks /api/sql (in test
 // mode) to learn which of ids, span IDs of spans that started in [from, to),
-// are stored. It reads span_id and the time column only, and the time bound
-// prunes archives (TestDedupQueryPrunesArchives).
+// are stored. Job span IDs can be worked out from the job's number, so a file
+// or a job's log could name one: a span an artifact holds doesn't count, nor
+// one that came as a log line or from a folder (HoldsRunSQL). That read of
+// attributes comes after the materialized rows, so it parses only those whose
+// ID matched; the time bound prunes archives (TestDedupQueryPrunesArchives).
 func StoredSpansSQL(ids []string, from, to time.Time) string {
 	quoted := make([]string, len(ids))
 	for i, id := range ids {
 		quoted[i] = "'" + strings.ReplaceAll(id, "'", "''") + "'"
 	}
 	const ts = "2006-01-02 15:04:05.999999-07:00"
-	return "SELECT span_id FROM spans\nWHERE span_id IN (" + strings.Join(quoted, ", ") + ")\n" +
+	return "WITH found AS MATERIALIZED (\nSELECT span_id, attributes FROM spans\nWHERE span_id IN (" + strings.Join(quoted, ", ") + ")\n" +
 		"  AND time >= TIMESTAMPTZ '" + from.UTC().Format(ts) + "'\n" +
-		"  AND time <  TIMESTAMPTZ '" + to.UTC().Format(ts) + "'"
+		"  AND time <  TIMESTAMPTZ '" + to.UTC().Format(ts) + "')\n" +
+		"SELECT span_id FROM found WHERE json_exists(attributes, '/" + duckstore.ArtifactResourceKey + "') IS NOT TRUE\n" +
+		"  AND NOT " + duckstore.HoldsRunSQL
+}
+
+// StoredImportsSQL is the SQL an import asks /api/sql to learn what the import
+// records say is stored, as distinct rows of a kind and an id: "started" and
+// "finished" with an artifact's ID ("empty" for one finished with no telemetry
+// in it, whose record is a DEBUG one), and a loghorn.run.id a finished import
+// stored: "run" from an artifact, "local" from a folder or file. Those rows
+// also have the seq of the import's start record (first; the start of the day
+// when that has expired) and of its finish record (last): what it stored lies
+// between them (HeldRunsSQL). A row that holds a job's ID, whatever its value, is a job's log line that claims to be
+// an import record, and doesn't count.
+const StoredImportsSQL = `WITH found AS MATERIALIZED (
+SELECT seq, "service.instance.id" AS import, attributes, severity FROM logs WHERE "otel.scope.name" = '` + duckstore.ImportScope + `'),
+marks AS MATERIALIZED (
+SELECT attributes ->> '/event.name' AS event, attributes ->> '/` + duckstore.ArtifactResourceKey + `' AS artifact,
+  attributes -> '/` + duckstore.ImportRunIDs + `' AS runs, severity, seq, import
+FROM found
+WHERE NOT ` + duckstore.HoldsJobSQL + `),
+starts AS MATERIALIZED (
+SELECT import, min(seq) AS first FROM marks WHERE event = '` + duckstore.ImportStarted + `' GROUP BY import)
+SELECT DISTINCT kind, id, first, last FROM (
+SELECT 'started' AS kind, artifact AS id, 0 AS first, 0 AS last FROM marks WHERE event = '` + duckstore.ImportStarted + `'
+UNION ALL
+SELECT CASE WHEN severity = 'DEBUG' THEN 'empty' ELSE 'finished' END, artifact, 0, 0 FROM marks WHERE event = '` + duckstore.ImportFinished + `'
+UNION ALL
+SELECT CASE WHEN artifact IS NULL THEN 'local' ELSE 'run' END, unnest(json_extract_string(runs, '$[*]')), coalesce(starts.first, (seq >> 32) << 32), seq
+FROM marks LEFT JOIN starts USING (import) WHERE event = '` + duckstore.ImportFinished + `' AND json_type(runs) = 'ARRAY')
+WHERE id IS NOT NULL`
+
+// HeldRunsSQL is the SQL an import asks /api/sql, in one mode, to learn which
+// loghorn.run.ids that mode holds records of among ids, the first and last seq
+// of earlier imports (StoredImportsSQL). An import's finish record is app data
+// though serve may have stored its records as test data, or some of them.
+func HeldRunsSQL(ids [][2]int64) string {
+	cond := make([]string, len(ids))
+	for i, r := range ids {
+		cond[i] = fmt.Sprintf("seq BETWEEN %d AND %d", r[0], r[1])
+	}
+	in := "(" + strings.Join(cond, " OR ") + ")"
+	return `SELECT DISTINCT coalesce(attributes ->> '/otel.resource.` + record.RunIDField + `', attributes ->> '/` + record.RunIDField + `') AS id FROM (
+SELECT attributes FROM logs WHERE ` + in + ` AND "otel.scope.name" IS DISTINCT FROM '` + duckstore.ImportScope + `'
+UNION ALL
+SELECT attributes FROM spans WHERE ` + in + `)
+WHERE id IS NOT NULL`
 }

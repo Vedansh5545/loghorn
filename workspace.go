@@ -16,6 +16,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/identity"
 	"github.com/jimbeveridge/loghorn/internal/otlp"
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
@@ -46,6 +47,13 @@ type located struct {
 	Candidates []json.RawMessage `json:"candidates"`
 	URL        string            `json:"url"`
 }
+
+// pageLink is the host-less page URL path (internal/pageurl's, or located's)
+// on web, a serve's web address.
+func pageLink(web, path string) string { return strings.TrimSuffix(web, "/") + path }
+
+// testsLink is the page in test mode on web.
+func testsLink(web string) string { return pageLink(web, pageurl.New("", true).String()) }
 
 // locateTimeout bounds a locate request.
 const locateTimeout = 10 * time.Second

@@ -117,6 +117,8 @@
 .tab-sym { margin-left: 0.35em; opacity: 0.8; font-size: 1.15em; line-height: 1; }
 .tab-svg { width: 14px; height: 14px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
 .cut-note { padding: 10px 0 4px; } /* under the last row: rows that Top or Rows left out */
+.start-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding: 4px 0 6px; } /* above logs that read downward, while earlier ones are left out */
+.end-line { display: flex; align-items: center; gap: 8px; padding: 6px 0 4px; } /* under the last row of logs that read downward */
 .more { display: flex; align-items: center; gap: 8px; padding: 10px 0 4px; }
 .more button { padding: 4px 14px; }
 .bad-input { border-color: var(--err-fg) !important; outline-color: var(--err-fg); }
@@ -162,15 +164,9 @@ select, input, button { font: inherit; color: var(--fg); background: var(--input
 button { cursor: pointer; }
 button:hover { border-color: var(--accent); }
 .banner { margin: 8px 0; padding: 8px 10px; border-radius: 4px; color: var(--err-fg); background: var(--err-bg); white-space: pre-wrap; overflow-wrap: anywhere; }
-.focus-banner { margin: 8px 0; padding: 6px 10px; border-radius: 4px; color: var(--bad-fg); background: var(--bad-bg); font-size: 12.5px; }
-.focus-banner code { font-size: 12px; word-break: break-all; }
-/* Text, the recipe folded away, and the dismiss link at the right. */
-.focus-banner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
-.fb-how { flex: 1 1 auto; }
-.fb-how summary { cursor: pointer; }
-.fb-how[open] { flex-basis: 100%; order: 3; }
-.fb-hide { margin-left: auto; font-size: 12px; }
 .empty { color: var(--fg); font-weight: bold; padding: 24px 0; }
+/* Only the app name is bold in the empty result's note, when it has one. */
+#no-records:has(strong) { font-weight: normal; }
 main { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12.5px; }
 th { position: relative; text-align: left; vertical-align: bottom; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); padding: 6px 10px 4px 0; font-family: system-ui, sans-serif; }
@@ -179,7 +175,11 @@ th { position: relative; text-align: left; vertical-align: bottom; font-weight: 
 table.fixed { table-layout: fixed; }
 table.fixed th { overflow: hidden; }
 table.fixed .th-label { overflow-wrap: anywhere; }
-table.fixed tr.row td { overflow: hidden; text-overflow: ellipsis; }.col-sort { flex: none; display: inline-flex; flex-direction: column; }
+/* Cells crop in every layout, though it shows only under .fixed. Don't write
+   this as `table.fixed tr.row td`: applyWidths adds .fixed with every row in
+   place, and restyling each cell then cost the square of the row count. */
+tr.row td { overflow: hidden; text-overflow: ellipsis; }
+.col-sort { flex: none; display: inline-flex; flex-direction: column; }
 .sort-btn { padding: 0 2px; border: none; background: transparent; color: var(--muted); opacity: 0.35; font-size: 8px; line-height: 1; }
 .sort-btn:hover, .sort-btn:focus-visible { opacity: 1; background: var(--row-hover); }
 .sort-btn.on { opacity: 1; color: var(--accent); }
@@ -192,6 +192,8 @@ tbody tr.row { cursor: pointer; }
 tbody tr.row:hover { background: var(--row-hover); }
 tbody tr.row.open { background: var(--panel); }
 td.num { text-align: right; }
+.share { font-size: 12px; font-variant-numeric: tabular-nums; }
+.share > span { display: inline-block; min-width: 7ch; }
 .inherited { font-style: italic; color: var(--muted); }
 .bad { color: var(--bad-fg); background: var(--bad-bg); border-radius: 3px; padding: 0 3px; }
 .sev { display: inline-block; min-width: 4.5em; text-align: center; padding: 0 6px; border-radius: 9px; color: #fff; font-size: 11px; line-height: 17px; }
@@ -215,7 +217,7 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .ctx-msg { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ctx-detail { margin: 2px 0 6px 16px; }
 .ctx-more { display: block; margin: 2px 0; font-size: 11px; padding: 0 8px; color: var(--muted); }
-/* The header: the title and the focus path (app › environment › worktree,
+/* The header: the title and the focus path (mode › app › environment,
    boxed as one group), then the result's counts and its actions, the
    favorite heart last. The results part wraps under the path when the window is narrow. */
 .top { align-items: center; flex-wrap: wrap; column-gap: 16px; }
@@ -236,9 +238,6 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
    canvas, or under All apps) room for its longest fixed option, All
    environments. */
 .ctx-path #env { flex: none; width: 19ch; max-width: none; }
-/* The worktree box, likewise: fullTitle's measure of the chosen worktree
-   (capped by the path's max-width), else room for "All worktrees". */
-.ctx-path #worktree { flex: none; width: 15ch; }
 #env-filter { flex: none; width: 10ch; margin-left: 2px; padding: 1px 4px; font-size: 12px; }
 @media (max-width: 1100px) { .ctx-path select { max-width: 16ch; } }
 .summary { flex: 1 1 auto; min-width: 0; font-size: 13.5px; }
@@ -285,6 +284,12 @@ tr.detail td { background: var(--panel); white-space: normal; padding: 8px 12px;
 .field-opt:hover, .field-opt.active { background: color-mix(in srgb, var(--accent) 14%, var(--bg)); }
 .fo-path { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono); font-size: 12.5px; }
 .fo-type { flex: none; color: var(--muted); font-size: 11.5px; }
+.field-sep { border-top: 1px solid var(--line); margin: 3px 0; }
+.field-more { padding: 1px 8px; color: var(--muted); font-size: 11.5px; }
+#branch { min-width: 0; padding-right: 20px; font-family: var(--mono); font-size: 12.5px; text-overflow: ellipsis; }
+/* the box opens a menu: the selects' arrow, drawn over it; clicks go through */
+#sb-branch .sb-body { position: relative; }
+#sb-branch .sb-body::after { content: "▼"; content: "▼" / ""; position: absolute; right: 1px; top: 1px; bottom: 1px; display: flex; align-items: center; padding: 0 6px 0 4px; color: var(--muted); font-size: 10px; pointer-events: none; }
 .inline-error { color: var(--err-fg); }
 .link { border: none; background: transparent; color: var(--accent); padding: 3px 4px; }
 .panel-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
@@ -365,9 +370,10 @@ button.apply.flash { animation: submit-flash 0.35s ease-out; }
 .triple .t-value > input, .triple .t-value > select { flex: 1 1 80px; min-width: 0; }
 .triple .t-op[hidden] + .t-value { grid-column: 1 / 4; }
 .triple .t-error { grid-column: 1 / 4; overflow-wrap: anywhere; }
-.triple .t-or { grid-column: 1 / 4; justify-self: start; padding: 0 2px; font-size: 12px; }
-.triple.t-alt { margin-left: 18px; }
-.triple .t-or-label { grid-column: 1 / 4; color: var(--muted); font-size: 11.5px; font-style: italic; }
+/* An alternative (tripleRow): "or", the filter as text, its × */
+.triple.t-alt { margin-left: 18px; align-items: baseline; }
+.triple .t-or-label { grid-column: 1; color: var(--muted); font-size: 11.5px; font-style: italic; }
+.triple .t-alt-text { grid-column: 2; min-width: 0; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .triple .t-field-fixed { grid-column: 1 / 4; padding: 2px 6px; font-family: var(--mono); font-size: 12.5px; color: var(--fg); background: color-mix(in srgb, var(--accent) 14%, var(--input-bg)); border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 3px; }
 
 #graph { padding: 8px 0; }
@@ -477,11 +483,14 @@ td .muted { color: var(--muted); }
 .col-menu > .menu-title { color: var(--fg); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 3px; padding: 4px 6px; margin-bottom: 2px; }
 .menu-row { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); align-items: center; gap: 6px; color: var(--muted); padding: 1px 4px; }
 .menu-row select, .menu-row input { min-width: 0; }
-.menu-icons { display: flex; align-items: center; gap: 2px; padding: 2px 0 4px; }
+.menu-icons { position: relative; display: flex; align-items: center; gap: 2px; padding: 2px 0 4px; }
 .menu-icons-gap { width: 10px; }
 .menu-icon { display: inline-flex; padding: 4px 6px; border-color: transparent; background: transparent; color: var(--fg); }
 .menu-icon:hover:not(:disabled) { background: var(--row-hover); color: var(--accent); }
-.menu-icon:disabled { color: var(--muted); opacity: 0.4; cursor: default; }
+.menu-icon:disabled { color: color-mix(in srgb, var(--muted) 40%, transparent); opacity: 1; cursor: default; }
+/* The icon's hint, under the row and placed by the row, so it stays inside the menu. */
+.menu-icon:hover::after, .menu-icon:focus-visible::after { content: attr(data-tip); position: absolute; left: 0; top: 100%; z-index: 1; max-width: 100%; box-sizing: border-box; padding: 3px 8px; border-radius: 4px; background: var(--fg); color: var(--bg); font: 12px/1.4 system-ui, sans-serif; white-space: normal; pointer-events: none; }
+.menu-icons:hover .menu-icon:focus-visible:not(:hover)::after { content: none; }
 .menu-icon.glyph { width: 27px; justify-content: center; padding: 3px 0; font-size: 14px; line-height: 17px; }
 .menu-item { text-align: left; border-color: transparent; background: transparent; padding: 3px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-item:hover:not(:disabled) { background: var(--row-hover); }
@@ -549,6 +558,7 @@ td .muted { color: var(--muted); }
 /* ---- trace waterfall ---- */
 .trace-link { color: var(--accent); text-decoration: none; }
 .trace-link:hover { text-decoration: underline; }
+.trace-link .muted { color: inherit; }
 .trace { padding: 8px 0 16px; }
 .trace-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .trace-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; min-width: 0; }
@@ -712,3 +722,65 @@ th.adaptive .th-menu { font-style: italic; font-weight: 400; }
 .copy-link-menu .link { text-align: left; padding: 4px 8px; white-space: nowrap; }
 .copy-link-menu .link:disabled { color: var(--muted); }
 .trace-empty { margin: 16px 8px; color: var(--muted); }
+
+/* The Live view's list (livelist.js). Nothing in it is laid out by its content:
+   rows are 22px high (ROW_H in livelayout.js) and columns have set widths, so a
+   new line never moves another. The list keeps its own place, hence no scroll
+   anchoring. Cells clip rather than hide: a drag in a hidden overflow would
+   scroll the cell, which then keeps that offset for its next line. */
+.ll { height: 100%; overflow: auto; overflow-anchor: none; overscroll-behavior: none; contain: strict; font: 12px/22px var(--mono); }
+.ll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ll-head { position: sticky; top: 0; z-index: 1; display: flex; box-sizing: border-box; height: 22px; min-width: 100%; background: var(--bg); box-shadow: inset 0 -1px 0 var(--line); color: var(--muted); font-weight: 600; user-select: none; }
+.ll-th { flex: none; box-sizing: border-box; height: 22px; padding: 0 8px; overflow: clip; white-space: pre; }
+.ll-body { position: relative; min-width: 100%; contain: strict; }
+.ll-rows { position: sticky; top: 22px; height: 0; }
+.ll-row { position: absolute; top: 0; left: 0; right: 0; display: flex; box-sizing: border-box; height: 22px; contain: strict; white-space: pre; overflow: hidden; cursor: pointer; }
+.ll-row:hover { background: var(--row-hover); }
+.ll-cell { flex: none; box-sizing: border-box; height: 22px; padding: 0 8px; overflow: clip; text-overflow: clip; }
+.ll-note { flex: 1; min-width: 0; height: 22px; padding: 0 8px; overflow: clip; }
+.ll-row.ll-notice { cursor: default; color: var(--muted); background: var(--panel); font-style: italic; }
+.ll-row.ll-hit { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.ll-row.ll-current { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+/* A severity cell: the pill's classes, as coloured text. */
+.ll-cell.sev-debug { color: var(--sev-debug); background: none; }
+.ll-cell.sev-info { color: var(--sev-info); background: none; }
+.ll-cell.sev-notice { color: var(--sev-notice); background: none; }
+.ll-cell.sev-warning { color: var(--sev-warning); background: none; }
+.ll-cell.sev-error { color: var(--sev-error); background: none; }
+.ll-cell.ll-bad { color: var(--bad-fg); background: var(--bad-bg); }
+.ll-th { position: relative; cursor: pointer; }
+/* The last column takes the room left over; its own width is still set. */
+.ll-th:last-child, .ll-cell:last-child { flex: 1 0 auto; }
+.ll-th:hover, .ll-th:focus-visible { color: var(--fg); outline: none; }
+
+/* The Live view around its list: the lines and the status line above the bar,
+   the opened line below it. */
+.live { display: flex; flex-direction: column; min-width: 0; }
+.live-main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.live-list { flex: 1; min-height: 0; }
+.live-status { flex: none; display: flex; align-items: center; gap: 12px; height: 28px; border-top: 1px solid var(--line); font-size: 12.5px; white-space: pre; overflow: hidden; }
+.live-state { font-weight: 700; color: var(--sev-info); }
+.live[data-state="paused"] .live-state, .live[data-state="reconnecting"] .live-state { color: var(--sev-warning); }
+.live[data-state="stopped"] .live-state { color: var(--sev-error); }
+.live-info { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-variant-numeric: tabular-nums; }
+.live-status button { flex: none; padding: 1px 8px; }
+#live-resume { margin-left: auto; }
+.live-empty { position: absolute; top: 34px; left: 8px; margin: 0; pointer-events: none; }
+.live-tools { display: inline-flex; align-items: center; gap: 6px; }
+.live-mode { display: inline-flex; }
+.live-count { min-width: 11em; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.live-pause { min-width: 7em; }
+.live-pane { min-width: 0; }
+.live-pane-head { display: flex; justify-content: flex-end; gap: 8px; padding: 2px 0; font-size: 12.5px; }
+.live-pane-body { min-width: 0; }
+.live-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-bottom: 6px; font-size: 12px; }
+.live-field { padding: 0 6px; font: 12px/18px var(--mono); overflow-wrap: anywhere; }
+.live-field:disabled { color: var(--muted); cursor: default; }
+@media (max-width: 800px) { .live-main { height: 75vh !important; } }
+@media (min-width: 801px) {
+  .live { flex: 1; min-height: 0; }
+  .live:not(.open) .live-main { flex: 1; height: auto !important; }
+  .live.open .live-main { flex: none; }
+  .live-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .live-pane-body { flex: 1; min-height: 0; overflow: auto; padding-bottom: 8px; }
+}

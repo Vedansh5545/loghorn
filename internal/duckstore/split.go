@@ -36,7 +36,7 @@ const (
 // file holds testSplitKey, or a mixed archive is current (not superseded).
 // It changes nothing but what listArchives does (crash recovery).
 func (e *Engine) splitPending(dir string) (bool, error) {
-	files, err := listArchives(filepath.Join(dir, ArchiveDir))
+	files, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		return false, err
 	}

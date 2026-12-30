@@ -133,7 +133,7 @@ func TestHomebrewFormula(t *testing.T) {
 	}
 	const base = "https://github.com/jimbeveridge/loghorn/releases/download/v1.2.3/loghorn_"
 	for _, want := range []string{
-		`version "1.2.3"`, base + "darwin_arm64.tar.gz", base + "darwin_amd64.tar.gz",
+		`loghorn service install`, base + "darwin_arm64.tar.gz", base + "darwin_amd64.tar.gz",
 		base + "linux_arm64.tar.gz", base + "linux_amd64.tar.gz",
 	} {
 		if !strings.Contains(out, want) {

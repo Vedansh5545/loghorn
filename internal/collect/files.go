@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/otlp"
+	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -63,6 +64,7 @@ type files struct {
 	dir, stem string
 	open      func(path string) (sink, error)
 	signals   [3]signalFile // indexed by otlp.Signal
+	parents   parents       // of the stored spans; under the traces file's mu
 }
 
 func newFiles(dir, stem string) *files {
@@ -94,6 +96,9 @@ func (f *files) capture(sig otlp.Signal, req proto.Message) error {
 		return err
 	}
 	s.records += n
+	if t, ok := req.(*coltracepb.ExportTraceServiceRequest); ok {
+		f.parents.add(t) // only what is written has arrived
+	}
 	return nil
 }
 
@@ -131,10 +136,10 @@ func (s *signalFile) write(f *files, sig otlp.Signal, line []byte) error {
 	return err
 }
 
-// counts is what files has stored, in records, and the requests it failed to
-// store.
+// counts is what files has stored, in records, the requests it failed to
+// store, and the stored spans whose parent is not stored.
 type counts struct {
-	Logs, Spans, Metrics, FailedWrites int
+	Logs, Spans, Metrics, FailedWrites, MissingParent int
 }
 
 func (f *files) counts() counts {
@@ -144,6 +149,9 @@ func (f *files) counts() counts {
 		s.mu.Lock()
 		*into = s.records
 		c.FailedWrites += s.failed
+		if sig == otlp.Traces {
+			c.MissingParent = f.parents.missing()
+		}
 		s.mu.Unlock()
 	}
 	return c

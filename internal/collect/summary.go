@@ -11,17 +11,19 @@ import (
 // summary is the <stem>.collect.json file, written at the start of a collect
 // and again at its end. Without ended, collect was killed.
 type summary struct {
-	Version         int               `json:"version"`
-	RunID           string            `json:"run_id"`
-	Started         time.Time         `json:"started"`
-	Ended           time.Time         `json:"ended,omitzero"`
-	ExitStatus      *int              `json:"exit_status,omitempty"` // nil until ended
-	LogRecords      int               `json:"log_records"`
-	Spans           int               `json:"spans"`
-	Metrics         int               `json:"metrics"` // data points
-	RefusedRequests int               `json:"refused_requests"`
-	FailedWrites    int               `json:"failed_writes"`
-	Resource        map[string]string `json:"resource"`
+	Version            int               `json:"version"`
+	RunID              string            `json:"run_id"`
+	Started            time.Time         `json:"started"`
+	Ended              time.Time         `json:"ended,omitzero"`
+	ExitStatus         *int              `json:"exit_status,omitempty"` // nil until ended
+	LogRecords         int               `json:"log_records"`
+	Spans              int               `json:"spans"`
+	Metrics            int               `json:"metrics"` // data points
+	RefusedRequests    int               `json:"refused_requests"`
+	CutOffRequests     int               `json:"cut_off_requests"` // or too late
+	SpansMissingParent int               `json:"spans_missing_parent"`
+	FailedWrites       int               `json:"failed_writes"`
+	Resource           map[string]string `json:"resource"`
 }
 
 // write replaces the file at path through a temporary file beside it, so a

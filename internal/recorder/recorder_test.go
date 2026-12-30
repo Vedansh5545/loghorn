@@ -220,3 +220,25 @@ func TestRecorderSetIdentity(t *testing.T) {
 		t.Errorf("rows = %s, want %s", got, want)
 	}
 }
+
+// TestLineReference: a time that a line prints only in part is completed by
+// Ref, else by the arrival time of a live line, else not at all.
+func TestLineReference(t *testing.T) {
+	now := time.Date(2026, 12, 27, 23, 0, 0, 0, time.Local)
+	clock := func() time.Time { return now }
+	line := []byte("I0615 12:00:00.000000 42 server.go:10] ok")
+	for _, c := range []struct {
+		name string
+		o    Options
+		want time.Time
+	}{
+		{"live", Options{Live: true, Now: clock}, time.Date(2026, 6, 15, 12, 0, 0, 0, time.Local)},
+		{"replay", Options{Now: clock}, time.Time{}},
+		{"ref", Options{Now: clock, Ref: now.AddDate(-2, 0, 0)}, time.Date(2024, 6, 15, 12, 0, 0, 0, time.Local)},
+		{"live with a ref", Options{Live: true, Now: clock, Ref: now.AddDate(-2, 0, 0)}, time.Date(2024, 6, 15, 12, 0, 0, 0, time.Local)},
+	} {
+		if e := New(c.o).Line(line); !e.Timestamp.Equal(c.want) {
+			t.Errorf("%s: time %v, want %v", c.name, e.Timestamp, c.want)
+		}
+	}
+}

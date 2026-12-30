@@ -3,8 +3,10 @@ package query
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -300,37 +302,56 @@ func (x *sqlRun) filterOne(c compiled) string {
 		return "?"
 	}
 	switch c.op {
-	case "contains":
-		return "contains(lower(" + val + "), " + operand(c.targets[0]) + ")"
-	case "not-contains":
-		return "(NOT " + bad + " AND (" + val + " IS NULL OR NOT contains(lower(" + val + "), " + operand(c.targets[0]) + ")))"
+	case "contains", "not-contains", "starts-with", "like", "not-like":
+		match := func(t target) string {
+			switch c.op {
+			case "starts-with":
+				return "starts_with(lower(" + val + "), " + operand(t) + ")"
+			case "like", "not-like":
+				return val + " LIKE " + operand(t) + ` ESCAPE '\'`
+			}
+			return "contains(lower(" + val + "), " + operand(t) + ")"
+		}
+		ms := make([]string, len(c.targets))
+		for j, t := range c.targets {
+			ms[j] = match(t)
+		}
+		anyOf := strings.Join(ms, " OR ")
+		if len(ms) > 1 {
+			anyOf = "(" + anyOf + ")"
+		}
+		if c.op == "not-contains" || c.op == "not-like" {
+			return "(NOT " + bad + " AND (" + val + " IS NULL OR NOT " + anyOf + "))"
+		}
+		return anyOf
 	case "regex":
 		return "regexp_matches(" + val + ", " + operand(c.targets[0]) + ")"
+	case "=", "!=":
+		if c.typ == schema.TBool { // one value, and no != (OpsFor)
+			break
+		}
+		ps := make([]string, len(c.targets))
+		for j, t := range c.targets {
+			ps[j] = operand(t)
+		}
+		one, list := " = ", " IN "
+		if c.op == "!=" {
+			one, list = " <> ", " NOT IN "
+		}
+		cmp := val + one + ps[0]
+		if len(ps) > 1 {
+			cmp = val + list + "(" + strings.Join(ps, ", ") + ")"
+		}
+		if c.op == "!=" {
+			return "(NOT " + bad + " AND (" + val + " IS NULL OR " + cmp + "))"
+		}
+		return "(" + cmp + ")"
 	}
 	switch c.typ {
 	case schema.TBool:
 		return "(" + val + " = " + operand(c.targets[0]) + ")"
 	case schema.TInt, schema.TFloat, schema.TDuration, schema.TTimestamp:
-		if c.op == "!=" {
-			return "(NOT " + bad + " AND (" + val + " IS NULL OR " + val + " <> " + operand(c.targets[0]) + "))"
-		}
 		return "(" + val + " " + c.op + " " + operand(c.targets[0]) + ")"
-	}
-	switch c.op {
-	case "=":
-		return "(" + val + " = " + operand(c.targets[0]) + ")"
-	case "!=":
-		return "(NOT " + bad + " AND (" + val + " IS NULL OR " + val + " <> " + operand(c.targets[0]) + "))"
-	case "in", "not-in":
-		ps := make([]string, len(c.targets))
-		for j, t := range c.targets {
-			ps[j] = operand(t)
-		}
-		in := val + " IN (" + strings.Join(ps, ", ") + ")"
-		if c.op == "in" {
-			return "(" + in + ")"
-		}
-		return "(NOT " + bad + " AND (" + val + " IS NULL OR NOT (" + in + ")))"
 	}
 	return "false"
 }
@@ -384,7 +405,23 @@ func (x *sqlRun) samples(res *Result) error {
 		limit = MaxLimit
 	}
 	off := min(x.q.Offset, res.Matched)
-	res.Truncated = res.Matched-off > limit
+	// after keeps, of m, the records from the cursor on.
+	after, afterArgs := "", []any(nil)
+	if c := x.q.Cursor; c != nil {
+		var err error
+		if after, afterArgs, err = x.cursorCond(*c); err != nil {
+			return err
+		}
+	}
+	// past counts the matches from the page's first row on.
+	past := res.Matched - off
+	if after != "" {
+		if err := x.row("SELECT count(*) FROM (SELECT _id, _time FROM m) WHERE "+after, afterArgs, &past); err != nil {
+			return err
+		}
+	}
+	res.Remaining = max(past-limit, 0)
+	res.Truncated = res.Remaining > 0
 	// The run id (duckstore's runIDSQL) is read from attributes only for
 	// the page's rows: parsing every matched row's attributes costs more
 	// than the rest of the query.
@@ -392,15 +429,31 @@ func (x *sqlRun) samples(res *Result) error {
 	// In time order the page is read in two steps (timeBound), so the
 	// sort carries only the records from the page's last time on, not
 	// every matched record's _raw and attributes.
-	where, args := "", []any(nil)
+	var conds []string
+	var args []any
+	if after != "" {
+		conds, args = []string{after}, afterArgs
+	}
 	if byTime {
-		w, a, err := x.timeBound(limit+off, asc)
+		c, a, err := x.timeBound(limit+off, asc, after, afterArgs)
 		if err != nil {
 			return err
 		}
-		where, args = w, a
+		if c != "" {
+			conds, args = append(conds, c), append(slices.Clip(args), a...)
+		}
 	}
-	rows, err := x.query("SELECT _id, _time, _time_inherited, _app_key, _source, _raw, "+runID+
+	where := whereAll(conds)
+	// The line as emitted (schema.OriginalSQL), when asked for, is read for
+	// the page's rows too: Rebuild can't give it. A query that doesn't name
+	// it has no column for it.
+	var line sql.NullString
+	original, lineDest := "", []any(nil)
+	named := slices.Contains(x.q.Columns, schema.OriginalPath) || slices.Contains(x.q.Keep, schema.OriginalPath)
+	if named && schema.IsOriginal(orSource(x.q.Source, x.s.Source), schema.OriginalPath) {
+		original, lineDest = ", "+schema.OriginalSQL("_text", "attributes"), []any{&line}
+	}
+	rows, err := x.query("SELECT _id, _time, _time_inherited, _app_key, _source, _raw, "+runID+original+
 		" FROM (SELECT * FROM m"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?) ORDER BY "+order, append(args, limit, off))
 	if err != nil {
 		return err
@@ -413,10 +466,13 @@ func (x *sqlRun) samples(res *Result) error {
 		var inh sql.NullBool
 		var app, src, raw string
 		var run sql.NullString
-		if err := rows.Scan(&id, &tm, &inh, &app, &src, &raw, &run); err != nil {
+		if err := rows.Scan(append([]any{&id, &tm, &inh, &app, &src, &raw, &run}, lineDest...)...); err != nil {
 			return err
 		}
 		r := x.b.Rebuild(id, tm.Time, inh.Bool, app, src, raw, run.String)
+		if line.Valid {
+			r.Fields[schema.OriginalPath] = line.String
+		}
 		page = append(page, &r)
 	}
 	if err := rows.Err(); err != nil {
@@ -439,7 +495,43 @@ func (x *sqlRun) samples(res *Result) error {
 		return err
 	}
 	samplesRows(page, picked, x.s, res)
+	if x.q.Reading {
+		slices.Reverse(res.Rows)
+	}
 	return nil
+}
+
+// cursorCond is the condition (and its arguments) that keeps, of m, the
+// records after c's record in newestFirst order, with that record too when
+// c.Include. A record the query doesn't match has nothing after it.
+func (x *sqlRun) cursorCond(c Cursor) (string, []any, error) {
+	var t sql.NullTime
+	err := x.row("SELECT _time FROM m WHERE _id = ?", []any{c.Seq}, &t)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "false", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	older := "_id < ?"
+	if c.Include {
+		older = "_id <= ?"
+	}
+	if !t.Valid {
+		return "(_time IS NULL AND " + older + ")", []any{c.Seq}, nil
+	}
+	ns := t.Time.UnixNano()
+	at := nsArg(t.Time)
+	return "(_time < " + at + " OR (_time = " + at + " AND " + older + ") OR _time IS NULL)",
+		[]any{ns, ns, c.Seq}, nil
+}
+
+// whereAll is the WHERE clause of every one of conds, or "" for none.
+func whereAll(conds []string) string {
+	if len(conds) == 0 {
+		return ""
+	}
+	return " WHERE " + strings.Join(conds, " AND ")
 }
 
 // constant reports, for each path, whether the tallied records hold one
@@ -472,10 +564,11 @@ func (x *sqlRun) constant(paths []string) (map[string]bool, error) {
 
 // jsonPointer is the SQL string literal of the JSON pointer to the top-level
 // key path: ~ and / escaped for the pointer, ' doubled for SQL (paths come
-// from record data).
+// from record data). A NUL is written as chr(0): DuckDB ends the statement
+// at one in its text.
 func jsonPointer(path string) string {
-	p := strings.NewReplacer("~", "~0", "/", "~1").Replace(path)
-	return "'/" + strings.ReplaceAll(p, "'", "''") + "'"
+	p := strings.NewReplacer("~", "~0", "/", "~1", "'", "''", "\x00", "' || chr(0) || '").Replace(path)
+	return "'/" + p + "'"
 }
 
 // tallyRows is how many of the newest matched records the column tally
@@ -490,30 +583,35 @@ const (
 	oldestFirst = "_time ASC NULLS FIRST, _id ASC"
 )
 
-// timeBound is the WHERE clause (and its argument) that keeps, of m, the
-// first n records in time order (newest first, or oldest first when asc)
-// and as few others as it can: those from the nth record's _time on. A
+// timeBound is the condition (and its argument) that keeps, of m's records
+// matching cond ("" for all of them; args are cond's), the first n in time
+// order (newest first, or oldest first when asc) and as few others as it
+// can: those from the nth record's _time on. A
 // top-N over m sorts every matched record's _raw and attributes along (0.5
 // s, 7 s of CPU, for the newest 100 of 5.7M test spans); one over _time
 // alone finds the bound, and the bound skips the archives outside it (0.12
 // s for both). It is empty, keeping all, when n reaches no timed record
 // or an untimed one is among the first n (NULL sorts last newest first,
 // first oldest first, and no bound on _time keeps it).
-func (x *sqlRun) timeBound(n int, asc bool) (string, []any, error) {
+func (x *sqlRun) timeBound(n int, asc bool, cond string, args []any) (string, []any, error) {
 	order, agg, op := newestFirst, "min", ">="
 	if asc {
 		order, agg, op = oldestFirst, "max", "<="
 	}
 	var bound sql.NullTime
 	var untimed int64
-	q := "SELECT " + agg + "(_time), count(*) FILTER (WHERE _time IS NULL) FROM (SELECT _time FROM m ORDER BY " + order + " LIMIT " + strconv.Itoa(n) + ")"
-	if err := x.row(q, nil, &bound, &untimed); err != nil {
+	where := ""
+	if cond != "" {
+		where = " WHERE " + cond
+	}
+	q := "SELECT " + agg + "(_time), count(*) FILTER (WHERE _time IS NULL) FROM (SELECT _time FROM m" + where + " ORDER BY " + order + " LIMIT " + strconv.Itoa(n) + ")"
+	if err := x.row(q, args, &bound, &untimed); err != nil {
 		return "", nil, err
 	}
 	if !bound.Valid || untimed > 0 {
 		return "", nil, nil
 	}
-	return " WHERE _time " + op + " ?", []any{bound.Time}, nil
+	return "_time " + op + " ?", []any{bound.Time}, nil
 }
 
 // setTally sets the tally's source, x.tallySrc (over m, with x.tallyArgs),
@@ -526,9 +624,13 @@ func (x *sqlRun) setTally(matched int, asc bool) error {
 		return nil
 	}
 	x.tallied = tallyRows
-	where, args, err := x.timeBound(tallyRows, asc)
+	cond, args, err := x.timeBound(tallyRows, asc, "", nil)
 	if err != nil {
 		return err
+	}
+	where := ""
+	if cond != "" {
+		where = " WHERE " + cond
 	}
 	order := newestFirst
 	if asc {
@@ -761,6 +863,7 @@ func (x *sqlRun) table(res *Result) error {
 		x.rank(groups)
 	}
 	res.Groups = len(groups)
+	totals := x.totals(groups) // before Top cuts groups
 	limit := x.q.Top
 	if limit <= 0 {
 		limit = x.q.Limit
@@ -780,9 +883,10 @@ func (x *sqlRun) table(res *Result) error {
 		}
 		res.Columns = append(res.Columns, Column{Path: f.Path, Label: label, Type: f.Type, Unit: f.Unit, Visualizer: f.Visualizer, Group: true})
 	}
-	res.Columns = append(res.Columns, metricColumn(Aggregate{Op: "count"}, x.s))
-	for _, a := range x.q.Aggregates {
-		res.Columns = append(res.Columns, metricColumn(a, x.s))
+	for i, a := range append([]Aggregate{{Op: "count"}}, x.q.Aggregates...) {
+		c := metricColumn(a, x.s)
+		c.Total = totals[i]
+		res.Columns = append(res.Columns, c)
 	}
 	res.Rows = make([]Row, 0, len(groups))
 	for _, g := range groups {
@@ -802,6 +906,40 @@ func (x *sqlRun) table(res *Result) error {
 		res.Rows = append(res.Rows, Row{Cells: cells})
 	}
 	return nil
+}
+
+// totals are what count and then each aggregate add up to over groups. An
+// entry is nil where a group's share of it would mean nothing: a metric that
+// doesn't add up (all but count and sum), a sum with a negative group or one
+// that isn't above zero, and every metric of an ungrouped table.
+func (x *sqlRun) totals(groups []*scanned) []*float64 {
+	out := make([]*float64, 1+len(x.q.Aggregates))
+	if len(x.q.GroupBy) == 0 {
+		return out
+	}
+	set := func(i int, val func(*scanned) (float64, bool)) {
+		sum := 0.0
+		for _, g := range groups {
+			v, ok := val(g)
+			if !ok {
+				continue
+			}
+			if v < 0 {
+				return
+			}
+			sum += v
+		}
+		if sum > 0 && !math.IsInf(sum, 0) {
+			out[i] = &sum
+		}
+	}
+	set(0, func(g *scanned) (float64, bool) { return float64(g.n), true })
+	for i, a := range x.q.Aggregates {
+		if a.Op == "sum" {
+			set(i+1, func(g *scanned) (float64, bool) { return x.metric(a, g.mets[i]) })
+		}
+	}
+	return out
 }
 
 // timeBounds returns the earliest and latest _time of m's rows with cond.

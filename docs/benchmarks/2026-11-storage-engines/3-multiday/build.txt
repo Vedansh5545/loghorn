@@ -1,0 +1,29 @@
+parse+infer 4.507s: 772654 records/day, 6 streams, days 2026-11-20..2026-11-26
+  api       59 cols; zstd: _raw, api.metadata.queryParams.cursor, httpRequest.requestUrl, message
+  auth      16 cols; zstd: _raw, message
+  db        19 cols; zstd: _raw, databaseContext.metadata.statement
+  email     12 cols; zstd: _raw, email.url, message
+  server   149 cols; zstd: _raw, message, stack_trace
+  worker    61 cols; zstd: _raw, channel
+  A load day 1: 2.698s
+  A load day 2: 2.575s
+  A load day 3: 2.471s
+  A load day 4: 2.689s
+  A load day 5: 2.395s
+  A load day 6: 3.017s
+  A load day 7: 2.401s
+RESULT A load 5408578 rows in 18.852s; disk 345 MB (zstd on long text)
+RESULT hot (day 7) built in 612ms; disk 51 MB
+RESULT A without forced zstd: disk 6899 MB
+RESULT archive: 6 days exported from A in 2.264s (0.38s/day); disk 160 MB (27 MB/day)
+RESULT archive16k: 6 days exported from A in 2.287s (0.38s/day); disk 165 MB (27 MB/day)
+RESULT convert hot day -> parquet (sorted, zstd): 386ms; 27 MB
+RESULT convert hot day -> parquet (sorted, zstd, ROW_GROUP_SIZE 16384): 350ms; 27 MB
+  archive day1 api        1 row groups (max 36234 rows) 4 MB
+  archive day1 auth       1 row groups (max 340 rows) 0 MB
+  archive day1 db         6 row groups (max 122880 rows) 22 MB
+  archive day1 email      1 row groups (max 1059 rows) 0 MB
+  archive day1 server     1 row groups (max 12017 rows) 1 MB
+  archive day1 worker     1 row groups (max 1012 rows) 0 MB
+RESULT merge 3 days of 5 non-db streams into one file each: 359ms; 12 MB
+RESULT disk A 345 MB vs B (hot 51 MB + archive 160 MB) = 210 MB

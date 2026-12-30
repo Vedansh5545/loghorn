@@ -76,7 +76,7 @@ func runHere(asJSON, tests bool, env cliEnv, cwd string) int {
 	}
 	var cands []hereCandidate
 	if inGit {
-		u += strings.TrimPrefix(l.URL, "/")
+		u = pageLink(u, l.URL)
 		for _, raw := range l.Candidates {
 			var c hereCandidate
 			if json.Unmarshal(raw, &c) == nil {
@@ -85,7 +85,7 @@ func runHere(asJSON, tests bool, env cliEnv, cwd string) int {
 		}
 	}
 	if tests && !inGit {
-		u += "?mode=tests"
+		u = testsLink(u)
 	}
 	if asJSON {
 		return hereJSON(env, g, inGit, tests, l, u)
@@ -155,9 +155,9 @@ func hereText(env cliEnv, g identity.Git, inGit, tests bool, l located, cands []
 	}
 	if !inGit {
 		if tests {
-			line("focus", "default: most recently active test environment and worktree (tests)")
+			line("focus", "default: most recently active test environment, all branches (tests)")
 		} else {
-			line("focus", "default: most recently active environment and worktree")
+			line("focus", "default: most recently active environment, all branches")
 		}
 		line("url", "%s", u)
 		return

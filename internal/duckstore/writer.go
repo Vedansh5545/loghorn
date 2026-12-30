@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
@@ -15,79 +16,118 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // write stores one batch, logs and spans alike, with its tallies in one
 // transaction. When the batch fails, memory tells the cause apart: if memory
 // takes it, the file is at fault and the rest of the session goes to memory;
 // if memory refuses it too, the batch is stored row by row and only the
-// refused records are skipped (and lost), unless writeRows
-// finds DuckDB itself failing.
+// refused records are skipped (and lost). writeRows tells the causes apart the
+// same way for each record, and gives up if DuckDB itself is failing.
 func (e *Engine) write(batch []record.Record) {
 	defer e.archiveAtMidnight(batch)
 	p := e.dest
-	if err := e.writeTx(p, batch); err != nil {
+	if err := e.writeTx(e.wc, e.ix, p, batch, 0); err != nil {
 		if p.file {
-			if e.writeTx(e.mem, batch) == nil {
+			if e.writeTx(e.wc, e.ix, e.mem, batch, 0) == nil {
 				e.fileFailed(err)
 				err = nil
 			}
 		}
 		if err != nil {
-			e.writeRows(p, batch, err)
+			e.writeRows(p, batch)
 		}
 	}
 	e.ownerOnly()
 	e.version.Add(1)
+	// Stored after the commits, so a reader of Written finds the rows.
+	high := e.written.Load()
+	for _, r := range batch {
+		high = max(high, int64(r.Seq))
+	}
+	e.written.Store(high)
 }
 
 // writeRows stores batch one record at a time, skipping the records p
-// refuses. batchErr is why the whole batch failed. A bad record refuses the
-// batch with its own error, so one record failing that way proves nothing;
-// when the first two records (or the only one) each fail with batchErr, the
-// fault isn't in the data (DuckDB itself is failing), so the rest isn't
-// tried. Those records are counted as skipped for closeFiles' tally; a
-// record refused for its own data is not (its own warning says it is lost).
-// Each distinct error is warned about once, and the warning says later
-// skips for it go unreported.
-func (e *Engine) writeRows(p *part, batch []record.Record, batchErr error) {
-	skipped := 0
+// refuses. A record the file refuses is tried in memory: if memory takes it,
+// the file is at fault, and the rest of the batch and the session go to
+// memory. A record memory refuses is followed by a probe, as the error alone
+// can't tell a bad record from a failing DuckDB: a bad record refuses its
+// whole batch with its own error, and several may share one text. If memory
+// or p takes the probe, the fault is in the record; if neither does, DuckDB
+// itself is failing and the rest isn't tried. Those records are counted as
+// skipped for closeFiles' tally; a record refused for its own data is not
+// (its own warning says it is lost). Each distinct error is warned about
+// once, and the warning says later skips for it go unreported.
+func (e *Engine) writeRows(p *part, batch []record.Record) {
+	refused := 0
 	var first error
-	headSame := false // the first record failed with batchErr
-	for i, r := range batch {
-		err := e.writeTx(p, []record.Record{r})
+	for i := range batch {
+		rec := batch[i : i+1]
+		err := e.writeTx(e.wc, e.ix, p, rec, 0)
+		if err != nil && p.file {
+			fileErr := err
+			if err = e.writeTx(e.wc, e.ix, e.mem, rec, 0); err == nil {
+				e.fileFailed(fileErr)
+				p = e.mem
+			}
+		}
 		if err == nil {
 			continue
 		}
-		same := err.Error() == batchErr.Error()
-		if i == 0 {
-			headSame = same
+		perr := e.probe(e.wc, e.mem)
+		if perr != nil && p.file {
+			perr = e.probe(e.wc, p)
 		}
-		if headSame && same && (i == 1 || len(batch) == 1) {
+		if perr != nil {
+			n := len(batch) - i
 			e.mu.Lock()
-			e.skipped += len(batch)
+			e.skipped += n
 			e.mu.Unlock()
-			e.warnKeyed("skip:"+firstLine(err), fmt.Sprintf("loghorn: DuckDB skipped %d record(s): it could not store them (%v); they are lost, and later records it fails this way are skipped without another warning", len(batch), firstLine(err)))
-			return
+			e.warnKeyed("skip:"+firstLine(perr), fmt.Sprintf("loghorn: DuckDB skipped %d record(s): it could not store them (%v); they are lost, and later records it fails this way are skipped without another warning", n, firstLine(perr)))
+			break
 		}
-		skipped++
+		refused++
 		if first == nil {
 			first = err
 		}
 	}
-	if skipped > 0 {
-		e.warnKeyed("skip:"+firstLine(first), fmt.Sprintf("loghorn: DuckDB skipped %d record(s) it could not store (%v); they are lost, and later records refused this way are skipped without another warning", skipped, firstLine(first)))
+	if refused > 0 {
+		e.warnKeyed("skip:"+firstLine(first), fmt.Sprintf("loghorn: DuckDB skipped %d record(s) it could not store (%v); they are lost, and later records refused this way are skipped without another warning", refused, firstLine(first)))
 	}
 }
 
-// writeTx appends recs to p and adds their tallies and _instances rows, and
-// relabels the earlier rows of the processes the batch made a test, all or
-// nothing. The indexer's pid sessions and marks move only once the batch
-// commits.
-func (e *Engine) writeTx(p *part, recs []record.Record) error {
-	b, commit := e.ix.assign(recs)
+// probe reports whether p takes a write that no data can spoil: an empty
+// record, appended and rolled back.
+func (e *Engine) probe(c *sql.Conn, p *part) error {
 	if p.file && e.failWrites {
 		return errors.New("write refused (test)")
+	}
+	if p.imported && e.failImport {
+		return errors.New("import write refused (test)")
+	}
+	if err := execOn(c, "BEGIN TRANSACTION"); err != nil {
+		return err
+	}
+	err := e.appendRows(c, p, []record.Record{{}}, []bool{false})
+	if rerr := execOn(c, "ROLLBACK"); err == nil {
+		err = rerr
+	}
+	return err
+}
+
+// writeTx appends recs to p, on c, and adds their tallies and _instances rows, and
+// relabels the earlier rows of the processes the batch made a test, all or
+// nothing. ix's pid sessions and marks move only once the batch
+// commits.
+func (e *Engine) writeTx(c *sql.Conn, ix *indexer, p *part, recs []record.Record, from int64) error {
+	b, commit := ix.assign(recs)
+	if p.file && e.failWrites {
+		return errors.New("write refused (test)")
+	}
+	if p.imported && e.failImport {
+		return errors.New("import write refused (test)")
 	}
 	if e.rejectRow != nil {
 		for _, r := range recs {
@@ -96,26 +136,26 @@ func (e *Engine) writeTx(p *part, recs []record.Record) error {
 			}
 		}
 	}
-	if err := e.exec("BEGIN TRANSACTION"); err != nil {
+	if err := execOn(c, "BEGIN TRANSACTION"); err != nil {
 		return err
 	}
-	err := e.appendRows(p, recs, b.test)
+	err := e.appendRows(c, p, recs, b.test)
 	if err == nil {
-		err = e.saveTallies(p, recs)
+		err = e.saveTallies(c, p, recs)
 	}
 	if err == nil {
-		err = e.saveInstances(p, b.rows)
+		err = e.saveInstances(c, p, b.rows)
 	}
 	if err == nil {
-		err = e.relabel(p, b.marked)
+		err = e.relabel(c, p, b.marked, from)
 	}
 	if err == nil {
-		if err = e.exec("COMMIT"); err == nil {
+		if err = execOn(c, "COMMIT"); err == nil {
 			commit()
 			return nil
 		}
 	}
-	e.exec("ROLLBACK") // fails harmlessly when DuckDB already aborted it
+	execOn(c, "ROLLBACK") // fails harmlessly when DuckDB already aborted it
 	return err
 }
 
@@ -155,12 +195,12 @@ func firstLine(err error) string {
 }
 
 // rebuild turns a stored _raw back into its record's fields, the same way
-// the record was first built.
-func (e *Engine) rebuild(source string, raw []byte) (record.Record, bool) {
+// the record was first built. ref is the record's own time, exact, or none.
+func (e *Engine) rebuild(source string, raw []byte, ref textformat.Reference) (record.Record, bool) {
 	if source == record.SourceOtel {
 		return record.NormalizeSpan(raw)
 	}
-	return record.Normalize(e.parser.ParseLine(raw), e.in)
+	return record.Normalize(e.parser.ParseLineAt(raw, ref), e.in)
 }
 
 func nullStr(s string) any {
@@ -172,10 +212,10 @@ func nullStr(s string) any {
 
 // minTime and maxTime bound what _time (TIMESTAMP_NS) can hold. A time
 // outside them is stored as NULL, as a missing time is; _raw keeps it.
-// DuckDB reads ±math.MaxInt64 ns as ±infinity, whose cast is an infinite
-// _ts that no finite tsMicros matches, so neither counts as a time.
+// DuckDB reads math.MaxInt64 ns as infinity, whose cast is an infinite _ts
+// that no finite tsMicros matches, so it does not count as a time.
 var (
-	minTime = time.Unix(0, math.MinInt64+2).UTC()
+	minTime = time.Date(1678, 1, 1, 0, 0, 0, 0, time.UTC) // the driver refuses an earlier time, and the whole record with it
 	maxTime = time.Unix(0, math.MaxInt64-1).UTC()
 )
 
@@ -245,15 +285,15 @@ func row(r record.Record, test bool) []driver.Value {
 		nullStr(pr.VCSRepositoryURLFull), nullStr(pr.VCSRefHeadName), envOf(r), test}
 }
 
-func (e *Engine) appendRows(p *part, recs []record.Record, test []bool) error {
-	return e.appendTo(p.alias, recordsTable, recs, test)
+func (e *Engine) appendRows(c *sql.Conn, p *part, recs []record.Record, test []bool) error {
+	return e.appendTo(c, p.alias, recordsTable, recs, test)
 }
 
 // appendTo appends recs to table (with the records columns) in catalog, on
-// the writer's connection, so inside its open transaction. test[i] is
+// c, so inside its open transaction. test[i] is
 // recs[i]'s _test; with test nil, each record's own mark (isTestMark).
-func (e *Engine) appendTo(catalog, table string, recs []record.Record, test []bool) error {
-	return e.wc.Raw(func(dc any) error {
+func (e *Engine) appendTo(c *sql.Conn, catalog, table string, recs []record.Record, test []bool) error {
+	return c.Raw(func(dc any) error {
 		a, err := duckdb.NewAppender(dc.(driver.Conn), catalog, "main", table)
 		if err != nil {
 			return err
@@ -280,10 +320,10 @@ type tallyKey struct {
 type tallies map[tallyKey]*schema.Tally
 
 // saveTallies adds recs' field paths to p's catalog's tallies.
-func (e *Engine) saveTallies(p *part, recs []record.Record) error {
+func (e *Engine) saveTallies(c *sql.Conn, p *part, recs []record.Record) error {
 	tl := tallies{}
 	tl.add(recs)
-	return e.insertTallies(p, tl)
+	return e.insertTallies(c, p, tl)
 }
 
 // add counts recs' field paths.
@@ -302,8 +342,11 @@ func (tl tallies) add(recs []record.Record) {
 	}
 }
 
+// fieldsUpsert ends an insert into _fields: a path already counted adds up.
+const fieldsUpsert = " ON CONFLICT DO UPDATE SET n = n + excluded.n, kinds = kinds | excluded.kinds"
+
 // insertTallies adds tl to p's catalog's tallies.
-func (e *Engine) insertTallies(p *part, tl tallies) error {
+func (e *Engine) insertTallies(c *sql.Conn, p *part, tl tallies) error {
 	keys := make([]tallyKey, 0, len(tl))
 	for k := range tl {
 		keys = append(keys, k)
@@ -322,8 +365,8 @@ func (e *Engine) insertTallies(p *part, tl tallies) error {
 			t := tl[k]
 			args = append(args, k.day, k.app, k.source, k.path, int64(t.Count), int32(t.Kinds))
 		}
-		sb.WriteString(" ON CONFLICT DO UPDATE SET n = n + excluded.n, kinds = kinds | excluded.kinds")
-		if err := e.exec(sb.String(), args...); err != nil {
+		sb.WriteString(fieldsUpsert)
+		if err := execOn(c, sb.String(), args...); err != nil {
 			return err
 		}
 		keys = keys[n:]
@@ -356,8 +399,12 @@ func (e *Engine) applyFill(f *fill) {
 	e.version.Add(1)
 }
 
-func (e *Engine) exec(q string, args ...any) error {
-	_, err := e.wc.ExecContext(bg, q, args...)
+// exec runs q on the writer's connection.
+func (e *Engine) exec(q string, args ...any) error { return execOn(e.wc, q, args...) }
+
+// execOn runs q on c; an error carries the statement.
+func execOn(c *sql.Conn, q string, args ...any) error {
+	_, err := c.ExecContext(bg, q, args...)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, q)
 	}

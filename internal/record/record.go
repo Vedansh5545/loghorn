@@ -6,15 +6,16 @@ package record
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
-	"gopkg.in/yaml.v3"
 )
 
 // Record is one labelled log record in canonical form.
@@ -73,26 +74,29 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 	case e.JSON != nil:
 		// The adapter's map holds YAML integers as float64, which loses
 		// 64-bit IDs; decode the document again so ints stay exact.
-		var y map[string]any
-		if yaml.Unmarshal(raw, &y) == nil && y != nil {
-			obj = numberize(y).(map[string]any)
-		} else {
-			obj = numberize(e.JSON).(map[string]any)
+		y, err := adapter.DecodeYAML(raw)
+		if err != nil || y == nil {
+			return plainText(e, raw)
 		}
+		obj = numberize(y).(map[string]any)
 	default:
 		return plainText(e, raw)
 	}
 
 	sev := e.Severity
 
-	n := normalizer{obj: obj, naming: in.FieldNaming, fields: map[string]any{}, used: map[string]bool{}, top: map[string]bool{}}
+	n := normalizer{obj: obj, naming: in.FieldNaming, fields: map[string]any{}, prefixes: newPrefixBudget(raw), used: map[string]bool{}, top: map[string]bool{}}
 	n.promote(sev)
-	n.w = newPathWriter(n.fields)
+	n.w = newPathWriter(n.fields, n.prefixes)
 	n.w.protected = map[string]bool{}
 	for k := range n.fields {
 		n.w.protected[k] = true
 	}
 	n.payload()
+	// Last, so that no other field's name depends on them (see spanRecord).
+	for _, l := range n.lost {
+		n.w.put(l.path, l.v, false)
+	}
 
 	r := Record{Source: SourceLog, AppKey: AppKey(n.fields), Fields: n.fields, Raw: append([]byte(nil), raw...)}
 	if ts, ok := n.fields["timestamp"].(string); ok {
@@ -109,22 +113,35 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 }
 
 // plainText builds the record of a line that is not a JSON object. Fields:
-// message (the line without its line ending), severity when the adapter
-// detected one, timestamp when it has the line's own time.
+// those of a line in a known format (e.Text), else message (the line without
+// its line ending); severity when the adapter detected one, timestamp when it
+// has the line's own time. In text, each byte that isn't UTF-8 is U+FFFD,
+// which Raw keeps.
 func plainText(e entry.Entry, raw []byte) (Record, bool) {
 	// A GitHub Actions prefix is not part of the line: its time is the
 	// record's when the adapter found none.
 	ts := e.Timestamp
-	if rest, pt, ok := adapter.StripActionsPrefix(raw); ok {
-		raw = bytes.TrimSpace(rest)
-		if ts.IsZero() {
-			ts = pt
+	if !e.Unprefixed {
+		if rest, pt, ok := adapter.StripActionsPrefix(raw); ok {
+			raw = bytes.TrimSpace(rest)
+			if ts.IsZero() {
+				ts = pt
+			}
 		}
 	}
 	if len(raw) == 0 {
 		return Record{}, false
 	}
-	fields := map[string]any{"message": string(raw)}
+	fields := make(map[string]any, len(e.Text)+3)
+	for k, v := range e.Text {
+		if s, ok := v.(string); ok {
+			v = validText(s)
+		}
+		fields[k] = v
+	}
+	if e.Text == nil {
+		fields["message"] = validText(string(raw))
+	}
 	if e.Severity != entry.SevDefault {
 		fields["severity"] = e.Severity.String()
 	}
@@ -135,6 +152,21 @@ func plainText(e entry.Entry, raw []byte) (Record, bool) {
 		Raw: append([]byte(nil), raw...), Time: ts}, true
 }
 
+// validText is s with each byte that isn't UTF-8 as U+FFFD, as encoding/json
+// writes it; DuckDB refuses the row otherwise.
+func validText(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	return string([]rune(s))
+}
+
+// lostValue is a value whose path a later one took.
+type lostValue struct {
+	path string
+	v    any
+}
+
 type normalizer struct {
 	obj    map[string]any
 	naming config.FieldNaming
@@ -142,6 +174,9 @@ type normalizer struct {
 	used   map[string]bool // root keys consumed by promotion
 	top    map[string]bool // first path segments written by promotion
 	w      *pathWriter     // payload and root keys; literal dotted keys beat nested ones
+	lost   []lostValue     // promoted values whose path another promoted value took
+
+	prefixes *prefixBudget
 }
 
 // lookup finds the LogEntry key camel under the configured spelling, as
@@ -173,10 +208,17 @@ func snakeCase(camel string) string {
 	return b.String()
 }
 
-// set stores v under the canonical name, flattening maps.
+// set stores v under the canonical name, flattening maps. Of the values that
+// meet at one path the last one keeps it; the others get their names once every
+// other field has one.
 func (n *normalizer) set(name string, v any) {
 	n.top[strings.SplitN(name, ".", 2)[0]] = true
-	flatten(n.fields, name, v)
+	flattenTo(func(path string, v any) {
+		if old, ok := n.fields[path]; ok {
+			n.lost = append(n.lost, lostValue{path, old})
+		}
+		n.fields[path] = v
+	}, name, v, n.prefixes)
 }
 
 func (n *normalizer) promote(sev entry.Severity) {
@@ -254,25 +296,68 @@ func sortedKeys(m map[string]any) []string {
 	return ks
 }
 
-// flatten writes v at path, recursing into maps; arrays stay whole. An empty
-// map is kept as a nil leaf so the field is not lost.
-func flatten(out map[string]any, path string, v any) {
+// flattenTo calls set for each leaf of v at path, in the order of the keys,
+// recursing into maps; arrays stay whole. An empty map is kept as a nil leaf so
+// the field is not lost, and one b can't afford stays whole.
+func flattenTo(set func(path string, v any), path string, v any, b *prefixBudget) {
 	m, ok := v.(map[string]any)
 	if !ok {
-		out[path] = v
+		set(path, v)
 		return
 	}
 	if len(m) == 0 {
-		out[path] = nil
+		set(path, nil)
+		return
+	}
+	if !b.afford(path, len(m)) {
+		set(path, v)
 		return
 	}
 	for _, k := range sortedKeys(m) {
-		flatten(out, path+"."+k, m[k])
+		flattenTo(set, path+"."+k, m[k], b)
 	}
 }
 
+// prefixBudget bounds what flattening one line may write. Each member of an
+// object repeats the path above it, so without a limit a line of 1 MB, from
+// a job's log say, could hold one long name over 100,000 numbers: 50 GB of
+// field names. Objects past the limit stay whole, as arrays do.
+type prefixBudget struct{ left int }
+
+const (
+	// Paths this short always flatten, whatever else a line holds: at most
+	// some 13 times its size, and what marks a test, an artifact or an import
+	// record has such a name.
+	freePrefix = 64
+	// What longer paths may write past that: prefixBase bytes and
+	// prefixRatio for each byte of the line. A nested record of ordinary
+	// names writes a few times its size.
+	prefixBase  = 8 << 10
+	prefixRatio = 16
+)
+
+func newPrefixBudget(raw []byte) *prefixBudget {
+	return &prefixBudget{left: prefixBase + prefixRatio*len(raw)}
+}
+
+// afford takes the paths of the n members of the object at path out of the
+// budget, or reports that it is to stay whole.
+func (b *prefixBudget) afford(path string, n int) bool {
+	cost := (len(path) + 1 - freePrefix) * n
+	if cost <= 0 {
+		return true
+	}
+	if cost > b.left {
+		return false
+	}
+	b.left -= cost
+	return true
+}
+
 // numberize converts decoded YAML/JSON values to the canonical leaf types:
-// float64 and the YAML integer types become json.Number.
+// float64 and the YAML integer types become json.Number. What JSON can't hold
+// becomes text: a float that isn't finite, spelled as in an OTLP record, and a
+// time, as JSON refuses some (an offset of 24 hours).
 func numberize(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -288,7 +373,13 @@ func numberize(v any) any {
 		}
 		return out
 	case float64:
-		return json.Number(strconv.FormatFloat(t, 'f', -1, 64))
+		s := strconv.FormatFloat(t, 'f', -1, 64)
+		if math.IsNaN(t) || math.IsInf(t, 0) {
+			return s // NaN, +Inf or -Inf
+		}
+		return json.Number(s)
+	case time.Time:
+		return t.Format(time.RFC3339Nano)
 	case int:
 		return json.Number(strconv.Itoa(t))
 	case int64:

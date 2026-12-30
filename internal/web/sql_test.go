@@ -37,6 +37,7 @@ func sqlServerBase(t *testing.T, n int, base string) (*http.Client, *store.Store
 		}
 		st.Add(r, time.Time{})
 	}
+	st.Flush() // a query waits only briefly for them
 	path := filepath.Join(shortTemp(t), "s.sock")
 	ln, err := net.Listen("unix", path)
 	if err != nil {

@@ -74,7 +74,7 @@ jobs:
             echo "latest stable release can read. Once a nightly has run \`serve\` on your"
             echo "data folder, a stable release may refuse to start on it until it catches up."
             echo
-            echo "To try it in the GitHub action, set its \`version\` to \`nightly\`. There is no"
+            echo "The GitHub action is \`jimbeveridge/loghorn/loghorn-ci@nightly\`. There is no"
             echo "Windows installer here, only the zip."
             echo
             echo "Each archive's SHA-256 is in \`checksums.txt\`."
@@ -89,3 +89,27 @@ jobs:
           fi
           gh release create nightly assets/* --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "Nightly $(date -u +%Y-%m-%d) ($short)" --notes-file notes.md
+
+  # Uses the action as another repository does: action.yml checks this
+  # repository's copy, with archives that aren't a release's.
+  try:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - id: loghorn
+        uses: jimbeveridge/loghorn/loghorn-ci@nightly
+        with:
+          # What an OpenTelemetry SDK would send.
+          run: |
+            curl -sSf -H 'Content-Type: application/json' "$OTEL_EXPORTER_OTLP_ENDPOINT/v1/logs" \
+              -d '{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"body":{"stringValue":"hello nightly"}}]}]}]}'
+          upload: false
+      - name: It installed the nightly and saved the log
+        env:
+          VERSION: ${{ steps.loghorn.outputs.version }}
+          DIR: ${{ steps.loghorn.outputs.output-dir }}
+        run: |
+          echo "version: $VERSION"
+          [ "$VERSION" = nightly ]
+          grep 'hello nightly' "$DIR"/*.logs.jsonl

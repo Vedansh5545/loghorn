@@ -112,13 +112,12 @@ func TestMCPShowView(t *testing.T) {
 		"view": "graph", "from": "all", "group_by": []string{"name"},
 		"metrics": []map[string]any{{"op": "count"}, {"op": "p95", "field": "duration_ms"}},
 		"plot":    map[string]any{"op": "p95", "field": "duration_ms"},
-		"filters": []map[string]any{{"field": "name", "op": "=", "values": []string{"GET /orders"},
-			"or": []map[string]any{{"field": "name", "op": "=", "values": []string{"auth check"}}}}},
+		"filters": []map[string]any{{"field": "name", "op": "=", "values": []string{"GET /orders", "auth check"}}},
 	})
 	if bad || !strings.Contains(out, " spans selected in every app. They are opening in a new browser tab.") || strings.HasPrefix(out, "0 ") || strings.Contains(out, "Note:") {
 		t.Fatalf("show_view (error %v):\n%s", bad, out)
 	}
-	if len(*c.opened) != 1 || !strings.HasPrefix((*c.opened)[0], "http://127.0.0.1:4380/?") || !strings.Contains(out, "URL: "+(*c.opened)[0]+"\n") {
+	if len(*c.opened) != 1 || !strings.HasPrefix((*c.opened)[0], "http://127.0.0.1:4380/app/*?") || !strings.Contains(out, "URL: "+(*c.opened)[0]+"\n") {
 		t.Fatalf("opened %q; answer:\n%s", *c.opened, out)
 	}
 	u, err := url.Parse((*c.opened)[0])
@@ -126,7 +125,10 @@ func TestMCPShowView(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := u.Query().Get("q")
-	for _, want := range []string{`"view":"graph"`, `"source":"otel"`, `"aggregates":[{"op":"p95","field":"duration_ms"}]`, `"or":[{"field":"name","op":"=","values":["auth check"]}]`} {
+	if v := u.Query().Get("view"); v != "graph" {
+		t.Errorf("view = %q", v)
+	}
+	for _, want := range []string{`"aggregates":[{"field":"duration_ms","op":"p95"}]`, `"filters":[{"field":"name","op":"=","values":["GET /orders","auth check"]}]`} {
 		if !strings.Contains(q, want) {
 			t.Errorf("q lacks %s: %s", want, q)
 		}
@@ -141,6 +143,8 @@ func TestMCPShowView(t *testing.T) {
 		{map[string]any{"filters": []map[string]any{{"field": "duration_ms", "op": ">", "values": []string{"fast"}}}}, "duration_ms"},
 		{map[string]any{"trace_ids": []string{"a1"}}, `view "trace"`},
 		{map[string]any{"view": "pie"}, "pie"},
+		{map[string]any{"filters": []map[string]any{{"field": "duration_ms", "op": ">", "values": []string{"1", "2"}}}}, "duration_ms"},
+		{map[string]any{"filters": []map[string]any{{"field": "name", "op": "=", "values": []string{"a"}, "or": []any{}}}}, "or"},
 		{map[string]any{"source": "otel"}, "otel"},
 		{map[string]any{"app": "api-server", "env": "prod/nope"}, "it has "},
 		{map[string]any{"env": "prod/nope"}, "env needs an app"},
@@ -163,7 +167,7 @@ func TestMCPListFields(t *testing.T) {
 	serveStore(t, "testdata/web/aggregate.jsonl")
 	c := newMCPClient(t, nonGitDir(t))
 	out, bad := c.call(t, "list_fields", nil)
-	if bad || !strings.Contains(out, "api-server (") || !strings.Contains(out, "App: * (every app)") || !strings.Contains(out, "  duration_ms, ") || !strings.Contains(out, "string: = != in") {
+	if bad || !strings.Contains(out, "api-server (") || !strings.Contains(out, "App: * (every app)") || !strings.Contains(out, "  duration_ms, ") || !strings.Contains(out, "string: =* !=* contains*") {
 		t.Errorf("every app (error %v):\n%s", bad, out)
 	}
 	out, bad = c.call(t, "list_fields", map[string]any{"app": "api-server", "contains": "DURATION"})
@@ -227,7 +231,7 @@ func TestWriteFields(t *testing.T) {
 	var b strings.Builder
 	writeFields(&b, fields, map[schema.Type][]string{schema.TInt: {"=", "<"}, schema.TString: {"in"}}, "")
 	out := b.String()
-	if !strings.Contains(out, "(name, type):\n  \"x\\u202ey\\x1b\", string\n") || !strings.Contains(out, "… and 4 more") || !strings.Contains(out, "  int: = <\n") {
+	if !strings.Contains(out, "(name, type):\n  \"x\\u202ey\\x1b\", string\n") || !strings.Contains(out, "… and 4 more") || !strings.Contains(out, "  int: =* <\n") {
 		t.Error(out)
 	}
 }

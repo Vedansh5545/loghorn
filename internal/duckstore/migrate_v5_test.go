@@ -25,7 +25,7 @@ const v4ColumnNames = v3ColumnNames + `, vcs.repository.url.full, vcs.ref.head.n
 func downgradeV4(t *testing.T, dir string) {
 	t.Helper()
 	e := rawEngine(t)
-	archives, err := listArchives(filepath.Join(dir, ArchiveDir))
+	archives, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +98,9 @@ func markCases() []markCase {
 		{"r10", map[string]any{"otel.resource.gh.run_attempt": "2"}, "local/dev", true},
 		{"r11", map[string]any{"loghorn.test": "false"}, "local/dev", true},
 		{"r12", map[string]any{"cicd.pipeline.run.id": "900"}, "local/dev", false},
+		{"r13", map[string]any{"gh.artifact_id": "7"}, "local/dev", true},
+		{"r14", map[string]any{"otel.resource.gh.artifact_id": nil}, "local/dev", true},
+		{"r15", map[string]any{"otel.resource.gh.artifact_name": "x"}, "local/dev", false},
 	}
 }
 
@@ -308,7 +311,7 @@ func TestEnvOfMatchesSQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		rec := record.Record{Seq: i + 1, AppKey: "shop", Time: time.Date(2025, 11, 20, 10, 0, 0, 0, time.UTC), Fields: c.fields, Raw: []byte("x")}
-		if err := e.appendTo("memory", tbl, []record.Record{rec}, []bool{false}); err != nil {
+		if err := e.appendTo(e.wc, "memory", tbl, []record.Record{rec}, []bool{false}); err != nil {
 			t.Fatal(err)
 		}
 		var env string

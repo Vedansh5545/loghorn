@@ -7,11 +7,17 @@ import "strings"
 // Trace form projects/<project>/traces/<id>). It returns "" for an empty or
 // all-zero ID, which counts as no trace.
 func NormalizeTraceID(s string) string {
+	return nonZero(BareTraceID(s))
+}
+
+// BareTraceID is NormalizeTraceID without the all-zero rule, for input that
+// may be only the start of a trace ID.
+func BareTraceID(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if i := strings.LastIndex(s, "/traces/"); i >= 0 {
 		s = s[i+len("/traces/"):]
 	}
-	return nonZero(s)
+	return s
 }
 
 // NormalizeSpanID returns s trimmed and lower-cased, or "" for an empty or

@@ -4,8 +4,8 @@
 #   scripts/build-loghorn-ci.sh OUTDIR
 #
 # OUTDIR gets loghorn-ci_<os>_<arch>.tar.gz, each holding loghorn-ci
-# (loghorn-ci.exe) and LICENSE, and their checksums.txt. action/install.sh
-# reads these names.
+# (loghorn-ci.exe), LICENSE and THIRD_PARTY_NOTICES, and their checksums.txt.
+# loghorn-ci/install.sh reads these names.
 
 set -euo pipefail
 
@@ -19,7 +19,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp LICENSE "$work/"
+cp LICENSE THIRD_PARTY_NOTICES "$work/"
 
 # Keeps macOS's tar from adding its own files to the archives.
 export COPYFILE_DISABLE=1
@@ -31,7 +31,7 @@ for target in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 windows_amd64; d
 	CGO_ENABLED=0 GOOS=${target%_*} GOARCH=${target#*_} \
 		go build -trimpath -ldflags="-s -w" -o "$work/$binary" ./cmd/loghorn-ci
 	archive=loghorn-ci_$target.tar.gz
-	tar --no-xattrs -czf "$work/$archive" -C "$work" "$binary" LICENSE
+	tar --no-xattrs -czf "$work/$archive" -C "$work" "$binary" LICENSE THIRD_PARTY_NOTICES
 	mv "$work/$archive" "$out/"
 	archives+=("$archive")
 done

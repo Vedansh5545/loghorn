@@ -39,6 +39,8 @@ type Options struct {
 	// wins, so a run named by a URL typed in another letter case is still the
 	// same trace.
 	Repo string
+	// Host is the repository's server, for its URL; "" is github.com.
+	Host string
 	// MaxEvents caps the errors kept per span, and separately the warnings,
 	// so a step's flood of warnings can't crowd out the error that failed it.
 	// The rest are counted in gh.events_dropped. Zero means DefaultMaxEvents.
@@ -230,9 +232,9 @@ func rootSpan(jobs []ghjob.Job, o Options) (root span, unfinished, anyJob bool) 
 		"cicd.pipeline.name":            first.Workflow,
 		"cicd.pipeline.run.id":          first.RunID,
 		"cicd.pipeline.task.run.result": result(conclusion),
-		"vcs.ref.head.name":             first.Branch,
 		"gh.run_attempt":                attempt,
 	}
+	addVCS(rootAttrs, first, repo, o)
 	dropEmpty(rootAttrs)
 	root = newSpan(traceID, rootID, "", rootName, runStart, runEnd, !runEnd.IsZero(), conclusion, rootAttrs, serviceName(repo, o))
 	return root, unfinished, anyJob
@@ -275,11 +277,11 @@ func buildJob(jobs []ghjob.Job, j ghjob.Job, log *Log, o Options) (b jobBuilt, o
 		"cicd.pipeline.task.run.id":       j.ID,
 		"cicd.pipeline.task.run.url.full": j.HTMLURL,
 		"cicd.pipeline.task.run.result":   result(j.Conclusion),
-		"vcs.ref.head.name":               j.Branch,
 		"gh.job":                          j.Name,
 		"gh.job_id":                       jobIDText,
 		"gh.run_attempt":                  jobAttempt,
 	}
+	addVCS(jobAttrs, j, repo, o)
 	dropEmpty(jobAttrs)
 	js := newSpan(traceID, jobID, rootID, j.Name, start, end, okEnd, j.Conclusion, jobAttrs, svc)
 
@@ -299,7 +301,8 @@ func buildJob(jobs []ghjob.Job, j ghjob.Job, log *Log, o Options) (b jobBuilt, o
 		stepKey := jk + "/step/" + strconv.FormatInt(s.Number, 10)
 		// A step span repeats only what filtering needs: its job's name
 		// (to narrow the Spans views to one job), its job's ID (the test
-		// mark, so a step is test data as its job is) and its number. The
+		// mark, so a step is test data as its job is), its number and the
+		// repository's identity (the page's worktree). The
 		// job's log link is on its parent, and the step's own link is
 		// that link plus #step:<number>:1, so it isn't repeated here:
 		// a run has an order of magnitude more steps than jobs. Its result
@@ -310,6 +313,7 @@ func buildJob(jobs []ghjob.Job, j ghjob.Job, log *Log, o Options) (b jobBuilt, o
 			"gh.job_id":      jobIDText,
 			"gh.step.number": s.Number,
 		}
+		addVCS(attrs, j, repo, o)
 		if s.Conclusion != "success" {
 			attrs["cicd.pipeline.task.run.result"] = result(s.Conclusion)
 		}
@@ -552,6 +556,14 @@ func result(conclusion string) string {
 		return "error"
 	}
 	return conclusion
+}
+
+// addVCS adds the identity (vcs.*) job j's log lines carry to a span's attrs,
+// so the run's logs and spans are in one worktree.
+func addVCS(attrs map[string]any, j ghjob.Job, repo string, o Options) {
+	for k, v := range j.VCS(o.Host, repo) {
+		attrs[k] = v
+	}
 }
 
 func dropEmpty(m map[string]any) {

@@ -1,0 +1,32 @@
+name: notices
+
+# Checks that THIRD_PARTY_NOTICES, which every release package holds, matches
+# what the programs link. When it fails, run scripts/third-party-notices.sh
+# and commit the result; a dependency update needs that too.
+on:
+  push:
+    branches: ["**"]
+    paths: &notices
+      - "go.mod"
+      - "go.sum"
+      - "**.go"
+      - "licenses/**"
+      - "THIRD_PARTY_NOTICES"
+      - "scripts/third-party-notices.sh"
+      - ".github/workflows/notices.yml"
+  pull_request:
+    paths: *notices
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: bash scripts/third-party-notices.sh -check
