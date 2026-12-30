@@ -66,7 +66,7 @@ are ORed (`=` with two values is `IN`). `show_view` takes the same rows, and has
    holds it while hidden too. `used` is when the user last turned to that tab.
 2. `POST /api/show` (socket only) offers the view, by a random id, to the page
    with the latest `used`.
-3. The page answers `POST /api/show/{id}` with `{busy, hidden}` and gets the URL,
+3. The page answers `POST /api/show/{id}` with `{busy, hidden, stale}` and gets the URL,
    or refuses it, being busy.
 4. After 2 s with no answer the offer is withdrawn. An offer is taken or
    withdrawn, never both.

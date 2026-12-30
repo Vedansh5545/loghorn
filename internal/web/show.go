@@ -534,7 +534,8 @@ func focusScope(f query.Focus) string {
 
 // pageURL is the page's host-less URL of q, with trace as the Trace view's
 // IDs. An environment left open is written as env=*, or the page would choose
-// one, and no favorite is open. A query that names no columns has the page's.
+// one. No favorite is open (fav=), or the page's Save would put the view in
+// place of the default one. A query that names no columns has the page's.
 func pageURL(q query.Query, trace []string) string {
 	p := pageurl.New(q.App, q.Focus.Mode())
 	if q.Sort.Field == "" {
@@ -550,7 +551,8 @@ func pageURL(q query.Query, trace []string) string {
 			q.Fill = d.Query.Fill
 		}
 	}
-	p.Query, p.Trace, p.Bare = q, pageurl.Trace{IDs: trace}, false
+	none := ""
+	p.Query, p.Trace, p.Bare, p.Fav = q, pageurl.Trace{IDs: trace}, false, &none
 	if q.Focus != nil && q.App != allApps {
 		p.Env = q.Focus.Constraints[query.FacetEnv]
 		p.Branch, p.HasBranch = q.Focus.Constraints[query.FacetBranch]

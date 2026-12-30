@@ -544,7 +544,8 @@ function applyQuery(q, app = "") {
   // A q without trace (any other view's) keeps the Trace view's row in
   // memory.
   if (q.trace !== undefined) state.trace = normTrace(q.trace);
-  state.sql = sqlFromQ(q.sql) || state.sql; // likewise
+  // Nor does another view's q hold SQL; the SQL view's own may hold none.
+  if (q.view === "sql" || q.sql !== undefined) state.sql = sqlFromQ(q.sql);
   state.source = SOURCES.includes(q.source) ? q.source : "otel";
   state.app = typeof q.app === "string" ? q.app : "";
   state.search = typeof q.search === "string" ? q.search : "";
@@ -6059,6 +6060,7 @@ async function showView(url, stale) {
     return;
   }
   savePending(); // the entry about to be left
+  dropRuns(); // before the push: a run still out would write its URL into the new entry
   history.pushState(takenState(url), "", url);
   if (!session || session.count === 0) await loadSession(); // records may have arrived since
   await followURL({ again: true }); // the client's count is new, so the rows must be
