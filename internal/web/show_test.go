@@ -243,6 +243,10 @@ func TestShowURL(t *testing.T) {
 		if err != nil || p.String() != got.URL {
 			t.Fatalf("%s: %q isn't the page's URL: %q, %v", body, got.URL, p, err)
 		}
+		// A favorite open would let the page's Save replace it with the view.
+		if p.Fav == nil || *p.Fav != "" {
+			t.Errorf("%s: %q opens a favorite", body, got.URL)
+		}
 		return p
 	}
 	env := func(p pageurl.Page) string {
