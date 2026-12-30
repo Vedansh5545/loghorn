@@ -58,7 +58,7 @@ func TestSchemaOriginal(t *testing.T) {
 		t.Errorf("spans list %+v", fl)
 	}
 
-	put(t, f, `{"fields":[{"path":"log.record.original","width":200}]}`)
+	put(t, f, `{"fields":[{"path":"log.record.original","wrap":true}]}`)
 	want(t, f, "source=log&app=default", schema.OriginalLabel)
 	put(t, f, `{"fields":[{"path":"log.record.original","type":"duration","unit":"ms"}]}`)
 	want(t, f, "source=log&app=default", schema.OriginalLabel)

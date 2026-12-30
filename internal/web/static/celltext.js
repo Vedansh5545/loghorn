@@ -43,20 +43,37 @@ function groupDigits(s) {
   return m[1] + m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
+// The colors of level names without a number: a group's, say.
 const SEV_NAMES = {
   DEFAULT: "debug", DEBUG: "debug", TRACE: "debug",
   INFO: "info",
   NOTICE: "notice",
   WARN: "warning", WARNING: "warning",
-  ERROR: "error", CRITICAL: "error", ALERT: "error", EMERGENCY: "error", FATAL: "error",
+  ERR: "error", ERROR: "error", CRITICAL: "error", ALERT: "error", EMERGENCY: "error",
+  FATAL: "error", PANIC: "error", DPANIC: "error",
 };
 
-export function severityClass(v) {
-  if (typeof v === "number") {
-    if (v <= 60) return v >= 50 ? "error" : v >= 40 ? "warning" : v >= 30 ? "info" : "debug"; // pino levels
-    return v >= 500 ? "error" : v >= 400 ? "warning" : v >= 300 ? "notice" : v >= 200 ? "info" : "debug"; // LogEntry
-  }
-  return SEV_NAMES[String(v).toUpperCase()] || "debug";
+// severityClass is the color of a level: by its number n (severity_number)
+// where it has one, else by its name.
+export function severityClass(text, n) {
+  if (n >= 1) return n >= 17 ? "error" : n >= 13 ? "warning" : n >= 10 ? "notice" : n === 9 ? "info" : "debug";
+  return SEV_NAMES[String(text).toUpperCase()] || "debug";
+}
+
+const SHORT_NAMES = ["TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"];
+
+// severityName mirrors severity.ShortName in Go: OpenTelemetry's short name of
+// a severity number, TRACE, TRACE2 … FATAL4, and "" for any other value.
+export function severityName(n) {
+  if (!Number.isInteger(n) || n < 1 || n > 24) return "";
+  const step = (n - 1) % 4;
+  return SHORT_NAMES[(n - 1 - step) / 4] + (step ? step + 1 : "");
+}
+
+// rowSeverity is the severity number behind row's cell in column: only
+// severity_text has one.
+export function rowSeverity(column, row) {
+  return column.path === "severity_text" ? row.sev || 0 : 0;
 }
 
 export function asText(v) {
@@ -87,10 +104,14 @@ export function cellString(v, column, bad = false) {
   }
 }
 
-// liveCell is the text of a Live row's cell ({ t }: the row's time in ms, 0
-// for none): a record without a timestamp of its own shows the time it
-// inherited, as Samples does.
+// liveCell is the text of a Live row's cell ({ t, sev }: the row's time in ms,
+// 0 for none, and its severity number). As in Samples, a record without a
+// timestamp of its own shows the time it inherited, and one whose level is only
+// a number shows that number's name.
 export function liveCell(column, v, row) {
-  if (column.path === "timestamp" && (v === null || v === undefined) && row.t) return localTime(new Date(row.t));
+  if (v === null || v === undefined) {
+    if (column.path === "timestamp" && row.t) return localTime(new Date(row.t));
+    return severityName(rowSeverity(column, row));
+  }
   return cellString(v, column);
 }

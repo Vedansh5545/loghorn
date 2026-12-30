@@ -68,7 +68,7 @@ func (p *Parser) ParseLine(line []byte) entry.Entry {
 // missing log timestamp. Any other prefixed line is raw text and keeps its
 // prefix in Raw.
 //
-// A raw text line in a format textformat knows gets its severity, time and
+// A raw text line in a format textformat knows gets its level, time and
 // fields (Text), and a stack trace of several lines its exception.* fields. ref completes a time the line prints only in part; behind an
 // Actions prefix, the prefix's time does. An exact ref is the time of a
 // stored record, whose line lost its prefix when it was stored, so none is
@@ -138,7 +138,7 @@ func (p *Parser) text(line []byte, ref textformat.Reference) entry.Entry {
 		r, ok = textformat.ParseStack(body)
 	}
 	if ok {
-		e.Severity = r.Severity
+		e.SeverityText, e.SeverityNumber = r.SeverityText, r.SeverityNumber
 		e.Timestamp = r.Clock.Resolve(ref, p.loc)
 		e.Text = r.Fields
 		e.Text["message"] = r.Message

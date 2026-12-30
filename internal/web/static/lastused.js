@@ -62,7 +62,7 @@ export function lastPlace(last) {
 
 // opened is the window's storage called name; null when reading it throws
 // (storage blocked) or there is no window (the tests).
-function opened(name) {
+export function opened(name) {
   try {
     return window[name];
   } catch {

@@ -112,7 +112,7 @@ export function createList({ root, line, count, onScroll, onOpen, onSelect, stic
       const text = l.cells[c] ?? "";
       if (row.texts[c] !== text) row.cells[c].textContent = row.texts[c] = text;
       let cc = "ll-cell";
-      const own = text && columns[c].cls?.(text);
+      const own = text && columns[c].cls?.(text, l);
       if (own) cc += " " + own;
       if (l.bad?.includes(c)) cc += " ll-bad";
       if (row.classes[c] !== cc) row.cells[c].className = row.classes[c] = cc;
@@ -262,7 +262,7 @@ export function createList({ root, line, count, onScroll, onOpen, onSelect, stic
   }
 
   return {
-    // setColumns takes [{ path, label, width, cls }]: width in px, cls(text)
+    // setColumns takes [{ path, label, width, cls }]: width in px, cls(text, line)
     // the class names of a cell with that text, or "".
     setColumns(cols) {
       columns = cols.slice();

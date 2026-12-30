@@ -464,3 +464,22 @@ func TestBuildClockSkewLongerServerAlignsStart(t *testing.T) {
 		t.Errorf("srv start %v skew %v; trace start %v", n.StartMs, n.SkewMs, tr.Start)
 	}
 }
+
+// TestLogLevel: a log node carries its level as stored, and none where it has
+// none.
+func TestLogLevel(t *testing.T) {
+	for want, fields := range map[string]map[string]any{
+		`"severity_text":"warn","severity_number":13`: {"severity_text": "warn", "severity_number": json.Number("13")},
+		`"severity_number":18`:                        {"severity_number": json.Number("18")},
+		`"severity_text":"odd"`:                       {"severity_text": "odd"},
+		``:                                            {},
+	} {
+		b, err := json.Marshal(logItem(&record.Record{Seq: 1, Source: record.SourceLog, Fields: fields}).Node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := string(b); strings.Count(got, "severity") != strings.Count(want, "severity") || !strings.Contains(got, want) {
+			t.Errorf("node %s, want %s", got, want)
+		}
+	}
+}

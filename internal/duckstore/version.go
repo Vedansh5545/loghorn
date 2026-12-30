@@ -8,14 +8,16 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/jimbeveridge/loghorn/internal/config"
 )
 
 // SchemaVersion is the layout of the stored records this loghorn writes and
-// reads: the DuckDB file's tables and the Parquet archives. A file at an
-// older version is migrated (Migrate) before the store opens; a file at a
-// newer one stops loghorn (NewerSchemaError). A test that needs a newer
-// schema uses SchemaVersion+1, never a literal, or the next bump breaks it.
-const SchemaVersion = 5
+// reads: the DuckDB file's tables and the Parquet archives. A file at
+// any other version stops loghorn (CheckVersions): there is no migration. A
+// test that needs a newer schema uses SchemaVersion+1, never a literal, or
+// the next bump breaks it.
+const SchemaVersion = 6
 
 // MetaTable, in the DuckDB file, holds the file's schema version under the
 // key schema_version. A file without it, or without that key, is version 1:
@@ -36,23 +38,16 @@ func (e *NewerSchemaError) Error() string {
 	return fmt.Sprintf("%s was written by a newer loghorn (schema %d; this loghorn reads schema %d); upgrade loghorn to open it", e.File, e.Found, e.Current)
 }
 
-// MigrationError says a stored file could not be migrated. The file is left
-// as it was, so the next start tries again.
-type MigrationError struct {
-	File string
-	Err  error
-	to   int // the version migrated to; 0: SchemaVersion
+// OlderSchemaError says a data folder holds records of an earlier loghorn,
+// which this one can't read. Nothing in the folder is changed.
+type OlderSchemaError struct {
+	Dir            string
+	Found, Current int
 }
 
-func (e *MigrationError) Error() string {
-	to := e.to
-	if to == 0 {
-		to = SchemaVersion
-	}
-	return fmt.Sprintf("upgrading %s to schema %d: %v", e.File, to, e.Err)
+func (e *OlderSchemaError) Error() string {
+	return fmt.Sprintf("%s holds records in an older format (schema %d; this loghorn reads schema %d). Delete the folder, then import your logs again.", e.Dir, e.Found, e.Current)
 }
-
-func (e *MigrationError) Unwrap() error { return e.Err }
 
 func metaDDL(catalog string) string {
 	return "CREATE TABLE IF NOT EXISTS " + ident(catalog) + ".main." + MetaTable + " (key VARCHAR PRIMARY KEY, value VARCHAR)"
@@ -136,53 +131,79 @@ func kvMetadata(v int, extra ...string) string {
 	return ", KV_METADATA {" + strings.Join(kv, ", ") + "}"
 }
 
-// archiveKV reads the values of keys in a Parquet archive's key-value
-// metadata, as key/value pairs for kvMetadata; a missing key is left out.
-func (e *Engine) archiveKV(path string, keys ...string) ([]string, error) {
-	var out []string
-	for _, k := range keys {
-		var v string
-		err := e.wc.QueryRowContext(bg, "SELECT decode(value) FROM parquet_kv_metadata("+lit(path)+") WHERE key = CAST("+lit(k)+" AS BLOB)").Scan(&v)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, k, v)
-	}
-	return out, nil
-}
-
 // storedFile is one stored file and its schema version.
 type storedFile struct {
 	path    string
 	version int
-	archive bool
 }
 
 // checkAlias is the catalog the version check attaches the DuckDB file as,
-// read-only, so a check that finds nothing to do changes nothing.
+// read-only, so the check changes nothing.
 const checkAlias = "loghorn_check"
 
-// storedFiles lists dir's archives (oldest first, after recovering any
-// interrupted commit: see listArchives) and then its DuckDB file, with
-// their versions. Files that don't exist are left out, and so is a
-// DuckDB file without a records table (a crash while it was being created:
-// it holds nothing, and the next open creates and stamps its tables);
-// nothing is created.
-func (e *Engine) storedFiles(dir string) ([]storedFile, error) {
-	archives, _, err := listArchives(filepath.Join(dir, ArchiveDir))
+// CheckVersions fails with a *NewerSchemaError or an *OlderSchemaError unless
+// every stored file in dir (the DuckDB file and the Parquet archives) is at
+// SchemaVersion. It changes nothing in dir, and a folder it can't read is a
+// plain error.
+func CheckVersions(in config.Input, warn func(string), dir string) error {
+	// Its own engine, never hardened: it only reads versions.
+	e, err := open(in, warn)
+	if err != nil {
+		return err
+	}
+	defer e.closeDB()
+	archives, err := readArchives(dir)
+	if err != nil {
+		return err
+	}
+	return e.checkVersions(dir, archives)
+}
+
+// checkVersions is CheckVersions over dir's archives as listed.
+func (e *Engine) checkVersions(dir string, archives []archiveFile) error {
+	files, err := e.fileVersions(dir, archives)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if f.version > SchemaVersion {
+			return &NewerSchemaError{File: f.path, Found: f.version, Current: SchemaVersion}
+		}
+	}
+	for _, f := range files {
+		if f.version < SchemaVersion {
+			return &OlderSchemaError{Dir: dir, Found: f.version, Current: SchemaVersion}
+		}
+	}
+	return nil
+}
+
+// readArchives lists dir's archives as listArchives does, but changes
+// nothing: an interrupted commit's files are listed as they are.
+func readArchives(dir string) ([]archiveFile, error) {
+	dir = filepath.Join(dir, ArchiveDir)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
+	return sortArchives(archivesIn(dir, entries)), nil
+}
+
+// fileVersions reads the versions of archives and then of dir's DuckDB file.
+// A DuckDB file that doesn't exist is left out, and so is one without a
+// records table (a crash while it was being created: it holds nothing, and
+// the next open creates and stamps its tables). It changes nothing.
+func (e *Engine) fileVersions(dir string, archives []archiveFile) ([]storedFile, error) {
 	var out []storedFile
 	for _, a := range archives {
 		v, err := e.archiveVersion(a.path)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", a.path, errors.New(firstLine(err)))
 		}
-		out = append(out, storedFile{a.path, v, true})
+		out = append(out, storedFile{a.path, v})
 	}
 	path := filepath.Join(dir, FileName)
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
@@ -205,15 +226,5 @@ func (e *Engine) storedFiles(dir string) ([]storedFile, error) {
 	if empty {
 		return out, nil
 	}
-	return append(out, storedFile{path, v, false}), nil
-}
-
-// newer returns a NewerSchemaError for the first file above target.
-func newer(files []storedFile, target int) error {
-	for _, f := range files {
-		if f.version > target {
-			return &NewerSchemaError{File: f.path, Found: f.version, Current: target}
-		}
-	}
-	return nil
+	return append(out, storedFile{path, v}), nil
 }

@@ -5,27 +5,39 @@ import (
 	"encoding/json"
 	"strconv"
 
-	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
+
+// glogLevel is the word for the letter that starts a glog or klog line, "" for
+// any other byte.
+func glogLevel(c byte) string {
+	switch c {
+	case 'D':
+		return "DEBUG"
+	case 'I':
+		return "INFO"
+	case 'W':
+		return "WARNING"
+	case 'E':
+		return "ERROR"
+	case 'C':
+		return "CRITICAL"
+	case 'F':
+		return "FATAL"
+	}
+	return ""
+}
 
 // parseGlog reads a glog or klog line:
 //
 //	Lmmdd hh:mm:ss.uuuuuu threadid file:line] msg
 //
-// where the date may also be yyyymmdd. Some builds leave the thread out, yet
-// still declare it in the file's "Log line format:" line.
+// where L is a letter of glogLevel, and the date may also be yyyymmdd. Some
+// builds leave the thread out, yet still declare it in the file's "Log line
+// format:" line.
 func parseGlog(s []byte) (Record, bool) {
-	var r Record
-	switch s[0] {
-	case 'I':
-		r.Severity = entry.SevInfo
-	case 'W':
-		r.Severity = entry.SevWarning
-	case 'E':
-		r.Severity = entry.SevError
-	case 'F':
-		r.Severity = entry.SevCritical
-	}
+	level := glogLevel(s[0])
+	r := Record{SeverityText: level, SeverityNumber: severity.Number(level)}
 	sp := 1
 	for sp < len(s) && sp <= 8 && s[sp] >= '0' && s[sp] <= '9' {
 		sp++

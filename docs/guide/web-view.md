@@ -32,15 +32,21 @@ its own row and the other filters keep working). Three modes share it:
   stack trace (`exception.stacktrace`) under it.
   The detail also lists the records around it from the same run (or service),
   ignoring the filters, with a button for more.
-  Click a column name (in the header or under *Columns*) for its
-  menu: visualizer, unit and label (saved to the app's field settings at once),
-  Hide, Sort ascending/descending, *Add / Move* (put a field not shown, or
-  another column, right of this one; columns hidden in this query come
-  first), and Move to start. The trash icon in a header hides the column.
+  Under *Columns* every field has a checkbox, checked while the field is a
+  column: click it or the name to show or hide the column. The last column
+  on show can't be hidden. Fields that none of the results hold (0%) come last,
+  below a line. By keyboard, Tab enters the list, ↑ ↓ Home End move, Space
+  shows or hides, → goes to the field's `⋯` and ← back.
+  `⋯` beside a column on show, or a click on the column's heading, opens its
+  options: hide, move to the start, left, right or to the end, fit width, Sort
+  ascending/descending, Copy values, and the column's format: wrap or crop,
+  visualizer, unit and label. The format is saved at once, for that column name
+  in every service; a field that none of the service's records hold has none to
+  set. Esc closes the options.
   *A→Z* orders the columns by the last part of their path (`status` for
   `httpRequest.status`); *restore defaults* brings back the default
-  columns. Drag a header's edge to set its width, which is saved in the
-  schema too; double-click the edge to return to the natural width.
+  columns. Drag a heading's edge to set its width, which lasts for the
+  browser tab; double-click the edge to return to the natural width.
   See [The order of the rows](#the-order-of-the-rows).
 - **Table** — one row per group. *Group by* takes one or more fields (records
   with an empty or bad value group as `(empty)`); *Metrics* always includes
@@ -101,7 +107,7 @@ range, sort or limit.
   use a filter.
 - **Columns.** Live has its own list of columns. Add one under *Columns* or from an
   opened line's fields; the lines already held get its values too. Drag a heading's edge
-  to set the width.
+  to set the width, for the browser tab.
 - **What is held.** The page holds the newest 50,000 lines, or fewer when their text
   comes to 100 MB; the oldest go first. If more than 50,000 arrive while you are
   paused, resuming goes to the newest and a row says that lines were skipped: open
@@ -171,16 +177,24 @@ filters you can see once it is open. Click one to open it; its ⋯ menu pins it 
 the top, renames it, hides a built-in (Hidden lists them), resets an edited
 built-in, or deletes your own. A favorite is global or belongs to one app.
 
-Favorite queries and field settings (types, display and column widths)
-are saved as TOML per service, in `~/.config/loghorn/services/<service>/`
-(`$XDG_CONFIG_HOME/loghorn/services/<service>/` when that is set):
-`queries.toml` (global ones in `~/.config/loghorn/queries.toml`), and `fields-log.toml` / `fields-otel.toml` for
-log and span fields. A field setting applies to every record of its source in
-that service. A record's service is its `service.namespace`, else its
+Favorites and field settings are saved as TOML in `~/.config/loghorn/`
+(`$XDG_CONFIG_HOME/loghorn/` when that is set). A favorite belongs to one
+service, in `services/<service>/queries.toml`, or is global, in `queries.toml`.
+Field settings (types and display) are global: `fields-log.toml`
+for log fields and `fields-otel.toml` for span fields. A field setting applies
+to a column name in every service, and can be changed with one service shown or
+under *All* services.
+
+A record's service is its `service.namespace`, else its
 `service.name` (or a Cloud Logging `resource.labels.service_name`), else
 `default`; the lines of a `run` that name none take the run's service (see [Running loghorn](running.md)).
 Under *All* services the list shows every service's favorites, and only
 global favorites can be saved.
+
+Earlier versions saved field settings per service, in
+`services/<service>/fields-log.toml` and `fields-otel.toml`. Those files are no
+longer read; to keep a setting, paste its `[[field]]` entry into the global
+file of the same name.
 
 Earlier versions saved schemas and favorites in the repo's `.config/loghorn/`;
 that is no longer read, and loghorn says so once per repo. To keep the
@@ -193,7 +207,7 @@ mkdir -p ~/.config/loghorn/services/<key> && cp .config/loghorn/queries.toml ~/.
 ```
 
 Old `schemas/*.toml` are not converted: re-save their fields one by one in the
-page, or paste their `[[field]]` entries into `fields-log.toml` /
+page, or paste their `[[field]]` entries into the global `fields-log.toml` /
 `fields-otel.toml`. `.config/loghorn/config.toml` stays where it is.
 
 ## Trace waterfall

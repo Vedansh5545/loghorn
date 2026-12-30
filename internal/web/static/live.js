@@ -6,7 +6,7 @@
 import { createFeed } from "./livefeed.js";
 import { createList } from "./livelist.js";
 import { columnChars } from "./livelayout.js";
-import { liveCell, severityClass } from "./celltext.js";
+import { liveCell, rowSeverity, severityClass } from "./celltext.js";
 import { headings } from "./columns.js";
 import { makeSplit } from "./split.js";
 
@@ -34,7 +34,8 @@ let away = false; // paused, and the end went out of view
 //   fillRecordDetail(container, id): the record's detail; resolves to its answer
 //   openView(view, values, opts)
 //   column(path): { path, type, visualizer, label }; heading(column, names)
-//   widths(): the saved widths by path; saveWidth(path, px): 0 for none
+//   widths(): the tab's widths by path; saveWidth(path, px): 0 for none, and
+//     lays the list out again
 //   openMenu(path, anchor), menuOpen(): the column menu
 //   addColumn(path)
 //   noun(): what the lines are ("spans")
@@ -159,7 +160,7 @@ function line(row) {
   const l = feed.buffer.at(i);
   if (l.notice !== undefined) return l;
   return {
-    cells: l.cells, bad: l.bad,
+    cells: l.cells, bad: l.bad, sev: l.sev,
     hit: find && feed.search.matches(i),
     current: l.id === current || (opened !== null && l.id === opened.id),
   };
@@ -249,7 +250,7 @@ export function layoutLive() {
       path, label,
       title: path + " : " + c.type,
       width: saved[path] || Math.ceil(columnChars(c, label) * charPx()) + 17, // 16px of padding
-      cls: c.visualizer === "severity" ? sevClass : null,
+      cls: c.visualizer === "severity" ? (text, row) => "sev-" + severityClass(text, rowSeverity(c, row)) : null,
     };
   });
   list.setColumns(cols);
@@ -269,9 +270,6 @@ export function layoutLive() {
     th.append(grip(th, path, i));
   }
 }
-
-// sevClass is the colour of a severity's text; a number came as one.
-const sevClass = (text) => "sev-" + severityClass(/^\d+$/.test(text) ? Number(text) : text);
 
 function grip(th, path, i) {
   const g = d.el("span", "col-resize");
@@ -298,7 +296,6 @@ function grip(th, path, i) {
       document.body.classList.remove("resizing");
       if (width === from) return;
       d.saveWidth(path, width);
-      layoutLive();
     }, { once: true });
   });
   return g;

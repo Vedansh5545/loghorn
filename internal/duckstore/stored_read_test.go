@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,11 +19,12 @@ var storedValues = []string{
 	``, `null`, `""`, `"x"`, `"ABCDEF0123456789 "`, `"0000"`, `"projects/p/traces/AB12"`,
 	`42`, `-7`, `1.5`, `3.0`, `1e400`, `18446744073709551615`, `"5"`, `" 2.5 "`, `"5ms"`, `"1e400"`,
 	`true`, `[1,"a"]`, `{"a":1}`, `"0x1p4"`,
+	`"error"`, `"ok"`,
 }
 
 // storedFields are the fields storedRead may read from a column.
 var storedFields = []string{
-	"severity", "message", "trace_id", "span_id", "parent_span_id", "duration_ms",
+	"severity_text", "severity_number", "status", "message", "trace_id", "span_id", "parent_span_id", "duration_ms",
 	"service.name", "service.namespace", "process.pid", "otel.scope.name", "span.kind",
 	"deployment.environment.name",
 }
@@ -31,8 +33,8 @@ var storedFields = []string{
 // every type, each row's value and bad flag are what reading the JSON gives
 // (the promoted columns as JSON, as before), for logs made from any fields
 // and for spans as record.NormalizeSpan makes them. The fields read bare
-// that are not promoted (severity, a span's IDs) are equal where the column
-// is set, and NULL and not bad where the field is not a string.
+// that are not promoted (a log's level, a span's status and IDs) are equal where the
+// column is set, and NULL and not bad where the field is not of its kind.
 func TestStoredReadParity(t *testing.T) {
 	g := newRig(t)
 	at := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
@@ -98,7 +100,7 @@ func TestStoredReadParity(t *testing.T) {
 				bare := form == readColumn && !promoted(src, path)
 				for i := range gotV {
 					if bare && gotV[i] == nil && !normalizes(path, storedValues[i]) {
-						// Read bare, a value that is not a string, or an ID
+						// Read bare, a value of another kind, or an ID
 						// that doesn't normalize (all zeros), is NULL
 						// (storedRead); attributes still hold it.
 						if gotX[i] {
@@ -126,8 +128,13 @@ func TestStoredReadParity(t *testing.T) {
 }
 
 // normalizes reports whether JSON value v of field path is one the writer
-// keeps in its column: a string, and for an ID one that normalizes to an ID.
+// keeps in its column: a string, for an ID one that normalizes to an ID, and
+// for a level's number an integer.
 func normalizes(path, v string) bool {
+	if path == "severity_number" {
+		_, err := strconv.ParseInt(v, 10, 32)
+		return err == nil
+	}
 	var s string
 	if json.Unmarshal([]byte(v), &s) != nil {
 		return false
@@ -163,14 +170,61 @@ func TestStoredReadForms(t *testing.T) {
 		{record.SourceLog, "trace_id", schema.TString, readJSON},
 		{record.SourceOtel, "message", schema.TString, readJSON},
 		{record.SourceLog, "message", schema.TString, readColumnElseJSON},
-		{record.SourceLog, "severity", schema.TString, readColumn},
-		{record.SourceOtel, "severity", schema.TString, readColumn},
-		{record.SourceLog, "severity", schema.TInt, readJSON},
+		{record.SourceLog, "severity_text", schema.TString, readColumn},
+		{record.SourceOtel, "severity_text", schema.TString, readColumn},
+		{record.SourceLog, "severity_text", schema.TInt, readJSON},
+		{record.SourceLog, "severity_number", schema.TInt, readColumn},
+		{record.SourceOtel, "severity_number", schema.TInt, readColumn},
+		{record.SourceLog, "severity_number", schema.TString, readJSON},
+		{record.SourceLog, "severity_number", schema.TFloat, readJSON},
+		{record.SourceLog, "severity", schema.TString, readJSON},
 		{record.SourceLog, "status", schema.TString, readJSON},
+		{record.SourceLog, "status", schema.TInt, readJSON},
+		{record.SourceOtel, "status", schema.TString, readColumn},
+		{record.SourceOtel, "status", schema.TJSON, readColumn},
+		{record.SourceOtel, "status", schema.TInt, readJSON},
 	} {
 		if _, got := storedRead(c.src, schema.Field{Path: c.path, Type: c.typ}); got != c.want {
 			t.Errorf("%s %s as %q: %d, want %d", c.src, c.path, c.typ, got, c.want)
 		}
+	}
+}
+
+// TestStatusColumn: the status column holds a span's status when it is a
+// string, and is NULL for a log, whatever its own status is; attributes hold
+// the field in every case.
+func TestStatusColumn(t *testing.T) {
+	g := newRig(t)
+	span := func(status string) record.Record {
+		return spanRec(t, `{"span_id":"a1","start":"2026-11-23T10:00:00Z","name":"n"`+status+`}`)
+	}
+	g.add(span(`,"status":"error"`), span(`,"status":"ok"`), span(""), span(`,"status":""`), span(`,"status":200`),
+		span(`,"attributes":{"status":200}`), span(`,"status":"ok","attributes":{"status":"error"}`),
+		logRec(t, "shop", "m", `,"status":200`), logRec(t, "shop", "m", `,"status":"error"`))
+	rows, err := g.e.DB().Query("SELECT coalesce(status, 'NULL') || ' ' || coalesce(CAST(json_extract(attributes, '/status') AS VARCHAR), 'none') FROM all_records ORDER BY _id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{`error "error"`, `ok "ok"`, "NULL none", `NULL ""`, "NULL 200", "NULL 200", `ok "ok"`, "NULL 200", `NULL "error"`}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("status columns and fields\n got %q\nwant %q", got, want)
+	}
+	// Read as a field, a log's status is its own, the number too.
+	v, _ := g.relation(record.SourceLog, "*", schema.Field{Path: "status", Type: schema.TString})
+	if !reflect.DeepEqual(v, []any{"200", "error"}) {
+		t.Errorf("a log's status = %#v, want its own", v)
 	}
 }
 

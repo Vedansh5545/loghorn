@@ -13,6 +13,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
 
 // Backend is the SQL store RunSQL reads. Relation and Rebuild are described
@@ -180,11 +181,11 @@ type sqlRun struct {
 	with string
 	args []any // the WITH clause's arguments, after the relation's
 
-	sort, dur, sev int
-	groups         []int
-	aggs           []int // per q.Aggregates, the value column (-1 for none)
-	order          int   // value column of the order metric (-1 for count/error_rate)
-	plot           int
+	sort, dur, errCol int
+	groups            []int
+	aggs              []int // per q.Aggregates, the value column (-1 for none)
+	order             int   // value column of the order metric (-1 for count/error_rate)
+	plot              int
 
 	tallySrc  string // the column tally's records (setTally)
 	tallyArgs []any
@@ -673,7 +674,7 @@ func (x *sqlRun) metricCol(a Aggregate) int {
 	case "count":
 		return -1
 	case "error_rate":
-		x.sev = x.need(schema.Field{Path: "severity", Type: schema.TString})
+		x.errCol = x.need(errorField(orSource(x.q.Source, x.s.Source)))
 		return -1
 	}
 	return x.need(metricField(x.s, a))
@@ -711,9 +712,11 @@ func (x *sqlRun) metricSQL(a Aggregate, col int) string {
 	case "count":
 		return "CAST(count(*) AS DOUBLE)"
 	case "error_rate":
-		// A severity of ERROR or higher, in any case, trimmed as
-		// strings.TrimSpace trims: tabs, newlines and Unicode spaces too.
-		return "CAST(count(*) FILTER (WHERE upper(trim(" + v(x.sev) + ", '" + schema.Space + "')) IN ('ERROR','CRITICAL','ALERT','EMERGENCY','FATAL')) AS DOUBLE) / count(*)"
+		test := " >= " + strconv.Itoa(severity.Error)
+		if errorField(orSource(x.q.Source, x.s.Source)).Type == schema.TString {
+			test = " = 'error'"
+		}
+		return "CAST(count(*) FILTER (WHERE " + v(x.errCol) + test + ") AS DOUBLE) / count(*)"
 	}
 	val := "CAST(" + v(col) + " AS DOUBLE)"
 	switch a.Op {

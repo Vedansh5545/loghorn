@@ -10,6 +10,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/entry"
 	"github.com/jimbeveridge/loghorn/internal/ghjob"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
 
 // Notifier delivers a desktop notification. Implementations live elsewhere so
@@ -75,11 +76,30 @@ func (c *Coalescer) Observe(e entry.Entry) (bool, string, string) {
 const maxBody = 120
 
 func single(e entry.Entry) string {
-	m := clean(e.Message)
-	if r := []rune(m); len(r) > maxBody {
-		m = string(r[:maxBody]) + "…"
+	return fmt.Sprintf("[%s] %s", level(e), cut(clean(e.Message), maxBody))
+}
+
+// maxLevel is how many characters of a level a notification shows.
+const maxLevel = 20
+
+// level is the level as the source wrote it, else its number's short name. A
+// JSON line can write anything there.
+func level(e entry.Entry) string {
+	if t := strings.Join(strings.Fields(clean(e.SeverityText)), " "); t != "" {
+		return cut(t, maxLevel)
 	}
-	return fmt.Sprintf("[%s] %s", e.Severity, m)
+	if name := severity.ShortName(e.SeverityNumber); name != "" {
+		return name
+	}
+	return "DEFAULT"
+}
+
+// cut is the first n characters of s, marked when there are more.
+func cut(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 // clean leaves only line breaks and printable characters of a message, with

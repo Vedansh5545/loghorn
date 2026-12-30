@@ -37,20 +37,8 @@ type node struct {
 // inlined) and returns an error unless every records scan has a filter on
 // col as a bare operand and at least min scans of each kind were checked.
 func Check(db Querier, query string, args []any, col string, min Scans) (Scans, error) {
-	rows, err := db.QueryContext(context.Background(), "EXPLAIN (FORMAT json) "+query, args...)
+	plan, err := explain(db, query, args)
 	if err != nil {
-		return Scans{}, err
-	}
-	defer rows.Close()
-	var plan string
-	for rows.Next() {
-		var key, val string
-		if err := rows.Scan(&key, &val); err != nil {
-			return Scans{}, err
-		}
-		plan = val
-	}
-	if err := rows.Err(); err != nil {
 		return Scans{}, err
 	}
 	got, problems := checkPlan(plan, col)
@@ -64,6 +52,76 @@ func Check(db Querier, query string, args []any, col string, min Scans) (Scans, 
 		return got, fmt.Errorf("plan check on %s:\n  %s\nplan:\n%s", col, strings.Join(problems, "\n  "), dump(plan))
 	}
 	return got, nil
+}
+
+// explain is query's plan as JSON.
+func explain(db Querier, query string, args []any) (string, error) {
+	rows, err := db.QueryContext(context.Background(), "EXPLAIN (FORMAT json) "+query, args...)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var plan string
+	for rows.Next() {
+		var key, val string
+		if err := rows.Scan(&key, &val); err != nil {
+			return "", err
+		}
+		plan = val
+	}
+	return plan, rows.Err()
+}
+
+// Reading counts the records scans of query's plan (all), and those that name
+// col among what they read or filter on (reading).
+func Reading(db Querier, query string, args []any, col string) (reading, all Scans, err error) {
+	plan, err := explain(db, query, args)
+	if err != nil {
+		return reading, all, err
+	}
+	var nodes []node
+	if err := json.Unmarshal([]byte(plan), &nodes); err != nil {
+		return reading, all, fmt.Errorf("plan is not JSON: %w", err)
+	}
+	re := regexp.MustCompile(`\b` + regexp.QuoteMeta(col) + `\b`)
+	var walk func(n node)
+	walk = func(n node) {
+		if kind := scanKind(n); kind != "" {
+			info, _ := json.Marshal([]any{n.ExtraInfo["Projections"], n.ExtraInfo["Filters"]})
+			hit := re.Match(info)
+			if kind == "READ_PARQUET" {
+				all.Parquet++
+				if hit {
+					reading.Parquet++
+				}
+			} else {
+				all.Tables++
+				if hit {
+					reading.Tables++
+				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, n := range nodes {
+		walk(n)
+	}
+	return reading, all, nil
+}
+
+// scanKind is n's name when it is a scan of the records, else "".
+func scanKind(n node) string {
+	if n.Name == "READ_PARQUET" {
+		return n.Name
+	}
+	if n.Name == "SEQ_SCAN" {
+		if tbl := text(n.ExtraInfo["Table"]); tbl == "records" || strings.HasSuffix(tbl, ".records") {
+			return n.Name
+		}
+	}
+	return ""
 }
 
 // TimeFilters is Check that fails t (Fatalf, with the plan) on error.
@@ -113,17 +171,12 @@ func checkPlan(planJSON, col string) (Scans, []string) {
 	var problems []string
 	var walk func(n node)
 	walk = func(n node) {
-		kind := ""
-		switch {
-		case n.Name == "READ_PARQUET":
-			kind = "READ_PARQUET"
+		kind := scanKind(n)
+		switch kind {
+		case "READ_PARQUET":
 			got.Parquet++
-		case n.Name == "SEQ_SCAN":
-			tbl := text(n.ExtraInfo["Table"])
-			if tbl == "records" || strings.HasSuffix(tbl, ".records") {
-				kind = "SEQ_SCAN"
-				got.Tables++
-			}
+		case "SEQ_SCAN":
+			got.Tables++
 		}
 		if kind != "" {
 			lines := filterLines(n.ExtraInfo["Filters"])

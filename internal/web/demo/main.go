@@ -9,8 +9,8 @@
 // (livebench.mjs measures it). With any of the three, FILE may be left out.
 //
 // Favorites and field settings go to the user's config,
-// $XDG_CONFIG_HOME/loghorn/ (global favorites) and services/<app>/ under it
-// (else ~/.config/loghorn/...),
+// $XDG_CONFIG_HOME/loghorn/ (global favorites, field settings) and
+// services/<app>/ under it (the app's favorites; else ~/.config/loghorn/...),
 // so run it with a scratch config:
 //
 //	XDG_CONFIG_HOME=$(mktemp -d) go run ./internal/web/demo FILE...

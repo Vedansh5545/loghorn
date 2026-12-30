@@ -28,7 +28,7 @@ if (!demo || !process.env.PLAYWRIGHT) {
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT);
 const PORT = 18791, BASE = `http://127.0.0.1:${PORT}`;
 const LOGS = BASE + "/app/synthetic/logs";
-const COLUMNS = ["timestamp", "severity", "module", "message"];
+const COLUMNS = ["timestamp", "severity_text", "module", "message"];
 const wants = (s) => !only.length || only.includes(s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const round = (n, d = 1) => Math.round(n * 10 ** d) / 10 ** d;

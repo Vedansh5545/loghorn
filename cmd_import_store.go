@@ -27,7 +27,7 @@ func importTarget(env cliEnv) (path string, sess sock.Session, code int, ok bool
 	sess, err := sock.Probe(path)
 	switch {
 	case errors.Is(err, sock.ErrNotRunning):
-		fmt.Fprintf(env.stderr, "loghorn: %s.\n", downMessage(path))
+		fmt.Fprintf(env.stderr, "loghorn: %s.\n", notRunningMessage(path))
 		fmt.Fprintln(env.stderr, "Not importing. Start serve, or rerun with -temp for a temporary store that stores nothing.")
 		return path, sess, 1, false
 	case err != nil:

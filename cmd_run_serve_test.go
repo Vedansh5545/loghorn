@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -241,28 +242,31 @@ func TestRunWarnsOnOtherRunsOneShot(t *testing.T) {
 	e.waitExit(t, cmd, errw)
 }
 
-// v1Data writes e's data folder as schema 1 left it: a record of today in
-// loghorn.duckdb and one of yesterday's in an archive. It returns the
-// archive's path.
-func (e serveEnv) v1Data(t *testing.T) string {
+// writeStore fills e's data folder with a record of today in loghorn.duckdb
+// and one of yesterday in an archive. It returns the archive's path.
+func (e serveEnv) writeStore(t *testing.T) string {
 	t.Helper()
-	now, y := time.Now(), time.Now().AddDate(0, 0, -1)
-	row := func(at time.Time) duckstoretest.V1Row {
-		return duckstoretest.V1Row{Time: at, Source: "log", Service: "default", Stream: "app",
-			Raw: `{"timestamp":"` + at.UTC().Format(time.RFC3339) + `","labels":{"schema":"app"},"message":"stored"}`}
-	}
-	if err := duckstoretest.WriteV1(e.data, []duckstoretest.V1Row{row(now)}, map[time.Time][]duckstoretest.V1Row{y: {row(y)}}); err != nil {
+	arch, err := duckstoretest.WriteStore(e.data, time.Now())
+	if err != nil {
 		t.Fatal(err)
 	}
-	return duckstoretest.ArchivePath(e.data, y)
+	return arch
 }
 
-// TestRunServeMigratesBeforeChild: the one-shot serve upgrades the stored
-// files before run starts the command.
-func TestRunServeMigratesBeforeChild(t *testing.T) {
+// TestRunServeOpensStoreBeforeChild: the one-shot serve has opened the store,
+// here rebuilding its run index, before run starts the command.
+func TestRunServeOpensStoreBeforeChild(t *testing.T) {
 	e := newServeEnv(t)
 	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
-	e.v1Data(t)
+	e.writeStore(t)
+	db, err := sql.Open("duckdb", filepath.Join(e.data, duckstore.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec("DELETE FROM " + duckstore.MetaTable + " WHERE key = 'instances_config'")
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := e.cmd(t, ctx, "run", "-serve", "--", "sh", "-c", "echo child-started")
@@ -273,12 +277,9 @@ func TestRunServeMigratesBeforeChild(t *testing.T) {
 		t.Fatalf("%v; output %q", err, out.String())
 	}
 	s := out.String()
-	done, child := strings.Index(s, "loghorn: upgrade done"), strings.Index(s, "child-started")
+	done, child := strings.Index(s, "loghorn: indexed runs in"), strings.Index(s, "child-started")
 	if done < 0 || child < 0 || done > child {
-		t.Fatalf("want the upgrade done before the command starts; output %q", s)
-	}
-	if !strings.Contains(s, "upgrading stored records to schema") {
-		t.Errorf("no upgrade header; output %q", s)
+		t.Fatalf("want the store open before the command starts; output %q", s)
 	}
 }
 
@@ -288,7 +289,7 @@ func TestRunServeMigratesBeforeChild(t *testing.T) {
 func TestRunServeNewerSchemaStillRunsChild(t *testing.T) {
 	e := newServeEnv(t)
 	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
-	arch := e.v1Data(t)
+	arch := e.writeStore(t)
 	if err := duckstoretest.StampArchive(arch, duckstore.SchemaVersion+1); err != nil {
 		t.Fatal(err)
 	}

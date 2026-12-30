@@ -18,7 +18,7 @@
 import { DEFAULT_FAV, canonOp, fillOn, nameRow, stable } from "./columns.js";
 import { normTrace, sqlFromQ } from "./viewstate.js";
 
-const COLUMNS = { otel: ["timestamp", "name", "duration_ms", "service.name"], log: ["timestamp", "severity", "message"] };
+const COLUMNS = { otel: ["timestamp", "name", "duration_ms", "service.name"], log: ["timestamp", "severity_text", "message"] };
 export const BUCKETS = ["auto", "1s", "5s", "10s", "30s", "1m", "5m", "15m", "1h", "6h", "1d"];
 export const CHARTS = ["line", "stacked"];
 const MAX_COUNT = 10000; // the server's MaxLimit, for limit and top

@@ -25,7 +25,8 @@ import (
 //  3. it is a merged file and an overlapping merged file of its tag has a
 //     higher gen;
 //  4. it is mixed (untagged) and a tagged file of a higher gen contains its
-//     whole range: the split replaced it with app and test files.
+//     whole range: an earlier version's split replaced it with app and
+//     test files.
 //
 // Rules 2 and 3 hold because a merge consumes every current file of its tag
 // whose days overlap its range (mergeGroups). An earlier version's producer

@@ -53,7 +53,7 @@ func eq(t *testing.T, got, want []string) {
 func TestLineStoresEverywhere(t *testing.T) {
 	g := newRig(Options{Live: true})
 	e := g.r.Line([]byte(`{"labels":{"schema":"web"},"severity":"ERROR","message":"boom"}`))
-	if e.Severity != entry.SevError || !e.Important {
+	if e.SeverityText != "ERROR" || !e.Important {
 		t.Errorf("entry = %+v", e)
 	}
 	e2 := g.r.Line([]byte(lineB))
