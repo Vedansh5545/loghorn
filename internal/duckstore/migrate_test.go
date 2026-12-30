@@ -56,7 +56,7 @@ func writeFolder(t *testing.T, dir string, extra ...record.Record) []string {
 		t.Fatal(err)
 	}
 	// Every archive, in listing order (a day with test rows has two).
-	files, err := listArchives(filepath.Join(dir, ArchiveDir))
+	files, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		t.Fatal(err)
 	}

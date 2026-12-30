@@ -1,7 +1,9 @@
 name: action
 
-# Runs loghorn-ci/action.yml as a workflow would, on every runner it supports, with
-# loghorn-ci built from this commit instead of a release.
+# Runs loghorn-ci/action.yml as a workflow would, on every system it supports, with
+# loghorn-ci built from this commit instead of a release. A push leaves macOS out:
+# its runners can queue until GitHub gives up on the job. Pull requests and manual
+# runs have it.
 on:
   workflow_dispatch:
   push:
@@ -57,7 +59,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        # The same systems as OSES in the check job.
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-latest","ubuntu-24.04-arm","windows-latest"]') || fromJSON('["ubuntu-latest","ubuntu-24.04-arm","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -124,8 +127,37 @@ jobs:
           output-dir: otel out
           artifact-name: telemetry-${{ matrix.os }}-dir
 
+  # The default names, and the attributes, tell a matrix's entries apart.
+  shard:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+        config: [{ tier: a/b }]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: loghorn-ci-dist
+          path: ${{ runner.temp }}/dist
+      - name: Serve the archives
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 --directory "$RUNNER_TEMP/dist" > "$RUNNER_TEMP/http.log" 2>&1 &
+          curl -sSf --retry 10 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8000/checksums.txt
+          echo LOGHORN_CI_BASE_URL=http://127.0.0.1:8000 >> "$GITHUB_ENV"
+      - run: npm ci --prefix loghorn-ci/testdata/node
+      - uses: ./loghorn-ci
+        with:
+          run: node loghorn-ci/testdata/node/emit.mjs http
+
   check:
-    needs: use
+    needs: [use, shard]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -135,9 +167,11 @@ jobs:
           path: telemetry
       # The names are listed, so an artifact that was never uploaded fails.
       - name: Check the artifacts
+        env:
+          OSES: ubuntu-latest ubuntu-24.04-arm windows-latest ${{ github.event_name != 'push' && 'macos-latest' || '' }}
         run: |
           status=0
-          for os in ubuntu-latest ubuntu-24.04-arm macos-latest windows-latest; do
+          for os in $OSES; do
             for use in http grpc fail dir; do
               bash loghorn-ci/testdata/check.sh "telemetry/telemetry-$os-$use" logs traces metrics || status=1
             done
@@ -146,4 +180,28 @@ jobs:
               status=1
             fi
           done
+          exit $status
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: loghorn-shard-*
+          path: shards
+      - name: Check that the shards can be told apart
+        run: |
+          status=0
+          for shard in 1 2; do
+            dirs=(shards/loghorn-shard-"$shard"-*)
+            if [ ${#dirs[@]} != 1 ] || [ ! -d "${dirs[0]}" ]; then
+              echo "shard $shard: want one artifact named for it, got: ${dirs[*]}" >&2
+              status=1
+              continue
+            fi
+            bash loghorn-ci/testdata/check.sh "${dirs[0]}" logs traces metrics || status=1
+            for file in "${dirs[0]}"/*.shard-"$shard"-*.logs.jsonl; do
+              jq -es --arg shard "$shard" '
+                [.[].resourceLogs[].resource.attributes | map({key, value: .value.stringValue}) | from_entries]
+                | length > 0 and all(.["github.matrix.shard"] == $shard and .["github.matrix.config"] == "{\"tier\":\"a/b\"}")
+              ' "$file" > /dev/null || { echo "$file: the matrix attributes are missing or wrong" >&2; status=1; }
+            done
+          done
+          ls -R shards
           exit $status

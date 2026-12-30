@@ -84,7 +84,7 @@ without changing setup.
 |---|---|---|---|---|
 | Aspire Dashboard, under an AppHost | console output of each launched process | yes, over OTLP | yes | Closest in spirit: launches the processes and shows console output beside their OTel logs and traces. Only with a .NET AppHost running the services; the standalone dashboard drops console capture. |
 | Grafana Loki + Tempo | yes: stored as text, parsed at query time (`pattern`, `regexp`, `logfmt`, `json`) | yes | yes, in Tempo | "Derived fields" pull a trace ID out of a raw line and link to the trace. Needs Alloy or promtail to ship logs, plus LogQL; the one-container `otel-lgtm` accepts only OTLP. |
-| lnav | yes, the strongest: many built-in formats, glog likely among them (unverified) | yes, JSON with SQL over fields | no | Covers the first two rungs very well and stops there. |
+| lnav | yes, the strongest: many built-in formats, glog and Java among them | yes, JSON with SQL over fields | no | Covers the first two rungs very well and stops there. |
 | humanlog | lines it can't parse pass through | JSON and logfmt | yes, OTLP | Rungs two and three; raw text is only displayed. Releases have stalled. |
 | Seq | through `seqcli ingest` with extraction patterns | yes, its home ground | yes, OTLP | All three, but a licensed server, and each rung is a separate way of getting data in. |
 | OpenObserve, Parseable, VictoriaLogs | through syslog, collectors, or parsing functions (VRL) | yes | yes (Parseable's is weak) | Each rung is separate pipeline configuration. Servers, not dev-loop tools. |
@@ -101,9 +101,8 @@ What nobody else does:
   off on its own is uncommon; the closest are Grafana's derived fields and Aspire
   under an AppHost.
 
-Gap: glog lines aren't parsed into time, severity and file:line fields yet (see the
-README's TODO). Plain-text lines are recorded and searchable, but lnav is ahead on the
-raw-text rung until that lands.
+Gap: glog/klog, logfmt and default Java lines are parsed into fields, but lnav knows
+many more text formats, so it is still ahead on the raw-text rung.
 
 ## Where loghorn is ahead
 

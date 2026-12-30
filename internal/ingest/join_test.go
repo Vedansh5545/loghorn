@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -287,6 +288,152 @@ func TestJoiner(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestJoinGlogFatal(t *testing.T) {
+	const (
+		fatal = "F1227 15:59:01.123456    1234 main.go:9] boom"
+		info  = "I1227 15:59:01.123456    1234 main.go:8] starting"
+	)
+	stack := []string{
+		"goroutine 1 [running]:",
+		"main.main()",
+		"\t/srv/app/main.go:9 +0x1d",
+		"",
+		"goroutine 18 [chan receive]:",
+		"main.worker()",
+		"\t/srv/app/worker.go:4 +0x2a",
+	}
+	trace := nl(cat([]string{fatal}, stack)...)
+	for _, p := range []string{"", "2026-12-27T15:59:01.1234567Z "} {
+		got := joinAll(prefixed(p, cat([]string{info, fatal}, stack, []string{"next line"})))
+		want := []string{p + info, nl(prefixed(p, cat([]string{fatal}, stack))...), p + "next line"}
+		if !slices.Equal(got, want) {
+			t.Errorf("prefix %q: fatal stack:\n got %q\nwant %q", p, got, want)
+		}
+		// Only a fatal line, as the line just before, leads a stack.
+		for _, lead := range [][]string{{info}, {fatal, "an ordinary line"}, {fatal, ""}} {
+			in := prefixed(p, cat(lead, stack[:3]))
+			if got := joinAll(in); !slices.Equal(got, in) {
+				t.Errorf("prefix %q, lead %q: got %q, want the lines alone", p, lead, got)
+			}
+		}
+	}
+	got := joinAll(suffixed("\r", cat([]string{fatal}, stack)))
+	if want := []string{nl(suffixed("\r", strings.Split(trace, "\n"))...)}; !slices.Equal(got, want) {
+		t.Errorf("crlf:\n got %q\nwant %q", got, want)
+	}
+}
+
+// Spring Boot's time in UTC looks like an Actions prefix, and the padding of
+// its level like an indent.
+func TestJoinSpringBootUTC(t *testing.T) {
+	const (
+		warn  = "2026-12-27T15:59:01.123Z  WARN 1234 --- [main] com.example.App : failed"
+		info  = "2026-12-27T15:59:01.123Z  INFO 1234 --- [main] com.example.App : retrying"
+		empty = "2026-12-27T15:59:01.123Z  WARN 1234 --- [main] com.example.App :"
+	)
+	stack := []string{
+		"java.lang.IllegalStateException: no",
+		"\tat com.example.App.run(App.java:5)",
+		"    at com.example.App.main(App.java:3)",
+		"Caused by: java.io.IOException: closed",
+		"\tat com.example.App.read(App.java:9)",
+		"\t... 1 more",
+	}
+	for _, p := range []string{"", "2026-12-27T15:59:01.1234567Z "} {
+		for _, eol := range []string{"", "\r"} {
+			for _, line := range []string{warn, info, empty} {
+				for _, tc := range []struct {
+					name  string
+					parts [][]string // each one record
+				}{
+					{"leads a java trace", [][]string{cat([]string{line}, stack), {"next"}}},
+					{"after a java trace", [][]string{cat([]string{"failed"}, stack), cat([]string{line}, stack)}},
+					{"after a python trace", [][]string{pyTrace, {line}, {"next"}}},
+					{"after a go trace", [][]string{goPanic, {line}, {"next"}}},
+				} {
+					var want []string
+					for _, part := range tc.parts {
+						want = append(want, nl(suffixed(eol, prefixed(p, part))...))
+					}
+					in := suffixed(eol, prefixed(p, cat(tc.parts...)))
+					if got := joinAll(in); !slices.Equal(got, want) {
+						t.Errorf("%s, prefix %q, eol %q, line %q:\n got %q\nwant %q", tc.name, p, eol, line, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// glog's C++ stacks: a failed check's follows its fatal line; a signal's
+// follows whatever was logged last, which is not its line.
+func TestJoinNativeStack(t *testing.T) {
+	const (
+		info  = "I0214 19:24:08.128751 113304 add_cinn_pass.cc:285] FusionOp count : *****[ 1 ]*****"
+		fatal = "F0214 19:24:08.144646 113304 codegen_llvm.cc:1640] Check failed: fn"
+		check = "*** Check failure stack trace: ***"
+		next  = "test begin: paddle.Tensor.pow()"
+	)
+	frames := []string{
+		"    @     0x7f9196f4866d  google::LogMessage::Fail()",
+		"    @              (nil)  (unknown)",
+		"    @     0x7f919a0c19d0 (unknown)",
+	}
+	signal := cat([]string{
+		`*** Aborted at 1431857979 (unix time) try "date -d @1431857979" if you are using GNU date ***`,
+		"PC: @     0x7fff4b9b7a32 (unknown)",
+		"*** SIGTERM (@0x3e90000647b) received by PID 24403 (TID 0x7f47208b3a40) from PID 25723; stack trace: ***",
+	}, frames)
+	for _, tc := range []struct {
+		name  string
+		parts [][]string // each one record
+	}{
+		{"check", [][]string{{info}, cat([]string{fatal, check}, frames), {next}, {info}, cat([]string{fatal, check}, frames)}},
+		{"check, message of two lines", [][]string{{info}, cat([]string{fatal, "more", check}, frames), {next}}},
+		{"check, then its abort", [][]string{cat([]string{fatal, check}, frames, signal), {"Aborted (core dumped)"}}},
+		{"two threads", [][]string{{fatal, check}, cat([]string{fatal, check}, frames)}},
+		{"signal", [][]string{{next}, {info}, signal, {next}}},
+		{"two crashes", [][]string{signal, signal, {next}}},
+		{"check, then two aborts", [][]string{cat([]string{fatal, check}, frames, signal), signal}},
+		{"check with no fatal line", [][]string{{fatal}, {"x"}, {info}, cat([]string{check}, frames)}},
+		{"more frames than shown", [][]string{cat([]string{fatal, check}, frames, []string{"    @ ... and at least 3 more frames"}), {next}}},
+		{"frames after a line", [][]string{{next}, cat([]string{info}, frames), {next}}},
+		{"after a go trace", [][]string{goPanic, signal}},
+		{"not a stack", [][]string{{"*** Aborted ***"}, {"*** SIGNAL ***"}, {"*** SIGNUP TESTS ***"}, {"    @ home"}, {"    @param x"}}},
+	} {
+		for _, p := range []string{"", "2026-12-27T15:59:01.1234567Z "} {
+			for _, eol := range []string{"", "\r"} {
+				var in, want []string
+				for _, part := range tc.parts {
+					lines := suffixed(eol, prefixed(p, part))
+					in, want = append(in, lines...), append(want, nl(lines...))
+				}
+				if got := joinAll(in); !slices.Equal(got, want) {
+					t.Errorf("%s, prefix %q, eol %q:\n got %q\nwant %q", tc.name, p, eol, got, want)
+				}
+				for _, rec := range want {
+					if strings.Contains(rec, "\n") && !Rejoins([]byte(rec)) {
+						t.Errorf("%s: a replay breaks %q", tc.name, rec)
+					}
+				}
+			}
+		}
+	}
+}
+
+// Another thread's line between a fatal line and its stack stays a record.
+func TestJoinNativeStackInterleaved(t *testing.T) {
+	const (
+		fatal = "F0214 19:24:08.144646 7 a.cc:3] Check failed: fn"
+		other = "I0214 19:24:08.144650 8 b.cc:9] worker ok"
+		stack = "*** Check failure stack trace: ***\n    @     0x7f9196f4866d  f()"
+	)
+	got := joinAll(strings.Split(nl(fatal, other, stack), "\n"))
+	if want := []string{other, nl(fatal, stack)}; !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
 	}
 }
 

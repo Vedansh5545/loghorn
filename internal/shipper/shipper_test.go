@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/otlp"
 )
 
 type collector struct {
@@ -123,5 +125,34 @@ func TestShipperLineAfterCloseIsDropped(t *testing.T) {
 	defer c.mu.Unlock()
 	if len(c.lines) != 1 || c.lines[0] != "before" {
 		t.Fatalf("lines = %q", c.lines)
+	}
+}
+
+// TestShipperSendsAnyBytes: protobuf refuses a string that isn't UTF-8, and the
+// whole batch with it. serve gets every line as it was written.
+func TestShipperSendsAnyBytes(t *testing.T) {
+	c := &collector{}
+	srv := httptest.NewServer(c)
+	defer srv.Close()
+	s := New(srv.URL, Resource{Service: "caf\xe9", RunID: "r1", Attrs: []otlp.ResourceAttr{{Key: "k", Value: "\xff"}}},
+		func(err error) { t.Errorf("onError: %v", err) })
+	want := []string{"before", "caf\xe9 latin1", "{\"m\":\"\xff\"}", "after"}
+	for _, l := range want {
+		s.Line([]byte(l))
+	}
+	if dropped := s.Close(2 * time.Second); dropped != 0 {
+		t.Errorf("dropped = %d", dropped)
+	}
+	var got []string
+	for _, r := range c.reqs {
+		for _, l := range otlp.SplitRunLines(r) {
+			got = append(got, string(l.Line))
+			if l.Service != "caf\uFFFD" || l.Attrs["k"] != "\uFFFD" {
+				t.Errorf("service %q, attrs %q", l.Service, l.Attrs)
+			}
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("lines = %q, want %q", got, want)
 	}
 }

@@ -102,6 +102,9 @@ func cmdServe(args []string, env cliEnv) int {
 		fmt.Fprintln(log, "loghorn serve: "+startError(err, cfgPath))
 		return 1
 	}
+	// Before the address line: whoever reads it may stop serve at once. Not before
+	// Start, whose migration a signal must still be able to end.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	sess := srv.Session()
 	fmt.Fprintf(log, "loghorn serve: web %s  otlp %s  grpc %s  socket %s  data %s\n",
 		sess.WebURL(), sess.OTLPEndpoint(), sess.OTLPGRPCEndpoint(), sess.Socket, sess.DataDir)
@@ -109,7 +112,6 @@ func cmdServe(args []string, env cliEnv) int {
 		fmt.Fprint(log, foregroundHint)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	select {
 	case <-ctx.Done():
 	case <-srv.StopRequested(): // 'loghorn service stop'

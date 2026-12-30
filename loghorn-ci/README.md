@@ -66,7 +66,8 @@ process that is killed loses its last one.
 ## Where the results are
 
 **On GitHub**, in an artifact named `loghorn-<job>-<8 hex digits>`, or the `artifact-name`
-you set. Download it from the bottom of the run's summary page, or with
+you set. In a matrix job, the matrix values follow the job, as in
+`loghorn-integration-2-<8 hex digits>`. Download it from the bottom of the run's summary page, or with
 `gh run download <run ID>`. During the job the files are in a new folder under
 `RUNNER_TEMP`, or the `output-dir` you set; the action's `output-dir` output holds the path.
 
@@ -79,8 +80,9 @@ Each run adds up to four files, so runs can share a folder:
 | `<run ID>.<job>.logs.jsonl` | log records |
 | `<run ID>.<job>.traces.jsonl` | spans |
 | `<run ID>.<job>.metrics.jsonl` | metrics |
-| `<run ID>.<job>.collect.json` | a summary: start, end, exit status, counts, and anything refused or not written |
+| `<run ID>.<job>.collect.json` | a summary: start, end, exit status, counts, and anything refused, cut off, not written or missing a parent span |
 
+In a matrix job, `<job>` is the job's ID and the matrix values, such as `integration-2`.
 Outside GitHub Actions there is no `<job>` part. A signal that sent nothing has no file.
 
 ## Read the files
@@ -96,9 +98,17 @@ The OpenTelemetry Collector reads them with its
 [OTLP JSON File receiver](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/receiver/otlpjsonfilereceiver),
 which can pass them on to any backend it supports.
 
-loghorn can't import these files yet
-([#45](https://github.com/jimbeveridge/loghorn/issues/45)). `loghorn-ci` saves metrics even
-though loghorn itself has no metrics support: `loghorn serve` discards them.
+`loghorn import` stores their logs and spans in a running `loghorn serve`, from a
+GitHub run's artifacts or from a folder on disk
+([details](../docs/guide/running.md#import-a-finished-log)):
+
+```sh
+loghorn import -gh-run ID
+loghorn import DIR
+```
+
+`loghorn-ci` saves metrics even though loghorn itself has no metrics support:
+`loghorn import` counts and skips them, and `loghorn serve` discards them.
 
 ## The variables it sets
 
@@ -111,7 +121,7 @@ with these variables:
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf`, or `grpc` with `-grpc` |
 | `OTEL_EXPORTER_OTLP_INSECURE` | `true` |
 | `OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `otlp` |
-| `OTEL_RESOURCE_ATTRIBUTES` | yours, then the run ID, host, repository, branch, commit and GitHub Actions run |
+| `OTEL_RESOURCE_ATTRIBUTES` | yours, then the run ID, host, repository, branch, commit, GitHub Actions run and matrix values ([exact names](../docs/guide/ci.md#tag-every-row)) |
 
 - **It listens on OpenTelemetry's default ports**, 4318 and 4317, so it also captures an app
   that has `localhost:4318` in its code, or that a tool started without these variables.
@@ -148,6 +158,13 @@ Work through this in order. Report what you can't confirm instead of guessing.
       let it come from `OTEL_EXPORTER_OTLP_ENDPOINT`.
 - [ ] Search for settings that turn the SDK off in tests or CI (`OTEL_SDK_DISABLED`,
       `OTEL_TRACES_EXPORTER=none`).
+- [ ] Find what turns telemetry on. Some apps have a rule of their own, such as "off unless
+      `MYAPP_TELEMETRY` is set". Check that `OTEL_EXPORTER_OTLP_ENDPOINT` alone turns it on.
+      If it doesn't, also set the app's own variable in the step's `env:`.
+- [ ] Find the exporter's timeout and the shutdown or flush timeout, and check whether a failed
+      export is reported in tests. An app made to run without a collector may give up after a
+      few hundred milliseconds and say nothing, which loses records on a slow runner. For CI,
+      allow several seconds and let failures show.
 - [ ] Check whether the job already runs something on port 4318 or 4317, such as a Collector
       service. Then the endpoint must come from the variable.
 - [ ] Check whether the test command itself opens port 4318 or 4317: Docker Compose with a
@@ -166,8 +183,11 @@ Work through this in order. Report what you can't confirm instead of guessing.
 **The edit**
 
 - [ ] Replace the step's `run:` with `uses: jimbeveridge/loghorn/loghorn-ci@latest`, and move
-      the command to `with: run:`. If the repository pins its other actions to a version, use
-      the newest release's tag instead.
+      the command to `with: run:`. If the repository pins its other actions to exact versions
+      (`@v4.2.1`), use the newest release's tag (such as `@v0.1.0`) instead. If it pins them to
+      commits, use that tag's commit, and set `version:` to the tag under `with:`. A major tag
+      such as `actions/checkout@v7` moves with each release, so it doesn't count as pinning:
+      use `@latest`. There is no `v0` tag.
 - [ ] Move `working-directory:` under `with:`. If the step has none, copy the one from the
       job's or workflow's `defaults.run`, which doesn't apply to a `uses:` step.
 - [ ] Remove `shell:`, which isn't allowed beside `uses:`. The command runs in
@@ -176,8 +196,11 @@ Work through this in order. Report what you can't confirm instead of guessing.
       PowerShell.
 - [ ] Keep the step's `name`, `id`, `if`, `env`, `timeout-minutes` and `continue-on-error`.
 - [ ] Set `grpc: true` only if the app has just the gRPC exporter.
-- [ ] Leave `artifact-name` unset, which makes a unique one. If you set it, make it differ
+- [ ] Leave `artifact-name` unset, which makes a unique one that names the matrix entry. If you set it, make it differ
       between jobs, matrix entries and uses.
+- [ ] If this replaces an `actions/upload-artifact` step, copy that step's `retention-days` to
+      `with:`. Leave its `name` for the last step below: two artifacts in a run can't share a
+      name.
 - [ ] If you set `output-dir`, give it a folder of its own, never the workspace. All of it is
       uploaded.
 - [ ] Add no upload step, secret or permission for this.
@@ -189,9 +212,16 @@ Work through this in order. Report what you can't confirm instead of guessing.
 - [ ] Run the workflow. After the command's output, the step's log should have a line such as
       `loghorn: collected 120 log records, 48 spans and 6 metric points`.
 - [ ] If it says `no telemetry arrived`, go back to the checks before the edit.
+- [ ] If it warns that requests were `cut off or came too late`, or that spans have `a parent
+      that never arrived`, look at the exporter's timeout and at whether every test process
+      flushes before it exits.
 - [ ] Download the artifact (`gh run download <run ID>`) and check that the `.jsonl` files
       hold records from the app.
-- [ ] Only then remove any exporter or upload step that this replaces.
+- [ ] If this replaces another exporter, records from the app don't prove that all of them
+      arrived. If the old exporter can run beside OTLP, do one run with both, and compare the
+      span IDs and the log records. Explain any that are missing before you go on.
+- [ ] Only then remove any exporter or upload step that this replaces. If something downloads
+      the old artifact by name, set `artifact-name` to that name in the same edit.
 
 ## Use it without the action
 
@@ -219,6 +249,9 @@ or 1 if the folder or the port can't be set up.
 
 - **Artifacts aren't masked.** GitHub hides secrets in logs, not in artifacts. Anyone who can
   read the repository can download them, so keep secrets out of telemetry.
+- **No warning isn't proof that nothing was lost.** See
+  [Limits in the CI guide](../docs/guide/ci.md#limits) for what `collect` can't see and how
+  to check.
 - **Containers can't reach the receiver**, which listens on loopback only
   ([#46](https://github.com/jimbeveridge/loghorn/issues/46)).
 - **The command's own output isn't saved.** It stays in the job log.

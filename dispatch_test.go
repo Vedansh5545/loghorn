@@ -97,7 +97,7 @@ func TestHelpExit0(t *testing.T) {
 	}
 	for _, name := range []string{"nope", "runs"} {
 		_, stderr, code := dispatchIn(t, devNull(t), "help", name)
-		if code != 2 || !strings.Contains(stderr, `no help for "`+name+`"`) || !strings.Contains(stderr, "query sql, query favorites, query incident, focus, tests") || strings.Contains(stderr, "help,") {
+		if code != 2 || !strings.Contains(stderr, `no help for "`+name+`"`) || !strings.Contains(stderr, "query sql, query views, query favorites, query incident, focus, tests") || strings.Contains(stderr, "help,") {
 			t.Fatalf("help %s: code %d stderr %q", name, code, stderr)
 		}
 	}
@@ -217,7 +217,7 @@ func TestHelpOnStdout(t *testing.T) {
 			t.Errorf("%v: code %d stderr %q", args, code, stderr)
 		}
 	}
-	_, stderr, code = dispatchIn(t, devNull(t), "query", "-timeout", "5s", "/?q={}")
+	_, stderr, code = dispatchIn(t, devNull(t), "query", "-timeout", "5s", "/app/shop")
 	if code != 2 || !strings.Contains(stderr, "apply to -sql only") {
 		t.Fatalf("-timeout without -sql: code %d stderr %q", code, stderr)
 	}

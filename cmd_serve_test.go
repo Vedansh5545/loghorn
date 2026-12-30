@@ -100,8 +100,13 @@ func (l *lockedBuf) String() string {
 func TestServeCommand(t *testing.T) {
 	e := newServeEnv(t)
 	cmd, stderr := e.startServe(t)
-	if !strings.Contains(stderr.String(), "loghorn serve: web http://127.0.0.1:") {
-		t.Errorf("stderr = %q", stderr.String())
+	// serve prints its addresses after the socket startServe waits for answers.
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(stderr.String(), "loghorn serve: web http://127.0.0.1:") {
+		if time.Now().After(deadline) {
+			t.Fatalf("no web address line; stderr:\n%s", stderr.String())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if err := terminate(cmd); err != nil {
 		t.Fatal(err)
@@ -217,7 +222,7 @@ func TestShortcuts(t *testing.T) {
 	if r.code != 1 || !strings.Contains(r.stderr, "Rerun with -spool") {
 		t.Fatalf("-- shortcut: code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
 	}
-	r = runLoghorn(t, t.TempDir(), nil, "http://127.0.0.1:1/?q=%7B%7D")
+	r = runLoghorn(t, t.TempDir(), nil, "http://127.0.0.1:1/app/shop")
 	if r.code != 1 {
 		t.Fatalf("URL shortcut: code %d stderr %q; want 1 (connection refused)", r.code, r.stderr)
 	}

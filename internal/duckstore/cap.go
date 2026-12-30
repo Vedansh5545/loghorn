@@ -79,13 +79,16 @@ func newest(f archiveFile, files []archiveFile) bool {
 // capVictim is the next file the cap evicts, or false when none may go.
 // Superseded files go first; then test files, keeping the newest one; then
 // app and mixed files, keeping the newest of those. Each oldest first:
-// files is oldest first.
-func capVictim(files []archiveFile) (archiveFile, bool) {
+// files is oldest first. A file holding today or later is never picked (an
+// import is still adding to today), though it counts as a newer one.
+func capVictim(files []archiveFile, today int) (archiveFile, bool) {
 	var tests, others []archiveFile
 	for _, f := range files {
 		switch {
 		case f.superseded:
-			return f, true
+			if f.last < today {
+				return f, true
+			}
 		case f.tag == tagTest:
 			tests = append(tests, f)
 		default:
@@ -94,7 +97,7 @@ func capVictim(files []archiveFile) (archiveFile, bool) {
 	}
 	for _, class := range [][]archiveFile{tests, others} {
 		for _, f := range class {
-			if !newest(f, class) {
+			if f.last < today && !newest(f, class) {
 				return f, true
 			}
 		}
@@ -108,7 +111,7 @@ func capVictim(files []archiveFile) (archiveFile, bool) {
 // no other file still holds its rows of (uncoveredDays). When nothing more
 // may go and the archive is still over, it warns once. Writer side, wmu
 // held, schemaMu not held.
-func (e *Engine) enforceCap() error {
+func (e *Engine) enforceCap(today int) error {
 	limit := e.files.ArchiveCap
 	if limit <= 0 {
 		return nil
@@ -118,7 +121,7 @@ func (e *Engine) enforceCap() error {
 		total += f.bytes
 	}
 	for total > limit {
-		f, ok := capVictim(e.arch.files)
+		f, ok := capVictim(e.arch.files, today)
 		if !ok {
 			e.warnKeyed("archive-cap", fmt.Sprintf("loghorn: archive is %s over its cap; raise [serve] archive-cap",
 				config.FormatSize(total-limit)))

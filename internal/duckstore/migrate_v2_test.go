@@ -92,7 +92,7 @@ func v2Rows(t *testing.T, dir string) (map[int64]v2Row, int) {
 	t.Helper()
 	e := rawEngine(t)
 	attachRO(t, e, dir, "f")
-	archives, err := listArchives(filepath.Join(dir, ArchiveDir))
+	archives, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		t.Fatal(err)
 	}

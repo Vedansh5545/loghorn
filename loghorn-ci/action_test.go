@@ -476,6 +476,16 @@ func TestRunScriptSurroundings(t *testing.T) {
 		}
 	}
 
+	// loghorn-ci gets the matrix; a command run without it sees none.
+	for installed, want := range map[string]string{"true": "{\"shard\":2}|2\n", "false": "|\n"} {
+		out, code := j.run("run.sh", `LOGHORN_ACTION_RUN=echo "${LOGHORN_CI_MATRIX:-}|${LOGHORN_CI_LABEL:-}"`,
+			"LOGHORN_ACTION_INSTALLED="+installed, "LOGHORN_ACTION_GRPC=false", "LOGHORN_ACTION_OUTPUT_DIR="+j.temp,
+			`LOGHORN_ACTION_MATRIX={"shard":2}`, "LOGHORN_ACTION_LABEL=2")
+		if out != want || code != 0 {
+			t.Errorf("installed=%s: printed %q and exited %d, want %q and 0", installed, out, code, want)
+		}
+	}
+
 	out, code := j.run("run.sh", "LOGHORN_ACTION_RUN=echo ran", "LOGHORN_ACTION_INSTALLED=true",
 		"LOGHORN_ACTION_GRPC=false", "LOGHORN_ACTION_OUTPUT_DIR="+j.temp, "LOGHORN_ACTION_WORKING_DIRECTORY=missing")
 	if code != 1 || !hasLine(out, "::error::") || hasLine(out, "ran") {
@@ -513,6 +523,32 @@ func TestPrepare(t *testing.T) {
 		}
 		if a["output-dir"] == b["output-dir"] || a["artifact-name"] == b["artifact-name"] {
 			t.Errorf("two uses share a folder or a name: %v, %v", a, b)
+		}
+	})
+
+	t.Run("matrix", func(t *testing.T) {
+		j := newJob(t)
+		for _, tt := range []struct{ matrix, label string }{
+			{"2", "2"},
+			{"ubuntu-latest-3.12", "ubuntu-latest-3-12"},
+			{"a/b\nc=d é", "a-b-c-d---"},
+			{strings.Repeat("x", 100), strings.Repeat("x", 60)},
+			{"", ""},
+		} {
+			o := prepare(t, j, "LOGHORN_ACTION_MATRIX_VALUES="+tt.matrix)
+			if o["label"] != tt.label {
+				t.Errorf("%q: label = %q, want %q", tt.matrix, o["label"], tt.label)
+			}
+			want := "loghorn-unit-"
+			if tt.label != "" {
+				want += tt.label + "-"
+			}
+			if hex, ok := strings.CutPrefix(o["artifact-name"], want); !ok || len(hex) != 8 {
+				t.Errorf("%q: artifact-name = %q, want %s<8 hex>", tt.matrix, o["artifact-name"], want)
+			}
+			if o := prepare(t, j, "LOGHORN_ACTION_MATRIX_VALUES="+tt.matrix, "LOGHORN_ACTION_ARTIFACT_NAME=mine"); o["artifact-name"] != "mine" {
+				t.Errorf("artifact-name = %q, want the one given", o["artifact-name"])
+			}
 		}
 	})
 

@@ -25,7 +25,7 @@ const v3ColumnNames = v2ColumnNames + `, _ts`
 func downgradeV3(t *testing.T, dir string) {
 	t.Helper()
 	e := rawEngine(t)
-	archives, err := listArchives(filepath.Join(dir, ArchiveDir))
+	archives, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		t.Fatal(err)
 	}

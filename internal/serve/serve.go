@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/config"
+	"github.com/jimbeveridge/loghorn/internal/crash"
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/logfile"
 	"github.com/jimbeveridge/loghorn/internal/otlp"
@@ -129,9 +130,17 @@ func Start(o Options) (*Server, error) {
 
 	// Lock and open storage first: the lock is what makes this the only serve
 	// on the folder. Everything after it is undone on failure.
-	release, err := logfile.LockDir(o.DataDir)
+	unlock, err := logfile.LockDir(o.DataDir)
 	if err != nil {
 		return nil, err
+	}
+	// Under the lock, any crash output in the folder is a gone serve's.
+	// Crash output stays on while the lock is held, so every path that
+	// releases it (Close, and each failure below) stops the watcher too.
+	watcher := s.watchCrashes()
+	release := func() error {
+		watcher.Stop()
+		return unlock()
 	}
 	s.release = release
 
@@ -293,6 +302,7 @@ func (s *Server) socketHandler() http.Handler {
 		w.WriteHeader(http.StatusAccepted)
 	})
 	mux.HandleFunc("POST "+sock.ImportPath, s.handleImport)
+	mux.HandleFunc("POST "+sock.ReplacePath, s.handleReplace)
 	mux.Handle("/", s.handler)
 	return mux
 }
@@ -405,4 +415,20 @@ func (s *Server) adoptSpan(line []byte) {
 
 func (s *Server) logf(format string, a ...any) {
 	fmt.Fprintf(s.o.Log, "loghorn serve: "+format+"\n", a...)
+}
+
+// watchCrashes sends the runtime's crash output to the data folder (see
+// package crash) and says in the log when an earlier serve crashed. A
+// failure only costs the report, so it is logged, not returned.
+func (s *Server) watchCrashes() *crash.Watcher {
+	w, found, err := crash.Watch(s.o.DataDir)
+	if err != nil {
+		s.logf("not keeping crash output in the data folder: %v", err)
+	}
+	if len(found) > 0 {
+		r := found[0]
+		s.logf("serve crashed at %s; its output is in %s. 'loghorn bug' opens a GitHub issue with its stack, for you to review and submit",
+			r.Time.Local().Format("2006-01-02 15:04:05"), r.Path)
+	}
+	return w
 }

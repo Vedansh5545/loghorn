@@ -590,6 +590,30 @@ func TestJobSpanIDSameAcrossAttempts(t *testing.T) {
 	}
 }
 
+// The root, job and step spans all carry their job's identity (Job.VCS), on
+// the run's own server.
+func TestSpansCarryVCS(t *testing.T) {
+	for _, host := range []string{"", "ghe.example.com"} {
+		jobs := testJobs()
+		for i := range jobs {
+			jobs[i].HeadSHA = "abc"
+		}
+		lines, _ := Spans(jobs, nil, Options{Host: host})
+		want := jobs[0].VCS(host, "o/r")
+		if len(want) != 3 {
+			t.Fatalf("VCS = %v, want the repository, branch and revision", want)
+		}
+		for _, s := range decode(t, lines) {
+			attrs := s["attributes"].(map[string]any)
+			for k, v := range want {
+				if attrs[k] != v {
+					t.Errorf("host %q: span %v: %s = %v, want %s", host, s["name"], k, attrs[k], v)
+				}
+			}
+		}
+	}
+}
+
 func TestStepSpansCarryJobID(t *testing.T) {
 	lines, _ := Spans(testJobs(), nil, Options{})
 	for _, s := range decode(t, lines) {

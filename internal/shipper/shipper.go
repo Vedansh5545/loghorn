@@ -9,8 +9,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
@@ -82,8 +84,20 @@ func New(endpoint string, r Resource, onError func(error)) *Shipper {
 	return s
 }
 
+// strKV is an attribute. Protobuf refuses a string that isn't UTF-8, and every
+// batch with it.
 func strKV(k, v string) *commonpb.KeyValue {
+	k, v = strings.ToValidUTF8(k, "\uFFFD"), strings.ToValidUTF8(v, "\uFFFD")
 	return &commonpb.KeyValue{Key: k, Value: &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: v}}}
+}
+
+// lineBody is a line as a record's body: a string, or bytes when it isn't UTF-8,
+// so that serve gets it as it was written.
+func lineBody(line []byte) *commonpb.AnyValue {
+	if utf8.Valid(line) {
+		return &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: string(line)}}
+	}
+	return &commonpb.AnyValue{Value: &commonpb.AnyValue_BytesValue{BytesValue: line}}
 }
 
 // Line queues a copy of rec. It never blocks: when the queue is full the line
@@ -165,7 +179,7 @@ func (s *Shipper) send(batch []item) {
 	for i, it := range batch {
 		recs[i] = &logspb.LogRecord{
 			TimeUnixNano: uint64(it.at.UnixNano()),
-			Body:         &commonpb.AnyValue{Value: &commonpb.AnyValue_StringValue{StringValue: string(it.line)}},
+			Body:         lineBody(it.line),
 		}
 	}
 	req := &collogspb.ExportLogsServiceRequest{ResourceLogs: []*logspb.ResourceLogs{{

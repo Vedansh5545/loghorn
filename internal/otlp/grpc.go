@@ -36,8 +36,8 @@ func (r *Receiver) newGRPC() *grpc.Server {
 		grpc.MaxRecvMsgSize(MaxBody),
 		grpc.UnaryInterceptor(r.interceptor),
 	}
-	if r.refused != nil {
-		opts = append(opts, grpc.StatsHandler(refusals{r}))
+	if r.refused != nil || r.cutOff != nil {
+		opts = append(opts, grpc.StatsHandler(callStats{r}))
 	}
 	srv := grpc.NewServer(opts...)
 	collogspb.RegisterLogsServiceServer(srv, grpcLogs{r: r})
@@ -48,9 +48,6 @@ func (r *Receiver) newGRPC() *grpc.Server {
 
 // interceptor counts every call as in flight, so Drain waits for it.
 func (r *Receiver) interceptor(ctx context.Context, req any, _ *grpc.UnaryServerInfo, h grpc.UnaryHandler) (any, error) {
-	if handled, ok := ctx.Value(handledKey{}).(*bool); ok {
-		*handled = true
-	}
 	r.begin()
 	defer r.end()
 	return h(ctx, req)
@@ -63,9 +60,9 @@ type grpcLogs struct {
 	collogspb.UnimplementedLogsServiceServer
 }
 
-func (s grpcLogs) Export(_ context.Context, req *collogspb.ExportLogsServiceRequest) (*collogspb.ExportLogsServiceResponse, error) {
+func (s grpcLogs) Export(ctx context.Context, req *collogspb.ExportLogsServiceRequest) (*collogspb.ExportLogsServiceResponse, error) {
 	if s.r.capture != nil {
-		if err := s.r.grpcCapture(Logs, req); err != nil {
+		if err := s.r.grpcCapture(ctx, Logs, req); err != nil {
 			return nil, err
 		}
 		return &collogspb.ExportLogsServiceResponse{}, nil
@@ -87,9 +84,9 @@ type grpcTraces struct {
 	coltracepb.UnimplementedTraceServiceServer
 }
 
-func (s grpcTraces) Export(_ context.Context, req *coltracepb.ExportTraceServiceRequest) (*coltracepb.ExportTraceServiceResponse, error) {
+func (s grpcTraces) Export(ctx context.Context, req *coltracepb.ExportTraceServiceRequest) (*coltracepb.ExportTraceServiceResponse, error) {
 	if s.r.capture != nil {
-		if err := s.r.grpcCapture(Traces, req); err != nil {
+		if err := s.r.grpcCapture(ctx, Traces, req); err != nil {
 			return nil, err
 		}
 		return &coltracepb.ExportTraceServiceResponse{}, nil
@@ -110,9 +107,9 @@ type grpcMetrics struct {
 	colmetricspb.UnimplementedMetricsServiceServer
 }
 
-func (s grpcMetrics) Export(_ context.Context, req *colmetricspb.ExportMetricsServiceRequest) (*colmetricspb.ExportMetricsServiceResponse, error) {
+func (s grpcMetrics) Export(ctx context.Context, req *colmetricspb.ExportMetricsServiceRequest) (*colmetricspb.ExportMetricsServiceResponse, error) {
 	if s.r.capture != nil {
-		if err := s.r.grpcCapture(Metrics, req); err != nil {
+		if err := s.r.grpcCapture(ctx, Metrics, req); err != nil {
 			return nil, err
 		}
 	}

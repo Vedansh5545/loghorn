@@ -159,12 +159,17 @@ const StopPath = "/api/stop"
 // ImportResult, sent once everything is written.
 const ImportPath = "/api/import"
 
-// ImportHeader is the first line of an import body.
+// ImportHeader is the first line of an import body. RunID, Attrs and RefTime
+// go to its log lines only: a span is stored as sent.
 type ImportHeader struct {
 	App   string            `json:"app"`
 	RunID string            `json:"run_id"`
 	Input json.RawMessage   `json:"input,omitempty"` // config.Input as JSON
 	Attrs map[string]string `json:"attrs,omitempty"`
+	// RefTime is the time that completes one a line prints only in part
+	// (recorder.Options.Ref): the imported file's modification time, or one
+	// from its glog header. None means the arrival time.
+	RefTime time.Time `json:"ref_time,omitzero"`
 }
 
 // ImportResult is serve's answer to an import: lines stored (plain or JSON),
@@ -173,6 +178,45 @@ type ImportResult struct {
 	Records int `json:"records"`
 	Spans   int `json:"spans"`
 	Skipped int `json:"skipped"`
+	// FirstID is the first record's id (0: none stored). Records stored
+	// before this import have lower ones.
+	FirstID int64 `json:"first_id"`
+	// App and Tests are what is stored as app and as test data. serve decides
+	// that by record: one that marks a test is test data, with its process.
+	App   ModeCount `json:"app"`
+	Tests ModeCount `json:"tests"`
+	// Uncounted: everything is stored, but serve could not count App and Tests.
+	Uncounted bool `json:"uncounted,omitempty"`
+}
+
+// ModeCount is how many log records and spans of an import one mode holds.
+type ModeCount struct {
+	Records int `json:"records"`
+	Spans   int `json:"spans"`
+}
+
+// ReplacePath deletes the earlier copies of GitHub jobs and artifacts an
+// import stored again (import -replace, or an artifact cut off), taken on the
+// socket only (POST): the body is a ReplaceRequest, the answer a ReplaceResult
+// once they are gone.
+const ReplacePath = "/api/import/replace"
+
+// ReplaceRequest names the jobs and artifacts whose earlier copies go: a
+// job's log records by job ID, its spans and steps by the job's span ID, run
+// root spans, and an artifact's logs and spans by artifact ID.
+// Only records with an id below Before go, which is the newer import's
+// first (ImportResult.FirstID).
+type ReplaceRequest struct {
+	JobIDs      []string `json:"job_ids,omitempty"`
+	JobSpans    []string `json:"job_spans,omitempty"`
+	Roots       []string `json:"roots,omitempty"`
+	ArtifactIDs []string `json:"artifact_ids,omitempty"`
+	Before      int64    `json:"before"`
+}
+
+// ReplaceResult is how many records a ReplaceRequest deleted.
+type ReplaceResult struct {
+	Removed int64 `json:"removed"`
 }
 
 // ErrStopUnsupported is RequestStop's answer from a serve older than the

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fillOn, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, stateKey, legacyStateKey, storedState, DEFAULT_FAV, exactRange, linkWithRange } from "../static/columns.js";
+import { fillOn, headings, stableAdaptive, pinAt, removeColumn, unhide, normalizeFav, isModified, appLabel, askedApp, firstChoice, storeEmpty, DEFAULT_FAV, exactRange, nameRow, shareText, canonOp, normFilters, ORIGINAL, isOriginal, pickedPath } from "../static/columns.js";
 
 const defaults = { DEFAULT_FROM: "all", DEFAULT_TOP: 10, view: "samples", range: { from: "all", to: "now" } };
 // What Go lists for a built-in: zero values arrive as real values.
@@ -24,6 +24,31 @@ test("fillOn: unset with pins is off", () => assert.equal(fillOn({ columns: ["a"
 test("fillOn: explicit wins", () => {
   assert.equal(fillOn({ columns: ["a"], fill: true }), true);
   assert.equal(fillOn({ columns: [], fill: false }), false);
+});
+
+test("appLabel names the selected app", () => {
+  assert.equal(appLabel("loghorn"), "loghorn");
+  assert.equal(appLabel("*"), "All services");
+  assert.equal(appLabel(""), "All services");
+});
+
+test("askedApp never sends an unchosen app, which the server reads as default", () => {
+  assert.equal(askedApp(""), "*");
+  assert.equal(askedApp("*"), "*");
+  assert.equal(askedApp("shop"), "shop");
+});
+
+test("firstChoice opens the busiest app, else every app of a store with records", () => {
+  assert.equal(firstChoice([{ key: "a", count: 1 }, { key: "b", count: 3 }], false), "b");
+  assert.equal(firstChoice([], false), "*"); // logs only, opened in Spans
+  assert.equal(firstChoice([], true), "");
+});
+
+test("storeEmpty takes a count of 0 only from a session without an error", () => {
+  assert.equal(storeEmpty({ count: 0 }), true);
+  assert.equal(storeEmpty({ count: 0, error: "busy" }), false);
+  assert.equal(storeEmpty({ count: 2 }), false);
+  assert.equal(storeEmpty(null), false);
 });
 
 test("stableAdaptive keeps shown order, appends new", () => {
@@ -108,24 +133,34 @@ test("isModified: hide differs is modified", () => {
   assert.equal(isModified(Object.assign(opened(), { hide: ["x"] }), builtin(), defaults), true);
 });
 
-test("stateKey names the app, the mode and the source", () => {
-  assert.equal(stateKey("shop", "otel", true), "loghorn.state.shop.test.otel");
-  assert.equal(stateKey("shop", "otel", false), "loghorn.state.shop.app.otel");
-  assert.equal(stateKey("*", "otel", false), "loghorn.state.*.app.otel");
-  assert.equal(stateKey("", "log", true), "loghorn.state.default.test.log");
-  assert.equal(legacyStateKey("shop", "otel"), "loghorn.state.shop.otel");
-  assert.equal(legacyStateKey("", "log"), "loghorn.state.default.log");
+test("nameRow is the one row the path can hold", () => {
+  const name = (values, more) => ({ field: "name", op: "=", values, ...more });
+  const other = { field: "a", op: "=", values: ["1"] };
+  const row = name(["x"]);
+  assert.equal(nameRow([other, row]), row);
+  assert.equal(nameRow([row, name(["y"])]), null);
+  assert.equal(nameRow([name(["x", "y"])]), null);
+  assert.equal(nameRow([name(["x"], { or: [other] })]), null);
+  assert.equal(nameRow([name(["x"], { op: "contains" })]), null);
+  for (const reserved of ["", "logs", ".", ".."]) assert.equal(nameRow([name([reserved])]), null);
+  assert.equal(nameRow([{ field: "name", op: "=" }]), null);
+});
+test("isModified: reading a URL doesn't modify a favorite", () => {
+  // The name row in second place, and what Go leaves out or writes as null.
+  const fav = Object.assign(builtin(), {
+    filters: [{ field: "a", op: "exists", values: null }, { field: "name", op: "=", values: ["x"], or: null }],
+    aggregates: [{ op: "count" }], order: { op: "count" },
+  });
+  const st = Object.assign(opened(), {
+    filters: [{ field: "name", op: "=", values: ["x"] }, { field: "a", op: "exists", values: [] }],
+    aggregates: [{ op: "count", field: "" }], order: { op: "count", asc: false },
+  });
+  assert.equal(isModified(st, fav, defaults), false);
+  // Other rows keep their order.
+  const two = (a, b) => [a, b].map((v) => ({ field: "a", op: "=", values: [v] }));
+  assert.equal(isModified(Object.assign(opened(), { filters: two("1", "2") }), Object.assign(builtin(), { filters: two("2", "1") }), defaults), true);
 });
 
-test("storedState falls back to the old key in app mode only", () => {
-  const store = (o) => (k) => (k in o ? o[k] : null);
-  const old = store({ "loghorn.state.shop.otel": "old" });
-  assert.equal(storedState(old, "shop", "otel", false), "old");
-  assert.equal(storedState(old, "shop", "otel", true), null);
-  const both = store({ "loghorn.state.shop.otel": "old", "loghorn.state.shop.app.otel": "new", "loghorn.state.shop.test.otel": "t" });
-  assert.equal(storedState(both, "shop", "otel", false), "new");
-  assert.equal(storedState(both, "shop", "otel", true), "t");
-});
 test("DEFAULT_FAV", () => assert.deepEqual(DEFAULT_FAV, { otel: "all_spans", log: "all_logs" }));
 
 test("exactRange takes the result's resolved times", () => {
@@ -136,11 +171,82 @@ test("exactRange takes the result's resolved times", () => {
   assert.deepEqual(exactRange({ from: "1h" }, null, "X"), { from: "", to: "X" });
 });
 
-test("linkWithRange replaces the range and keeps other parameters", () => {
-  const href = "http://h/?app=shop&q=%7B%22range%22%3A%7B%22from%22%3A%221h%22%7D%7D&env=dev%2Fapp";
-  const u = new URL(linkWithRange(href, { from: "a", to: "b" }));
-  assert.equal(u.searchParams.get("app"), "shop");
-  assert.equal(u.searchParams.get("env"), "dev/app");
-  assert.deepEqual(JSON.parse(u.searchParams.get("q")).range, { from: "a", to: "b" });
-  assert.deepEqual(JSON.parse(new URL(linkWithRange("http://h/?app=x", { from: "a", to: "b" })).searchParams.get("q")), { range: { from: "a", to: "b" } });
+test("headings: short and two-part paths show whole", () => {
+  assert.deepEqual(headings(["run.id", "a.b.c", "duration_ms", "service.name", "httpRequest.latency"]), {
+    "run.id": "run.id", "a.b.c": "a.b.c", duration_ms: "duration_ms", "service.name": "service.name", "httpRequest.latency": "httpRequest.latency",
+  });
+});
+test("headings: a long path keeps its first part and an unambiguous end", () => {
+  const h = headings(["cicd.pipeline.run.id", "loghorn.run.id", "http.response.status_code", "db.query.text", "otel.resource.host.name"]);
+  assert.deepEqual(Object.values(h), ["cicd…run.id", "loghorn.run.id", "http…status_code", "db.query.text", "host.name"]);
+});
+test("headings: a heading doesn't depend on unrelated columns", () => {
+  assert.equal(headings(["cicd.pipeline.run.id"])["cicd.pipeline.run.id"], "cicd…run.id");
+});
+test("headings: equal headings show more", () => {
+  assert.deepEqual(Object.values(headings(["cicd.pipeline.run.id", "cicd.pipeline.task.run.id"])), ["cicd.pipeline.run.id", "cicd…task.run.id"]);
+  assert.deepEqual(Object.values(headings(["loghorn.run.id", "otel.resource.loghorn.run.id"])), ["loghorn.run.id", "otel.resource.loghorn.run.id"]);
+});
+test("shareText: a group's value as a percentage of the column's total", () => {
+  assert.equal(shareText(1, 8), "12.5%");
+  assert.equal(shareText(8, 8), "100.0%");
+  assert.equal(shareText(0, 8), "0.0%");
+  assert.equal(shareText("9007199254740993", 18014398509481986), "50.0%"); // a sum past what JSON holds comes as text
+});
+test("shareText: a small share isn't shown as none, nor a large one as all", () => {
+  assert.equal(shareText(1, 1e6), "<0.1%");
+  assert.equal(shareText(999999, 1e6), ">99.9%");
+});
+test("shareText: nothing without a total or a value", () => {
+  for (const [v, total] of [[1, undefined], [1, null], [1, 0], [null, 8], [undefined, 8]]) assert.equal(shareText(v, total), "");
+});
+
+test("canonOp reads in and not-in as = and !=", () => {
+  assert.equal(canonOp("in"), "=");
+  assert.equal(canonOp("not-in"), "!=");
+  assert.equal(canonOp("like"), "like");
+  assert.equal(canonOp(undefined), undefined);
+});
+
+test("normFilters rewrites each filter and alternative in a new array", () => {
+  const filters = [
+    { field: "a", op: "in", values: ["x", "y"] },
+    { field: "b", op: "=", values: ["1"], or: [{ field: "c", op: "not-in", values: ["2"] }] },
+    { field: "d", op: "odd" },
+  ];
+  const before = JSON.stringify(filters);
+  const out = normFilters(filters);
+  assert.deepEqual(out, [
+    { field: "a", op: "=", values: ["x", "y"] },
+    { field: "b", op: "=", values: ["1"], or: [{ field: "c", op: "!=", values: ["2"] }] },
+    { field: "d", op: "odd" },
+  ]);
+  assert.equal(JSON.stringify(filters), before);
+});
+
+test("normFilters leaves what it can't read, and gives [] for no array", () => {
+  for (const v of [undefined, null, "in", { op: "in" }]) assert.deepEqual(normFilters(v), []);
+  assert.deepEqual(normFilters([null, 1, { op: "in", or: "x" }]), [null, 1, { op: "=", or: "x" }]);
+});
+
+test("isModified: a favorite saved with in is not modified against =", () => {
+  const fav = { ...builtin(), filters: [{ field: "name", op: "in", values: ["a"] }, { field: "s", op: "=", values: ["1"], or: [{ field: "t", op: "not-in", values: ["2"] }] }] };
+  const st = { ...opened(), filters: [{ field: "name", op: "=", values: ["a"] }, { field: "s", op: "=", values: ["1"], or: [{ field: "t", op: "!=", values: ["2"] }] }] };
+  assert.equal(isModified(st, fav, defaults), false);
+});
+
+test("pickedPath: raw typed means a log's original line", () => {
+  const logs = [{ path: ORIGINAL }, { path: "message" }];
+  assert.equal(pickedPath("raw", logs), ORIGINAL);
+  assert.equal(pickedPath("message", logs), "message");
+  assert.equal(pickedPath("", logs), "");
+  assert.equal(pickedPath("raw", [...logs, { path: "raw" }]), "raw");
+  assert.equal(pickedPath("raw", [{ path: "name" }]), "raw"); // spans
+});
+
+test("isOriginal: a log's field only", () => {
+  assert.equal(isOriginal("log", ORIGINAL), true);
+  assert.equal(isOriginal("", ORIGINAL), true);
+  assert.equal(isOriginal("otel", ORIGINAL), false);
+  assert.equal(isOriginal("log", "raw"), false);
 });

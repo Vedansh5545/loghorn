@@ -3,8 +3,12 @@ package alert
 import (
 	"testing"
 	"time"
+	_ "time/tzdata"
 
+	"github.com/jimbeveridge/loghorn/internal/adapter"
+	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // A fresh error fires once; consecutive errors within the burst are suppressed;
@@ -66,12 +70,12 @@ func TestCoalescerGatesStaleErrors(t *testing.T) {
 	clock := func() time.Time { return now }
 	c := NewCoalescer(1*time.Second, 15*time.Second, clock)
 
-	old := entry.Entry{Severity: entry.SevError, Message: "old", Timestamp: now.Add(-1 * time.Hour)}
+	old := entry.Entry{Format: entry.FormatLogEntry, Severity: entry.SevError, Message: "old", Timestamp: now.Add(-1 * time.Hour)}
 	if fire, _, _ := c.Observe(old); fire {
 		t.Fatalf("an error older than maxAge should not fire")
 	}
 	// A subsequently fresh error still counts as the first of its burst.
-	if fire, _, _ := c.Observe(entry.Entry{Severity: entry.SevError, Timestamp: now}); !fire {
+	if fire, _, _ := c.Observe(entry.Entry{Format: entry.FormatLogEntry, Severity: entry.SevError, Timestamp: now}); !fire {
 		t.Fatalf("a fresh error should fire even after gated stale ones")
 	}
 }
@@ -82,5 +86,36 @@ func TestCoalescerNoTimestampIsLive(t *testing.T) {
 	c := NewCoalescer(1*time.Second, 15*time.Second, func() time.Time { return now })
 	if fire, _, _ := c.Observe(entry.Entry{Severity: entry.SevError, Message: "x"}); !fire {
 		t.Fatalf("an error with no timestamp should fire (treated as live)")
+	}
+}
+
+// The time that a text line prints doesn't gate it: it may be in whole
+// seconds, or in another zone than this machine's.
+func TestCoalescerTextLineIsLive(t *testing.T) {
+	berlin, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	losAngeles, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 27, 15, 59, 2, 50e6, time.UTC)
+	for _, line := range []string{
+		`time="2026-12-27T15:59:01Z" level=fatal msg="panic: boom"`,
+		"15:59:02.000 [main] ERROR com.example.App -- boom",
+		"F1227 15:59:02.000000 1 server.go:42] boom",
+		"2026-12-27T15:59:01.0000000Z panic: boom",
+	} {
+		for _, loc := range []*time.Location{berlin, losAngeles} {
+			e := adapter.New(config.Input{}).In(loc).ParseLineAt([]byte(line), textformat.Reference{Time: now})
+			if e.Timestamp.IsZero() {
+				t.Errorf("%s: %q has no time", loc, line)
+			}
+			c := NewCoalescer(time.Second, 15*time.Second, func() time.Time { return now })
+			if fire, _, _ := c.Observe(e); !fire {
+				t.Errorf("%s: %q did not fire", loc, line)
+			}
+		}
 	}
 }

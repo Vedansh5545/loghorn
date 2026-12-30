@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -22,9 +23,10 @@ import (
 
 // ghRunOpts are import's flags that read a whole GitHub Actions run.
 type ghRunOpts struct {
-	allJobs bool      // every job's log, each record tagged with its job
-	trace   bool      // the run as a trace of jobs and steps
-	budget  *ghBudget // job-log bytes downloaded, for -gh-max-mb; made once per import
+	allJobs     bool      // every job's log, each record tagged with its job
+	trace       bool      // the run as a trace of jobs and steps
+	noArtifacts bool      // don't read the run's artifacts
+	budget      *ghBudget // bytes downloaded, for -gh-max-mb; made once per import
 }
 
 // defaultGHMaxMB is -gh-max-mb's default: enough for a large run, and a stop
@@ -34,13 +36,16 @@ const defaultGHMaxMB = 1024
 // maxGHMaxMB is the largest -gh-max-mb whose bytes fit in an int.
 const maxGHMaxMB = math.MaxInt >> 20
 
-// ghBudget counts the job logs an import downloads, for -gh-max-mb:
-// the trace's and -gh-all-jobs' alike, a log fetched again included. It is
-// checked before each download, so the last one can take it past max.
+// ghBudget counts what an import downloads, for -gh-max-mb. Job logs, the
+// trace's and -gh-all-jobs' alike, a log fetched again included, are checked
+// before each download, so the last one can take it past max. An artifact is
+// taken only if it fits, and costs the larger of its download and its
+// unzipped telemetry, plus what was read to look into it.
 type ghBudget struct {
-	max     int  // 0 = no limit
-	used    int  // bytes downloaded
-	limited bool // GitHub's rate limit stopped a download; none is tried after it
+	max       int  // 0 = no limit
+	used      int  // bytes counted
+	artifacts bool // used counts an artifact
+	limited   bool // GitHub's rate limit stopped a download; none is tried after it
 }
 
 // stop records that GitHub's rate limit is used up.
@@ -62,6 +67,31 @@ func (b *ghBudget) add(n int) {
 	}
 }
 
+// left is how many bytes may still be downloaded.
+func (b *ghBudget) left() int64 {
+	if b == nil || b.max == 0 {
+		return math.MaxInt64
+	}
+	return int64(max(b.max-b.used, 0))
+}
+
+// addArtifact counts n bytes of an artifact. Without a limit n can be any
+// size a zip states, so the sum stops at the largest int.
+func (b *ghBudget) addArtifact(n int64) {
+	if b != nil {
+		b.artifacts = true
+		b.used += int(min(n, int64(math.MaxInt-b.used)))
+	}
+}
+
+// what names what used counts.
+func (b *ghBudget) what() string {
+	if b.artifacts {
+		return "job logs and artifacts"
+	}
+	return "job logs"
+}
+
 // tempGHRun loads a run read with -gh-all-jobs or -gh-trace into the
 // temporary store: with trace the run's spans, with allJobs (or a trace and
 // allJobs) every job's log after them, one job at a time.
@@ -77,16 +107,21 @@ func tempGHRun(o importOpts, sockPath string, cfg config.Config, cwd string, env
 	st := ws.store()
 	st.SetFallbackApp(app)
 	load := tempLoad{ws: ws, from: "run " + run.Run, github: true}
-	res, err := loadRun(o, run, jobs, st, app, cfg, env.stderr)
-	load.spans = res.spans
+	// After startView, which exits on a port in use: that skips done.
+	dir, done, err := importTempDir()
 	if err != nil {
 		fmt.Fprintln(env.stderr, "loghorn:", err)
 		return load, 1
 	}
-	if res.unread > 0 {
-		fmt.Fprintf(env.stderr, "loghorn: warning: %s not read: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)\n",
-			plural(res.unread, "job log"), byteSize(o.gh.budget.used))
+	defer done()
+	res, err := loadRun(o, run, jobs, st, app, cfg, dir, env.stderr)
+	load.spans = res.spans + res.artifacts.spans
+	fmt.Fprint(env.stderr, expiredLine(res.artifacts.expired))
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return load, 1
 	}
+	fmt.Fprint(env.stderr, limitWarning(res.unread, 0, o.gh.budget, ""))
 	if res.logs > 0 {
 		fmt.Fprintf(env.stderr, "loghorn: read %s (%s)\n", plural(res.read, "job log"), byteSize(res.readBytes))
 	}
@@ -100,6 +135,7 @@ type runLoad struct {
 	read      int // job logs read
 	readBytes int
 	unread    int // job logs left out at the -gh-max-mb limit
+	artifacts artifactCounts
 }
 
 // runSkip is a run that has nothing to load (no job ran, no log could be
@@ -109,31 +145,38 @@ type runSkip struct{ msg string }
 func (e runSkip) Error() string { return e.msg }
 
 // loadRun reads one run of jobs into st as -gh-trace and -gh-all-jobs say, in
-// app: with trace the run's spans, then every job's log (with allJobs) one at
-// a time, each fetched at its turn and let go once read, so a large run never
-// sits in memory whole (only the failed jobs' logs the trace read ahead, up
-// to maxHeldLogBytes). Once the downloads reach -gh-max-mb, a log still to
-// download is left unread; one the trace kept costs nothing and is read.
-func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, st *store.Store, app string, cfg config.Config, stderr io.Writer) (runLoad, error) {
+// app: with trace the run's spans, then (with allJobs) every job's log, then
+// the run's artifacts. The job logs are fetched first, so -gh-max-mb is theirs
+// before the artifacts', but loaded last, so that a line an artifact holds too
+// is left out. Each waits its turn in a file in dir, so a large run never sits
+// in memory whole (only the failed jobs' logs the trace read ahead, up to
+// maxHeldLogBytes). Once the downloads reach -gh-max-mb, a log still to
+// download is left unread; one the trace kept costs nothing and is read. A
+// run with no log to read is still loaded for its trace and artifacts; it is a
+// runSkip when they give nothing either.
+func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, st *store.Store, app string, cfg config.Config, dir string, stderr io.Writer) (runLoad, error) {
 	var res runLoad
 	budget := o.gh.budget
 	var logs []ghLog
+	var spans [][]byte
 	var err error
 	if o.gh.trace {
-		var spans [][]byte
-		if logs, spans, err = fetchGHTrace(run, jobs, o.gh.allJobs, budget, app, stderr); err != nil {
-			return res, err
-		}
-		for _, l := range spans {
-			if r, ok := record.NormalizeSpan(l); ok {
-				st.AddWait(r, time.Time{})
-				res.spans++
-			}
-		}
-	} else if logs, err = jobLogs(run, jobs, nil, nil, budget, stderr); err != nil {
+		logs, spans, err = fetchGHTrace(run, jobs, o.gh.allJobs, budget, app, stderr)
+	} else {
+		logs, err = jobLogs(run, jobs, nil, nil, budget, stderr)
+	}
+	var noLogs runSkip
+	if err != nil && !errors.As(err, &noLogs) {
 		return res, err
 	}
+	for _, l := range spans {
+		if r, ok := record.NormalizeSpan(l); ok {
+			st.AddWait(r, time.Time{})
+			res.spans++
+		}
+	}
 	res.logs = len(logs)
+	var files []string // the logs read, as ghLogData made them
 	for i := range logs {
 		l := &logs[i]
 		if !l.fetched && budget.full() {
@@ -147,10 +190,35 @@ func loadRun(o importOpts, run ghjob.RunRef, jobs []ghjob.Job, st *store.Store, 
 		res.read++
 		res.readBytes += len(data)
 		fmt.Fprintf(stderr, "loghorn: job %s %q (%s)\n", l.id, l.name, byteSize(len(data)))
+		path := filepath.Join(dir, l.id+".log")
+		if err := os.WriteFile(path, ghLogData(data, l), 0o600); err != nil {
+			return res, fmt.Errorf("can't keep job %s's log: %v", l.id, err)
+		}
+		files = append(files, path)
+	}
+	from := artifactSource{app: app, fill: runAttrs(run.Host, repoOf(run, jobs), jobs)}
+	dup, n, err := loadArtifacts(st, run, o, from, cfg, dir, stderr)
+	res.artifacts = n
+	if err != nil {
+		return res, err
+	}
+	dropped := 0
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return res, fmt.Errorf("can't read back a job's log: %v", err)
+		}
+		data, d := dup.filter(data, cfg.Input)
+		dropped += d
 		rec := recorder.New(recorder.Options{Store: st, Input: cfg.Input, App: app, Wait: true})
-		if err := wrap.Pipe(bytes.NewReader(ghLogData(data, l)), wrap.Options{Recorder: rec, Frame: configuredFrame(cfg), JoinQuiet: -1, Stdout: io.Discard}); err != nil {
+		if err := wrap.Pipe(bytes.NewReader(data), wrap.Options{Recorder: rec, Frame: configuredFrame(cfg), JoinQuiet: -1, Stdout: io.Discard}); err != nil {
 			return res, err
 		}
+		_ = os.Remove(path)
+	}
+	loadDups(dropped, stderr)
+	if noLogs.msg != "" && res.spans+n.logs+n.spans == 0 {
+		return res, noLogs
 	}
 	return res, nil
 }
@@ -203,9 +271,9 @@ func windowJobs(run ghjob.RunRef, stderr io.Writer) ([]ghjob.Job, error) {
 	return jobs, nil
 }
 
-// limitWarning is the warning for logs and runs a window left out at the
-// -gh-max-mb limit; "" when it left none.
-func limitWarning(unread, runs, used int, again bool) string {
+// limitWarning is the warning for logs and runs an import left out at the
+// -gh-max-mb limit; "" when it left none. again ends it (continueHint).
+func limitWarning(unread, runs int, b *ghBudget, again string) string {
 	var left []string
 	if unread > 0 {
 		left = append(left, plural(unread, "job log"))
@@ -216,12 +284,9 @@ func limitWarning(unread, runs, used int, again bool) string {
 	if len(left) == 0 {
 		return ""
 	}
-	s := fmt.Sprintf("loghorn: warning: %s not read: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)",
-		strings.Join(left, ", and "), byteSize(used))
-	if again {
-		s += "; import again to continue"
-	}
-	return s + "\n"
+	s := fmt.Sprintf("loghorn: warning: %s not read: %s of %s were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)",
+		strings.Join(left, ", and "), byteSize(b.used), b.what())
+	return s + again + "\n"
 }
 
 // tempSince loads the runs -gh-since lists, newest first, into one temporary
@@ -241,6 +306,13 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 	st := ws.store()
 	budget := o.gh.budget
 	load := tempLoad{ws: ws, github: true}
+	// After startView, as in tempGHRun.
+	dir, done, err := importTempDir()
+	if err != nil {
+		fmt.Fprintln(env.stderr, "loghorn:", err)
+		return load, 1
+	}
+	defer done()
 	var total runLoad
 	loaded, notReached := 0, 0
 	for i, r := range runs {
@@ -261,8 +333,9 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 		app := importApp(o.app, o.src, repoOf(run, jobs))
 		st.SetFallbackApp(app)
 		fmt.Fprintf(env.stderr, "loghorn: run %s: %s\n", run.Run, plural(len(jobs), "job"))
-		res, err := loadRun(o, run, jobs, st, app, cfg, env.stderr)
-		total.spans += res.spans
+		res, err := loadRun(o, run, jobs, st, app, cfg, dir, env.stderr)
+		total.spans += res.spans + res.artifacts.spans
+		total.artifacts.add(res.artifacts)
 		total.logs += res.logs
 		total.read += res.read
 		total.readBytes += res.readBytes
@@ -279,9 +352,10 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 		loaded++
 	}
 	load.from = plural(loaded, "run") + " since " + since
+	fmt.Fprint(env.stderr, expiredLine(total.artifacts.expired))
 	if budget.rateLimited() {
 		fmt.Fprintf(env.stderr, "loghorn: GitHub's API rate limit is used up; the store holds %s of the window, not all of it\n", plural(loaded, "run"))
-	} else if w := limitWarning(total.unread, notReached, budget.used, false); w != "" {
+	} else if w := limitWarning(total.unread, notReached, budget, ""); w != "" {
 		fmt.Fprint(env.stderr, w)
 	}
 	if total.logs > 0 {
@@ -301,27 +375,14 @@ func ghLogData(data []byte, l *ghLog) []byte {
 }
 
 // jobAttrs are the attrs every log line of job j carries: its run, its job
-// and the repository's identity (vcs.*), so the focus columns are filled as
-// they are for run's records. repo is "owner/name" ("" leaves the URL out).
+// and the repository's identity (vcs.*, Job.VCS), so the focus columns are
+// filled as they are for run's records.
 func jobAttrs(host, repo string, j ghjob.Job) map[string]string {
-	m := map[string]string{
-		"gh.job":    ghjob.CleanText(j.Name),
-		"gh.job_id": strconv.FormatInt(j.ID, 10),
-	}
+	m := j.VCS(host, repo)
+	m["gh.job"] = ghjob.CleanText(j.Name)
+	m["gh.job_id"] = strconv.FormatInt(j.ID, 10)
 	if j.RunID != 0 {
 		m["cicd.pipeline.run.id"] = strconv.FormatInt(j.RunID, 10)
-	}
-	if repo != "" {
-		if host == "" {
-			host = "github.com"
-		}
-		m["vcs.repository.url.full"] = "https://" + host + "/" + repo
-	}
-	if j.Branch != "" {
-		m["vcs.ref.head.name"] = ghjob.CleanText(j.Branch)
-	}
-	if j.HeadSHA != "" {
-		m["vcs.ref.head.revision"] = ghjob.CleanText(j.HeadSHA)
 	}
 	return m
 }
@@ -366,7 +427,8 @@ func (l *ghLog) take() ([]byte, bool) {
 // maxHeldLogBytes. Once budget is full the other failed jobs' logs are left
 // unread, and their spans have no error lines. It returns the logs to read,
 // and the span lines, whose service is app. A run none of whose jobs ran is
-// a runSkip.
+// a runSkip; so is one none of whose logs can be read with allJobs, which still
+// returns the spans.
 func fetchGHTrace(run ghjob.RunRef, jobs []ghjob.Job, allJobs bool, budget *ghBudget, app string, stderr io.Writer) ([]ghLog, [][]byte, error) {
 	logs := map[int64]ghtrace.Log{}
 	held, heldBytes := map[int64][]byte{}, 0
@@ -395,7 +457,7 @@ func fetchGHTrace(run ghjob.RunRef, jobs []ghjob.Job, allJobs bool, budget *ghBu
 		fmt.Fprintf(stderr, "loghorn: warning: the trace has no error lines for %s: %s of job logs were downloaded, the -gh-max-mb limit (raise it, or 0 for no limit)\n",
 			plural(unread, "failed job"), byteSize(budget.used))
 	}
-	spans, st := ghtrace.Spans(jobs, logs, ghtrace.Options{Repo: run.Repo, Service: app})
+	spans, st := ghtrace.Spans(jobs, logs, ghtrace.Options{Host: run.Host, Repo: run.Repo, Service: app})
 	if len(spans) == 0 {
 		return nil, nil, runSkip{fmt.Sprintf("no job of run %s ran: each was skipped or hasn't started", run.Run)}
 	}
@@ -406,7 +468,7 @@ func fetchGHTrace(run ghjob.RunRef, jobs []ghjob.Job, allJobs bool, budget *ghBu
 	if allJobs {
 		var err error
 		if read, err = jobLogs(run, jobs, held, unfetchable, budget, stderr); err != nil {
-			return nil, nil, err
+			return nil, spans, err
 		}
 	}
 	return read, spans, nil
@@ -546,7 +608,9 @@ func plural(n int, word string) string {
 }
 
 // byteSize formats a byte count for a person.
-func byteSize(n int) string {
+func byteSize(n int) string { return byteSize64(int64(n)) }
+
+func byteSize64(n int64) string {
 	switch {
 	case n >= 1<<20:
 		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))

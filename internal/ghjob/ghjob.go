@@ -119,6 +119,28 @@ func (j Job) Repo() string {
 	return parts[0] + "/" + parts[1]
 }
 
+// VCS is the identity (vcs.*) of the commit j ran on, which every record of
+// the job carries, its log lines and its spans alike: the page shows one
+// worktree (repository and branch) at a time, so a record without it is
+// hidden from the rest of its run. repo is "owner/name" ("" leaves the URL
+// out) and host its server ("" is github.com); what GitHub omits is left out.
+func (j Job) VCS(host, repo string) map[string]string {
+	m := map[string]string{}
+	if repo != "" {
+		if host == "" {
+			host = "github.com"
+		}
+		m["vcs.repository.url.full"] = "https://" + host + "/" + repo
+	}
+	if j.Branch != "" {
+		m["vcs.ref.head.name"] = CleanText(j.Branch)
+	}
+	if j.HeadSHA != "" {
+		m["vcs.ref.head.revision"] = CleanText(j.HeadSHA)
+	}
+	return m
+}
+
 // Describe is a one-line summary: repo, job, run, workflow and outcome.
 func (j Job) Describe(id string) string {
 	outcome := j.Outcome()
@@ -225,18 +247,31 @@ func isID(s string) bool {
 // stand in for gh.
 var runGH = func(args ...string) ([]byte, error) {
 	out, err := exec.Command("gh", args...).Output()
+	if err != nil {
+		var exit *exec.ExitError
+		var stderr []byte
+		if errors.As(err, &exit) {
+			stderr = exit.Stderr
+		}
+		return nil, ghError(args, err, stderr)
+	}
+	return out, nil
+}
+
+// ghError words a failure to run gh, for runGH and streamGH.
+func ghError(args []string, err error, stderr []byte) error {
 	if errors.Is(err, exec.ErrNotFound) {
-		return nil, errors.New("-gh-job and -gh-run need the GitHub CLI (gh) on PATH: https://cli.github.com")
+		return errors.New("-gh-job and -gh-run need the GitHub CLI (gh) on PATH: https://cli.github.com")
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		msg := strings.TrimSpace(string(exit.Stderr))
+		msg := strings.TrimSpace(string(stderr))
 		if msg == "" {
 			msg = exit.Error()
 		}
-		return nil, fmt.Errorf("gh %s: %s", strings.Join(args, " "), msg)
+		return fmt.Errorf("gh %s: %s", strings.Join(args, " "), msg)
 	}
-	return out, err
+	return err
 }
 
 // bom is the UTF-8 byte order mark GitHub starts every job log with.
@@ -252,15 +287,28 @@ var escapesNeeded atomic.Bool
 // api runs `gh api` against host (empty for gh's default); rest is extra
 // flags, then the path.
 func api(host string, rest ...string) ([]byte, error) {
+	out, err := runGH(apiArgs(host, rest...)...)
+	if err != nil {
+		return nil, limitError(err)
+	}
+	return out, nil
+}
+
+// apiArgs are gh's arguments for `gh api` against host.
+func apiArgs(host string, rest ...string) []string {
 	args := []string{"api"}
 	if host != "" {
 		args = append(args, "--hostname", host)
 	}
-	out, err := runGH(append(args, rest...)...)
+	return append(args, rest...)
+}
+
+// limitError wraps a gh failure that is GitHub's rate limit in ErrRateLimited.
+func limitError(err error) error {
 	if err != nil && rateLimited(err.Error()) {
-		return nil, fmt.Errorf("%w: %v", ErrRateLimited, err)
+		return fmt.Errorf("%w: %v", ErrRateLimited, err)
 	}
-	return out, err
+	return err
 }
 
 // repoPath is "repos/<owner>/<name>", or gh's placeholders for the current

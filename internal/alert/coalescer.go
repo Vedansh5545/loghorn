@@ -3,9 +3,13 @@ package alert
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/ghjob"
 )
 
 // Notifier delivers a desktop notification. Implementations live elsewhere so
@@ -19,7 +23,9 @@ type Notifier interface {
 //
 //   - Freshness gate: an event whose own log timestamp is older than maxAge is
 //     ignored — we're probably replaying an old log file, not seeing it live.
-//     Events with no timestamp are treated as live (we can't prove otherwise).
+//     Events with no timestamp are treated as live (we can't prove otherwise),
+//     and so are text lines: the time one prints may be in whole seconds or in
+//     another zone.
 //   - One-per-burst: the first error of a burst fires; further errors are
 //     suppressed until a resetIdle-long gap with no errors ends the burst, so
 //     the next error fires again.
@@ -49,7 +55,7 @@ func (c *Coalescer) Observe(e entry.Entry) (bool, string, string) {
 	now := c.now()
 
 	// Freshness gate: skip errors already stale by their own clock.
-	if !e.Timestamp.IsZero() && now.Sub(e.Timestamp) > c.maxAge {
+	if e.Format != entry.FormatRawText && !e.Timestamp.IsZero() && now.Sub(e.Timestamp) > c.maxAge {
 		return false, "", ""
 	}
 
@@ -65,10 +71,34 @@ func (c *Coalescer) Observe(e entry.Entry) (bool, string, string) {
 	return true, "loghorn — error", single(e)
 }
 
+// maxBody is how many characters of a message a notification shows.
+const maxBody = 120
+
 func single(e entry.Entry) string {
-	m := e.Message
-	if len(m) > 120 {
-		m = m[:120] + "…"
+	m := clean(e.Message)
+	if r := []rune(m); len(r) > maxBody {
+		m = string(r[:maxBody]) + "…"
 	}
 	return fmt.Sprintf("[%s] %s", e.Severity, m)
+}
+
+// clean leaves only line breaks and printable characters of a message, with
+// terminal escape sequences removed whole. A command's output has its escapes
+// stripped before it is parsed, but a JSON string holds them as \u001b, so
+// they first appear in the decoded message. On macOS beeep quotes the text
+// with %q, and AppleScript refuses a script with an escape such as \x1b or
+// \u200b, which loses the notification.
+func clean(m string) string {
+	m = strings.ToValidUTF8(m, "")
+	m = string(ghjob.CleanLog([]byte(m))) // line by line: CleanText drops \n
+	m = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n' || strconv.IsPrint(r):
+			return r
+		case unicode.IsSpace(r):
+			return ' '
+		}
+		return -1
+	}, m)
+	return strings.TrimSpace(m)
 }

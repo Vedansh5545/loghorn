@@ -72,3 +72,23 @@ func TestDurationSQLMatchesGo(t *testing.T) {
 		t.Errorf("%d of %d durations differ", bad, len(in))
 	}
 }
+
+// TestLitNUL: DuckDB ends a statement at a NUL, so a literal holds one as
+// chr(0), wherever a text of a record or a setting goes: a value, a list of
+// JSON pointers, the index rebuild's apps and run attributes.
+func TestLitNUL(t *testing.T) {
+	g := newRig(t)
+	for _, s := range []string{"\x00", "a\x00b", "it's\x00\x00'", "\x00x\x00"} {
+		var got string
+		if err := g.e.DB().QueryRow("SELECT * FROM (VALUES (" + lit(s) + "))").Scan(&got); err != nil || got != s {
+			t.Errorf("%q: got %q, %v", s, got, err)
+		}
+	}
+	const app, attr = "sh\x00op", "run\x00id"
+	g.e.SetRunAttrs(map[string]string{app: attr})
+	g.add(ixRec(app, ixT0, "service.instance.id", "i", attr, "S1"))
+	var run string
+	if err := g.e.DB().QueryRow("SELECT run_value FROM (" + g.e.keyedSQL("SELECT * FROM all_records") + ")").Scan(&run); err != nil || run != "S1" {
+		t.Errorf("run_value %q, %v", run, err)
+	}
+}

@@ -160,7 +160,7 @@ func (s *server) runSQLView(ctx context.Context, v sqlView, tests bool) (sqlAnsw
 		}
 		out.Notes = append(out.Notes, notes...)
 	}
-	if len(out.Rows) == 0 && s.modeHint(reqCtx, tests) != "" {
+	if len(out.Rows) == 0 && s.modeHint(reqCtx, tests, "", "") != "" {
 		if tests {
 			out.Notes = append(out.Notes, "there are no test records at all; app records are separate")
 		} else {

@@ -55,7 +55,7 @@ func startedJSON() map[string]any {
 		"version": 1.0, "run_id": "20261221T194500Z-4821a9f3",
 		"started":     "2026-12-21T19:45:00Z",
 		"log_records": 0.0, "spans": 0.0, "metrics": 0.0,
-		"refused_requests": 0.0, "failed_writes": 0.0,
+		"refused_requests": 0.0, "cut_off_requests": 0.0, "spans_missing_parent": 0.0, "failed_writes": 0.0,
 		"resource": map[string]any{"vcs.repository.url.full": "https://github.com/o/r"},
 	}
 }
@@ -70,11 +70,13 @@ func TestSummaryEnded(t *testing.T) {
 	s := startedSummary()
 	status := 0
 	s.Ended, s.ExitStatus = s.Started.Add(430*time.Second), &status
-	s.LogRecords, s.Spans, s.Metrics, s.RefusedRequests, s.FailedWrites = 1204, 8310, 96, 2, 3
+	s.LogRecords, s.Spans, s.Metrics = 1204, 8310, 96
+	s.RefusedRequests, s.CutOffRequests, s.SpansMissingParent, s.FailedWrites = 2, 4, 5, 3
 	want := startedJSON()
 	want["ended"], want["exit_status"] = "2026-12-21T19:52:10Z", 0.0
 	want["log_records"], want["spans"], want["metrics"] = 1204.0, 8310.0, 96.0
-	want["refused_requests"], want["failed_writes"] = 2.0, 3.0
+	want["refused_requests"], want["cut_off_requests"], want["failed_writes"] = 2.0, 4.0, 3.0
+	want["spans_missing_parent"] = 5.0
 	if got := writeSummary(t, s); !reflect.DeepEqual(got, want) {
 		t.Errorf("summary = %v, want %v", got, want)
 	}

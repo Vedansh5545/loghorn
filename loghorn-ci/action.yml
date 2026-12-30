@@ -22,7 +22,7 @@ inputs:
     description: Upload the folder as an artifact, whether or not the command passed.
     default: "true"
   artifact-name:
-    description: The artifact's name, unique in the workflow run. The default is loghorn-<job>-<8 hex digits>.
+    description: The artifact's name, unique in the workflow run. The default is loghorn-<job>-<8 hex digits>, with the matrix values after the job in a matrix job.
   retention-days:
     description: How long GitHub keeps the artifact. The default is the repository's setting.
   version:
@@ -62,6 +62,7 @@ runs:
         LOGHORN_ACTION_HTTP_PORT: ${{ inputs.otlp-http-port }}
         LOGHORN_ACTION_GRPC_PORT: ${{ inputs.otlp-grpc-port }}
         LOGHORN_ACTION_UPLOAD: ${{ inputs.upload }}
+        LOGHORN_ACTION_MATRIX_VALUES: ${{ join(matrix.*, '-') }}
 
     - name: Run the command
       if: inputs.run != ''
@@ -75,6 +76,8 @@ runs:
         LOGHORN_ACTION_GRPC: ${{ inputs.grpc }}
         LOGHORN_ACTION_HTTP_PORT: ${{ inputs.otlp-http-port }}
         LOGHORN_ACTION_GRPC_PORT: ${{ inputs.otlp-grpc-port }}
+        LOGHORN_ACTION_MATRIX: ${{ toJSON(matrix) }}
+        LOGHORN_ACTION_LABEL: ${{ steps.prepare.outputs.label }}
 
     # Without output-dir the install or the inputs failed, and there is
     # nothing to upload.

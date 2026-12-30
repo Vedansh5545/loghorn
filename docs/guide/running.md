@@ -23,8 +23,8 @@ loghorn service install   # or in the background, from every login
 - `loghorn service install` installs the service and starts serve now. It records this
   binary's path and, when set, `LOGHORN_DATA_DIR`, `LOGHORN_SOCKET`, `XDG_CONFIG_HOME`
   and `XDG_STATE_HOME`, since a service doesn't start from your shell. Run it again
-  after moving loghorn or changing those; it replaces the earlier install. Like `serve`,
-  it refuses to run from an AI coding agent's shell.
+  after moving or upgrading loghorn, or changing those; it replaces the earlier install.
+  Like `serve`, it refuses to run from an AI coding agent's shell.
 - `loghorn service start` starts the installed service now (after a crash on Windows,
   or a manual stop). On Windows it is also what login runs.
 - `loghorn service stop` stops serve now and keeps the service: your next login or
@@ -121,9 +121,12 @@ A line is a **failure** if any of these holds:
 - its HTTP status is 500 or above
 - its message matches `panic`, `fatal`, `exception` or `traceback`, case-insensitively
 
-A Java, Python or Go stack trace (a panic, a `Traceback`, an exception with its
-`at` frames) is kept as one record with the log line just before it, live and when a
-stored log is read back, so `-filter` prints it whole rather than as dozens of lines.
+A Java, Node, Python or Go stack trace (a panic, a `Traceback`, an exception with its
+`at` frames), or a C++ one that glog prints, is kept as one record with the log line
+just before it, live and when a stored log is read back, so `-filter` prints it whole
+rather than as dozens of lines. The trace is stored in `exception.stacktrace`, with
+`exception.type` and `exception.message` where it names them, and `message` is the log
+line; without one, it is the trace's line that says what happened.
 
 ## Apps that send OpenTelemetry themselves
 
@@ -138,7 +141,10 @@ That sets `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/proto
 `OTEL_LOGS_EXPORTER=otlp`, `OTEL_TRACES_EXPORTER=otlp` and `OTEL_METRICS_EXPORTER=none`
 (serve discards metrics). Set `OTEL_SERVICE_NAME` per app. Each OTLP log record is
 stored as a log record: the body, attributes, `event.name`, `otel.scope.name`, `service.name`, `trace_id`,
-`span_id` and the run id are stored as fields, and `loghorn.source` is `otlp`. Spans
+`span_id` and the run id are stored as fields, and `loghorn.source` is `otlp`. (The web
+view names a log's span ID field `spanId`. In SQL, `trace_id` and `span_id` are on both
+tables, whichever keys a log gives them with, such as `trace` and `spanId`; an ID that
+isn't a string is NULL there.) Spans
 are stored one JSON object per line (`trace_id`, `span_id`, `parent_span_id`, `name`,
 `kind`, `start`, `end`, `duration_ms`, `status`, `status_message`, `attributes`,
 `events`, `links`, `service.name`, the run id, `otel.resource` and the
@@ -155,6 +161,20 @@ folder's `incoming/<run id>/`, including the command's own OTLP, and `serve` ado
 it when it next starts. Apps sending OTLP on their own are not recorded until `serve`
 is back. `loghorn status` reports the runs waiting in `incoming/`. With `serve`
 running, `-spool` does nothing.
+
+## Crashes
+
+While `serve` runs, the Go runtime also writes any crash (an unrecovered
+panic or a fatal error) to `crash/` in the data folder. The next start keeps it as
+`crash-<time>-<pid>.txt` (the newest five are kept) and says so on its log, and
+`loghorn status` mentions a crash from the past week. `loghorn bug` opens a new
+GitHub issue in your browser, filled in with loghorn's version, your OS and the
+newest crash's stack. Nothing is sent until you submit it, and the stack carries only
+function names and `file:line`: a panic's own message, argument values and folder
+names, any of which can hold your data, are left out. The full output stays in
+`crash/` on your machine. `loghorn bug -print` shows the issue's text and URL instead. It reads
+the running serve's data folder (or `-data`). A fatal error (a deadlock, concurrent map
+writes) writes its message only to serve's log, so the stack is all `crash/` keeps of it.
 
 ## One shot, without a standing serve
 
@@ -177,20 +197,34 @@ start (a port in use, say), `run` says why and fails, or spools with `-spool`. W
 
 ## Import a finished log
 
-`import` stores a file, stdin or GitHub Actions jobs in `serve`, as one app's records
-(`-app`; the default is the file's base name, `default` for stdin, the repository's name
-for GitHub). Nothing is shown; look at it with `loghorn ui` or `loghorn query`. GitHub
-records are test data (`loghorn query -tests`), as are a file's with `-tests`, and a
-GitHub job already stored is skipped, so importing the same run twice stores nothing new:
+`import` stores a file, a folder of telemetry, stdin or GitHub Actions jobs in `serve`, as
+one app's records (`-app`; the default is the file's or folder's base name, `default` for
+stdin, the repository's name for GitHub; telemetry that names its own app keeps it).
+Nothing is shown; look at it with `loghorn ui` or `loghorn query`. GitHub records are test
+data (`loghorn query -tests`), as are a file's with `-tests`, and a GitHub job already
+stored is skipped, so importing the same run twice stores nothing new:
 
 ```sh
 loghorn import capture.json
+loghorn import telemetry/
+loghorn import -gh-run 43954926722
 kubectl logs pod | loghorn import -app pod -
 loghorn import https://github.com/owner/repo/actions/runs/43954926722/job/133607019104
 loghorn import https://github.com/owner/repo/actions/runs/43954926722
 loghorn import -gh-job 133607019104
 loghorn import -gh-all-jobs https://github.com/owner/repo/actions/runs/43954926722
 loghorn import -gh-since 3d
+```
+
+`-replace` imports GitHub jobs that are already stored again, for example after a
+loghorn update that reads more from a run. The new copy is stored first and the earlier
+one deleted after it, so nothing is lost if the import stops in between. It does the same
+for the run's artifacts. A job log or artifact that GitHub no longer has keeps its stored
+copy. It skips nothing, so an import that `-gh-max-mb` or GitHub's rate limit stopped
+starts over the next time:
+
+```sh
+loghorn import -replace -gh-all-jobs https://github.com/owner/repo/actions/runs/43954926722
 ```
 
 To look at a log without storing it, add `-temp`: the records go to a temporary store
@@ -219,16 +253,26 @@ With a run, `-gh-all-jobs` reads every job's log, one at a time, and tags each r
 with `gh.job` and `gh.job_id`. It prints each job's log size as it goes.
 `-gh-since TIME` (`3d`, `12h` or an RFC 3339 time) imports every job of every
 completed run since then, in the current repository or the one a repository URL names;
-`-gh-workflow` and `-gh-branch` narrow it. A stored GitHub job comes with its trace: a
-span per job and step, with the error and warning lines of its log as events on the
-step they came from. With `-temp`, `-gh-trace` shows a single run as a trace instead:
-only failed jobs' logs are downloaded, and the trace keeps only their error and warning
-lines.
+`-gh-workflow` and `-gh-branch` narrow it. Stored in serve, it downloads the newest
+runs first and stores nothing until downloading ends, then stores the oldest run
+first, so the newest run is the latest one stored; with `-temp`, each run is loaded
+as it is downloaded, newest first. A stored `-gh-run` import also downloads every
+job's log before it stores any. The downloaded logs wait in a temporary folder,
+which is removed when the import ends, on Ctrl-C or SIGTERM too. A stored GitHub job
+comes with its trace: a span per job and step, with the error and warning lines of its
+log as events on the step they came from. With `-temp`, `-gh-trace` shows a single run as
+a trace instead: only failed jobs' logs are downloaded, and the trace keeps only their
+error and warning lines.
 
-`-gh-all-jobs`, `-gh-trace` and `-gh-since` stop downloading job logs once 1 GB is
-downloaded, with a warning that says how many were left out; `-gh-max-mb N` changes the
-limit (0 removes it). One limit covers the whole import, and it is checked before each
-download, so the last log can take it past.
+A `-gh-run` or `-gh-since` import stops downloading once it has 1 GB of job logs and
+artifacts together, with a warning that says what was left out; `-gh-max-mb N` changes
+the limit (0 removes it). One limit covers the whole import, but for the one job log that
+`-gh-run` reads without `-gh-all-jobs`, which is neither limited nor counted. A run's
+job logs come first, then its artifacts, smallest first. The limit is checked before each
+job log, so the last one can take it past. An artifact costs the larger of its download
+and its telemetry unzipped, plus what was read to look into it (below), and is read whole
+or not at all; one larger than the whole limit is left out every time until you raise the
+limit.
 
 A GitHub log's lines are records of the `github-actions` stream: GitHub's
 `##[error]`, `##[warning]`, `##[notice]` and `##[debug]` markers become their severity,
@@ -237,6 +281,74 @@ A GitHub log's lines are records of the `github-actions` stream: GitHub's
 Escape sequences, control characters and bidi marks the workflow printed are removed
 before anything is stored or shown. An old per-project day from earlier versions
 (`.loghorn/loghorn-2026-11-20.log`) imports the same way.
+
+### Telemetry in artifacts and folders
+
+A `-gh-run` or `-gh-since` import also stores the logs and spans in each run's artifacts,
+as test data: what the [`loghorn-ci` action](ci.md) uploads, or any other artifact holding
+files of OTLP/JSON, one export request per line. Artifacts are chosen by what the files
+hold, not by their names, and belong to the run, not to one job. `-gh-no-artifacts` leaves
+them out, and `-gh-job` never reads them. An artifact over 1 MB is looked into before it
+is downloaded, so a build's large artifacts without telemetry are normally not fetched.
+An expired artifact can't be imported; a copy already stored stays. Each record from an
+artifact carries `gh.artifact_id` and `gh.artifact_name` on its resource.
+
+`loghorn import DIR` searches a folder, subfolders included, for the same files: those
+`loghorn collect` wrote on another machine, in a container or under another CI system. A
+single such file is read the same way. `-tests` makes them test data. Without it, serve
+still stores the records of a process that marks a test itself (a `test.*` attribute, say;
+see `loghorn help tests`) as test data, and the rest as app data. The message says where
+they went. `-replace` refuses a folder or file.
+
+Telemetry from an artifact, folder or file is cleaned before it is stored: in every attribute
+name and text value, escape sequences, control characters and bidi marks are removed, and
+a tab becomes a space. Line breaks stay.
+
+Metrics are counted and skipped. A line that can't be read is skipped and counted, and a
+last line with no newline, cut off by a kill, is ignored.
+
+Around each artifact, folder or file, `import` writes two log records of scope
+`loghorn.import`: `loghorn.import.started` first and `loghorn.import.finished` last. The
+second says what was stored and what was skipped, and is a warning when the capture's
+summary says it isn't whole. They are how a later import knows what is stored, and they
+expire with the data. `-temp` writes none, nor does a folder or file with nothing new in
+it.
+
+- An artifact with a finish record is not downloaded again, except with `-replace`.
+- An artifact with only a start record was cut off: it is stored again, and then the
+  partial copy is deleted.
+- In a folder or file, a capture (a `loghorn.run.id`) already stored is skipped, whether it
+  came from a folder or from an artifact. In an artifact, a capture is skipped only when a
+  folder or file import stored it, and never with `-replace`.
+- With `-tests`, a capture is skipped when test data holds any of it: one stored as app
+  data alone is stored again, as test data, and one that is part app, part test data stays
+  as it is. An artifact skips only a capture that test data holds all of. So import a folder with
+  `-tests` if you will also import the run it came from.
+- Without `-tests`, a capture that either mode holds is skipped. A process with test
+  records is a test process, so a second copy would be test data too.
+
+A record that an app both printed to the job log and exported is stored once, from the
+artifact. The job-log line is dropped only when it is a JSON object with a time of its
+own, a message and a span ID that match an artifact record, one line for one record.
+
+What can still be stored twice:
+
+- Plain text lines, and lines without a span ID, beside their artifact copy.
+- A job log stored before its run's artifacts, or by a later command than theirs (`-gh-run`,
+  then `-gh-all-jobs`), keeps its duplicate lines. `-replace` stores both again.
+- A folder or file cut off partway leaves its partial copy, and importing it again stores
+  it again. So do files with no run ID, each time they are imported, and captures past the
+  first 1,000 of one import.
+- An artifact cut off after its new copy was stored, but before the old partial copy was
+  deleted, keeps both until `-replace`.
+- The test part of a folder's capture that is part app, part test data, when the run's
+  artifact with that capture is imported after it.
+- A capture held by two artifacts is stored once for each.
+- The JSON lines of a job log whose artifact records were skipped because a folder import
+  stored them.
+
+Records that are alike within one capture are all kept: an app that logs in a loop sends
+real events.
 
 ## Look at it
 

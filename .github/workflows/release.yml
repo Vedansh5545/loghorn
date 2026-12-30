@@ -114,21 +114,9 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
+      - uses: actions/checkout@v7
       - id: move
-        run: |
-          # A late re-run isn't the latest release any more.
-          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
-          if [ "$latest" != "$TAG" ]; then
-            echo "::notice::The latest release is $latest, so the tag latest stays there."
-            exit 0
-          fi
-          # Not an update: GitHub may refuse this token one across a change to
-          # the workflows. nightly.yml replaces its tag this way too.
-          if gh api "repos/$GH_REPO/git/ref/tags/latest" > /dev/null 2>&1; then
-            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/latest"
-          fi
-          gh api "repos/$GH_REPO/git/refs" -f ref=refs/tags/latest -f sha="$GITHUB_SHA"
-          echo moved=true >> "$GITHUB_OUTPUT"
+        run: bash scripts/move-latest-tag.sh "$TAG" "$GITHUB_SHA"
 
   # Uses the action as another repository does, as nightly.yml's try job.
   try:
@@ -177,7 +165,7 @@ jobs:
           gh release download "$TAG" --pattern checksums.txt --dir pkg
           bash scripts/homebrew-formula.sh "$TAG" pkg/checksums.txt > loghorn.rb
           cat loghorn.rb
-          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-loghorn.git" tap
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-tap.git" tap
           mkdir -p tap/Formula
           cp loghorn.rb tap/Formula/loghorn.rb
           cd tap

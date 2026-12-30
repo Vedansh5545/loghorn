@@ -136,11 +136,12 @@ func List(dataDir string) ([]Pending, error) {
 }
 
 // Adopt reads an ended run's records and spans, in order, into line and span,
-// then deletes its folder. A run still writing is *logfile.LockedError. The
+// then deletes its folder. line also gets the modification time of the file
+// the record came from. A run still writing is *logfile.LockedError. The
 // folder is first moved aside under its lock, so a new run can never write
 // into a folder that is about to be deleted. (Where the move fails, as with
 // open files on Windows, it is read in place.)
-func Adopt(p Pending, line, span func([]byte)) error {
+func Adopt(p Pending, line func(rec []byte, mod time.Time), span func([]byte)) error {
 	release, err := logfile.TryLock(p.Dir)
 	if err != nil {
 		return err
@@ -160,13 +161,20 @@ func Adopt(p Pending, line, span func([]byte)) error {
 	return os.RemoveAll(dir)
 }
 
-func read(dir string, line, span func([]byte)) error {
+func read(dir string, line func([]byte, time.Time), span func([]byte)) error {
 	logs, err := logfile.HistoricalFiles(dir)
 	if err != nil {
 		return err
 	}
 	for _, path := range logs {
-		if err := eachFile(path, func(f *os.File) error { return ingest.Stored(f, line) }); err != nil {
+		if err := eachFile(path, func(f *os.File) error {
+			fi, err := f.Stat()
+			if err != nil {
+				return err
+			}
+			mod := fi.ModTime()
+			return ingest.Stored(f, func(rec []byte) { line(rec, mod) })
+		}); err != nil {
 			return err
 		}
 	}
