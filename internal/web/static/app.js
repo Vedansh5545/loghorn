@@ -6020,6 +6020,7 @@ async function showView(url) {
     return;
   }
   savePending(); // the entry about to be left
+  dropRuns(); // before the push: a run still out would write its URL into the new entry
   history.pushState(null, "", url);
   if (!session || session.count === 0) await loadSession(); // records may have arrived since
   await followURL();
