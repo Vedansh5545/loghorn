@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jimbeveridge/loghorn/internal/record"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	resourcepb "go.opentelemetry.io/proto/otlp/resource/v1"
@@ -134,6 +135,23 @@ func TestMapSpanStatusOK(t *testing.T) {
 	m = oneSpan(t, traceReq(nil, nil, &tracepb.Span{Status: &tracepb.Status{Message: "m"}}))
 	if _, ok := m["status"]; ok || m["status_message"] != "m" {
 		t.Errorf("unset with message: %v", m)
+	}
+}
+
+// TestSpansHaveNoSeverity: a span says that it failed by its status alone.
+func TestSpansHaveNoSeverity(t *testing.T) {
+	lines := MapSpans(traceReq(nil, nil, &tracepb.Span{
+		SpanId: seq(1, 8), StartTimeUnixNano: 1763584812123456789,
+		Status: &tracepb.Status{Code: tracepb.Status_STATUS_CODE_ERROR},
+	}))
+	r, ok := record.NormalizeSpan(lines[0])
+	if !ok || r.Fields["status"] != "error" {
+		t.Fatalf("ok=%v fields %v", ok, r.Fields)
+	}
+	for _, k := range []string{"severity", "severity_text", "severity_number"} {
+		if v, ok := r.Fields[k]; ok {
+			t.Errorf("%s = %v", k, v)
+		}
 	}
 }
 

@@ -5,8 +5,6 @@ import (
 	"reflect"
 	"testing"
 	"time"
-
-	"github.com/jimbeveridge/loghorn/internal/entry"
 )
 
 func TestJava(t *testing.T) {
@@ -29,30 +27,31 @@ func TestJava(t *testing.T) {
 		line string
 		want Record
 	}{
-		{head + "[main] c.e.App : msg", Record{entry.SevInfo, "msg", spring("main"), zoned}},
-		{head + "[shop] [main] c.e.App : msg", Record{entry.SevInfo, "msg", spring("main"), zoned}},
+		{head + "[main] c.e.App : msg", Record{"INFO", 9, "msg", spring("main"), zoned}},
+		{head + "[shop] [main] c.e.App : msg", Record{"INFO", 9, "msg", spring("main"), zoned}},
 		{head + "[           main] c.e.App                                  : a : b",
-			Record{entry.SevInfo, "a : b", spring("main"), zoned}},
-		{head + "[shop] [pool-1 [a]] c.e.App : msg", Record{entry.SevInfo, "msg", spring("pool-1 [a]"), zoned}},
+			Record{"INFO", 9, "a : b", spring("main"), zoned}},
+		{head + "[shop] [pool-1 [a]] c.e.App : msg", Record{"INFO", 9, "msg", spring("pool-1 [a]"), zoned}},
 		{head + "[shop] [main] [0123456789abcdef0123456789ABCDEF-0123456789abcdef] c.e.App : msg",
-			Record{entry.SevInfo, "msg", spring("main"), zoned}},
+			Record{"INFO", 9, "msg", spring("main"), zoned}},
 		{head + "[main] [                                                 ] c.e.App : msg",
-			Record{entry.SevInfo, "msg", spring("main"), zoned}},
+			Record{"INFO", 9, "msg", spring("main"), zoned}},
 		{head + "[main] o.a.c.C.[Tomcat].[/]       : x] y : z",
-			Record{entry.SevInfo, "x] y : z", map[string]any{"pid": json.Number("1234"), "thread.name": "main", "logger": "o.a.c.C.[Tomcat].[/]"}, zoned}},
-		{head + "[main] c.e.App :", Record{entry.SevInfo, "", spring("main"), zoned}},
-		{"2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : msg", Record{entry.SevInfo, "msg", spring("main"), utc}},
-		{"2026-12-27 15:59:01.123  WARN 1234 --- [main] c.e.App : msg", Record{entry.SevWarning, "msg", spring("main"), local}},
-		{"15:59:01.123 [main] INFO  com.example.App -- msg", Record{entry.SevInfo, "msg", java("main"), at}},
-		{"15:59:01.123 [main] ERROR com.example.App - msg", Record{entry.SevError, "msg", java("main"), at}},
-		{"15:59:01,123 [main] TRACE com.example.App - msg", Record{entry.SevDebug, "msg", java("main"), at}},
-		{"15:59:01.123 [pool-1 [a]] FATAL com.example.App - msg", Record{entry.SevCritical, "msg", java("pool-1 [a]"), at}},
+			Record{"INFO", 9, "x] y : z", map[string]any{"pid": json.Number("1234"), "thread.name": "main", "logger": "o.a.c.C.[Tomcat].[/]"}, zoned}},
+		{head + "[main] c.e.App :", Record{"INFO", 9, "", spring("main"), zoned}},
+		{"2026-12-27T15:59:01.123Z  INFO 1234 --- [main] c.e.App : msg", Record{"INFO", 9, "msg", spring("main"), utc}},
+		{"2026-12-27 15:59:01.123  WARN 1234 --- [main] c.e.App : msg", Record{"WARN", 13, "msg", spring("main"), local}},
+		{"15:59:01.123 [main] INFO  com.example.App -- msg", Record{"INFO", 9, "msg", java("main"), at}},
+		{"15:59:01.123 [main] ERROR com.example.App - msg", Record{"ERROR", 17, "msg", java("main"), at}},
+		{"15:59:01,123 [main] TRACE com.example.App - msg", Record{"TRACE", 1, "msg", java("main"), at}},
+		{"15:59:01.123 [main] Info com.example.App - msg", Record{"Info", 9, "msg", java("main"), at}},
+		{"15:59:01.123 [pool-1 [a]] FATAL com.example.App - msg", Record{"FATAL", 21, "msg", java("pool-1 [a]"), at}},
 		{"15:59:01.123 [a [b] c] INFO com.example.App - x [y] ERROR z - w",
-			Record{entry.SevInfo, "x [y] ERROR z - w", java("a [b] c"), at}},
-		{"15:59:01.123 [main] INFO com.example.App -- ", Record{entry.SevInfo, "", java("main"), at}},
-		{"15:59:01.123 [main] INFO com.example.App -", Record{entry.SevInfo, "", java("main"), at}},
+			Record{"INFO", 9, "x [y] ERROR z - w", java("a [b] c"), at}},
+		{"15:59:01.123 [main] INFO com.example.App -- ", Record{"INFO", 9, "", java("main"), at}},
+		{"15:59:01.123 [main] INFO com.example.App -", Record{"INFO", 9, "", java("main"), at}},
 		{"15:59:01.123 [main] ERROR com.example.App - failed\njava.lang.IllegalStateException: no\n\tat com.example.App.run(App.java:5)",
-			Record{entry.SevError, "failed", func() map[string]any {
+			Record{"ERROR", 17, "failed", func() map[string]any {
 				f := java("main")
 				f["exception.type"], f["exception.message"] = "java.lang.IllegalStateException", "no"
 				f["exception.stacktrace"] = "java.lang.IllegalStateException: no\n\tat com.example.App.run(App.java:5)"
@@ -71,6 +70,7 @@ func TestJavaRejected(t *testing.T) {
 		"12:30:00 lunch",
 		"15:59:01.123 [main] hello",
 		"15:59:01.123 [main] INFO x",
+		"15:59:01.123 [main] DEFAULT x - y",
 		"15:59:01.123 [main] INFO x -y",
 		"15:59:01.123 [] INFO x - y",
 		"15:59:01 [main] INFO x - y",

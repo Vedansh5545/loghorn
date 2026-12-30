@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jimbeveridge/loghorn/internal/entry"
 	"github.com/jimbeveridge/loghorn/internal/record"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
@@ -25,7 +25,8 @@ const Source = record.OTLPSource
 var reserved = map[string]bool{}
 
 func init() {
-	for _, k := range strings.Fields(`timestamp time severity message labels event.name trace_id span_id
+	for _, k := range strings.Fields(`timestamp time severity severity_text severity_number message labels
+		event.name trace_id span_id
 		service.name loghorn.run.id loghorn.source trace spanId httpRequest http_request
 		resource textPayload text_payload jsonPayload json_payload receiveTimestamp
 		receive_timestamp insertId insert_id logName log_name sourceLocation source_location
@@ -81,8 +82,17 @@ func mapRecord(lr *logspb.LogRecord, resAttrs []*commonpb.KeyValue, scope *commo
 	}
 	m["timestamp"] = t.UTC().Format(time.RFC3339Nano)
 
-	if s, ok := severity(lr); ok {
-		m["severity"] = s
+	// The level as OpenTelemetry has it: the text as sent, and the number as
+	// sent or, when it is none, the text's.
+	text, num := lr.GetSeverityText(), int(lr.GetSeverityNumber())
+	if text != "" {
+		m["severity_text"] = text
+	}
+	if num < severity.Min || num > severity.Max {
+		num = severity.Number(text)
+	}
+	if num != 0 {
+		m["severity_number"] = num
 	}
 	if id := lr.GetTraceId(); nonZero(id) {
 		m["trace_id"] = hex.EncodeToString(id)
@@ -153,32 +163,6 @@ func body(m map[string]any, b *commonpb.AnyValue) {
 	default:
 		m["otel.body"] = anyValue(b)
 	}
-}
-
-func severity(lr *logspb.LogRecord) (string, bool) {
-	text := lr.GetSeverityText()
-	if s := entry.ParseSeverity(text); s != entry.SevDefault {
-		return s.String(), true
-	}
-	if strings.EqualFold(strings.TrimSpace(text), "DEFAULT") {
-		return entry.SevDefault.String(), true
-	}
-	switch n := int32(lr.GetSeverityNumber()); {
-	case n >= 1 && n <= 8:
-		return "DEBUG", true
-	case n >= 9 && n <= 12:
-		return "INFO", true
-	case n >= 13 && n <= 16:
-		return "WARNING", true
-	case n >= 17 && n <= 20:
-		return "ERROR", true
-	case n >= 21 && n <= 24:
-		return "CRITICAL", true
-	}
-	if text != "" {
-		return text, true
-	}
-	return "", false
 }
 
 func nonZero(b []byte) bool {

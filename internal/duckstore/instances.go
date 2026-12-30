@@ -373,8 +373,7 @@ var testMarkKeys = []string{"gh.job_id", "gh.run_attempt", ArtifactIDKey, "logho
 // isTestRecord reports whether a record's flat fields hold a key in OTel's
 // test.* namespace (test.suite.name, test.case.name, …) or one of
 // testMarkKeys, as a record or a resource attribute. An app's own keys
-// (<app>.test.file) and cicd.pipeline.run.id alone don't count. testKeysSQL
-// is the same rule over the stored columns (markSQL adds isTestMark's).
+// (<app>.test.file) and cicd.pipeline.run.id alone don't count.
 func isTestRecord(fields map[string]any) bool {
 	for k := range fields {
 		if strings.HasPrefix(k, "test.") || strings.HasPrefix(k, "otel.resource.test.") {
@@ -388,15 +387,14 @@ func isTestRecord(fields map[string]any) bool {
 }
 
 // isTestMark reports whether a record marks a test: a test.* or testMarkKeys key
-// (isTestRecord), or its deployment.environment.name is test. markSQL is the
-// same rule over the stored columns.
+// (isTestRecord), or its deployment.environment.name is test.
 func isTestMark(r record.Record) bool {
 	return isTestRecord(r.Fields) || record.PromotedOf(r).DeploymentEnvironmentName == "test"
 }
 
 // envOf is a record's _env: "<cloud.provider>/<deployment.environment.name>",
 // each read resource first, strings only, as received; local and dev when
-// absent or empty. envSQL is the same rule over the stored columns.
+// absent or empty.
 func envOf(r record.Record) string {
 	where := record.Identity(r.Fields, record.AttrCloudProvider)
 	if where == "" {

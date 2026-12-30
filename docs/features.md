@@ -110,7 +110,7 @@ These loghorn features have no counterpart in the picture. They're here so the l
 |---|---|---|
 | Free-text search across all fields | **done** | The Search box. |
 | Expand a row to see the raw record | **done** | Click a Samples row (`/api/record`). |
-| Column add, move, A→Z, width, crop/wrap; saved to the schema | **done** | |
+| Column add, move, A→Z, crop/wrap (saved to the schema); width (kept in the browser tab) | **done** | |
 | Visualizers (links, durations, timestamps, bad-type flags) | **done** | |
 | Schema editor (type, unit, label, hidden) | **done** | |
 | Loopback/Host guard | **done** | A token for `-web` is proposed and still open. |

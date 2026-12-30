@@ -35,8 +35,8 @@ func TestToSQLOverModel(t *testing.T) {
 		t.Fatal("sync timed out")
 	}
 	ddl, views := duckstore.ModelDDL(duckstore.Model{Tables: []duckstore.ModelTable{
-		{Source: record.SourceLog, Fields: duckLogSchema.Fields},
-		{Source: record.SourceOtel, Fields: duckSpanSchema.Fields},
+		{Source: record.SourceLog, Fields: duckstore.WithFixed(duckLogSchema).Fields},
+		{Source: record.SourceOtel, Fields: duckstore.WithFixed(duckSpanSchema).Fields},
 	}})
 	for _, c := range append(duckCases(), duckCase{"samples by latency", Query{Range: Range{From: "all"},
 		Filters: []Filter{{Field: "code", Op: ">=", Values: []string{"404"}}}, Sort: Sort{Field: "latency", Desc: true}, Limit: 20}}) {
@@ -56,7 +56,7 @@ func TestToSQLOverModel(t *testing.T) {
 			run := sql
 			if c.q.View == "" || c.q.View == "samples" {
 				// Samples select only fields; seq is added to compare the order.
-				run = strings.Replace(sql, "\nSELECT ", "\nSELECT seq, ", 1)
+				run = strings.Replace(sql, "\nSELECT", "\nSELECT seq,", 1)
 			}
 			var rows []map[string]any
 			err = e.WithModel(context.Background(), ddl, views, func() error {

@@ -5,6 +5,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
 
 // What gcloud beta logging tail --json actually emits: snake_case LogEntry
@@ -32,8 +33,8 @@ func TestParseLineGcloudJSON(t *testing.T) {
 	if e.Format != entry.FormatLogEntry || e.Malformed {
 		t.Fatalf("Format = %v Malformed = %v, want FormatLogEntry", e.Format, e.Malformed)
 	}
-	if e.Severity != entry.SevError {
-		t.Errorf("Severity = %v, want SevError from the numeric 500", e.Severity)
+	if e.SeverityText != "ERROR" || e.SeverityNumber != severity.Error {
+		t.Errorf("level = %q, %d, want ERROR from the numeric 500", e.SeverityText, e.SeverityNumber)
 	}
 	if e.HTTPStatus != 503 {
 		t.Errorf("HTTPStatus = %d, want 503 from http_request.status", e.HTTPStatus)
@@ -66,8 +67,8 @@ func TestParseLineGcloudYAML(t *testing.T) {
 	if e.Format != entry.FormatLogEntry || e.Malformed {
 		t.Fatalf("Format = %v Malformed = %v, want FormatLogEntry", e.Format, e.Malformed)
 	}
-	if e.Severity != entry.SevError {
-		t.Errorf("Severity = %v, want SevError from the numeric 500", e.Severity)
+	if e.SeverityText != "ERROR" || e.SeverityNumber != severity.Error {
+		t.Errorf("level = %q, %d, want ERROR from the numeric 500", e.SeverityText, e.SeverityNumber)
 	}
 	if e.HTTPStatus != 503 {
 		t.Errorf("HTTPStatus = %d, want 503", e.HTTPStatus)
@@ -87,7 +88,7 @@ func TestBothSpellingsAgree(t *testing.T) {
 	camel := []byte(`{"severity":"ERROR","httpRequest":{"status":503},"textPayload":"boom","trace":"t1"}`)
 	snake := []byte(`{"severity":500,"http_request":{"status":503},"text_payload":"boom","trace":"t1"}`)
 	c, s := ParseLine(camel), ParseLine(snake)
-	if c.Severity != s.Severity || c.HTTPStatus != s.HTTPStatus ||
+	if c.SeverityText != s.SeverityText || c.SeverityNumber != s.SeverityNumber || c.HTTPStatus != s.HTTPStatus ||
 		c.Message != s.Message || c.CorrelationID != s.CorrelationID {
 		t.Errorf("spellings disagree:\ncamel: %+v\nsnake: %+v", c, s)
 	}
@@ -113,64 +114,6 @@ func TestFieldNamingRestrictions(t *testing.T) {
 	}
 	if e := New(config.Input{FieldNaming: config.NamingCamel}).ParseLine(camel); e.HTTPStatus != 503 {
 		t.Errorf("HTTPStatus = %d under camel with camel input, want 503", e.HTTPStatus)
-	}
-}
-
-func TestNumericSeverityLadder(t *testing.T) {
-	for _, tc := range []struct {
-		in   string
-		want entry.Severity
-	}{
-		{"0", entry.SevDefault},
-		{"100", entry.SevDebug},
-		{"200", entry.SevInfo},
-		{"300", entry.SevNotice},
-		{"400", entry.SevWarning},
-		{"500", entry.SevError},
-		{"600", entry.SevCritical},
-		{"700", entry.SevAlert},
-		{"800", entry.SevEmergency},
-		// Off the ladder: the nearest value at or below.
-		{"250", entry.SevInfo},
-		{"900", entry.SevEmergency},
-		{"50", entry.SevDefault},
-		// Neither of these is a LogSeverity code.
-		{"-100", entry.SevDefault},
-		{"200.5", entry.SevDefault},
-	} {
-		e := ParseLine([]byte(`{"severity":` + tc.in + `}`))
-		if e.Severity != tc.want {
-			t.Errorf("severity %s = %v, want %v", tc.in, e.Severity, tc.want)
-		}
-	}
-}
-
-// A severity too large for an int must not depend on the machine. int(n) on an
-// out-of-range float is implementation-dependent in Go: 1e19 parses cleanly and
-// is integral, so it reaches the ladder, and it used to saturate high on arm64
-// (EMERGENCY) while wrapping on amd64 (DEFAULT). The ladder's own rule —
-// nearest code at or below — says EMERGENCY, everywhere.
-func TestHugeNumericSeverityIsArchitectureIndependent(t *testing.T) {
-	for _, tc := range []struct {
-		in   string
-		want entry.Severity
-	}{
-		{"1e19", entry.SevEmergency},
-		{"99999999999999999999", entry.SevEmergency},
-		{"-1e19", entry.SevDefault},
-	} {
-		if e := ParseLine([]byte(`{"severity":` + tc.in + `}`)); e.Severity != tc.want {
-			t.Errorf("severity %s = %v, want %v", tc.in, e.Severity, tc.want)
-		}
-	}
-}
-
-func TestSeverityModeRestrictions(t *testing.T) {
-	if e := New(config.Input{Severity: config.SeverityString}).ParseLine([]byte(`{"severity":500}`)); e.Severity != entry.SevDefault {
-		t.Errorf("Severity = %v under string mode, want SevDefault for a number", e.Severity)
-	}
-	if e := New(config.Input{Severity: config.SeverityNumeric}).ParseLine([]byte(`{"severity":"ERROR"}`)); e.Severity != entry.SevDefault {
-		t.Errorf("Severity = %v under numeric mode, want SevDefault for a string", e.Severity)
 	}
 }
 
@@ -200,7 +143,7 @@ func TestRootCorrelationOutranksPayload(t *testing.T) {
 // A zero-value Input must behave as auto, so the package-level adapters and
 // every existing test construction keep working.
 func TestZeroInputBehavesAsAuto(t *testing.T) {
-	if New(config.Input{}).ParseLine([]byte(gcloudJSON)).Severity != entry.SevError {
+	if New(config.Input{}).ParseLine([]byte(gcloudJSON)).SeverityText != "ERROR" {
 		t.Error("a zero-value Input should behave as auto")
 	}
 	if (LogEntryAdapter{}).Detect([]byte(gcloudJSON)) != true {

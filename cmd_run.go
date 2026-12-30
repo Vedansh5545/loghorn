@@ -19,7 +19,6 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/datadir"
-	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/identity"
 	"github.com/jimbeveridge/loghorn/internal/incoming"
 	"github.com/jimbeveridge/loghorn/internal/ingest"
@@ -216,7 +215,6 @@ func startOneShot(log io.Writer) (*serve.Server, error) {
 		DataDir: dataDir, Socket: sock.DefaultPath(),
 		WebPort: ports.Web, OTLPPort: ports.OTLPHTTP, OTLPGRPCPort: ports.OTLPGRPC,
 		Config: cfg, ConfigBase: base, Version: version(), Log: log, OneShot: true,
-		LogIsTerminal: isTerminal(log),
 	})
 	if err != nil {
 		return nil, errors.New(startError(err, cfgPath))
@@ -422,11 +420,6 @@ func spoolMode(fs *flag.FlagSet, flagValue bool, env cliEnv) (spool bool, code i
 func serveDown(path string, err error, spool, piped bool, m incoming.Meta, ident []otlp.ResourceAttr, grpc bool, stderr io.Writer) (runTarget, int, bool) {
 	why := notRunningMessage(path)
 	dataDir, derr := datadir.Dir()
-	if derr == nil {
-		if n, ok := upgrading(dataDir); ok {
-			why = "loghorn serve is upgrading stored records " + n
-		}
-	}
 	if !errors.Is(err, sock.ErrNotRunning) {
 		why = fmt.Sprintf("serve on %s: %v", path, err)
 	}
@@ -475,11 +468,7 @@ func connectIncoming(dataDir string, m incoming.Meta, ident []otlp.ResourceAttr,
 		}
 	}
 	dir := filepath.Join(dataDir, incoming.Dir, m.RunID)
-	why := "serve isn't running"
-	if n, ok := upgrading(dataDir); ok {
-		why = "serve is upgrading stored records " + n
-	}
-	fmt.Fprintf(stderr, "loghorn: warning: %s; spooling this run to %s until serve starts and adopts it. Apps sending OTLP on their own aren't recorded meanwhile.\n", why, dir)
+	fmt.Fprintf(stderr, "loghorn: warning: serve isn't running; spooling this run to %s until serve starts and adopts it. Apps sending OTLP on their own aren't recorded meanwhile.\n", dir)
 
 	var logOnce, spanOnce sync.Once
 	sink := func(rec []byte) {
@@ -541,27 +530,6 @@ func countdownTo(stderr io.Writer) io.Writer {
 // notRunningMessage is every client's word for a serve that doesn't answer.
 func notRunningMessage(path string) string {
 	return fmt.Sprintf("loghorn serve isn't running (no answer on %s); start it with 'loghorn serve' or install it with 'loghorn service install'", path)
-}
-
-// downMessage is notRunningMessage, or, while serve upgrades the stored
-// files (and so isn't bound yet), says so.
-func downMessage(path string) string {
-	if dir, err := datadir.Dir(); err == nil {
-		if n, ok := upgrading(dir); ok {
-			return "loghorn serve is upgrading stored records " + n + "; try again when it finishes"
-		}
-	}
-	return notRunningMessage(path)
-}
-
-// upgrading reports an upgrade of dataDir's stored files in progress (see
-// duckstore.ReadMigrating) as "(2 of 4)": the file being upgraded of all.
-func upgrading(dataDir string) (string, bool) {
-	st, ok := duckstore.ReadMigrating(dataDir, time.Now())
-	if !ok {
-		return "", false
-	}
-	return fmt.Sprintf("(%d of %d)", min(st.Done+1, st.Total), st.Total), true
 }
 
 // isTerminal reports whether w is a terminal.

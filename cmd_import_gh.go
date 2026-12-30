@@ -368,7 +368,7 @@ func tempSince(o importOpts, sockPath string, cfg config.Config, cwd string, env
 // it, so its escape sequences are removed, and its plain lines become
 // LogEntry records (ghjob.LogEntries), with GitHub's ##[error] and
 // ##[warning] markers (and, in a failed job, Go's failure lines) as
-// severities, the step's group as a field, and the job's attrs in every
+// levels, the step's group as a field, and the job's attrs in every
 // line, JSON lines included.
 func ghLogData(data []byte, l *ghLog) []byte {
 	return ghjob.LogEntries(data, ghjob.EntryOptions{Failed: l.failed, Job: l.name, JobID: l.id, Attrs: l.attrs})

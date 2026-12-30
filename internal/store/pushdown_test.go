@@ -163,6 +163,98 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 	}
 }
 
+// TestSpanErrorsReadNoAttributes: what counts the failed spans, on the page
+// and in SQL, reads their status from its column: no records scan reads
+// attributes (over ten million spans that took 12 s, past the 10 s limit).
+func TestSpanErrorsReadNoAttributes(t *testing.T) {
+	e := duckstoretest.OpenPushdown(t, t.TempDir())
+	defer e.Close()
+	s := wrap(e, ModeHistorical)
+	var mu sync.Mutex
+	var stmts []recorded
+	queryBackend = func(b query.Backend) query.Backend { return recordingBackend{b, &mu, &stmts} }
+	t.Cleanup(func() { queryBackend = func(b query.Backend) query.Backend { return b } })
+	sch, err := s.Schema("shop", record.SourceOtel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := duckstoretest.PushdownTo.Add(time.Hour)
+	noAttributes := func(name, q string, args []any) {
+		t.Helper()
+		reading, all, err := plantest.Reading(e.DB(), q, args, "attributes")
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if min := duckstoretest.PushdownScans; all.Tables < min.Tables || all.Parquet < min.Parquet {
+			t.Errorf("%s: %+v records scans, want at least %+v:\n%s", name, all, min, q)
+		}
+		if reading != (plantest.Scans{}) {
+			t.Errorf("%s: %+v of %+v scans read attributes:\n%s", name, reading, all, q)
+		}
+	}
+
+	failed := []query.Filter{{Field: "status", Op: "=", Values: []string{"error"}}}
+	rate := []query.Aggregate{{Op: "error_rate"}}
+	page := func(name string, run func() error) {
+		t.Helper()
+		mu.Lock()
+		stmts = nil
+		mu.Unlock()
+		if err := run(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		mu.Lock()
+		got := append([]recorded(nil), stmts...)
+		mu.Unlock()
+		if len(got) == 0 {
+			t.Errorf("%s: no statement recorded", name)
+		}
+		for _, r := range got {
+			noAttributes(name, r.q, r.args)
+		}
+	}
+	for name, q := range map[string]query.Query{
+		"table of errors":  {View: "table", Filters: failed},
+		"error_rate table": {View: "table", GroupBy: []string{"service.name"}, Aggregates: rate},
+		"error_rate graph": {View: "graph", Bucket: "1h", Aggregates: rate, Plot: &rate[0]},
+	} {
+		q.App, q.Source, q.Range = "shop", record.SourceOtel, query.Range{From: "all"}
+		page(name, func() error {
+			_, err := s.Query(context.Background(), sch, q, now)
+			return err
+		})
+	}
+	page("favorite count", func() error {
+		specs := []query.CountSpec{{App: "shop", Filters: failed}}
+		_, err := s.Counts(context.Background(), sch, record.SourceOtel, specs, duckstoretest.PushdownFrom, duckstoretest.PushdownTo, nil)
+		return err
+	})
+
+	const errors = "SELECT count(*) FROM spans WHERE status = 'error'"
+	res, err := s.SQL(context.Background(), errors, 10, nil, SQLOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One failed app span on each of the fixture's four days.
+	if got := fmt.Sprint(res.Rows); got != "[[4]]" {
+		t.Errorf("failed spans = %s, want [[4]]", got)
+	}
+	// s.SQL left the model's views in place.
+	noAttributes("sql count", errors, nil)
+	noAttributes("sql error rate", "SELECT \"service.name\", count(*) FILTER (WHERE status = 'error') / count(*) FROM spans GROUP BY ALL", nil)
+	if _, err := plantest.Check(e.DB(), errors, nil, "status", duckstoretest.PushdownScans); err != nil {
+		t.Error(err)
+	}
+	// The check sees a read of attributes: status_message has no column.
+	reading, _, err := plantest.Reading(e.DB(), "SELECT count(*) FROM spans WHERE status_message = 'x'", nil, "attributes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reading != duckstoretest.PushdownScans {
+		t.Errorf("a filter on a JSON field reads attributes in %+v scans, want %+v", reading, duckstoretest.PushdownScans)
+	}
+}
+
 // TestDedupQueryPrunesArchives: the SQL a stored GitHub import checks which
 // jobs are stored with (StoredSpansSQL, test mode) reads every records scan
 // with a filter on _ts, so its time bound skips archives outside the run's

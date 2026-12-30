@@ -199,7 +199,7 @@ tidy` raises the `go` directive automatically.
   root structural alias, then `jsonPayload.<key>`, then `root.<key>` — not with a second data
   structure. `Entry.JSON` already holds the root LogEntry and stays the one copy.
   **Partly done**: gcloud's snake_case spellings (`json_payload`, `http_request`, …) and
-  numeric severities are aliased already (`field`, `severityOf` in `internal/adapter`), and
+  numeric severities are aliased already (`field`, `LevelOf` in `internal/adapter`), and
   `correlationID` already searches root candidates before payload ones. Generalizing that order
   into JSONPath resolution for the query grid is what remains, together with aliasing variants
   such as `time`→`timestamp` (already done for the timestamp itself, in
@@ -287,8 +287,8 @@ overlaps an earlier section or a spec, it says so.
 ### OTel
 
 1. ~~**OTLP/gRPC receiver on 4317**~~ — **done** (`db81dcb`, `ea56576` for `run -grpc`).
-2. **MCP server** — `loghorn mcp` shows views and SQL results in the web page (D-078,
-   D-079). Still open: query, trace and aggregate data for coding agents
+2. **MCP server** — `loghorn mcp` shows views and SQL results in the web page (D-080,
+   D-081). Still open: query, trace and aggregate data for coding agents
    (Aspire, Kopai, otelite, Spotlight). The data part builds on the `query` CLI and the draft
    `docs/superpowers/specs/2026-11-26-otel-sql-tables-design.md`.
 3. **Live refresh of spans and traces** — hit an endpoint and its trace appears (Aspire,

@@ -40,7 +40,7 @@ const OTLPSource = "otlp"
 // A field the recorder adds lives only in the stored attributes: normalizing
 // _raw again cannot give it back. Any new one must be carried by Rebuild the
 // way this one is (duckstore's carried and runIDSQL), or every record read
-// back from the store (Records, a trace, a migration) loses it.
+// back from the store (Records, a trace) loses it.
 const RunIDField = "loghorn.run.id"
 
 // Normalize builds the canonical record for e. Every JSON object, YAML
@@ -83,10 +83,8 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 		return plainText(e, raw)
 	}
 
-	sev := e.Severity
-
 	n := normalizer{obj: obj, naming: in.FieldNaming, fields: map[string]any{}, prefixes: newPrefixBudget(raw), used: map[string]bool{}, top: map[string]bool{}}
-	n.promote(sev)
+	n.promote(adapter.LevelOf(obj, in.Severity))
 	n.w = newPathWriter(n.fields, n.prefixes)
 	n.w.protected = map[string]bool{}
 	for k := range n.fields {
@@ -114,7 +112,7 @@ func Normalize(e entry.Entry, in config.Input) (Record, bool) {
 
 // plainText builds the record of a line that is not a JSON object. Fields:
 // those of a line in a known format (e.Text), else message (the line without
-// its line ending); severity when the adapter detected one, timestamp when it
+// its line ending); the level when the adapter detected one, timestamp when it
 // has the line's own time. In text, each byte that isn't UTF-8 is U+FFFD,
 // which Raw keeps.
 func plainText(e entry.Entry, raw []byte) (Record, bool) {
@@ -132,7 +130,7 @@ func plainText(e entry.Entry, raw []byte) (Record, bool) {
 	if len(raw) == 0 {
 		return Record{}, false
 	}
-	fields := make(map[string]any, len(e.Text)+3)
+	fields := make(map[string]any, len(e.Text)+5)
 	for k, v := range e.Text {
 		if s, ok := v.(string); ok {
 			v = validText(s)
@@ -142,9 +140,7 @@ func plainText(e entry.Entry, raw []byte) (Record, bool) {
 	if e.Text == nil {
 		fields["message"] = validText(string(raw))
 	}
-	if e.Severity != entry.SevDefault {
-		fields["severity"] = e.Severity.String()
-	}
+	setLevel(fields, validText(e.SeverityText), e.SeverityNumber)
 	if !ts.IsZero() {
 		fields["timestamp"] = ts.UTC().Format(time.RFC3339Nano)
 	}
@@ -221,7 +217,42 @@ func (n *normalizer) set(name string, v any) {
 	}, name, v, n.prefixes)
 }
 
-func (n *normalizer) promote(sev entry.Severity) {
+// Fields of a log's level. Only the level writes them: a value of a JSON
+// line under such a name that is not one keeps a jsonPayload. prefix, whether
+// or not the record has a level.
+const (
+	severityText   = "severity_text"
+	severityNumber = "severity_number"
+)
+
+func reservedLevel(path string) bool {
+	first, _, _ := strings.Cut(path, ".")
+	return first == severityText || first == severityNumber
+}
+
+// setLevel adds a level to fields; an empty text or a number of 0 is none.
+func setLevel(fields map[string]any, text string, number int) {
+	if text != "" {
+		fields[severityText] = text
+	}
+	if number != 0 {
+		fields[severityNumber] = json.Number(strconv.Itoa(number))
+	}
+}
+
+// Level is the level of a record's fields as setLevel wrote it: "" and 0 where
+// it has none.
+func Level(fields map[string]any) (text string, number int) {
+	text, _ = fields[severityText].(string)
+	if n, ok := fields[severityNumber].(json.Number); ok {
+		if i, err := strconv.Atoi(n.String()); err == nil {
+			number = i
+		}
+	}
+	return text, number
+}
+
+func (n *normalizer) promote(level adapter.Level) {
 	// timestamp <- timestamp | time
 	for _, k := range []string{"timestamp", "time"} {
 		if v, ok := n.obj[k]; ok {
@@ -230,10 +261,12 @@ func (n *normalizer) promote(sev entry.Severity) {
 			break
 		}
 	}
-	if _, ok := n.obj["severity"]; ok {
-		n.used["severity"] = true
-		n.set("severity", sev.String())
+	for _, k := range level.Keys {
+		n.used[k] = true
 	}
+	setLevel(n.fields, level.Text, level.Number)
+	// The payload's own severity, if any, keeps its prefix beside a root one.
+	n.top["severity"] = n.used["severity"]
 	// labels <- labels | logging.googleapis.com/labels
 	for _, k := range []string{"labels", "logging.googleapis.com/labels"} {
 		if v, ok := n.obj[k]; ok {
@@ -262,11 +295,12 @@ func (n *normalizer) promote(sev entry.Severity) {
 
 // payload flattens jsonPayload and every unconsumed root key. A payload path
 // that starts with a promoted name keeps a jsonPayload. prefix so it cannot
-// overwrite the promoted value.
+// overwrite the promoted value, and so does any path, a root key's too, that
+// starts with a level's name (reservedLevel).
 func (n *normalizer) payload() {
 	add := func(path string, v any) {
 		lit := strings.Contains(path, ".")
-		if n.top[strings.SplitN(path, ".", 2)[0]] {
+		if n.top[strings.SplitN(path, ".", 2)[0]] || reservedLevel(path) {
 			path = "jsonPayload." + path
 		}
 		n.w.flatten(path, v, lit)
@@ -280,8 +314,12 @@ func (n *normalizer) payload() {
 		}
 	}
 	for _, key := range sortedKeys(n.obj) {
-		if !n.used[key] {
-			// Root keys cannot collide with promotion: promoted keys are consumed.
+		switch {
+		case n.used[key]:
+		case reservedLevel(key):
+			add(key, n.obj[key])
+		default:
+			// Other root keys cannot collide with promotion: promoted keys are consumed.
 			n.w.flatten(key, n.obj[key], strings.Contains(key, "."))
 		}
 	}

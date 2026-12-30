@@ -47,14 +47,21 @@ func synthMessage(n int) string {
 func (s *synth) add(at time.Time) error {
 	n := s.n
 	s.n++
-	line, err := json.Marshal(map[string]any{
+	obj := map[string]any{
 		"time":         at.UTC().Format(time.RFC3339Nano),
-		"severity":     synthSeverities[(n/7)%len(synthSeverities)],
 		"message":      synthMessage(n),
 		"module":       synthModules[n%len(synthModules)],
 		"service.name": "synthetic",
 		"request_id":   fmt.Sprintf("req-%08x", uint32(n)*2654435761),
-	})
+	}
+	switch n % 50 { // some levels are only a number, and some lines have none
+	case 11:
+		obj["severity_number"] = 1 + n/50%24
+	case 12:
+	default:
+		obj["severity_text"] = synthSeverities[(n/7)%len(synthSeverities)]
+	}
+	line, err := json.Marshal(obj)
 	if err != nil {
 		return err
 	}

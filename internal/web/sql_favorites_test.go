@@ -15,7 +15,7 @@ import (
 func TestSQLListsFavorites(t *testing.T) {
 	base := t.TempDir()
 	book := &favorites.Book{Base: base}
-	q := query.Query{Filters: []query.Filter{{Field: "severity", Op: "=", Values: []string{"ERROR"}}}}
+	q := query.Query{Filters: []query.Filter{{Field: "severity_text", Op: "=", Values: []string{"ERROR"}}}}
 	if _, err := book.Create("*", favorites.ScopeGlobal, favorites.Favorite{Name: "Everywhere", Query: q}); err != nil {
 		t.Fatal(err)
 	}
