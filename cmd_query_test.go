@@ -824,7 +824,8 @@ func TestQueryURLHostCleaned(t *testing.T) {
 func TestQueryURLRefused(t *testing.T) {
 	const old = "loghorn: that is an old page URL; the app is now in the path, as in /app/shop-api/checkout.submit?from=1h\n"
 	for u, want := range map[string]string{
-		"/?q={}":                                old,
+		"/?q={}": old,
+		"/app?view=sql&q={%22sql%22:{%22text%22:%22SELECT%201%22}}": "loghorn: a SQL view's link is not run here: read its SQL in the page, then pass it to 'loghorn query -sql'\n",
 		"/?app=shop":                            old,
 		"http://127.0.0.1:1/?q=%7B%7D&app=shop": old,
 		"http://127.0.0.1:1?q=%7B%7D":           old,

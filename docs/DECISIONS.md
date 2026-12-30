@@ -1330,73 +1330,6 @@ or has not yet answered.
   joining every unprefixed line to the glog line before it: a test runner's
   `test begin:` line, or any other program's output, would be buried in it.
 
-## D-078 `mcp` shows views on the open page and returns no records
-
-- **Date:** 2026-12-22 · **Status:** Proposed · **Decided by:** user (update the
-  open page); Claude (the rest)
-- **Decision:** `loghorn mcp` is an MCP server on stdin and stdout with two
-  tools, `list_fields` and `show_view` (issue #42). `show_view` posts the page's
-  own query to serve (`POST /api/show`, socket only), which validates it,
-  counts it and offers it to the last used page over `/api/events`. The page
-  takes it as a history step. The client opens a new tab when no page takes
-  the offer within 2 s, or the page refuses to keep unapplied edits.
-- **Why:** Follow-up questions change one page instead of piling up tabs, and
-  what the model chose is in filters the user can read and edit. The model
-  gets a count because returning records is a non-goal of #42. The process
-  lives as long as its client and opens no port, so nothing keeps running.
-- **An offer is taken or withdrawn, never both,** so a slow page can't show a
-  view that also opened in a new tab.
-- **The last used page keeps its stream while hidden.** The page is usually
-  behind the AI client's window, and Chrome reports a covered window as
-  hidden. Other hidden tabs still drop theirs: a browser allows six
-  connections per host. Each stream says when its page was last used, so the
-  order survives serve restarting.
-- **The official Go SDK** speaks the protocol, which has had several revisions
-  that clients negotiate.
-- **Alternatives:** a new tab per question (tabs pile up); serve speaking MCP
-  over HTTP (an endpoint web pages can reach, and serve doesn't know the
-  client's directory); the raw protocol by hand; a view from arbitrary SQL
-  (#42's escape hatch: D-079).
-- **Filters (2026-12-29):** a filter's values are alternatives, as in the page's
-  rows (D-076), so `show_view` has no "or" of its own: the user could not edit
-  one. The URL is the page's (D-062), and carries no repo, so the count reads
-  none either.
-
-## D-079 The page runs read-only SQL, and `mcp` can show a query's result
-
-- **Date:** 2026-12-23 · **Status:** Proposed · **Decided by:** user (SQL views
-  from the AI client); Claude (the rest)
-- **Decision:** The page has a SQL view: a box and the result as a table. It
-  runs through its own endpoint, `POST /api/sql/view`, with fixed limits (1000
-  rows, 2 KB a value, 4 MB, 10 s). `loghorn mcp` gets a third tool, `show_sql`,
-  which offers such a view as `show_view` offers the others (D-078). This
-  amends the CLI SQL spec, whose scope was "no SQL from the web page".
-- **Why:** Filters can't express a join, a ratio or a comparison of two periods,
-  and those are what debugging asks for. The user sees the query itself, so what
-  the model asked is as readable and editable as a filter.
-- **A link never runs SQL.** A page of another site can open a loghorn link, and
-  a query can hold the store's read lock for 10 s. So a page runs SQL by itself
-  only when its history entry says that this exact text ran there: Apply, Back,
-  reload, or a view it took from serve. Any other `q` waits for Apply.
-- **A view for a page that isn't open yet is held.** serve keeps it for 60 s
-  under a random one-time id, and the client opens `/?show=<id>`. A plain URL
-  would open a box that waits, and Windows drops long URLs.
-- **A separate endpoint.** `/api/sql` stays on the socket: its caller sets the
-  limits. The page's port answers any local process, so its limits are fixed,
-  and the origin guard refuses other sites' pages.
-- **The model gets no values by default.** Its answer is the row count and the
-  column names, and an error DuckDB may have filled with a record's value is
-  replaced by its kind, told by type, never by text. This is a default, not a
-  barrier: the row count of a query with a chosen condition can carry a value.
-- **Alternatives:** rendering what the model computed (the user couldn't check
-  it); more filter features (never enough for the next question); returning
-  rows (a non-goal of #42; `loghorn query -sql` does it for an agent the user
-  gave a shell).
-- **In the URL (2026-12-29):** a SQL view is `/app?view=sql&q={"sql":…}`, with no
-  app, since it reads every app; `internal/pageurl` and `pageurl.js` read and
-  write it like any other view (D-062). `loghorn query <url>` refuses one and
-  points to `-sql`: a link never runs SQL there either.
-
 ---
 
 ## Open questions
@@ -1523,3 +1456,70 @@ or has not yet answered.
   twice, and existing logs need a migration); a column without the filter (Live could
   not find raw text in a large log).
 - **Spec:** [a raw column and filter](superpowers/specs/2026-12-29-raw-log-column-design.md).
+
+## D-078 `mcp` shows views on the open page and returns no records
+
+- **Date:** 2026-12-22 · **Status:** Proposed · **Decided by:** user (update the
+  open page); Claude (the rest)
+- **Decision:** `loghorn mcp` is an MCP server on stdin and stdout with two
+  tools, `list_fields` and `show_view` (issue #42). `show_view` posts the page's
+  own query to serve (`POST /api/show`, socket only), which validates it,
+  counts it and offers it to the last used page over `/api/events`. The page
+  takes it as a history step. The client opens a new tab when no page takes
+  the offer within 2 s, or the page refuses to keep unapplied edits.
+- **Why:** Follow-up questions change one page instead of piling up tabs, and
+  what the model chose is in filters the user can read and edit. The model
+  gets a count because returning records is a non-goal of #42. The process
+  lives as long as its client and opens no port, so nothing keeps running.
+- **An offer is taken or withdrawn, never both,** so a slow page can't show a
+  view that also opened in a new tab.
+- **The last used page keeps its stream while hidden.** The page is usually
+  behind the AI client's window, and Chrome reports a covered window as
+  hidden. Other hidden tabs still drop theirs: a browser allows six
+  connections per host. Each stream says when its page was last used, so the
+  order survives serve restarting.
+- **The official Go SDK** speaks the protocol, which has had several revisions
+  that clients negotiate.
+- **Alternatives:** a new tab per question (tabs pile up); serve speaking MCP
+  over HTTP (an endpoint web pages can reach, and serve doesn't know the
+  client's directory); the raw protocol by hand; a view from arbitrary SQL
+  (#42's escape hatch: D-079).
+- **Filters (2026-12-29):** a filter's values are alternatives, as in the page's
+  rows (D-076), so `show_view` has no "or" of its own: the user could not edit
+  one. The URL is the page's (D-062), and carries no repo, so the count reads
+  none either.
+
+## D-079 The page runs read-only SQL, and `mcp` can show a query's result
+
+- **Date:** 2026-12-23 · **Status:** Proposed · **Decided by:** user (SQL views
+  from the AI client); Claude (the rest)
+- **Decision:** The page has a SQL view: a box and the result as a table. It
+  runs through its own endpoint, `POST /api/sql/view`, with fixed limits (1000
+  rows, 2 KB a value, 4 MB, 10 s). `loghorn mcp` gets a third tool, `show_sql`,
+  which offers such a view as `show_view` offers the others (D-078). This
+  amends the CLI SQL spec, whose scope was "no SQL from the web page".
+- **Why:** Filters can't express a join, a ratio or a comparison of two periods,
+  and those are what debugging asks for. The user sees the query itself, so what
+  the model asked is as readable and editable as a filter.
+- **A link never runs SQL.** A page of another site can open a loghorn link, and
+  a query can hold the store's read lock for 10 s. So a page runs SQL by itself
+  only when its history entry says that this exact text ran there: Apply, Back,
+  reload, or a view it took from serve. Any other `q` waits for Apply.
+- **A view for a page that isn't open yet is held.** serve keeps it for 60 s
+  under a random one-time id, and the client opens `/?show=<id>`. A plain URL
+  would open a box that waits, and Windows drops long URLs.
+- **A separate endpoint.** `/api/sql` stays on the socket: its caller sets the
+  limits. The page's port answers any local process, so its limits are fixed,
+  and the origin guard refuses other sites' pages.
+- **The model gets no values by default.** Its answer is the row count and the
+  column names, and an error DuckDB may have filled with a record's value is
+  replaced by its kind, told by type, never by text. This is a default, not a
+  barrier: the row count of a query with a chosen condition can carry a value.
+- **Alternatives:** rendering what the model computed (the user couldn't check
+  it); more filter features (never enough for the next question); returning
+  rows (a non-goal of #42; `loghorn query -sql` does it for an agent the user
+  gave a shell).
+- **In the URL (2026-12-29):** a SQL view is `/app?view=sql&q={"sql":…}`, with no
+  app, since it reads every app; `internal/pageurl` and `pageurl.js` read and
+  write it like any other view (D-062). `loghorn query <url>` refuses one and
+  points to `-sql`: a link never runs SQL there either.
