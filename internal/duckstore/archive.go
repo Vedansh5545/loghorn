@@ -1,10 +1,12 @@
 package duckstore
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,13 +25,14 @@ const archivePrefix = "records-"
 // archiveFile is one published archive: days first..last, its tag (app,
 // test, or "" for a mixed file; legacyProducer for an earlier version's
 // producer file, mixed too), the commit's gen (0 for a legacy name) and the
-// file's size. A superseded file (markSuperseded) is
+// file's size; imported for an import file. A superseded file (markSuperseded) is
 // listed but never read: only expiry and the cap delete it.
 type archiveFile struct {
 	first, last    int
 	tag            string
 	legacyProducer bool
 	gen            int
+	imported       bool
 	path           string
 	bytes          int64
 	superseded     bool
@@ -50,6 +53,12 @@ const DefaultKeepDays = 60
 // dayOf is the day number in an _id.
 func dayOf(id int) int { return id >> 32 }
 
+// DayNumber is the local date of t as days since 1970-01-01.
+func DayNumber(t time.Time) int {
+	y, m, d := t.Date()
+	return int(time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400)
+}
+
 // dayName is a day number's date, YYYY-MM-DD.
 func dayName(day int) string { return time.Unix(int64(day)*86400, 0).UTC().Format("2006-01-02") }
 
@@ -63,14 +72,18 @@ func (e *Engine) keepDays() int {
 }
 
 // loadArchives lists the archives in the files' directory, finishing or
-// undoing any commit a crash interrupted, and notes the superseded ones
+// undoing any commit a crash interrupted (import publishes too, after
+// attachImports: recoverImports), and notes the superseded ones
 // (noteSuperseded).
 func (e *Engine) loadArchives() error {
-	files, err := listArchives(e.archiveDir())
+	files, imports, err := listArchives(e.archiveDir())
 	if err != nil {
 		return err
 	}
 	e.arch.files = files
+	if err := e.recoverImports(imports); err != nil {
+		return err
+	}
 	if err := e.noteSuperseded(); err != nil {
 		e.warnOnce("loghorn: DuckDB: " + firstLine(err))
 	}
@@ -80,14 +93,16 @@ func (e *Engine) loadArchives() error {
 // listArchives lists the archives in dir, oldest first. Writer side: it
 // removes exports a crash left unfinished and finishes or undoes
 // interrupted commits (recoverCommits), then marks the superseded archives
-// (markSuperseded). A missing dir has none.
-func listArchives(dir string) ([]archiveFile, error) {
+// (markSuperseded). It returns the journals of interrupted import publishes,
+// which it leaves alone: their files, if present, are listed. A missing dir
+// has none.
+func listArchives(dir string) ([]archiveFile, []commitMeta, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var files []archiveFile
 	for _, en := range entries {
@@ -96,23 +111,23 @@ func listArchives(dir string) ([]archiveFile, error) {
 			os.Remove(filepath.Join(dir, name))
 			continue
 		}
-		first, last, tag, legacyProducer, gen, ok := parseArchiveName(name)
+		first, last, tag, legacyProducer, gen, imported, ok := parseArchiveName(name)
 		if !ok {
 			continue
 		}
-		f := archiveFile{first: first, last: last, tag: tag, legacyProducer: legacyProducer, gen: gen, path: filepath.Join(dir, name)}
+		f := archiveFile{first: first, last: last, tag: tag, legacyProducer: legacyProducer, gen: gen, imported: imported, path: filepath.Join(dir, name)}
 		if fi, err := en.Info(); err == nil {
 			f.bytes = fi.Size()
 		}
 		files = append(files, f)
 	}
-	files, err = recoverCommits(dir, files)
+	files, imports, err := recoverCommits(dir, files)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files = sortArchives(files)
 	markSuperseded(files)
-	return files, nil
+	return files, imports, nil
 }
 
 // sortArchives orders archives oldest first: by first day, last day, gen.
@@ -187,7 +202,7 @@ func (e *Engine) archiveSelects(tag string) []string {
 		if g.expired {
 			where = append(where, fmt.Sprintf("_id >= %d", int64(e.arch.cutoff)<<32))
 		}
-		if g.overlap {
+		if g.overlap && !e.noHotFilter {
 			where = append(where, "_id NOT IN ("+e.hotIDs()+")")
 		}
 		q := archiveSelect(paths[g])
@@ -199,11 +214,14 @@ func (e *Engine) archiveSelects(tag string) []string {
 	return out
 }
 
-// hotIDs selects the ids in the tables (file and memory).
+// hotIDs selects the ids in the tables (file and memory). An import part's
+// ids are not hot: no archive holds them until the part is published.
 func (e *Engine) hotIDs() string {
-	q := make([]string, len(e.parts))
-	for i, p := range e.parts {
-		q[i] = "SELECT _id FROM " + p.ref()
+	var q []string
+	for _, p := range e.parts {
+		if !p.imported {
+			q = append(q, "SELECT _id FROM "+p.ref())
+		}
 	}
 	return strings.Join(q, " UNION ALL ")
 }
@@ -275,9 +293,17 @@ func (e *Engine) archive(today int) error {
 	e.schemaMu.Unlock()
 	var errs []error
 	if p := e.dest; p.file {
+		done := map[int]bool{} // the days exported above the collapse
 		for _, d := range e.closedDays(p, today) {
+			done[d] = true
 			if err := e.archiveDay(p, d); err != nil {
 				e.warnOnce(fmt.Sprintf("loghorn: DuckDB archive of %s failed (%s); its records stay in %s", dayName(d), firstLine(err), FileName))
+				errs = append(errs, err)
+			}
+		}
+		for _, d := range e.collapseDays(cutoff, today, done) {
+			if err := e.archiveDay(p, d); err != nil {
+				e.warnOnce(fmt.Sprintf("loghorn: DuckDB archive of %s failed (%s); its files stay as they are", dayName(d), firstLine(err)))
 				errs = append(errs, err)
 			}
 		}
@@ -290,7 +316,7 @@ func (e *Engine) archive(today int) error {
 		e.warnOnce("loghorn: DuckDB archive merge failed (the files stay as they are, and the merge is tried again later): " + firstLine(err))
 		errs = append(errs, err)
 	}
-	if err := e.enforceCap(); err != nil {
+	if err := e.enforceCap(today); err != nil {
 		e.warnOnce("loghorn: DuckDB archive cap failed (tried again at the next archive): " + firstLine(err))
 		errs = append(errs, err)
 	}
@@ -320,6 +346,29 @@ func (e *Engine) closedDays(p *part, today int) []int {
 		}
 	}
 	return out
+}
+
+// collapseDays are the closed days (before today, from cutoff on) not in done
+// that hold more than one current single-day file of one tag, as a day
+// written by imports alone does: archiveDay makes them one file per tag. A
+// day before cutoff is left to expireArchives, which deletes it next.
+func (e *Engine) collapseDays(cutoff, today int, done map[int]bool) []int {
+	type key struct {
+		day int
+		tag string
+	}
+	n := map[key]int{}
+	var days []int
+	for _, f := range e.arch.files {
+		if f.superseded || f.first != f.last || f.first < cutoff || f.first >= today || done[f.first] {
+			continue
+		}
+		k := key{f.first, f.tag}
+		if n[k]++; n[k] == 2 && !slices.Contains(days, f.first) {
+			days = append(days, f.first)
+		}
+	}
+	return days
 }
 
 // archiveDay exports one day of p in one commit: the day's hot rows, with
@@ -370,7 +419,7 @@ func (e *Engine) archiveDay(p *part, day int) error {
 // the file's _ts, _env, _test and vcs columns are what the writer stores (checkStored).
 func (e *Engine) validateRows(src, file string, attrs bool) error {
 	dst := archiveSelect([]string{file})
-	if err := e.compareRows(src, dst, attrs, true); err != nil {
+	if err := e.compareRows(e.wc, src, dst, attrs, true); err != nil {
 		return err
 	}
 	return e.checkStored(dst)
@@ -441,7 +490,7 @@ func orRows(err error, format string, n int64) error {
 // with once, src's rows count once per _id (dedup). Each row is reduced to
 // its _id and hashes before any dedup, so the dedup sorts narrow rows: over
 // whole rows it spilled, and took ~10 s for a day of 1M wide rows under 1 GB.
-func (e *Engine) compareRows(src, dst string, attrs, once bool) error {
+func (e *Engine) compareRows(c *sql.Conn, src, dst string, attrs, once bool) error {
 	if e.failArchive {
 		return errors.New("validation refused (test)")
 	}
@@ -460,10 +509,10 @@ func (e *Engine) compareRows(src, dst string, attrs, once bool) error {
 	}
 	agg += " FROM "
 	var a, b [6]any
-	if err := e.wc.QueryRowContext(bg, agg+"("+from+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]); err != nil {
+	if err := c.QueryRowContext(bg, agg+"("+from+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]); err != nil {
 		return fmt.Errorf("validating, reading the source: %w", err)
 	}
-	if err := e.wc.QueryRowContext(bg, agg+"("+hashed(dst)+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5]); err != nil {
+	if err := c.QueryRowContext(bg, agg+"("+hashed(dst)+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5]); err != nil {
 		return fmt.Errorf("validating, reading the copy: %w", err)
 	}
 	if fmt.Sprint(a) != fmt.Sprint(b) {

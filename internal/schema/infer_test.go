@@ -40,7 +40,7 @@ func TestInferTypes(t *testing.T) {
 			"timestamp": "2026-11-17T17:00:01.123Z", "message": "query ok",
 			"databaseContext.metadata.rowsAffected": json.Number("0"),
 			"databaseContext.metadata.latency":      "0.4ms",
-			"ok":                                    true, "tags": []any{"a"}, "ratio": json.Number("1.5"),
+			"ok":                                    true, "whole": map[string]any{"a": "b"}, "tags": []any{"a"}, "ratio": json.Number("1.5"),
 		},
 		map[string]any{
 			"timestamp": "2026-11-17T17:00:02.123Z", "message": "slow",
@@ -51,7 +51,7 @@ func TestInferTypes(t *testing.T) {
 	)
 	want := map[string]Type{
 		"databaseContext.metadata.rowsAffected": TInt, "databaseContext.metadata.latency": TDuration,
-		"timestamp": TTimestamp, "message": TString, "ok": TBool, "tags": TJSON, "ratio": TFloat,
+		"timestamp": TTimestamp, "message": TString, "ok": TBool, "tags": TJSON, "whole": TJSON, "ratio": TFloat,
 	}
 	for p, ty := range want {
 		if got := typeOf(t, s, p); got != ty {
@@ -362,5 +362,25 @@ func TestFillRankingOrderMatchesDefault(t *testing.T) {
 		if len(got) < n || !reflect.DeepEqual(got[:n], want[:n]) {
 			t.Errorf("case %d: ranking %v\nwant prefix %v", i, got, want[:n])
 		}
+	}
+}
+
+// TestOriginalNeverAutomatic: a log's line as emitted is a column only when
+// asked for, however many logs carry the field themselves.
+func TestOriginalNeverAutomatic(t *testing.T) {
+	fs := []Field{
+		{Path: "message", Type: TString, Count: 10},
+		{Path: OriginalPath, Type: TString, Count: 100},
+	}
+	for _, src := range []string{"", "log"} {
+		if got := DefaultColumns(src, fs); slices.Contains(got, OriginalPath) {
+			t.Errorf("%q: default columns %v", src, got)
+		}
+		if got := fillPaths(FillRanking(src, fs, 10)); slices.Contains(got, OriginalPath) {
+			t.Errorf("%q: fill %v", src, got)
+		}
+	}
+	if got := DefaultColumns("otel", fs); !slices.Contains(got, OriginalPath) {
+		t.Errorf("otel: %v", got)
 	}
 }

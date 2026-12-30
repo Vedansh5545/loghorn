@@ -4,11 +4,14 @@
 #
 #   LOGHORN_ACTION_OUTPUT_DIR     empty for a new folder under RUNNER_TEMP;
 #                                 a relative one is in the workspace
-#   LOGHORN_ACTION_ARTIFACT_NAME  empty for loghorn-<job>-<8 hex>
+#   LOGHORN_ACTION_ARTIFACT_NAME  empty for loghorn-<job>-<8 hex>, or
+#                                 loghorn-<job>-<label>-<8 hex> in a matrix job
+#   LOGHORN_ACTION_MATRIX_VALUES  a matrix job's values, joined with "-"
 #   LOGHORN_ACTION_GRPC, LOGHORN_ACTION_UPLOAD  true or false
 #   LOGHORN_ACTION_HTTP_PORT, LOGHORN_ACTION_GRPC_PORT  0 to 65535, or empty
 #
-# Outputs: output-dir (absolute, and made) and artifact-name.
+# Outputs: output-dir (absolute, and made), artifact-name and label (the matrix
+# values as they go in names; empty without a matrix).
 
 set -euo pipefail
 
@@ -87,13 +90,22 @@ else
 	fi
 fi
 
+# safe TEXT prints TEXT with every character that isn't safe in a name made "-".
+safe() {
+	printf %s "$1" | LC_ALL=C tr -c 'A-Za-z0-9_-' '-'
+}
+
+# Cut, as a matrix can have many values and a file's name is limited.
+label=$(safe "${LOGHORN_ACTION_MATRIX_VALUES:-}")
+label=${label:0:60}
+
 if [ -z "$name" ]; then
-	job=$(printf %s "${GITHUB_JOB:-job}" | LC_ALL=C tr -c 'A-Za-z0-9_-' '-')
-	name=loghorn-$job-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+	name=loghorn-$(safe "${GITHUB_JOB:-job}")${label:+-$label}-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
 fi
 
 if [ "$RUNNER_OS" = Windows ]; then dir=$(cygpath -w "$dir"); fi
 {
 	echo "output-dir=$dir"
 	echo "artifact-name=$name"
+	echo "label=$label"
 } >> "$GITHUB_OUTPUT"

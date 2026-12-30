@@ -35,8 +35,10 @@ func init() {
 	}
 }
 
+// isReserved also covers the bare key otel: a map there flattens to otel.*
+// names, and would replace the record's own resource and scope.
 func isReserved(k string) bool {
-	return reserved[k] || strings.HasPrefix(k, "otel.") || strings.HasPrefix(k, "labels.")
+	return reserved[k] || k == "otel" || strings.HasPrefix(k, "otel.") || strings.HasPrefix(k, "labels.")
 }
 
 // MapLogs returns one compact JSON object (no trailing newline) per LogRecord,

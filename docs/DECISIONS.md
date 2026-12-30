@@ -911,9 +911,553 @@ or has not yet answered.
   only apps that read the variable are captured); failing when the port is
   taken (a dev machine's `serve` holds it).
 
+## D-055 `query` exports the Trace and Aggregate views; `-sql` picks traces
+
+- **Date:** 2026-12-21, amended 2026-12-23 · **Status:** Accepted · **Decided by:** user
+- **Decision:** `query -view trace|aggregate` prints the page's Trace or
+  Aggregate view of a set of traces, given by `-trace`, picked by `-sql` or
+  named by a page URL. The output follows the view: `-sql` picks traces (its
+  `trace_id` column) and never supplies the view's rows. A trace ID matches by
+  unique prefix of at least 6 hex digits; a prefix that matches several traces
+  or none is an error. A set is bounded by `AggCap` (1000 traces). A
+  `-trace` or `-sql` set over it is refused with its count, never cut; an
+  Aggregate URL whose query matches more merges the newest 1000, as the page
+  does, and says so on stderr.
+- **Why:** An agent or a script wants the tree and the merged operation the
+  page shows, for many traces at once, in a form it can read. Cutting a set
+  silently would change the answer; short IDs are what logs and tickets
+  carry.
+- **Amendment:** the aggregate is now one over the query's filters, so an
+  Aggregate URL sends its query (its focus's mode, `-focus` applies) and the
+  direct form reads its set by trace ID in both modes (`-focus` refused).
+- **Alternatives:** a separate `aggregate` verb; rendering `-sql` rows as a
+  tree; two fixed sides of one trace each.
+- **Would reopen it:** comparing two sets of traces (the spec's "Later").
+
+## D-056 A matrix job's captures are labelled with its matrix values
+
+- **Date:** 2026-12-24
+- **Decision:** In a matrix job the action puts the matrix values, joined
+  with `-`, in the default artifact name and the file names, and each value on
+  every record as `github.matrix.<key>` (#49). The action reads `matrix`
+  itself. It hands the values to `loghorn-ci` in `LOGHORN_CI_MATRIX` and
+  `LOGHORN_CI_LABEL`, which `collect` keeps from the command.
+- **Why:** `GITHUB_JOB` is the same for every entry, and GitHub gives a job no
+  variable that names its entry. Variables, not flags: an older `loghorn-ci`,
+  which the action's `version` can ask for, ignores them.
+- **Alternatives:** `strategy.job-index`, which counts from 0, so shard 2 would
+  be 1; an input for a label, which the workflow's author would have to set;
+  `cicd.pipeline.task.name`, which a GitHub import fills with the job's
+  display name, and an action can't read that.
+- **Would reopen it:** a semantic convention for matrix values.
+
+## D-057 collect warns about signs of loss, and doesn't prove completeness
+
+- **Date:** 2026-12-24
+- **Decision:** `collect` warns about, and counts in `.collect.json`, requests
+  cut off or too late (`cut_off_requests`) and stored spans whose parent is
+  not stored (`spans_missing_parent`), and the docs say that no warning isn't
+  proof (#50). The exit status doesn't change. Decided by the user.
+- **Why:** An SDK that gives up on a push or drops records from a full queue
+  left a run that looked normal. These two signs need nothing from the app.
+  A span whose flags say its parent is remote is not counted, since that
+  parent may be sent elsewhere.
+- **Alternatives:** docs only, which leaves a bad run looking normal; also a
+  compare command, which would be real proof but is a new command for a
+  one-time check that SQL can do once there is an import (#45); timing the
+  answers, which can't see the time spent connecting or the SDK's timeout, so
+  any threshold would be a guess.
+- **Would reopen it:** a loss seen that left neither sign, or the check being
+  needed often enough to want a command once import (#45) exists.
+
 ---
 
-## D-055 `mcp` shows views on the open page and returns no records
+## D-058 Waiting producers reserve queue room before s.mu
+
+- **Date:** 2026-12-25
+- **Decision:** `Store.AddWait` (spool adoption, replays, the text upgrade,
+  imports until they build Parquet themselves) reserves a slot in the
+  writer's queue (`Engine.Reserve`) before it takes `s.mu`, and reservations
+  stop at half the queue. Live `Add` still skips only at the full queue.
+- **Why:** Waiting for room under `s.mu` blocked every live `Store.Add`
+  behind it, and an SDK whose OTLP request timed out dropped its batch. The
+  ordering rule is kept: records reach the writer in id order and in order
+  with `SetTime`, because both are still queued under `s.mu`.
+- **Alternatives:** relaxing the order, by numbering records outside `s.mu`.
+  Rejected: a record for a day the writer has already closed would go to
+  memory only.
+- **Would reopen it:** live records skipped while a waiting producer runs
+  (the half it leaves too small), or a producer that must not wait at all.
+
+---
+
+## D-059 Imports publish from scratch files and number from blocks of the live counter
+
+- **Date:** 2026-12-25
+- **Decision:** An import's rows go to a scratch DuckDB file in
+  `duckdb-import/` (the import sink, on its own connection and indexer) and
+  are published as `.i<gen>` Parquet files in `duckdb-archive/`
+  (`publishImport`: after 256 MiB of `_raw`, 30 s idle, or at stop). Its ids
+  come from blocks of 4,096 of the live counter (`Store.TakeIDs`), one block
+  per request at a time, so ids follow arrival and the last import is
+  "latest" until the next live record. A multi-run `-gh-since` import
+  downloads newest first and stores oldest first. A single `-gh-run`
+  import now goes the same way, every job downloaded to a temporary
+  folder before any is stored (the spec had left it unchanged; the plan
+  routes both through one fetch-then-send path); the folder is removed
+  when the import ends, after a signal too. Chosen by the user
+  (option B of the spec, `docs/superpowers/specs/2026-12-20-import-archive-design.md`).
+- **Why:** A 212 MB build (~2,000 files of JSON) is about 14 MB once in a
+  Parquet archive; through the writer, an import's rows stayed in
+  `loghorn.duckdb` until midnight archived their day, and they shared the
+  writer with live records. "Latest" means arrival
+  (the user). Measured (`TestImportAtScale`, Apple M5 Pro, 48 GB,
+  `memory_limit` 4 GiB): a synthetic build of 213 MB of `_raw` (2,117,360
+  records in 40 jobs) imported five times on one day stored and published
+  in 24 s the first time and 0.16 s each repeat (all 40 jobs found by
+  `StoredSpansSQL`, 0 records stored); `loghorn.duckdb` grew by no more
+  than the live records' own share (−0.14 MB after it, under the 1 MB
+  bound); `duckdb-archive/` grew 42.2 MB, from the first import only (the
+  synthetic lines compress worse than a real build's 14 MB);
+  `duckdb-import/` was empty after `Close`; peak RSS 2,551 MB, under the
+  limit + 512 MiB; a live producer at 1,000 records/s lost none and its
+  worst `Add` was 1.05 ms (0.13 ms with no import), under the +50 ms
+  bound. Reading a day's import files beside 200,000 hot rows (20 files of
+  14 MB, Task 2's `TestImportFilesReadCost`) added under 3 ms to the dedup
+  and page queries (6.2 → 8.5 ms, 4.3 → 5.8 ms), far under 50 ms, so the
+  per-file id bounds the spec held in reserve were not built.
+- **Alternatives:** A, store through the writer, then archive the
+  import's rows: every invariant holds untouched, but the rows are
+  compressed twice, pass through `loghorn.duckdb` (bloating it to a
+  batch's size) and the writer is held 2–3 s for each batch's export. C,
+  rewrite one file per day at each import: rejected, quadratic rewriting,
+  and a day's files are already merged once.
+- **Would reopen it:** a reader that needs a day's ids contiguous (an
+  import block's range interleaves with live ids), or a day's import files
+  measured adding over 50 ms to a query.
+
+## D-060 `import -replace` stores a GitHub job again and deletes the earlier copy
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** user (the flag); Claude (the rest)
+- **Decision:** With `-replace`, a GitHub import fetches and stores jobs it
+  would skip as already stored, then deletes their earlier copies with one
+  request on serve's socket (`/api/import/replace`): the job's log records
+  by `gh.job_id`, its spans by their IDs, all below the new copy's first
+  `_id`. The archives that hold them are rewritten without them through
+  `commit` (`Engine.RemoveReplaced`), and what they added to `_fields` and
+  `_instances` is subtracted. A file or stdin has no ID to find an earlier
+  copy by, so `-replace` refuses them, as it does `-temp`.
+- **Why:** A run imported by a loghorn that stored less (spans without
+  their repository) could not be mended: an import skips what is stored, and
+  an archive must not be edited by hand. Removing the file by hand left
+  the worktree list naming worktrees with no records. New first, old
+  second: a failure in between shows a record twice and is mended by
+  running it again, where the other order would lose it.
+- **Alternatives:** a general delete command (nothing else needs one yet, and
+  it can lose data); hiding replaced rows with a list of ids that every
+  query must check; rebuilding the whole index afterwards (it reads every
+  record).
+- **Would reopen it:** a need to delete anything other than a job just
+  stored again.
+
+---
+
+## D-061 The worktree leaves the page's header; a Branch row narrows the query
+
+- **Date:** 2026-12-26 · **Status:** Accepted · **Decided by:** user
+- **Decision:** The header is `mode › app › environment`. A Branch row in the
+  Query pane narrows to one branch or to the records without one, sent as the
+  focus's `branch` and applied by Apply. The default is `all`: the page never
+  picks a branch, and the server's default focus is the environment alone.
+  The page reads and writes no `repo`. `query` in a checkout still narrows to
+  that checkout's worktree.
+- **Why:** The header's box was a major mode that the page chose by itself,
+  so it hid every other branch, and every record without one, unasked. With
+  hundreds of worktrees it was also hard to pick from.
+- **Alternatives:** an ordinary filter on `vcs.ref.head.name` with a shortcut
+  to add it (opening a favorite drops it, and its value box doesn't know which
+  branches are recent); keeping the header box, defaulting to All worktrees
+  (still looks like a mode, still can't be searched).
+- **Would reopen it:** a need to choose a repository as well as a branch, or
+  to keep one branch chosen across visits.
+
+## D-062 A page URL names the mode, app and span name in its path
+
+- **Date:** 2026-12-26 · **Status:** Accepted · **Decided by:** user
+- **Decision:** A page URL is
+  `/<app|tests>/<app>[/logs | /<span name>][?env=&branch=&from=&to=&view=&fav=&span=&focus=&q=]`,
+  where `q` holds only the settings that differ from the default favorite's.
+  The span name is a way to write the filter row `name = X`, not a state of
+  its own. `/`, `/app` and `/tests` name no app and open the last one, and
+  each tab keeps its own. Old `/?q=`, `/?app=` and `mode=tests` URLs are not
+  read. `internal/pageurl` and `pageurl.js` are the only code that builds or
+  takes apart these URLs
+  (spec: `docs/superpowers/specs/2026-12-26-page-urls-design.md`).
+  `loghorn query <url>` takes the mode from the URL: `-tests` is not needed
+  with a `/tests/` one, and is refused with an `/app/` one.
+- **Why:** The user works with one tab per service, so the mode and app must
+  be visible in the URL and stay with the tab, and the URL must be readable
+  and typable, which one JSON blob was not. A span created on purpose, with
+  its own attributes, is loghorn's equivalent of a Scuba dataset, so its name
+  says what is looked at.
+- **Alternatives:** mode and app in the path with `q` unchanged (smallest, but
+  `q` stays a long blob); no `q` at all, a parameter for every setting
+  (filters would need a syntax for operators, OR and quoting, much work for
+  the part least often edited by hand).
+- **Would reopen it:** a need to name datasets of logs (the path leaves
+  `/logs/<name>` free), to edit filters by hand in the URL, or for old links
+  to keep working.
+
+## D-063 A GitHub run's artifacts are stored between a start and a finish record
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** user (import artifacts, discard duplicates where possible); Claude (the rest)
+- **Decision:** `import` writes a `loghorn.import.started` log record before
+  an artifact's records and a `loghorn.import.finished` one after them, in
+  one request, and checks them by the resource key `gh.artifact_id`, which
+  the importer sets over whatever the file says. A finish record means
+  stored, and not downloaded again without `-replace`; a start alone means
+  cut off, so the artifact is stored again and the partial copy deleted. A
+  folder or file import skips a capture whose `loghorn.run.id` any finish
+  record lists (D-068 says of which mode). An artifact skips only one that a folder or file import
+  stored (its finish record has no `gh.artifact_id`), and none under
+  `-replace`. A record of scope `loghorn.import` inside a source is dropped,
+  and the check ignores records that carry `gh.job_id`.
+- **Why:** Importing twice must store nothing twice, and an import cut off
+  partway must be mended by running it again. Records need no schema, expire
+  with the data they describe, and a query can see them. An artifact's run ID
+  is the file's word: skipping on one that another artifact stored would lose
+  half of a capture uploaded as two artifacts, and would let a pull request's
+  artifact hide another run's. So a capture that two artifacts hold is stored
+  once for each: a duplicate over a loss, as in D-065.
+- **Alternatives:** dedup on `loghorn.run.id` alone (a half-stored capture
+  looks finished); comparing stored counts with the file's (needs the
+  download each time); a database table of finished imports (a second place
+  to expire, invisible to a query); trusting artifact names (the workflow
+  chooses them); dropping all identical records (deletes real events).
+- **Would reopen it:** a store too large for the one query that reads the
+  records (it refuses at 100,000 rows), or an artifact ID that stops being
+  unique in a repository.
+
+## D-064 `-replace`, and a cut-off artifact, delete artifact records too
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** Claude
+- **Decision:** This reopens D-060. `Engine.RemoveReplaced` also takes
+  artifact IDs: it deletes the logs and spans whose resource holds that
+  `gh.artifact_id`, below the new copy's first `_id`, reading only the `_id`s
+  from the earlier copy's start record to its finish record, or, for a copy
+  cut off, to the end of the day after its start. It is used for an
+  artifact found cut off, and for a run's artifacts under `-replace`. New
+  first, old second, as for jobs; an expired artifact's copy stays. Removing
+  a job leaves rows that hold an artifact's ID.
+- **Why:** Without it a cut-off import could only be mended by storing its
+  records a second time.
+- **Alternatives:** leaving the partial copy (every mended import shows
+  records twice); searching all stored days for the ID (reads every record's
+  attributes).
+- **Would reopen it:** a need to delete anything other than a job or an
+  artifact just stored again.
+
+## D-065 A job-log line is dropped only on time, message and span ID
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** user (discard duplicates where possible); Claude (the rule)
+- **Decision:** An artifact's log record and a job-log line are one record
+  when the line is a JSON object with a time of its own, a message and a span
+  ID, and time (to the millisecond), message and span ID all match. Matches
+  are one for one, and only artifacts serve has confirmed stored count;
+  artifacts are sent before job logs. The artifact's copy is kept.
+- **Why:** An app that prints JSON logs and also exports them puts each
+  record in both. The artifact's copy has the resource and the scope. A wrong
+  match loses a log line for good, so the rule prefers a duplicate.
+- **Alternatives:** matching plain text by message (messages repeat in CI
+  logs, and GitHub's stamp is when the line was printed, not the record's
+  time); dropping all identical records (deletes real events).
+- **Would reopen it:** real runs whose duplicates mostly lack a span ID, with
+  another field that identifies a record as surely.
+
+## D-066 An artifact over 1 MB is looked into before it is downloaded
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** Claude
+- **Decision:** For an artifact over 1 MB, `import` reads the zip's list of
+  files and the first bytes of up to 32 entries by HTTP range, likely names
+  first, and downloads it only if one is telemetry or some were not looked
+  at. A range answer of the wrong length means downloading instead. An
+  artifact of 1 MB or less is downloaded without looking.
+- **Why:** This repository's release build uploads five artifacts of 25 to
+  35 MB with no telemetry, while a `loghorn-ci` artifact is about 3 KB:
+  downloading everything would spend 150 MB a run on nothing, and a
+  `-gh-since` window would reach `-gh-max-mb` before its telemetry.
+- **Alternatives:** downloading everything; choosing by name (#45 decided
+  against names, and the action lets a workflow choose its own).
+- **Would reopen it:** GitHub's artifact storage no longer answering ranges.
+
+## D-068 Where an import's records went is asked of serve, not of the command
+
+- **Date:** 2026-12-26 · **Status:** Accepted (provisional) · **Decided by:** Claude
+- **Decision:** This changes D-063's check for folders and files. serve's
+  import answer counts what it stored in each mode, after the last record, and
+  the messages and links follow those counts. The check reads the import
+  records of both modes. With `-tests` a capture is skipped when test data
+  holds any record of it: for a finish record in app data, test data is asked
+  for the run IDs between that import's start and finish records. An artifact
+  skips a folder's capture only when an import with `-tests` stored it, or one
+  without left all of it in test data. Without `-tests` it is skipped when either mode has it. A
+  test mark in an import relabels rows from its own request's first on, no
+  longer an earlier import's rows that still wait to be published.
+- **Why:** serve marks records by process, so an import without `-tests` can
+  store test data while its import records are app data. The command said "as
+  app", and a second import with `-tests` stored it all again. Checking each
+  mode apart can't work without `-tests` either: after an import with it, the
+  capture's processes are test processes, so a plain import stored a second
+  test copy, never an app one. The other way round, the app copy became test
+  data or not depending on whether it had been published (about 30 s).
+- **Consequences:** Without `-tests`, a capture that is test data can't be
+  stored as app data too. Of a mixed capture, the app part can't be made test
+  data by importing the folder again; the run's artifact stores all of it, the
+  test part a second time (D-063: a duplicate over a loss). After a second import with `-tests` the
+  capture's processes are test processes, so the app lists count them there,
+  though the app copy is still found by a query.
+- **Alternatives:** the marking rule in the client (a second copy of it, and
+  it depends on what serve holds); the modes in the finish record (it is sent
+  before serve has decided); a capture stored once whatever the mode (a run's
+  artifact, or a folder imported without `-tests` by mistake, would be kept
+  out of test data); comparing records one by one.
+- **Would reopen it:** a wish to move a stored capture from one mode to the
+  other, such as `-replace` for a folder.
+
+## D-069 An edited query keeps the columns on show
+
+- **Date:** 2026-12-26 · **Status:** Accepted · **Decided by:** Claude, on the
+  user's report that a filter edit "reset" the columns
+- **Decision:** The page sends the columns on show with each samples query
+  (`keep`, never saved). A pinned column stays even if no match holds it; an
+  adaptive one stays while some match does, or while there are more matches
+  than the 5,000 tallied, which leaves that unknown. A pin of the user's own always
+  shows; only the built-ins' pins (`droppedWhenAbsent`) are left out when
+  absent, because they name both the old and the new OTel attribute. Opening a
+  favorite, another app, mode, environment or branch, or a reload chooses the
+  adaptive columns anew.
+- **Why:** The favorite-columns spec (2026-12-08) dropped every absent pin and
+  chose the adaptive columns on each query, so a filter swapped columns, and
+  adding a field the matches lack did nothing visible.
+
+## D-070 An object that would flatten to too much stays whole
+
+- **Date:** 2026-12-27 · **Status:** Accepted · **Decided by:** Claude, fixing
+  a security review's finding at the user's request
+- **Decision:** Flattening repeats an object's path before each of its members.
+  A line may write 8 KB, plus 16 bytes for each of its own, of what paths over
+  64 bytes repeat (`prefixBudget`, `internal/record/record.go`); an object past
+  that is stored whole under its own name, as an array is. Shorter paths
+  always flatten, so the names that mark a test, an artifact or an import
+  record can't be hidden this way. Values that meet at one path are numbered
+  from the fourth loser on (`_nested.4.<path>`), not given one more `_nested.`
+  each.
+  A YAML document whose aliases and exponent floats would write more than 8 KB
+  plus 16 bytes for each of its own beyond its text is stored as plain text
+  (`DecodeYAML`, `internal/adapter/yamlentry.go`), as is one that needs
+  over 32 million key comparisons, or has a key twice (by its
+  text) or one that isn't a scalar.
+  Every other key is its text, whatever its type: `1` and `0x1` are two
+  fields, as they are at the top of a document.
+- **Why:** A 73 KB line with one 10 KB name over 5,000 numbers made 50 MB of
+  field names, growing with the square of the line. Job logs and artifacts
+  are written by whoever opens a pull request. The limit is in the normalizer,
+  not in the artifact reader, because every line passes there.
+- **Rejected:** skipping such a line (it loses a record that may be honest).
+
+## D-071 Releases link DuckDB without its TPC extensions
+
+- **Decided:** 2026-12-27, by the user. The Linux and macOS builds link the
+  Go bindings' prebuilt archives except `tpch` and `tpcds`, through the
+  bindings' `duckdb_use_static_lib` tag (`scripts/duckdb-without-tpc.sh`).
+  `test.yml` tests that build, and `build.yml` fails when a release binary
+  holds either extension.
+- **Why:** Their code is the TPC's, not under DuckDB's MIT license: `tpch`
+  has the TPC's own license agreement, and `tpcds` source files reserve all
+  rights. loghorn uses neither. Turning extension autoloading off doesn't
+  matter here: they are linked in, not loaded.
+- **Limits:** A plain `go build` or `go install` still links both, on the
+  machine of whoever runs it. Windows ships DuckDB's own `duckdb.dll`, which
+  holds neither (checked for 2.0.1), so `THIRD_PARTY_NOTICES` leaves the TPC
+  license out.
+- **Rejected:** compiling DuckDB without them (slow, and the archives are
+  separate already).
+
+## D-072 Text formats are detected per line
+
+- **Date:** 2026-12-27 · **Status:** Accepted · **Decided by:** the user
+  (the approach and the 12-month rule), Claude (`pid`)
+- **Decision:** glog/klog, logfmt and the Java console defaults are read by
+  hand-written scanners, chosen for each line by its first bytes
+  (`internal/textformat`). A line that fits none stays plain text. A date
+  with no year is within the past 12 months: the latest such date no more than
+  14 hours after the reference (arrival, or the file's modification time), so
+  in January a November line is last year's. The 14 hours (Claude) are the
+  largest difference from UTC, which containers print: with a minute, a live
+  line read west of UTC was dated a year ago. Of a file that starts with
+  glog's "Log file created at:", the lines are within a year of that date when
+  the modification time isn't (2026-12-28: an edit had moved a file's lines
+  from 2014 to 2026). A file written to for over a year can't be told from an
+  edited one, and its later years' lines are dated too early. Spring Boot's process ID is
+  `pid`, not `process.pid`. `run -notify` ignores the time a text line prints,
+  which may be in whole seconds or another zone.
+- **Why:** A record is rebuilt from its line alone, and one stream may mix the
+  formats of several programs. A `process.pid` column starts pid sessions,
+  which would split a run's instance in two.
+- **Rejected:** detecting the format per stream (a rebuild can't repeat it);
+  rewriting lines as JSON at capture (loses the original line); reading the
+  "Log line format:" line that starts a glog file (a rebuild sees only the
+  record's own line, and some builds declare a thread ID that their lines
+  leave out, so the thread ID is optional instead).
+  Details: `docs/superpowers/specs/2026-12-27-text-formats-design.md`.
+
+## D-074 A plain-text stack trace is `exception.stacktrace`, not message
+
+- **Date:** 2026-12-28 · **Status:** Accepted · **Decided by:** the user
+  (OTel's attributes), Claude (the rest)
+- **Decision:** This changes what the joiner's records hold, for every
+  language it knows. The lines before the trace are `message`; the trace is
+  `exception.stacktrace`, with `exception.type` and `exception.message` where
+  it names them (`internal/textformat/stack.go`). A trace with no line before
+  it has its own telling line as the message. glog's and Abseil's C++ stacks are
+  joined too: a failed check's to its fatal line, a signal's to nothing, as the
+  line before a signal says nothing of it. The type of a signal is its name.
+- **Why:** OTel's body is what the program said; "Stack dumps" and any query on
+  `exception.*` now find text traces. The raw line keeps everything, and search
+  reads it. Live's search is the exception: it reads the columns on show, so it
+  finds text in a trace only while `exception.stacktrace` is one.
+- **Rejected:** the trace in both fields (shown twice in a record's detail);
+  joining every unprefixed line to the glog line before it: a test runner's
+  `test begin:` line, or any other program's output, would be buried in it.
+
+---
+
+## Open questions
+
+- **O-1 Scope split** — *Resolved 2026-11-23 by D-010 (one design).* Asked
+  2026-11-23. Option one:
+  this design covers storage plus views, and a second design moves the web
+  view's queries to SQL. Option two: both in one design. Claude recommends
+  the split. The speed gain needs the SQL part (notes #35).
+- **O-2 Author review.** *Overtaken 2026-11-25: the author reviewed the
+  v2 spec (D-030), and D-001 to D-006 are superseded.* D-001 to D-008
+  haven't been reviewed by the loghorn author. They follow his notes
+  except D-001's two-files-by-signal split.
+- **O-3 v2 open questions** — *Mostly resolved 2026-11-25: the table
+  layout, storage directory and owner by D-030 (one `records` table in
+  `loghorn.duckdb` in serve's data folder, serve the only writer);
+  retention and archive boundaries by D-028 (days, 3 kept). Still open:
+  whether text files stay. Latency measured under the target
+  (`docs/PROJECT_STATUS.md`).* Asked 2026-11-24, from the v2 spec, for
+  the author: the fixed table layout; the storage directory and owner model (here: `.loghorn/`
+  or `-db-dir`, the lock holder); whether text files stay after recovery
+  testing; retention and archive boundaries (here: days, 3 kept); query
+  latency expectations (target about 500 ms). D-025 to D-029 record what
+  this branch does meanwhile.
+- **O-4 Keeping a GitHub import** — Asked 2026-12-14, for the author.
+  `open` records nothing, so a run read with D-038 is gone when the view
+  closes. Should a run be importable into `serve`'s store, and if so as a
+  run of its own (`loghorn.run.id`)? Not decided.
+
+## D-073 Live is a list of fixed-height lines, held as text, followed by record id
+
+- **Date:** 2026-12-27 · **Status:** Accepted · **Decided by:** the user (its own
+  view, search over the visible columns only, no slow layout), Claude for the rest
+- **Decision:**
+  - *Stateless id cursor.* The page asks `/api/live` for the records after an `_id`,
+    and serve keeps nothing per page. An answer says how far it looked, not the last
+    match, and never past what the writer has finished with, so a record still queued
+    isn't missed. `instance` and the highest id stored at open tell the page when a
+    restarted serve may use its ids again; it then loads the lines anew and says so.
+  - *Displayed text in the page.* The page holds only the text of the columns on show,
+    at most 50,000 lines and 100 MB, and searches that. A column added later is
+    fetched for the lines held.
+  - *Fixed row height.* Every line is 22 px and column widths are set, so a line's place
+    is its index times 22 and nothing is measured. Only the rows near the visible
+    part are in the DOM, in a box that stays put while the list scrolls.
+- **Why:** A stream per page would hold state in serve for each tab and need its own
+  catching up after a sleep or a restart; a cursor needs neither, and time can't be one,
+  because records arrive out of time order. Raw records in the page would take many
+  times the memory and match text that isn't on screen. Rows of varying height make the
+  browser lay out lines to find where any of them is. The cost is that a line shows a
+  stack trace cut to one row; a click opens it whole.
+- **Evidence:** [the measurements in Chrome](reviews/2026-12-27-live-view-performance.md).
+
+## D-075 Logs in Samples read downward, from the newest
+
+- **Date:** 2026-12-28 · **Status:** Accepted · **Decided by:** the user (the order,
+  2,500 rows, the row above the first line, `-to-sql`'s rows), Claude (the rest)
+- **Decision:**
+  - *The order.* Samples of logs with no sort chosen shows the newest LIMIT matches
+    oldest first, and opens at the last. ORDER names it "latest, reading down", beside
+    "newest first" and "oldest first". It is the unset sort, so page URLs keep their
+    format, and one with an explicit sort keeps its meaning. Spans, the other views and
+    `loghorn query` keep their order.
+  - *The limits.* LIMIT is 2,500 for logs in Samples and 100 elsewhere. The page sends
+    its default, so `loghorn query <url>` still prints 100; `-to-sql` writes
+    `LIMIT 2500`, newest first, because a cut of its output must drop the oldest rows.
+  - *The cut at the top.* While earlier matches are left out, a row above the first line
+    says how many, loads older ones, or goes to the start of the range. Without it the
+    text looks as if it began there.
+  - *Load older.* It adds rows above, up to 10,000 in all (each is in the DOM), and
+    scrolls by how far the first visible row moved: the browser's own scroll anchoring
+    does nothing at the very top, where the button is. The request carries the oldest
+    row's `seq`, and serve reads its exact time; an offset would shift with every new
+    record and repeat a row. A relative From is fixed at the time it first resolved to.
+- **Why:** People read a log as a text file, and Live already runs downward.
+- **Rejected:** sorting ascending (the newest lines are below the fold, and past LIMIT
+  they aren't fetched); newest first with clearer markers (sequences still read
+  backwards); newest first with a line's neighbours in reading order (helps with one
+  error, not with reading a log; a record's context does it already).
+- **Evidence:** Headless Chrome, 8 columns, lines of about 800 bytes. A class set on the
+  table with every row in place made a query take 1.1 s for 1,500 rows, 11 s for 5,000
+  and 42 s for 10,000 (0.9 s and 40 s of it styles, for the first and the last). With
+  the rows out of the table during the switch it took 0.3, 0.9 and 1.8 s; the fix, which
+  lets the class restyle no cell, shows 2,500 rows in about 340 ms
+  (`internal/web/demo/samplesbench.mjs`).
+
+## D-076 Rows are ANDed, a row's values are ORed
+
+- **Date:** 2026-12-29 · **Status:** Accepted · **Decided by:** the user (the rule,
+  `starts-with`, `like`), Claude (the rest)
+- **Decision:**
+  - *Several values.* `=`, `contains`, `starts-with` and `like` match any of a row's
+    values; `!=`, `not-contains` and `not-like` match none of them, and still match an
+    empty field. A boolean or timestamp takes one value in `=` and `!=`; `<`, `<=`,
+    `>`, `>=` and `regex` take one everywhere.
+  - *New operators.* `starts-with` ignores case, as `contains` does. `like` and
+    `not-like` are SQL's `LIKE`, case-sensitive over the whole value; a pattern ending
+    in a lone `\` is refused on its row.
+  - *Old names.* `in` and `not-in` are read as `=` and `!=` in links, saved favorites,
+    remembered queries and the API, and never written.
+  - *"+ or" is gone.* A filter with alternatives on other fields (four built-in
+    favorites, and saved ones) keeps working. Its "or" rows show as text and can be
+    removed, not edited.
+- **Why:** One sentence covers every filter. Before, several values needed `in`, or a
+  second row with the field and operator picked again, which was the only way for
+  `contains`.
+- **Rejected:** the page expanding several values into alternatives (clumsy URLs, and
+  "none of them" can't be said with alternatives); removing alternatives from the
+  engine too (the four built-ins would have to be split or match less).
+- **Spec:** [several values in a filter row](superpowers/specs/2026-12-29-filter-values-design.md).
+
+## D-077 A log's original line is read from `_raw`, not stored again
+
+- **Date:** 2026-12-29 · **Status:** Accepted · **Decided by:** the user (that it is a
+  column and a filter, and that a slow filter is accepted), Claude (the rest)
+- **Decision:** `log.record.original`, labelled "raw", is computed when a query names
+  it, from the stored line (`_raw`) and the attributes. It is not stored, tallied or
+  indexed. It can be a column or a filter; grouping, sorting and metrics refuse it.
+- **Why:** logs already stored have it at once, with no migration, and it takes no
+  space.
+- **Cost:** it relies on `_raw` being kept. A filter on it reads the line of every log
+  it looks at, so it is slow on a large store, by choice: it has no speed target.
+- **Rejected:** storing it as a field when the line is recorded (each text line kept
+  twice, and existing logs need a migration); a column without the filter (Live could
+  not find raw text in a large log).
+- **Spec:** [a raw column and filter](superpowers/specs/2026-12-29-raw-log-column-design.md).
+
+## D-078 `mcp` shows views on the open page and returns no records
 
 - **Date:** 2026-12-22 · **Status:** Proposed · **Decided by:** user (update the
   open page); Claude (the rest)
@@ -939,18 +1483,20 @@ or has not yet answered.
 - **Alternatives:** a new tab per question (tabs pile up); serve speaking MCP
   over HTTP (an endpoint web pages can reach, and serve doesn't know the
   client's directory); the raw protocol by hand; a view from arbitrary SQL
-  (#42's escape hatch: D-056).
+  (#42's escape hatch: D-079).
+- **Filters (2026-12-29):** a filter's values are alternatives, as in the page's
+  rows (D-076), so `show_view` has no "or" of its own: the user could not edit
+  one. The URL is the page's (D-062), and carries no repo, so the count reads
+  none either.
 
----
-
-## D-056 The page runs read-only SQL, and `mcp` can show a query's result
+## D-079 The page runs read-only SQL, and `mcp` can show a query's result
 
 - **Date:** 2026-12-23 · **Status:** Proposed · **Decided by:** user (SQL views
   from the AI client); Claude (the rest)
 - **Decision:** The page has a SQL view: a box and the result as a table. It
   runs through its own endpoint, `POST /api/sql/view`, with fixed limits (1000
   rows, 2 KB a value, 4 MB, 10 s). `loghorn mcp` gets a third tool, `show_sql`,
-  which offers such a view as `show_view` offers the others (D-055). This
+  which offers such a view as `show_view` offers the others (D-078). This
   amends the CLI SQL spec, whose scope was "no SQL from the web page".
 - **Why:** Filters can't express a join, a ratio or a comparison of two periods,
   and those are what debugging asks for. The user sees the query itself, so what
@@ -989,32 +1535,7 @@ or has not yet answered.
   it); more filter features (never enough for the next question); returning
   rows (a non-goal of #42; `loghorn query -sql` does it for an agent the user
   gave a shell).
-
----
-
-## Open questions
-
-- **O-1 Scope split** — *Resolved 2026-11-23 by D-010 (one design).* Asked
-  2026-11-23. Option one:
-  this design covers storage plus views, and a second design moves the web
-  view's queries to SQL. Option two: both in one design. Claude recommends
-  the split. The speed gain needs the SQL part (notes #35).
-- **O-2 Author review.** *Overtaken 2026-11-25: the author reviewed the
-  v2 spec (D-030), and D-001 to D-006 are superseded.* D-001 to D-008
-  haven't been reviewed by the loghorn author. They follow his notes
-  except D-001's two-files-by-signal split.
-- **O-3 v2 open questions** — *Mostly resolved 2026-11-25: the table
-  layout, storage directory and owner by D-030 (one `records` table in
-  `loghorn.duckdb` in serve's data folder, serve the only writer);
-  retention and archive boundaries by D-028 (days, 3 kept). Still open:
-  whether text files stay. Latency measured under the target
-  (`docs/PROJECT_STATUS.md`).* Asked 2026-11-24, from the v2 spec, for
-  the author: the fixed table layout; the storage directory and owner model (here: `.loghorn/`
-  or `-db-dir`, the lock holder); whether text files stay after recovery
-  testing; retention and archive boundaries (here: days, 3 kept); query
-  latency expectations (target about 500 ms). D-025 to D-029 record what
-  this branch does meanwhile.
-- **O-4 Keeping a GitHub import** — Asked 2026-12-14, for the author.
-  `open` records nothing, so a run read with D-038 is gone when the view
-  closes. Should a run be importable into `serve`'s store, and if so as a
-  run of its own (`loghorn.run.id`)? Not decided.
+- **In the URL (2026-12-29):** a SQL view is `/app?view=sql&q={"sql":…}`, with no
+  app, since it reads every app; `internal/pageurl` and `pageurl.js` read and
+  write it like any other view (D-062). `loghorn query <url>` refuses one and
+  points to `-sql`: a link never runs SQL there either.

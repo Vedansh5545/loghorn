@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,7 +21,8 @@ import (
 )
 
 // logRec normalizes one log line of stream with extra JSON members, the way
-// the recorder does.
+// the recorder does. A top-level "service.instance.id" in extra makes no
+// instance identity: a process test uses ixRec(app, ixT0, "service.instance.id", ...).
 func logRec(t *testing.T, svc, stream, extra string) record.Record {
 	t.Helper()
 	line := fmt.Sprintf(`{"timestamp":"2026-11-23T10:00:00.123456789Z","severity":"INFO","message":"m","labels":{"schema":%q},"service":{"name":%q}%s}`, stream, svc, extra)
@@ -384,8 +386,13 @@ func expect(v schema.Value, t schema.Type) any {
 // TestMemoryEngineSpillsToItsOwnTempDir: an in-memory engine (loghorn
 // open, serve's fallback) spills large sorts to a folder of its own under
 // the system temp folder, not to .tmp in whatever directory the process
-// started in; Close removes it (review §4).
+// started in (review §4). The folder exists only once it spills, so an
+// engine that is never closed (a test's, a killed process's) leaves none
+// (#54), and Close removes it.
 func TestMemoryEngineSpillsToItsOwnTempDir(t *testing.T) {
+	old := memoryLimit
+	memoryLimit = 64 << 20
+	t.Cleanup(func() { memoryLimit = old })
 	e, err := OpenMemory(config.Input{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -397,17 +404,55 @@ func TestMemoryEngineSpillsToItsOwnTempDir(t *testing.T) {
 	if !filepath.IsAbs(dir) || !strings.HasPrefix(dir, filepath.Clean(os.TempDir())) {
 		t.Fatalf("temp_directory %q, want a folder under %s", dir, os.TempDir())
 	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("temp folder made before any spill: %v", err)
+	}
+	if _, err := e.DB().Exec("CREATE TABLE big AS SELECT hash(i)::VARCHAR || hash(i + 1)::VARCHAR AS s FROM range(5000000) r(i)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("no temp folder after a spill: %v", err)
+	}
 	e.Close()
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("temp folder left after Close: %v", err)
 	}
 }
 
-// TestRowRetryStopsOnSameError: when DuckDB refuses a batch everywhere and
-// its first two rows alone fail the same way, the fault isn't in the rows:
-// the batch is skipped (and counted) without a row-by-row retry, and each
-// distinct error is warned about once per session.
-func TestRowRetryStopsOnSameError(t *testing.T) {
+// TestMemoryEngineOpensWithoutATempDir: a missing or unwritable TMPDIR turns
+// spilling off, with a warning (records past memory_limit are then lost),
+// rather than failing every in-memory store (store.New panics on that).
+func TestMemoryEngineOpensWithoutATempDir(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} { // Windows reads the last two
+		t.Setenv(k, missing)
+	}
+	var warns []string
+	e, err := OpenMemory(config.Input{}, func(m string) { warns = append(warns, m) })
+	if err != nil {
+		t.Fatalf("OpenMemory with a missing TMPDIR: %v", err)
+	}
+	defer e.Close()
+	if len(warns) != 1 || !strings.Contains(warns[0], "no temp folder") || !strings.Contains(warns[0], "records are lost") {
+		t.Errorf("warnings %q, want one that records can be lost", warns)
+	}
+	var dir string
+	if err := e.DB().QueryRow("SELECT current_setting('temp_directory')").Scan(&dir); err != nil {
+		t.Fatal(err)
+	}
+	if dir != "" {
+		t.Errorf("temp_directory %q, want spilling off", dir)
+	}
+	if _, err := e.DB().Exec("SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestRowRetryStopsWhenDuckDBFails: when DuckDB refuses a batch, its first
+// row alone and the probe, the fault isn't in the rows: the batch is skipped
+// (and counted) without a row-by-row retry, and each distinct error is
+// warned about once per session.
+func TestRowRetryStopsWhenDuckDBFails(t *testing.T) {
 	batch := func(n int) []record.Record {
 		rs := make([]record.Record, n)
 		for i := range rs {
@@ -430,16 +475,16 @@ func TestRowRetryStopsOnSameError(t *testing.T) {
 		tries := 0
 		e.wmu.Lock()
 		e.failWrites = file
-		e.rejectRow = func(record.Record) bool { tries++; return true }
+		e.rejectRow = func(record.Record) bool { tries++; return false }
+		if err := e.exec("DROP TABLE " + e.mem.ref()); err != nil {
+			t.Fatal(err)
+		}
 		e.write(batch(10))
 		e.write(batch(10))
 		e.wmu.Unlock()
-		// Per batch: the batch in memory, then its first two rows (memory)
-		// or nothing more (the file, refused before any row is looked at).
-		want := 6
-		if file {
-			want = 2
-		}
+		// Per batch: its ten rows together, then the first alone, both in
+		// memory (the file refuses before any row is looked at).
+		want := 22
 		if tries != want {
 			t.Errorf("file=%v: %d row checks, want %d (no row-by-row loop)", file, tries, want)
 		}
@@ -639,5 +684,86 @@ func TestRelationReadsLogSpanKindFromAttributes(t *testing.T) {
 	vals, bad := g.relation(record.SourceLog, "*", schema.Field{Path: "span.kind", Type: schema.TString})
 	if len(vals) != 1 || vals[0] != "client" || bad[0] {
 		t.Errorf("log span.kind: %v %v", vals, bad)
+	}
+}
+
+// waitFor polls cond every millisecond for up to d.
+func waitFor(t *testing.T, d time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(d)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// TestReserveLeavesLiveHalf: producers that reserve their slots stop at
+// half the queue, so live Adds still fit in the other half and skip only at
+// the full queue (D-058).
+func TestReserveLeavesLiveHalf(t *testing.T) {
+	g := newRig(t)
+	e := g.e
+	e.SetMaxQueue(10)
+	resume := e.PauseWriter()
+	paused := true
+	defer func() {
+		if paused {
+			resume()
+		}
+	}()
+	var mu sync.Mutex
+	seq := 0
+	next := func() record.Record {
+		mu.Lock()
+		defer mu.Unlock()
+		seq++
+		return withSeq(logRec(t, "s", "api", ""), seq)
+	}
+	// Park the writer first: it takes this one record, then waits on wmu
+	// holding it, so it can take no batch of what follows before resume.
+	e.Add(next())
+	waitFor(t, 5*time.Second, "the writer parked", func() bool { return e.Queued() == 0 })
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				r := next()
+				e.Reserve()
+				e.AddReserved(r)
+			}
+		}()
+	}
+	waitFor(t, 5*time.Second, "half the queue reserved", func() bool { return e.Queued() == 5 })
+	for i := range 5 {
+		done := make(chan struct{})
+		go func() { e.Add(next()); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("live Add %d blocked", i)
+		}
+	}
+	if n := e.Queued(); n != 10 {
+		t.Fatalf("queued %d, want 10", n)
+	}
+	e.Add(next())
+	e.mu.Lock()
+	skipped := e.skipped
+	e.mu.Unlock()
+	if skipped != 1 {
+		t.Fatalf("skipped %d, want 1", skipped)
+	}
+	paused = false
+	resume()
+	wg.Wait()
+	if !e.Sync(time.Minute) {
+		t.Fatal("sync timed out")
+	}
+	if n := g.one(`SELECT count(*) FROM memory.main.records`); n != int64(1+150+5) {
+		t.Fatalf("stored %v, want %d", n, 1+150+5)
 	}
 }

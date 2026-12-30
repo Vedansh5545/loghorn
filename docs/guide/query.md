@@ -6,22 +6,32 @@ The web view can be queried without a browser. Copy the page URL from the addres
 and give it to `loghorn query`; it prints the same view's data, TSV by default:
 
 ```
-loghorn query 'http://127.0.0.1:4380/?q={"app":"*","range":{"from":"all"}}'
-loghorn 'http://127.0.0.1:4380/?q=…'            # the same: a URL alone is a query
+loghorn query 'http://127.0.0.1:4380/app/shop?from=1h'
+loghorn 'http://127.0.0.1:4380/app/shop/checkout.submit'   # the same: a URL alone is a query
 loghorn query @query-url.txt -format csv
-loghorn query 'http://127.0.0.1:4380/?q=…' -o errors.yaml
-loghorn query -to-sql 'http://127.0.0.1:4380/?q=…'
-loghorn query '/?q=…'                            # no host: the running serve, via its socket
+loghorn query 'http://127.0.0.1:4380/app/shop/logs' -o errors.yaml
+loghorn query -to-sql 'http://127.0.0.1:4380/app/*?from=24h&view=table'
+loghorn query '/app/shop?from=1h'                          # no host: the running serve, via its socket
 ```
 
-- The URL (`http://127.0.0.1` or `http://localhost` only) names the view: table, graph,
-  heatmap or samples, with its filters, range and service. `@file` and `@-` read a long
-  URL from a file or stdin. A trace or aggregate in the URL is not exported; the main
-  view is. A URL from an `import -temp` view works while that view is up.
+- Quote the URL: `?`, `&` and `*` mean something to the shell.
+- The URL (`http://127.0.0.1` or `http://localhost` only) names the [view](web-view.md#page-urls):
+  mode, app, span name, range, filters and the rest. A trace or aggregate URL prints that
+  view (`loghorn help query views`). `@file` and `@-` read a long URL from a file or stdin.
+  A URL from an `import -temp` view works while that view is up.
+- A [Live](web-view.md#live-view) URL isn't followed: it prints what Samples would for
+  the same filters and columns, the newest records up to the limit, and says so on
+  stderr. Its search text is matched against the whole record, not the columns on show.
+- `/`, `/app` and `/tests` alone name no query (only the page knows its last one). An old
+  `/?q=…` URL is refused, with the new form.
+- The URL names the mode: `/tests/…` reads test data with no `-tests`, and `-tests` with an
+  `/app/…` URL is refused.
 - `-format` is one of `tsv` (default), `csv`, `md`, `json`, `jsonl`, `yaml`, `toon` or
   `sql`. `-o FILE` writes a file instead of stdout and picks the format from the
   extension (`.csv`, `.md`, `.json`, `.jsonl`, `.yaml`, `.toon`, `.sql`).
-- `-to-sql` prints DuckDB SQL that reproduces the view instead of its data.
+- `-to-sql` prints DuckDB SQL that reproduces the view instead of its data. The SQL of a
+  `/tests/…` URL runs under `loghorn query -tests -sql`, as its comment says.
+  `loghorn help query sql` explains the tables and columns, and where the SQL and the page differ.
 - `-limit N` overrides the URL's row limit (samples) or top (table, graph).
 - `-sql <text | @file | @->` runs one read-only DuckDB query against the running
   serve instead of a URL: `loghorn query -sql 'SELECT count(*) FROM loghorn.tables'`.

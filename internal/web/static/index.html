@@ -18,7 +18,6 @@
       <span id="ctx-tests" class="ctx-seg tabs" role="group" aria-label="mode"><button type="button" class="tab active" data-tests="0" aria-pressed="true" title="records of the apps you run">App</button><button type="button" class="tab" data-tests="1" aria-pressed="false" title="records of test processes">Tests</button></span>
       <span id="ctx-app" class="ctx-seg"><span class="ctx-sep" aria-hidden="true">›</span><select id="app" aria-label="app"></select></span>
       <span id="ctx-env" class="ctx-seg"><span class="ctx-sep" aria-hidden="true">›</span><select id="env" aria-label="environment"></select><input id="env-filter" type="search" placeholder="filter" aria-label="filter environments" hidden></span>
-      <span id="ctx-worktree" class="ctx-seg"><span class="ctx-sep" aria-hidden="true">›</span><select id="worktree" aria-label="worktree"></select></span>
     </nav>
     <span class="copy-link-wrap">
       <button id="copy-link" type="button" class="link copy-link" aria-haspopup="menu" aria-expanded="false" title="copy a link to this page">Copy link</button>
@@ -37,12 +36,12 @@
   </div>
 </header>
 <div id="error" class="banner" role="alert" hidden></div>
-<div id="focus-banner" class="focus-banner" role="note" hidden><span class="fb-text">This app's records carry no repo or branch, so they can't be split by worktree.</span><details class="fb-how"><summary>Add them</summary>If it runs from a repo and exports without <code>loghorn run</code>, set <code>OTEL_RESOURCE_ATTRIBUTES=vcs.repository.url.full=$(git remote get-url origin),vcs.ref.head.name=$(git branch --show-current)</code> (README, Environments and worktrees).</details><button id="focus-banner-hide" class="link fb-hide" type="button" title="this app isn't tied to a repo: don't show this note for it again in this browser">Not tied to a repo</button></div>
-<p id="empty" class="empty" hidden>No labelled records yet — lines need a labels.schema</p>
+<p id="empty" class="empty" hidden>The database is empty: no logs or spans are stored yet.</p>
 <div class="layout">
 <aside id="sidebar" class="sidebar">
   <div class="rail-top">
     <select id="sb-view" class="view-pick" aria-label="view" title="how the results show">
+      <option value="live">Live</option>
       <option value="samples">Samples</option>
       <option value="table">Table</option>
       <option value="graph">Graph</option>
@@ -67,10 +66,10 @@
     <div id="fav-hidden-list" class="fav-list" hidden></div>
   </div>
   <div id="sb-cols" class="sb-pane" role="tabpanel" aria-label="columns" hidden>
-    <p class="muted sb-cols-note" data-views="table graph trace aggregate">Columns apply to the Samples and Heatmap views.</p>
-    <section id="sb-columns" class="sb" data-views="samples heatmap">
+    <p class="muted sb-cols-note" data-views="table graph trace aggregate">Columns apply to the Live, Samples and Heatmap views.</p>
+    <section id="sb-columns" class="sb" data-views="samples heatmap live">
       <div class="sb-row">
-        <button id="col-az" type="button" title="order the columns by their last name part, A to Z; timestamp stays first">A→Z</button>
+        <button id="col-az" type="button" title="order the columns by their headings, A to Z; timestamp stays first">A→Z</button>
         <button id="col-all" type="button" title="add every field as a column">show all</button>
         <button id="col-restore" type="button" title="show the default columns" hidden>restore defaults</button>
       </div>
@@ -122,7 +121,7 @@
           <option value="1h">last 1h</option>
           <option value="24h">last 24h</option>
           <option value="all">all</option>
-          <option value="checkout" disabled>since this checkout began</option>
+          <option value="branch" disabled>since this branch began</option>
           <option value="ago">relative…</option>
           <option value="custom">custom…</option>
         </select>
@@ -142,7 +141,7 @@
     </div>
     <div id="sb-limit" class="sb-field" data-views="samples heatmap">
       <label class="sb-l" for="limit">LIMIT</label>
-      <div class="sb-body"><input id="limit" type="number" min="1" max="10000" step="1" inputmode="numeric" title="rows per batch; Load next shows the following batch"></div>
+      <div class="sb-body"><input id="limit" type="number" min="1" max="10000" step="1" inputmode="numeric" title="rows per batch (unset: 2,500 for logs, 100 for spans); Load next shows the following batch, Load older adds one above"></div>
     </div>
     <div id="sb-sort" class="sb-field" data-views="samples heatmap">
       <span class="sb-l" id="sb-sort-label">ORDER</span>
@@ -180,15 +179,27 @@
   </div>
   <section id="sb-filters" class="sb" data-views="samples table graph heatmap trace aggregate">
     <h2>Filters</h2>
+    <div id="sb-branch" class="sb-field" hidden>
+      <label class="sb-l" for="branch">Branch</label>
+      <div class="sb-body"><input id="branch" type="text" role="combobox" aria-autocomplete="list" aria-controls="branch-menu" aria-expanded="false" autocomplete="off" spellcheck="false"></div>
+    </div>
     <div id="triples" class="triples"></div>
     <div id="view-filters" class="triples" hidden></div>
   </section>
   </div>
 </aside>
 <div class="content">
-<form id="bar" class="bar" autocomplete="off" data-views="samples table graph heatmap">
-  <label class="grow">Search <input id="search" type="search" placeholder="text in any field; Enter to run"></label>
-  <button id="refresh" type="button">Refresh</button>
+<form id="bar" class="bar" autocomplete="off" data-views="samples table graph heatmap live">
+  <label class="grow">Search <input id="search" type="search" placeholder="search the full text of every span in range; Enter to run"></label>
+  <button id="refresh" type="button" data-views="samples table graph heatmap">Refresh</button>
+  <button id="live-open" type="button" title="follow new records as they arrive">▶ Live</button>
+  <span id="live-tools" class="live-tools" data-views="live">
+    <span id="live-mode" class="tabs live-mode" role="group" aria-label="what the search does"><button type="button" class="tab" data-find="0" title="show only the lines that match">Filter</button><button type="button" class="tab" data-find="1" title="show every line and mark those that match">Find</button></span>
+    <button id="live-prev" type="button" title="previous match (Shift+Enter)" aria-label="previous match">◀</button>
+    <button id="live-next" type="button" title="next match (Enter)" aria-label="next match">▶</button>
+    <span id="live-count" class="muted live-count"></span>
+    <button id="live-pause" type="button" class="live-pause" title="pause or resume (Space)">❚❚ Pause</button>
+  </span>
 </form>
 <section id="heatmap" class="heatmap" aria-label="latency heatmap" hidden>
   <div id="heat-chart" class="heat-chart"></div>
@@ -203,15 +214,37 @@
   </div>
 </section>
 <main id="results">
-  <p id="no-records" class="empty" hidden></p>
+  <div id="start-line" class="start-line muted" hidden><span id="start-text"></span><button id="start-older" type="button" class="link"></button><button id="start-first" type="button" class="link"></button></div>
   <table id="table">
     <thead><tr id="head"></tr></thead>
     <tbody id="body"></tbody>
   </table>
+  <p id="no-records" class="empty" hidden></p>
+  <div id="end-line" class="end-line muted" hidden><span id="end-text"></span><button id="end-refresh" type="button" class="link">Refresh</button><button id="end-live" type="button" class="link" title="follow new records as they arrive">▶ Live</button></div>
   <div id="cut-note" class="cut-note muted" hidden></div>
   <div id="more" class="more" hidden><button id="more-first" type="button">◀ First</button><button id="more-btn" type="button"></button></div>
   <div id="graph" hidden></div>
 </main>
+<section id="live" class="live" aria-label="live lines" hidden>
+  <div id="live-main" class="live-main">
+    <div id="live-list" class="live-list"></div>
+    <p id="live-empty" class="live-empty muted" hidden></p>
+    <div class="live-status">
+      <span id="live-state" class="live-state" role="status"></span>
+      <span id="live-info" class="live-info"></span>
+      <button id="live-new" type="button" class="link" title="show them (End)" hidden></button>
+      <button id="live-resume" type="button" hidden>▶ Resume</button>
+    </div>
+  </div>
+  <div id="live-split" class="trace-split" role="separator" aria-orientation="horizontal" aria-controls="live-main" aria-label="resize the lines" title="drag to resize the lines; ↑/↓ when focused" tabindex="0" hidden></div>
+  <div id="live-pane" class="live-pane" hidden>
+    <div class="live-pane-head">
+      <button id="live-pane-trace" type="button" title="open this line's trace; Back returns here" hidden>Open trace</button>
+      <button id="live-pane-close" type="button" class="link" title="close (Esc)">close</button>
+    </div>
+    <div id="live-pane-body" class="live-pane-body"></div>
+  </div>
+</section>
 <section id="trace" class="trace" aria-label="trace waterfall" hidden>
   <div class="trace-top">
     <div id="trace-head" class="trace-head"></div>

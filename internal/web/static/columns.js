@@ -59,8 +59,119 @@ export function unhide(hide, path) {
   return (hide || []).filter((p) => p !== path);
 }
 
-// liveFrom maps a retired From to what it now reads as (mirrors app.js).
-function liveFrom(from) {
+// ---- the Live view's own columns ----
+// Live has a list of columns apart from the other views' (state.liveColumns),
+// in full: no adaptive ones. Page URLs and favorites, whose shape has one list,
+// hold it as columns with fill false; the remembered state holds both.
+
+// pinEdit is what a column edit changes in state: Live's own list in Live, else
+// the pins, with hide when given, and fill as it was (see fillOn).
+export function pinEdit(state, columns, hide) {
+  if (state.view === "live") return { liveColumns: columns };
+  return { columns, ...(hide ? { hide } : {}), fill: fillOn(state) };
+}
+
+// pageQuery is state as a page URL or a favorite holds it.
+export function pageQuery(state) {
+  const { liveColumns, ...q } = state;
+  return q.view === "live" ? { ...q, columns: (liveColumns || []).slice(), hide: [], fill: false } : q;
+}
+
+// splitColumns reads both lists from q, to be shown in view. The list q doesn't
+// have comes from kept, the state's own before (null: none, as in a new
+// browser). A fill of undefined is unset.
+export function splitColumns(q, view, kept) {
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const own = (from) => ({
+    columns: list(from.columns), hide: list(from.hide), fill: typeof from.fill === "boolean" ? from.fill : undefined,
+  });
+  const live = (v) => (list(v).length ? v : null);
+  if (q.liveColumns !== undefined) return { ...own(q), liveColumns: live(q.liveColumns) };
+  if (view === "live") return { ...own(kept || {}), liveColumns: live(q.columns) };
+  return { ...own(q), liveColumns: live(kept && kept.liveColumns) };
+}
+
+// liveStart is Live's first list: the columns on show, else the pins, else the
+// default ones.
+export function liveStart(shown, pins, defaults) {
+  return [shown, pins, defaults].find((l) => l.length).slice();
+}
+
+// headings maps each path to its column heading. A path is shown whole when it
+// has at most AS_IS characters or two parts; a longer one keeps its first part
+// and its last, with "…" for what is between, so cicd.pipeline.run.id shows as
+// cicd…run.id: the first part says whose field it is. A last part of up to
+// VAGUE characters (id, name, text) says too little and keeps the one before.
+// The prefixes otel.resource. and otel.attributes. are left out. Paths whose
+// headings would be equal each show more, up to the whole path.
+const AS_IS = 10;
+const VAGUE = 4;
+
+function headingForms(path) {
+  const bare = path.replace(/^otel\.(resource|attributes)\.(?=.)/, "");
+  const parts = bare.split(".");
+  const forms = [];
+  if (bare.length > AS_IS) {
+    for (let n = parts[parts.length - 1].length <= VAGUE ? 2 : 1; n <= parts.length - 2; n++) {
+      forms.push(parts[0] + "…" + parts.slice(-n).join("."));
+    }
+  }
+  forms.push(bare);
+  if (bare !== path) forms.push(path);
+  return forms;
+}
+
+export function headings(paths) {
+  const items = Array.from(new Set(paths), (path) => ({ path, forms: headingForms(path) }));
+  for (let clash = true; clash;) {
+    clash = false;
+    const by = new Map();
+    for (const it of items) by.set(it.forms[0], (by.get(it.forms[0]) || []).concat(it));
+    for (const same of by.values()) {
+      if (same.length < 2) continue;
+      for (const it of same) {
+        if (it.forms.length < 2) continue;
+        it.forms.shift();
+        clash = true;
+      }
+    }
+  }
+  return Object.fromEntries(items.map((it) => [it.path, it.forms[0]]));
+}
+
+// ALL_APPS is the app of a query over every app; ALL_APPS_LABEL is its name
+// in the header and in a sentence.
+export const ALL_APPS = "*";
+export const ALL_APPS_LABEL = "All services";
+
+// askedApp is the app a request names: every app while none is chosen, as the
+// header then shows. The server reads "" as the app "default", so an unchosen
+// app must never be sent as it is.
+export const askedApp = (app) => app || ALL_APPS;
+
+// firstChoice is the app a page that names none opens: of apps ({key, count}),
+// the one with the most records. With none, every app unless the store is
+// empty (the records are in the other source, mode or range), else "": the
+// choice waits for the first records.
+export function firstChoice(apps, empty) {
+  const top = apps.reduce((a, b) => (!a || b.count > a.count ? b : a), null);
+  if (top) return top.key;
+  return empty ? "" : ALL_APPS;
+}
+
+// storeEmpty reports whether session (/api/session's answer) says that the
+// store holds no record. One with an error counts 0 without having counted.
+export const storeEmpty = (session) => !!session && !session.error && session.count === 0;
+
+// appLabel names the header's selected app in a sentence, so that an empty
+// result shows a query in the wrong app.
+export function appLabel(app) {
+  return askedApp(app) === ALL_APPS ? ALL_APPS_LABEL : app;
+}
+
+// liveFrom maps a retired From to what it now reads as: this-run (gone with
+// the run macros) is all, so a favorite saved with it still opens.
+export function liveFrom(from) {
   return from === "this-run" ? "all" : from;
 }
 
@@ -82,7 +193,7 @@ export function normalizeFav(favQuery, onShow) {
 }
 
 // stable stringifies with sorted keys so equal objects compare equal.
-function stable(v) {
+export function stable(v) {
   if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
   if (v && typeof v === "object") {
     return "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + stable(v[k])).join(",") + "}";
@@ -90,18 +201,69 @@ function stable(v) {
   return JSON.stringify(v);
 }
 
+// nameRow is the filter row a page URL's path can hold (pageurl.js): the only
+// name = X row with one value and no alternatives, unless a segment X would
+// read as something else; null for none.
+export function nameRow(filters) {
+  const rows = filters.filter((f) => f.field === "name" && f.op === "=" && f.values && f.values.length === 1 && !(f.or && f.or.length));
+  if (rows.length !== 1) return null;
+  const name = rows[0].values[0];
+  return name === "" || name === "logs" || name === "." || name === ".." ? null : rows[0];
+}
+
+// canonOp is an operator under its current name (Go's query.CanonOp): "in" is
+// "=" and "not-in" is "!=", which take several values.
+export function canonOp(op) {
+  return op === "in" ? "=" : op === "not-in" ? "!=" : op;
+}
+
+// normFilters is a copy of a query's filters with every filter and alternative
+// under its operator's current name; [] for anything not an array. Old links,
+// saved favorites and remembered queries still hold the old names. What it
+// can't read stays as it is.
+export function normFilters(filters) {
+  if (!Array.isArray(filters)) return [];
+  return filters.map((f) => {
+    if (!f || typeof f !== "object") return f;
+    const out = { ...f, op: canonOp(f.op) };
+    if (Array.isArray(f.or)) out.or = normFilters(f.or);
+    return out;
+  });
+}
+
+// canonFilter, canonFilters and canonMetric give one form to what Go leaves
+// out or writes as null and a page URL writes out. The row a URL's path takes
+// comes first, where reading the URL puts it.
+function canonFilter(f) {
+  const out = { field: f.field, op: f.op, values: f.values || [] };
+  if (f.or && f.or.length) out.or = f.or.map(canonFilter);
+  return out;
+}
+
+function canonFilters(filters) {
+  const row = nameRow(filters);
+  return (row ? [row, ...filters.filter((f) => f !== row)] : filters).map(canonFilter);
+}
+
+function canonMetric(m) {
+  const out = { op: m.op };
+  if (m.field) out.field = m.field;
+  if (m.asc) out.asc = true;
+  return out;
+}
+
 // canon reduces a query to the modified keys with applyQuery's defaults.
 function canon(q, d) {
   const arr = (v) => (Array.isArray(v) ? v : []);
-  const op = (v) => (v && typeof v === "object" && v.op ? v : { op: "count" });
+  const op = (v) => (v && typeof v === "object" && v.op ? canonMetric(v) : { op: "count" });
   const sort = q.sort && typeof q.sort === "object" && q.sort.field ? { field: q.sort.field, desc: !!q.sort.desc } : { field: "" };
   return {
-    filters: arr(q.filters),
+    filters: canonFilters(normFilters(q.filters)),
     search: typeof q.search === "string" ? q.search : "",
     sort,
     view: q.view || d.view,
     groupBy: arr(q.groupBy),
-    aggregates: arr(q.aggregates),
+    aggregates: arr(q.aggregates).map(canonMetric),
     bucket: typeof q.bucket === "string" && q.bucket ? q.bucket : "auto",
     plot: op(q.plot),
     order: op(q.order),
@@ -124,25 +286,6 @@ export function isModified(state, favQuery, defaults) {
   return MODIFIED_KEYS.some((k) => stable(a[k]) !== stable(b[k]));
 }
 
-// stateKey names the localStorage entry remembering the last query of an
-// app, in app or test mode (tests), over a source.
-export function stateKey(app, source, tests) {
-  return "loghorn.state." + (app || "default") + "." + (tests ? "test" : "app") + "." + source;
-}
-
-// legacyStateKey is stateKey as it was before there were modes.
-export function legacyStateKey(app, source) {
-  return "loghorn.state." + (app || "default") + "." + source;
-}
-
-// storedState is the remembered entry get (localStorage's getItem) holds, or
-// null. With none under stateKey, app mode reads the old key.
-export function storedState(get, app, source, tests) {
-  const v = get(stateKey(app, source, tests));
-  if (v !== null || tests) return v;
-  return get(legacyStateKey(app, source));
-}
-
 // timeSet is a result's resolved bound: "" for none or a 0001- (unresolved)
 // time.
 export const timeSet = (v) => (typeof v === "string" && v && !v.startsWith("0001-") ? v : "");
@@ -158,17 +301,29 @@ export function exactRange(range, result, nowISO) {
   };
 }
 
-// linkWithRange is href with the range of its q replaced, every other
-// parameter kept.
-export function linkWithRange(href, range) {
-  const u = new URL(href);
-  let q = {};
-  try {
-    q = JSON.parse(u.searchParams.get("q") || "{}") || {};
-  } catch {
-    q = {};
-  }
-  q.range = { from: range.from, to: range.to };
-  u.searchParams.set("q", JSON.stringify(q));
-  return u.toString();
+// shareText is v as a percentage of total, a grouped table column's sum over
+// every group; "" when the column has no total or the group no value.
+export function shareText(v, total) {
+  if (!total || v === null || v === undefined) return "";
+  const share = Number(v) / total;
+  const pct = (n) => n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + "%";
+  if (share > 0 && share < 0.0005) return "<" + pct(0.1);
+  if (share < 1 && share >= 0.9995) return ">" + pct(99.9);
+  return pct(share * 100);
+}
+
+// ORIGINAL is a log's line as it was emitted (schema.OriginalPath), which the
+// page calls raw. It can be a column or a filter, nothing else.
+export const ORIGINAL = "log.record.original";
+
+// isOriginal reports whether path of source ("" is log) is that field. A
+// span's attribute of the name is an ordinary field.
+export const isOriginal = (source, path) => path === ORIGINAL && source !== "otel";
+
+// pickedPath is the path a typed field name means, among the schema's fields:
+// a field of exactly that path, else ORIGINAL for its label raw, else the
+// text. Spans' fields don't hold ORIGINAL.
+export function pickedPath(text, fields) {
+  const has = (p) => fields.some((f) => f.path === p);
+  return !has(text) && text === "raw" && has(ORIGINAL) ? ORIGINAL : text;
 }

@@ -19,7 +19,7 @@ test("chartFromQ keeps only what the type takes", () => {
 });
 
 test("sqlFromQ carries a chart only when there is one", () => {
-  assert.deepEqual(sqlFromQ({ text: "SELECT 1", chart: { type: "bar", x: "a", y: ["n"] } }), { text: "SELECT 1", title: "", base: "", chart: { type: "bar", x: "a", y: ["n"] } });
+  assert.deepEqual(sqlFromQ({ text: "SELECT 1", chart: { type: "bar", x: "a", y: ["n"] } }), { text: "SELECT 1", chart: { type: "bar", x: "a", y: ["n"] } });
   assert.equal("chart" in sqlFromQ({ text: "SELECT 1", chart: { type: "table" } }), false);
 });
 

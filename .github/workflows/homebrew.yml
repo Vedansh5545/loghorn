@@ -1,0 +1,55 @@
+name: homebrew
+
+# Installs the latest release with Homebrew, from the formula that
+# scripts/homebrew-formula.sh writes for it, in a tap of its own: it needs no
+# token and leaves the real tap alone. As in action.yml, a push leaves macOS out.
+on:
+  workflow_dispatch:
+  push:
+    # Not tags, which skip the path filters: release.yml tests those.
+    branches: ["**"]
+    paths: &formula
+      - "scripts/homebrew-formula.sh"
+      - ".github/workflows/homebrew.yml"
+  pull_request:
+    paths: *formula
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ github.event_name == 'push' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04","macos-latest","macos-26-intel"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v7
+      # For "go version -m": the macOS images have no go on the PATH.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: install and test the formula
+        shell: bash
+        run: |
+          # On the Linux images Homebrew is installed but not on the PATH.
+          if ! command -v brew >/dev/null; then
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          fi
+          tag=$(gh release view --json tagName --jq .tagName)
+          gh release download "$tag" --pattern checksums.txt --dir pkg
+          brew tap-new --no-git loghorn/check
+          tap=$(brew --repository loghorn/check)
+          mkdir -p "$tap/Formula"
+          bash scripts/homebrew-formula.sh "$tag" pkg/checksums.txt | tee "$tap/Formula/loghorn.rb"
+          brew install loghorn/check/loghorn
+          brew audit --strict loghorn/check/loghorn
+          brew test loghorn/check/loghorn
+          go version -m "$(brew --prefix)/bin/loghorn" | grep -F "$tag"

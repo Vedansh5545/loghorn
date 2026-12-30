@@ -41,7 +41,7 @@ func present(fields ...string) query.Filter {
 }
 
 func severe() query.Filter {
-	return query.Filter{Field: "severity", Op: "in", Values: entry.SevereNames()}
+	return query.Filter{Field: "severity", Op: "=", Values: entry.SevereNames()}
 }
 
 // httpFilters are the HTTP built-ins' filters after span.kind: an HTTP

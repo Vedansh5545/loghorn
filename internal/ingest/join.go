@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/adapter"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 // DefaultJoinQuiet is how long a live joiner waits with no new input
@@ -47,11 +48,12 @@ const (
 	pythonEnded           // after the exception line; blanks held in tail
 	pythonChain           // after a chaining sentence, before the next Traceback
 	inGo                  // Go panic; blanks held in tail
+	inNative              // C++ stack printed by glog
 )
 
 // Joiner joins the lines of a plain-text stack trace (Python, Java/JVM,
-// Node, Go) into one record. Other records pass through one by one, in
-// order. See docs/superpowers/specs/2026-12-03-multiline-join-design.md.
+// Node, Go, glog's fatal and C++ stacks) into one record. Other records pass
+// through one by one, in order. See docs/superpowers/specs/2026-12-03-multiline-join-design.md.
 type Joiner struct {
 	mu     sync.Mutex
 	emit   func(rec []byte)
@@ -62,10 +64,11 @@ type Joiner struct {
 	closed bool
 
 	state      joinState
-	held       [][]byte // idle: up to two unflushed lines
-	trace      [][]byte // the trace being built
-	traceBytes int      // len of trace joined with "\n"
-	tail       [][]byte // blank lines held tentatively after a trace
+	held       [][]byte              // idle: up to two unflushed lines
+	trace      [][]byte              // the trace being built
+	traceBytes int                   // len of trace joined with "\n"
+	crash      textformat.NativeLine // inNative: the last NativeAbort or NativeSignal of trace
+	tail       [][]byte              // blank lines held tentatively after a trace
 }
 
 // NewJoiner returns a joiner that passes records to emit. quiet > 0
@@ -143,10 +146,15 @@ func (j *Joiner) pending() bool {
 }
 
 // joinKey is the text the rules match: rec after an Actions prefix, with a
-// trailing '\r' removed.
+// trailing '\r' removed. A Spring Boot line's own time is no prefix: without
+// it, a padded level would look like an indent.
 func joinKey(rec []byte) []byte {
-	k, _, _ := adapter.StripActionsPrefix(rec)
-	return bytes.TrimSuffix(k, []byte("\r"))
+	rec = bytes.TrimSuffix(rec, []byte("\r"))
+	k, _, cut := adapter.StripActionsPrefix(rec)
+	if cut && textformat.SpringBoot(rec) {
+		return rec
+	}
+	return k
 }
 
 func indented(k []byte) bool { return len(k) > 0 && (k[0] == ' ' || k[0] == '\t') }
@@ -221,6 +229,20 @@ func (j *Joiner) line(rec, k []byte) {
 			j.extend(j.takeTail(rec)...)
 			return
 		}
+	case inNative:
+		switch n := textformat.Native(k); n {
+		case textformat.NativeFrame, textformat.NativePC:
+			j.extend(rec)
+			return
+		case textformat.NativeAbort, textformat.NativeSignal:
+			// One signal's stack too: a failed check aborts once it has
+			// printed its own. A second signal is another crash.
+			if n > j.crash {
+				j.crash = n
+				j.extend(rec)
+				return
+			}
+		}
 	}
 	if j.state != idle {
 		// Not a continuation: end the trace, then replay the held
@@ -237,10 +259,21 @@ func (j *Joiner) line(rec, k []byte) {
 
 // idleLine handles a line when no trace is being built.
 func (j *Joiner) idleLine(rec, k []byte) {
-	switch {
+	switch native := textformat.Native(k); {
+	case native == textformat.NativeCheck:
+		j.startCheck(rec)
+	case native == textformat.NativeAbort, native == textformat.NativeSignal:
+		// A signal comes at any time: the line before it says nothing of it.
+		j.flushHeld()
+		j.crash = native
+		j.startTrace(inNative, rec)
+	case native == textformat.NativeFrame:
+		j.startTrace(inNative, rec)
 	case bytes.Equal(k, pyTraceback):
 		j.startTrace(inPython, rec)
 	case isGoStart(k):
+		j.startTrace(inGo, rec)
+	case reGoroutine.Match(k) && j.afterGlogFatal():
 		j.startTrace(inGo, rec)
 	case reFrame.Match(k):
 		var header []byte
@@ -261,6 +294,40 @@ func (j *Joiner) idleLine(rec, k []byte) {
 			j.held = j.held[1:]
 		}
 	}
+}
+
+// afterGlogFatal reports whether the newest held line is a glog fatal line,
+// whose stacks come with no "panic:" line before them.
+func (j *Joiner) afterGlogFatal() bool {
+	return j.fatalAt(len(j.held) - 1)
+}
+
+func (j *Joiner) fatalAt(i int) bool {
+	return i >= 0 && textformat.GlogFatal(joinKey(j.held[i]))
+}
+
+// startCheck begins the stack of a failed check. Its fatal line is the newest
+// held one, or the one before: the message may have a second line, or another
+// thread may have logged in between, whose line goes out first, on its own.
+func (j *Joiner) startCheck(rec []byte) {
+	n := len(j.held)
+	if n > 0 && !j.fatalAt(n-1) {
+		_, other := textformat.Parse(joinKey(j.held[n-1]))
+		switch {
+		case n == 2 && j.fatalAt(0) && !other:
+			lead := j.held
+			j.held = nil
+			j.state = inNative
+			j.extend(lead[0], lead[1], rec)
+			return
+		case n == 2 && j.fatalAt(0):
+			j.emit(j.held[1])
+			j.held = j.held[:1]
+		case other:
+			j.flushHeld()
+		}
+	}
+	j.startTrace(inNative, rec)
 }
 
 // startTrace begins a trace of state s from recs (the header, and for
@@ -329,6 +396,7 @@ func (j *Joiner) flushTrace() {
 	}
 	j.trace = nil
 	j.traceBytes = 0
+	j.crash = textformat.NotNative
 	j.state = idle
 }
 

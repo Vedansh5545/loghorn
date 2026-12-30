@@ -10,6 +10,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/textformat"
 )
 
 var bg = context.Background()
@@ -76,6 +77,13 @@ func relation(source, app string, tests bool, cols []schema.Field, cond string, 
 			ptrs = append(ptrs, lit(jsonPointer(f.Path)))
 			mids[i] = "js[" + itoa(len(ptrs)) + "] AS " + j
 		}
+		// A log's line as emitted is read from the line itself, whatever
+		// type the schema gives it; it is never bad.
+		if schema.IsOriginal(source, f.Path) {
+			mids[i] = schema.OriginalSQL("_text", "attributes") + " AS " + c
+			out[i] = c + " AS v" + n + ", false AS x" + n
+			continue
+		}
 		col, form := readOf(source, f)
 		if form != readJSON {
 			inner = append(inner, ident(col)+" AS "+c)
@@ -110,7 +118,7 @@ func relation(source, app string, tests bool, cols []schema.Field, cond string, 
 	if len(ptrs) > 0 {
 		inner = append(inner, "json_extract(attributes, ["+strings.Join(ptrs, ", ")+"]) AS js")
 	}
-	in := "SELECT " + text + ", " + strings.Join(inner, ", ") + " FROM " + from + where
+	in := "SELECT " + strings.Join(append([]string{text}, inner...), ", ") + " FROM " + from + where
 	mid := "SELECT " + base + ", " + strings.Join(mids, ", ") + " FROM (" + in + ")"
 	return "SELECT " + base + ", " + strings.Join(out, ", ") + " FROM (" + mid + ")"
 }
@@ -162,7 +170,8 @@ var durationField = schema.Field{Path: "duration_ms", Type: schema.TFloat}
 //
 // A log's trace and span IDs are normalized from other fields (trace,
 // spanId), a span's message column holds its name, and a log's duration_ms
-// column is empty: those are read from JSON.
+// column is empty: those are read from JSON. (The SQL table model reads a
+// log's IDs from their columns all the same: isLogID.)
 func storedRead(source string, f schema.Field) (string, int) {
 	t := norm(f.Type)
 	text := t == schema.TString || t == schema.TJSON
@@ -338,12 +347,18 @@ func (e *Engine) scanRecords(rows *sql.Rows) ([]record.Record, error) {
 
 // Rebuild is the record a stored row stands for: its line normalized again,
 // with the row's id, time and app key, and its stored run id (runIDSQL; ""
-// for none) when the line doesn't give one. A zero t means no time. A line
+// for none) when the line doesn't give one. A zero t means no time. Unless
+// inherited, t is also what a time the line prints only in part, or without
+// a zone, resolves to, so that the record equals the one first stored. A line
 // that no longer normalizes, or normalizes as another source (the input
 // config changed, or a record made by hand), keeps the row's source with no
 // fields but the run id.
 func (e *Engine) Rebuild(id int64, t time.Time, inherited bool, app, source, raw, runID string) record.Record {
-	r, ok := e.rebuild(source, []byte(raw))
+	var ref textformat.Reference
+	if !inherited && !t.IsZero() {
+		ref = textformat.Reference{Time: t, Exact: true}
+	}
+	r, ok := e.rebuild(source, []byte(raw), ref)
 	if !ok || r.SourceOrLog() != source {
 		r = record.Record{Source: source, Fields: map[string]any{}, Raw: []byte(raw)}
 	}

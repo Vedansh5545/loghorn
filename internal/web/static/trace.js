@@ -5,6 +5,7 @@
 // import app.js.
 
 import { copyButton, copyTableBar } from "./copy.js";
+import { defaultQuery, formatPageURL, parsePageURL } from "./pageurl.js";
 import { makeSplit } from "./split.js";
 import { sectionScales, splitSections } from "./viewstate.js";
 
@@ -43,7 +44,7 @@ let selfOf = null; // the entry the self-time table shows
 let appColor = new Map(); // app -> colour index, set by renderTrace
 let kidsOf = new Map(); // node id -> child nodes, in order
 // want is the {span, focus} a load still waiting for its answer will apply,
-// else null; until then the URL keeps them (traceURLParams).
+// else null; until then the URL keeps them (traceParts).
 let want = null;
 let lastValues = { ids: [], op: "=" }; // the values of the newest showTraces, for Reload
 
@@ -93,43 +94,35 @@ function selectedNode() {
   return tv.selected ? byId.get(tv.selected) || null : null;
 }
 
-// traceURLParams is the URL suffix of the view: "&span=<id>" when a span is
-// selected, "&focus=<id>" when the view is focused on one; "" with no trace
-// shown. While a load is pending it keeps the parameters that load applies.
-export function traceURLParams() {
-  let span = "";
-  let focus = "";
-  if (want) {
-    span = want.span || "";
-    focus = want.focus || "";
-  } else if (isOpen()) {
-    const n = selectedNode();
-    if (n && n.kind === "span") span = n.id;
-    focus = tv.focus;
-  }
-  let s = "";
-  if (span) s += "&span=" + encodeURIComponent(span);
-  if (focus) s += "&focus=" + encodeURIComponent(focus);
-  return s;
+// traceParts is the view's part of a page (formatPageURL's): span, the
+// selected span's ID, and focus, the ID of the one the view is focused on; ""
+// for none, and with no trace shown. While a load is pending it is what that
+// load applies.
+export function traceParts() {
+  if (want) return { span: want.span || "", focus: want.focus || "" };
+  if (!isOpen()) return { span: "", focus: "" };
+  const n = selectedNode();
+  return { span: n && n.kind === "span" ? n.id : "", focus: tv.focus };
 }
 
 // writeURL pushes (push) or replaces the history entry with the page's URL
-// (app.js pageURL, which takes traceURLParams). A pushed entry is a focus on
-// a span: unfocus goes Back over it.
+// (app.js pageURL, which takes traceParts; saveURL). A pushed entry is a focus
+// on a span: unfocus goes Back over it.
 function writeURL(push) {
-  const url = d.pageURL();
-  if (push) history.pushState({ traceFocus: true }, "", url);
-  else history.replaceState(history.state, "", url);
+  if (push) history.pushState({ traceFocus: true }, "", d.pageURL());
+  else d.saveURL();
 }
 
-function urlParams() {
-  const p = new URLSearchParams(location.search);
-  return { span: p.get("span") || "", focus: p.get("focus") || "" };
+// urlSpanFocus is the page URL's span and focus, for a Trace load.
+export function urlSpanFocus() {
+  const read = parsePageURL(location.pathname, location.search);
+  const { span = "", focus = "" } = read ? read.page : {};
+  return { span, focus };
 }
 
 export function initTrace(deps) {
   d = deps;
-  const p = urlParams();
+  const p = urlSpanFocus();
   if (p.span || p.focus) want = p; // the page URL's, until its load applies them
   $("trace-reload").addEventListener("click", reloadTrace);
   $("trace-focus").addEventListener("click", () => {
@@ -305,7 +298,7 @@ export function hideTraces() {
 // without a fetch (Back and Forward between the whole trace and a focus on
 // one of its spans). A load still pending takes them instead.
 export function followTraceURL() {
-  const p = urlParams();
+  const p = urlSpanFocus();
   if (want) {
     want = p;
     return;
@@ -1151,14 +1144,9 @@ function spanLinks(n) {
     p.append(b);
   }
   const app = n.app || "";
-  const q = {
-    app: app || "*",
-    range: { from: "all", to: "now" },
-    filters: [{ field: "trace_id", op: "=", values: [(traceOf.get(n.id) || currentTrace()).data.traceId] }],
-    view: "samples",
-  };
+  const query = { ...defaultQuery("otel"), filters: [{ field: "trace_id", op: "=", values: [(traceOf.get(n.id) || currentTrace()).data.traceId] }] };
   const a = d.el("a", "", app ? "This trace's " + app + " spans in the table" : "This trace's spans in the table");
-  a.href = "?q=" + encodeURIComponent(JSON.stringify(q));
+  a.href = formatPageURL({ tests: d.inTests(), app: app || "*", query, fav: "" });
   a.title = "list every span of this trace" + (app ? " that " + app + " recorded" : "") + ", with the sidebar set to " + (app || "all apps");
   p.append(a);
   return p;

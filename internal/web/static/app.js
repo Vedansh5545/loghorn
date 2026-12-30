@@ -4,15 +4,22 @@
 import { drawGraph } from "./graph.js";
 import { renderHeatmap, cellTime, bandLabel } from "./heatmap.js";
 import { makeSplit } from "./split.js";
-import { followTraceURL, hideTraces, initTrace, showTraces, traceURLParams } from "./trace.js";
-import { MAX_IDS, aggToFilters, legacyView, mayRunSQL, normTrace, parseIds, ranSQLState, seedTrace, sqlFromQ } from "./viewstate.js";
+import { carryValues, filterWords, opLabel, takesMany, withPending } from "./filterrow.js";
+import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanFocus } from "./trace.js";
+import { MAX_IDS, badPrefix, mayRunSQL, normTrace, parseIds, ranSQLState, seedTrace, sqlFromQ } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
-import { DEFAULT_FAV, exactRange, fillOn, isModified, normalizeFav, pinAt, removeColumn, linkWithRange, stableAdaptive, stateKey, storedState, timeSet, unhide } from "./columns.js";
 import { makeTabUse } from "./tabuse.js";
+import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, isOriginal, ORIGINAL, pickedPath, liveFrom, liveStart, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
+import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
+import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, olderRequest, orderChoices, shownRequest as shownRowsRequest } from "./reading.js";
+import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
 import { hideSQL, initSQLView, showSQL } from "./sqlview.js";
-import { dropLegacyFocus, testsFromParams } from "./envs.js";
-import { adoptDefault, adoptEnv, emptyText, focus, focusFromParams, focusJSON, focusParams, fullTitle, hasFocus, hideBranchBanner, initFocus, currentWorktree, loadEnvs, loadWorktrees, needsDefault, renderEnvs, renderWorktrees, setFocusFromURL, shortLocal, useFocusFor } from "./focus.js";
+import { hideLive, initLive, keepLive, layoutLive, liveEvents, liveValues, reformatLive, searchLive, setLiveColumns, showLive, stepLive } from "./live.js";
+import { KEYS, lastPlace, memory } from "./lastused.js";
+import { isBranchPath } from "./branches.js";
+import { placeUnder } from "./branchrow.js";
+import { adoptDefault, adoptEnv, applyBranchPick, appliedBranch, branchCarried, branchSettled, clearBranch, currentBranch, emptyText, focus, focusFromPage, focusJSON, focusKey, focusParts, fullTitle, hasFocus, initFocus, loadBranches, loadEnvs, pickBranch, rememberEnv, renderBranches, renderEnvs, setFocusFromURL, shortLocal, shownBranch, syncBranchRow, useFocusFor } from "./focus.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,6 +34,7 @@ export const state = {
   search: "",
   columns: [],
   hide: [], // paths the interval never adds (a removed column)
+  liveColumns: null, // the Live view's columns, its own list; null until it is first entered
   sort: { field: "", desc: true },
   limit: 0,
   view: "samples",
@@ -37,28 +45,24 @@ export const state = {
   chart: "line",
   top: 10,
   bucket: "auto",
-  // trace is the Trace view's fixed row, { ids, op }: in q only while the
-  // view is trace (stateQ), kept in memory across other views.
+  // trace is the Trace view's fixed row, { ids, op }: in the URL only while
+  // the view is trace, kept in memory across other views.
   trace: { ids: [], op: "=" },
-  // sql is the SQL view's query, { text, title, base, chart }, or null: like trace,
-  // in q only while its view is on show.
+  // sql is the SQL view's query, { text, title, base, chart }, or null: like
+  // trace, in the URL only while its view is on show.
   sql: null,
 };
 
-const VIEWS = ["samples", "table", "graph", "heatmap", "trace", "aggregate", "sql"];
+const VIEWS = ["live", "samples", "table", "graph", "heatmap", "trace", "aggregate", "sql"];
 // ownView: a view in place of the results (no search bar, no favorite).
 const ownView = (v) => v === "trace" || v === "aggregate" || v === "sql";
+const inLive = () => state.view === "live";
 // fixedFilters: a view of its own values, whose fixed rows (viewRows) stand
 // in Filters for the query's filter rows. Aggregate reads the query's rows.
 const fixedFilters = (v) => v === "trace";
 const SOURCES = ["otel", "log"];
-const CHARTS = ["line", "stacked"];
 const DEFAULT_TOP = 10;
 const TOPS = [5, 10, 20, 50, 100, 500, 1000];
-// DEFAULT_LIMIT and MAX_LIMIT match the server's samples row limits; a limit
-// of 0 in state means the default.
-const DEFAULT_LIMIT = 100;
-const MAX_LIMIT = 10000;
 const MAX_GRAPH_TOP = 50; // the server draws at most this many series
 
 // stackable: only metrics that add up across groups can be stacked; a stack
@@ -74,13 +78,14 @@ let apps = []; // [{key, count}] of every app in the interval
 let openFav = null;
 let hiddenOpen = false; // the favorites list's Hidden is expanded
 
-const ALL_APPS = "*";
-const APP_KEY = "loghorn.app"; // localStorage: the last app chosen
-const OLD_APP_KEY = "loghorn.service"; // read once as a fallback (one release)
 const SIDEBAR_KEY = "loghorn.sidebar"; // localStorage: "closed" when the controls are hidden
+// lastResult is the last Samples result. It stays set while Table or Graph is
+// on show: check shownView before taking it for what is on screen.
 let lastResult = null;
 let lastResultKey = ""; // the resultKey() lastResult belongs to
-let urlFocus = null; // the page URL's focus, until the first app takes it (see syncFocusApp)
+let urlFocus = null; // the page URL's focus, until the app takes it (see syncFocusApp)
+let urlApp = ""; // the app of the last place, when the URL asks for it, until chooseApp takes it
+let urlFav = null; // the page URL's favorite, until the app is known (see syncFocusApp)
 let schemaData = null; // {schema, ops} of the mode and app
 
 // el builds an element; text, when given, is set with textContent.
@@ -97,13 +102,15 @@ function showError(msg) {
   b.hidden = false;
 }
 
-// notice is a message that the first result must not clear (a view that is no
-// longer on offer, say): clearError shows it instead, until the first load ends.
-let notice = "";
+// urlNotice is the message on the parts of the page URL that couldn't be read,
+// or on a view that is no longer on offer,
+// {text, ran}: it stays up through its first run (ran), whose queries clear
+// the banner as they succeed. The next run drops it (runQuery).
+let urlNotice = null;
 
 function clearError() {
-  if (notice) {
-    showError(notice);
+  if (urlNotice) {
+    showError(urlNotice.text);
     return;
   }
   $("error").hidden = true;
@@ -171,63 +178,6 @@ async function apiCall(method, path, body, signal) {
 }
 
 // ---- visualizers ----
-
-const pad = (n, w = 2) => String(n).padStart(w, "0");
-
-function sameLocalDate(a, b) {
-  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-}
-
-function localTime(d) {
-  const t = pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + "." + pad(d.getMilliseconds(), 3);
-  if (sameLocalDate(d, new Date())) return t;
-  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + t;
-}
-
-function toDate(v) {
-  if (v instanceof Date) return v;
-  if (typeof v === "number") return new Date(v);
-  if (typeof v === "string") return new Date(v);
-  return null;
-}
-
-const DURATION_SCALE = { s: 1, ms: 1e3, us: 1e6, ns: 1e9 };
-
-// formatDuration takes seconds. With a display unit (s|ms|us|ns) it prints in
-// that unit; otherwise it picks ms below one second and s above.
-export function formatDuration(sec, unit) {
-  const scale = DURATION_SCALE[unit];
-  if (scale) {
-    const n = Math.round(sec * scale * 100) / 100; // at most two decimals
-    return n.toLocaleString() + " " + unit;
-  }
-  const ms = Math.round(sec * 10000) / 10; // ms, at most one decimal
-  if (Math.abs(ms) < 1000) return ms + " ms";
-  return sec.toFixed(2) + " s";
-}
-
-// groupDigits groups an integer string exactly, without going through Number.
-function groupDigits(s) {
-  const m = /^(-?)(\d+)$/.exec(s);
-  if (!m) return s;
-  return m[1] + m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-}
-
-const SEV_NAMES = {
-  DEFAULT: "debug", DEBUG: "debug", TRACE: "debug",
-  INFO: "info",
-  NOTICE: "notice",
-  WARN: "warning", WARNING: "warning",
-  ERROR: "error", CRITICAL: "error", ALERT: "error", EMERGENCY: "error", FATAL: "error",
-};
-
-function severityClass(v) {
-  if (typeof v === "number") {
-    if (v <= 60) return v >= 50 ? "error" : v >= 40 ? "warning" : v >= 30 ? "info" : "debug"; // pino levels
-    return v >= 500 ? "error" : v >= 400 ? "warning" : v >= 300 ? "notice" : v >= 200 ? "info" : "debug"; // LogEntry
-  }
-  return SEV_NAMES[String(v).toUpperCase()] || "debug";
-}
 
 // URL_RE finds http(s) URLs; it stops at whitespace and at characters that
 // cannot belong to a URL in prose or markup.
@@ -320,39 +270,31 @@ function truncated(s, n) {
   return linkify(s, n);
 }
 
-function asText(v) {
-  if (v === null || v === undefined) return "";
-  if (typeof v === "string") return v;
-  return JSON.stringify(v);
-}
-
 // visualize renders one result cell ({v, bad}) of a column ({path, type,
 // visualizer, ...}) as a DOM node.
 export function visualize(cell, column) {
   const v = cell ? cell.v : undefined;
   if (cell && cell.bad) {
-    const e = el("span", "bad", asText(v));
+    const e = el("span", "bad", cellString(v, column, true));
     e.title = "doesn't match type " + column.type;
     return e;
   }
   if (v === null || v === undefined) return el("span");
   const wrap = !!(fieldByPath(column.path) || {}).wrap;
   const clip = (n) => (wrap ? WRAP_MAX : n);
+  const text = cellString(v, column);
   switch (column.visualizer) {
     case "local-time": {
       const d = toDate(v);
-      if (!d || isNaN(d.getTime())) return el("span", "", asText(v));
-      const e = el("span", "", localTime(d));
-      e.title = d.toISOString();
+      const e = el("span", "", text);
+      if (d && !isNaN(d.getTime())) e.title = d.toISOString();
       return e;
     }
     case "duration":
-      if (typeof v === "number") return el("span", "", formatDuration(v, column.unit));
-      return el("span", "", asText(v));
     case "plain":
-      return el("span", "", String(v));
+    case "number":
+      return el("span", "", text);
     case "link": {
-      const text = asText(v);
       const href = /^https?:\/\//.test(text) ? safeURL(text) : "";
       if (!href) return truncated(text, clip(120));
       const n = clip(120);
@@ -363,24 +305,21 @@ export function visualize(cell, column) {
       }
       return a;
     }
-    case "number":
-      if (typeof v === "number") return el("span", "", v.toLocaleString());
-      return el("span", "", groupDigits(String(v)));
     case "severity":
-      return el("span", "sev sev-" + severityClass(v), asText(v));
+      return el("span", "sev sev-" + severityClass(v), text);
     case "json":
       // The server sends JSON cells as text; never re-parse it, because
       // JSON.parse rounds integers above 2^53.
-      return truncated(asText(v), clip(80));
+      return truncated(text, clip(80));
     case "multiline":
-      if (!wrap) return firstLine(asText(v));
-      return truncated(asText(v), WRAP_MAX);
+      if (!wrap) return firstLine(text);
+      return truncated(text, WRAP_MAX);
     case "sql":
-      if (cell && Array.isArray(cell.sql)) return sqlSpan(cell.sql, asText(v), clip(120));
+      if (cell && Array.isArray(cell.sql)) return sqlSpan(cell.sql, text, clip(120));
     // falls through: a value the server did not colour shows as raw
     case "raw":
     default:
-      return truncated(asText(v), clip(120));
+      return truncated(text, clip(120));
   }
 }
 
@@ -407,12 +346,12 @@ function firstLine(text) {
 // resultKey identifies what a result and a schema belong to: the app, the
 // mode and the focus.
 function resultKey() {
-  return state.app + "|" + state.source + focusParams();
+  return state.app + "|" + state.source + "|" + focusKey();
 }
 
 // appParam is the &app= query parameter of the selected app.
 function appParam() {
-  return "&app=" + encodeURIComponent(state.app);
+  return "&app=" + encodeURIComponent(askedApp(state.app));
 }
 
 // withApp appends the selected app to an endpoint path.
@@ -425,23 +364,17 @@ function schemaURL(source) {
   return "/api/schema?source=" + encodeURIComponent(source) + appParam();
 }
 
-// favParam is the &fav= URL parameter of the open favorite: global:<id>,
-// app:<id> for the selected app, or under All app:<app>:<id>.
-function favParam() {
-  const v = favValue();
-  return v ? "&fav=" + encodeURIComponent(v) : "";
-}
-
-// favValue is favParam's value, "" when no favorite is open.
+// favValue is the URL's fav of the open favorite: global:<id>, app:<id> for
+// the selected app, or under All app:<app>:<id>; "" when none is open.
 function favValue() {
   if (!openFav) return "";
-  if (openFav.scope === "app" && state.app === ALL_APPS) return "app:" + openFav.app + ":" + openFav.id;
+  if (openFav.scope === "app" && askedApp(state.app) === ALL_APPS) return "app:" + openFav.app + ":" + openFav.id;
   return openFav.scope + ":" + openFav.id;
 }
 
-// withView stamps ref (a parsed fav=) with the view on show, the view a
-// favorite naming none opened in (see openFav; Trace, Aggregate and SQL, views
-// of their own values, read as Samples); null stays null.
+// withView stamps ref (parseFav's) with the view on show, the view a
+// favorite naming none opened in (see openFav; Trace, Aggregate and SQL,
+// views of their own values, read as Samples); null stays null.
 function withView(ref) {
   return ref ? Object.assign(ref, { view: ownView(state.view) ? "samples" : state.view }) : null;
 }
@@ -458,11 +391,12 @@ function parseFav(v) {
   const id = v.slice(j + 1);
   if (!id || (scope !== "app" && scope !== "global")) return null;
   if (scope === "global") return i === j ? { scope, app: "", id } : null;
-  if (i === j && state.app === ALL_APPS) return null; // under All an app ref names its app
+  if (i === j && askedApp(state.app) === ALL_APPS) return null; // under All an app ref names its app
   return { scope, app: i === j ? state.app : v.slice(i + 1, j), id };
 }
 
-// stateQ is the q URL parameter of the state, as saveURL writes it.
+// stateQ is the state as rememberState keeps it, for applyQuery to read back;
+// it is never part of a URL.
 function stateQ() {
   // Columns are written as they are: empty means "inferred over the
   // interval".
@@ -476,17 +410,59 @@ function stateQ() {
   return JSON.stringify(full);
 }
 
-// pageURL is the page URL of the state: q, the focus, the open favorite and
-// the Trace view's span and focus.
-function pageURL() {
-  return "?q=" + encodeURIComponent(stateQ()) + focusParams() + favParam() + traceURLParams();
+// currentPage is the page the state shows, for formatPageURL.
+function currentPage() {
+  return { app: state.app, query: pageQuery(state), fav: favValue(), ...focusParts(), ...traceParts() };
 }
 
+// pageURL is the page URL of the state.
+function pageURL() {
+  return formatPageURL(currentPage());
+}
+
+// saveURL writes the state into the URL and remembers it. The URL waits while
+// no app is chosen, while openDefault is replacing the state, and while a
+// branch carried to another place isn't known to exist there: the run that
+// waits for that (runResultsIn) writes it then. Any new reason to skip the
+// write needs a write where that reason ends without its effect too
+// (superseded, failed), or the URL stays on the page left.
 function saveURL() {
-  const q = pageURL();
-  // history.state marks an entry the Trace view pushed (a focus); keep it.
-  if (location.search !== q) history.replaceState(history.state, "", q);
+  dropSaveSoon();
+  if (state.app && !replacing() && !branchCarried()) {
+    const url = pageURL();
+    // history.state marks an entry the Trace view pushed (a focus); keep it.
+    if (location.pathname + location.search !== url) history.replaceState(history.state, "", url);
+  }
   rememberState();
+}
+
+// saveSoon is saveURL for typing in Live's search, which runs at every key: a
+// browser refuses a page that changes its URL too often. Whatever moves to
+// another entry must save first (pushEntry) or drop it (dropRuns).
+let saveTimer = 0;
+
+function saveSoon() {
+  dropSaveSoon();
+  saveTimer = setTimeout(() => {
+    saveURL();
+    syncFavHead();
+  }, 400);
+}
+
+function dropSaveSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+}
+
+// savePending makes a save still waiting now, for the entry about to be left.
+function savePending() {
+  if (saveTimer) saveURL();
+}
+
+// pushEntry adds a history entry; the next saveURL writes the new URL into it.
+function pushEntry() {
+  savePending();
+  history.pushState(null, "", location.href);
 }
 
 // ---- remembered state ----
@@ -496,25 +472,25 @@ function saveURL() {
 // stays).
 let restoredFav = null;
 
-// rememberState writes the state under stateKey(app, source, mode), so that
-// the next load, or a switch of app, source or mode (App / Tests), can
-// restore it (restoreState). Nothing is written before the app is chosen,
-// or while openDefault is replacing the state.
+// rememberState keeps, for this tab and this browser (lastused.js), the place
+// (app, mode, source), its environment and its query, so that the next load,
+// or a switch of app, source or mode (App / Tests), can return to them.
+// Nothing is written before the app is chosen and has taken the URL's focus
+// (its mode), or while openDefault is replacing the state.
 function rememberState() {
-  if (!state.app || (pendingDefault !== 0 && pendingDefault === defaultSeq)) return;
-  try {
-    localStorage.setItem(stateKey(state.app, state.source, focus.tests), JSON.stringify({ q: stateQ(), fav: favValue() }));
-  } catch {
-    // remembered state is a per-browser convenience only
-  }
+  if (!state.app || urlFocus || replacing()) return;
+  const { app, source } = state;
+  memory.set(KEYS.place, JSON.stringify({ app, tests: focus.tests, source }));
+  rememberEnv(app);
+  memory.set(KEYS.state(app, source, focus.tests), JSON.stringify({ q: stateQ(), fav: favValue() }));
 }
 
 // readState reads the remembered state of app and source in the page's mode:
 // {q, fav}, or null when there is none or it is unreadable (no banner: the default
 // opens instead).
-function readState(app, source) {
+function readState(app, source, tests = focus.tests) {
   try {
-    const e = JSON.parse(storedState((k) => localStorage.getItem(k), app, source, focus.tests) || "null");
+    const e = JSON.parse(memory.get(KEYS.state(app, source, tests)) || "null");
     const q = e && (typeof e.q === "string" ? JSON.parse(e.q) : e.q);
     if (!q || typeof q !== "object" || Array.isArray(q)) return null;
     return { q, fav: typeof e.fav === "string" ? e.fav : "" };
@@ -522,6 +498,9 @@ function readState(app, source) {
     return null;
   }
 }
+
+// restoring counts the restoreState calls whose query has yet to run.
+let restoring = 0;
 
 // restoreState applies the state remembered for app (the selected one) and
 // source through switchMode, so a newer selection drops its loads. It
@@ -531,7 +510,8 @@ async function restoreState(app, source) {
   if (!app) return false;
   const e = readState(app, source);
   if (!e) return false;
-  const loaded = switchMode(source, Object.assign({}, e.q, { source }));
+  restoring++;
+  const loaded = switchMode(source, Object.assign({}, e.q, { source })).finally(() => restoring--);
   openFav = withView(parseFav(e.fav));
   restoredFav = openFav;
   renderFavList();
@@ -541,50 +521,43 @@ async function restoreState(app, source) {
   return true;
 }
 
-// liveFrom maps a retired From to what it now reads as: this-run (gone with
-// the run macros) is all, so an old link or favorite still opens.
-function liveFrom(from) {
-  return from === "this-run" ? "all" : from;
+// columnsOf is the place (placeKey) state's lists of columns belong to.
+let columnsOf = "";
+
+const placeKey = (app, source) => [app, source, urlFocus ? urlFocus.tests : focus.tests].join("|");
+
+// keptColumns is what app and source have for the list a query leaves out
+// (splitColumns): the state's when it is of that place, else the remembered
+// one, so that opening a Live URL doesn't clear the other views' columns.
+function keptColumns(app, source) {
+  if (columnsOf === placeKey(app, source)) return state;
+  const e = app ? readState(app, source, urlFocus ? urlFocus.tests : focus.tests) : null;
+  return e && e.q;
 }
 
-// OLD_RUNS is the source of an older page's Runs view (gone); fromRuns is
-// what such a q opens: Spans over its app and range, without its runs-only
-// columns, filters and settings.
-const OLD_RUNS = "runs";
-const fromRuns = (q) => ({ app: q.app, service: q.service, range: q.range });
-
-// applyQuery replaces state with q (from the URL or a favorite), filling in
-// defaults for anything missing.
-function applyQuery(q) {
+// applyQuery replaces state with q (from the URL, a favorite or stateQ),
+// filling in defaults for anything missing. app is the one q is for when q
+// doesn't name it.
+function applyQuery(q, app = "") {
   if (!q || typeof q !== "object") return;
-  if (q.source === OLD_RUNS) q = fromRuns(q);
-  const { trace, sql } = state;
-  Object.assign(state, q);
+  onShow = null;
   // A q without trace (any other view's) keeps the Trace view's row in
   // memory.
-  state.trace = q.trace === undefined ? trace : normTrace(q.trace);
-  state.sql = sqlFromQ(q.sql) || sql; // likewise
-  delete state.agg; // an older page's Aggregate rows: read into the filters below
-  delete state.stream; // an old link's stream is ignored; the filters say what it held
+  if (q.trace !== undefined) state.trace = normTrace(q.trace);
+  state.sql = sqlFromQ(q.sql) || state.sql; // likewise
   state.source = SOURCES.includes(q.source) ? q.source : "otel";
-  // An old link names the app "service" (read for one release); saveURL
-  // then writes it back as app.
-  state.app = typeof q.app === "string" ? q.app : typeof q.service === "string" ? q.service : "";
-  delete state.service; // deliberate: keep through any service→app rename
+  state.app = typeof q.app === "string" ? q.app : "";
   state.search = typeof q.search === "string" ? q.search : "";
   state.range = Object.assign({ from: DEFAULT_FROM, to: "now" }, q.range || {});
   state.range.from = liveFrom(state.range.from);
   state.sort = Object.assign({ field: "", desc: true }, q.sort || {});
-  state.filters = Array.isArray(q.filters) ? q.filters : [];
-  state.columns = Array.isArray(q.columns) ? q.columns : [];
-  state.hide = Array.isArray(q.hide) ? q.hide : [];
-  if (typeof q.fill !== "boolean") delete state.fill; // unset: on exactly when nothing is pinned
-  state.view = VIEWS.includes(q.view) ? q.view : "samples";
+  state.filters = normFilters(q.filters);
+  state.view = VIEWS.includes(q.view) && !(q.view === "live" && noLive()) ? q.view : "samples";
   if ((state.view === "heatmap" || state.view === "aggregate") && state.source !== "otel") state.view = "samples"; // logs have no durations or root spans
-  // An older page's Aggregate rows (q.agg: name, app, trace IDs) become the
-  // filters, once (saveURL writes no agg); its app is dropped. They were
-  // the view's whole query, so they replace the filters it ignored.
-  if (q.agg !== undefined && state.view === "aggregate") state.filters = aggToFilters(q.agg);
+  const place = placeKey(state.app || app, state.source);
+  Object.assign(state, splitColumns(q, state.view, keptColumns(state.app || app, state.source)));
+  if (state.fill === undefined) delete state.fill; // on exactly when nothing is pinned
+  columnsOf = place;
   state.groupBy = Array.isArray(q.groupBy) ? q.groupBy : [];
   state.aggregates = Array.isArray(q.aggregates) ? q.aggregates : [];
   state.plot = q.plot && typeof q.plot === "object" && q.plot.op ? q.plot : { op: "count" };
@@ -593,30 +566,27 @@ function applyQuery(q) {
   state.chart = CHARTS.includes(q.chart) ? q.chart : "line";
   state.top = Number.isInteger(q.top) && q.top > 0 ? q.top : DEFAULT_TOP;
   state.limit = validLimit(q.limit) ? q.limit : 0;
-  delete state.offset; // a batch offset is never part of a saved query
   applyCarry();
 }
 
-// carry is a view and its rows, { view, values }, kept while the state is
-// replaced (applyCarry): the Trace view's row through a switch of app or
-// mode (App / Tests), since a trace shows both modes and every app, and a
-// legacy trace= or agg= URL's view through the start (for Aggregate, values
-// are the filters its name became).
+// carry is the view kept while the state is replaced by a switch of app or mode
+// (App / Tests), { view, trace }: Trace with its row, since a trace shows both
+// modes and every app, or Live, which goes on with the new place's records
+// (applyCarry); null when nothing is carried.
 let carry = null;
 
 function applyCarry() {
   if (!carry) return;
-  if (carry.view === "aggregate" && state.source !== "otel") return; // Aggregate is Spans only
   state.view = carry.view;
-  if (carry.view === "trace") state.trace = carry.values;
-  else state.filters = carry.values.map((f) => ({ ...f, values: f.values.slice() }));
+  if (carry.trace) state.trace = carry.trace;
 }
 
-// keepingTrace runs fn, a switch of app or mode, keeping the Trace view and
-// its IDs through it when it is on show.
-async function keepingTrace(fn) {
-  if (state.view !== "trace") return fn();
-  const mine = { view: "trace", values: { ...state.trace, ids: state.trace.ids.slice() } };
+// keepingView runs fn, a switch of app or mode, keeping the Trace view and its
+// IDs, or the Live view, through it when it is on show.
+async function keepingView(fn) {
+  const { view, trace } = state;
+  if (view !== "trace" && view !== "live") return fn();
+  const mine = view === "trace" ? { view, trace: { ...trace, ids: trace.ids.slice() } } : { view };
   carry = mine;
   try {
     return await fn();
@@ -625,50 +595,49 @@ async function keepingTrace(fn) {
   }
 }
 
-// urlHadQuery is whether the page loaded with a q: the URL's state wins over
-// the remembered one (see start).
-let urlHadQuery = false;
+// readLocation is the page the address bar names. The parts of it that can't
+// be read are at their defaults, and the error banner names them (urlNotice).
+function readLocation() {
+  const { page, errors } = parsePageURL(location.pathname, location.search) ||
+    { page: { last: true }, errors: ["can't read the path of the URL"] };
+  urlNotice = errors.length ? { text: errors.join("; "), ran: false } : null;
+  if (urlNotice) showError(urlNotice.text);
+  return page;
+}
 
-// loadURL reads the query (q), the open favorite and the focus from the
-// page URL. A top-level app= (the URL ui and locate open, which has no q)
-// names the app when q names none. An older page's focus keys (run, at,
-// tests, host, commit, service beside app, env dev/app or dev/test) are
-// dropped from the URL (dropLegacyFocus); tests=only and env=dev/test
-// become mode=tests.
+// opensLast: a page that asks for the last query (/, or /app or /tests with
+// nothing else). Any other is complete: what it leaves out is at its default.
+const opensLast = (page) => page.last || (!page.app && page.bare);
+
+// pageFav is the favorite a complete page names, the default built-in when it
+// names none; null for none open. The page's app and view must be in the
+// state already.
+function pageFav(page) {
+  return withView(parseFav(page.fav ?? "global:" + DEFAULT_FAV[page.query.source]));
+}
+
+// enterLast puts the page at the last place, for a page that opensLast: its
+// source, its mode unless the URL gives one, and its app, which chooseApp
+// takes. The query is a placeholder until start restores the remembered one.
+function enterLast(page) {
+  const place = lastPlace(memory);
+  urlApp = place.app;
+  urlFocus = { tests: page.last ? place.tests : page.tests, constraints: {} };
+  applyQuery(defaultQuery(place.source));
+}
+
+// loadURL reads the page URL into the state, as far as it goes: the focus and
+// the favorite wait for the app (syncFocusApp). It returns the page, for start.
 function loadURL() {
-  const p = new URLSearchParams(location.search);
-  urlFocus = focusFromParams(p);
-  const tests = testsFromParams(p);
-  if (dropLegacyFocus(p)) {
-    if (tests) p.set("mode", "tests");
-    const s = p.toString();
-    history.replaceState(history.state, "", (s ? "?" + s : location.pathname) + location.hash);
+  const page = readLocation();
+  if (opensLast(page)) {
+    enterLast(page);
+  } else {
+    urlFocus = focusFromPage(page);
+    applyQuery({ ...page.query, app: page.app });
+    urlFav = page;
   }
-  const raw = p.get("q");
-  urlHadQuery = !!raw;
-  let q = null;
-  if (raw) {
-    try {
-      q = JSON.parse(raw);
-      applyQuery(q);
-      openFav = withView(parseFav(p.get("fav")));
-    } catch {
-      showError("ignoring an unreadable query in the URL");
-    }
-  }
-  // An older page's trace=/span= or agg=/aggapp= opens the Trace or
-  // Aggregate view, unless q names one of them already: the older page wrote
-  // q.view too ("samples" by default), and this page writes span= only with
-  // q.view "trace", never trace= or agg=. With no q, the state restored or
-  // opened at start keeps it (carry). span and focus stay URL parameters.
-  const legacy = legacyView(p);
-  if (legacy && !(q && typeof q === "object" && ownView(q.view))) {
-    const c = { view: legacy.view, values: legacy.view === "trace" ? legacy.trace : legacy.filters };
-    carry = c;
-    applyCarry();
-    if (raw) carry = null; // the URL's q is the state: nothing replaces it
-  }
-  if (!state.app && p.get("app")) state.app = p.get("app");
+  return page;
 }
 
 // ---- query bar ----
@@ -679,14 +648,6 @@ function localInputValue(iso) {
   if (isNaN(d.getTime())) return "";
   return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "T" +
     pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()) + "." + pad(d.getMilliseconds(), 3);
-}
-
-// AGO matches a relative From such as 24m, 3.7h, 1d or 1d12h, as the
-// server's query.ParseAgo reads it.
-const AGO = /^\s*(?:(?:\d+\.?\d*|\.\d+)(?:ms|s|m|h|d|w))+\s*$/i;
-
-function isAgo(v) {
-  return typeof v === "string" && AGO.test(v) && /[1-9]/.test(v);
 }
 
 function syncRangeControl(which, value, presets) {
@@ -713,28 +674,18 @@ function syncRangeControl(which, value, presets) {
 const FROM_PRESETS = ["15m", "1h", "24h", "all"];
 const TO_PRESETS = ["now"];
 
-// checkoutStart is the chosen worktree and the time of its first record
-// ({name, first}), or null under All worktrees or when it has no time.
-function checkoutStart() {
-  const w = currentWorktree();
-  const first = w && timeSet(w.first);
-  if (!first) return null;
-  const v = w.values || {};
-  return { first, name: v.branch || v.repo || "this worktree" };
-}
-
-// syncCheckout enables From's "since this checkout began" when a worktree
-// is chosen, and names the worktree and time in its title.
-function syncCheckout() {
-  const opt = document.querySelector('#from option[value="checkout"]');
-  if (!opt) return;
-  const t = checkoutStart();
-  opt.disabled = !t;
-  opt.title = t ? t.name + ", first record " + t.first : "choose a worktree first";
+// syncBranchStart enables From's "since this branch began" when the applied
+// branch has a first record, and names the branch and time in its title.
+function syncBranchStart() {
+  const opt = document.querySelector('#from option[value="branch"]');
+  const b = currentBranch();
+  const first = b ? timeSet(b.first) : "";
+  opt.disabled = !first;
+  opt.title = first ? b.value + ", first record " + first : "choose a branch first";
 }
 
 function syncBar() {
-  syncCheckout();
+  syncBranchStart();
   syncMode();
   renderApps();
   renderFavList();
@@ -756,11 +707,12 @@ function rangeChanged(which) {
     agoChanged(which);
     return;
   }
-  if (which === "from" && sel.value === "checkout") {
-    const t = checkoutStart();
-    if (t) {
-      state.range.from = t.first;
-      syncRangeControl("from", t.first, FROM_PRESETS);
+  if (which === "from" && sel.value === "branch") {
+    const b = currentBranch();
+    const first = b ? timeSet(b.first) : "";
+    if (first) {
+      state.range.from = first;
+      syncRangeControl("from", first, FROM_PRESETS);
       markPending(true);
     } else {
       syncRangeControl("from", state.range.from || DEFAULT_FROM, FROM_PRESETS);
@@ -826,15 +778,11 @@ function wireBar() {
     $("fav-filter").value = "";
     renderFavList();
   });
-  $("focus-banner-hide").addEventListener("click", hideBranchBanner);
   $("fav-hidden").addEventListener("click", () => {
     hiddenOpen = !hiddenOpen;
     renderFavList();
   });
   $("from").addEventListener("change", () => rangeChanged("from"));
-  $("from").addEventListener("mousedown", syncCheckout);
-  $("worktree").addEventListener("change", syncCheckout);
-  new MutationObserver(syncCheckout).observe($("worktree"), { childList: true });
   wireCopyLink();
   $("to").addEventListener("change", () => rangeChanged("to"));
   $("from-custom").addEventListener("change", () => customChanged("from"));
@@ -855,12 +803,23 @@ function wireBar() {
     }
     if (e.key !== "Enter") return;
     e.preventDefault();
+    if (inLive()) {
+      stepLive(e.shiftKey ? -1 : 1);
+      return;
+    }
     flashSubmit();
     submitQuery();
   });
-  // Typing (or the box's own clear button) waits for Apply.
-  $("search").addEventListener("input", () => markPending());
+  // Typing (or the box's own clear button) waits for Apply, but in Live, whose
+  // search is the page's own, it searches at once.
+  $("search").addEventListener("input", () => {
+    if (inLive()) liveSearched();
+    else markPending();
+  });
   $("refresh").addEventListener("click", () => refresh());
+  $("live-open").addEventListener("click", () => openView("live"));
+  $("end-refresh").addEventListener("click", () => refresh());
+  $("end-live").addEventListener("click", () => openView("live"));
   $("sb-view").addEventListener("change", () => {
     setView($("sb-view").value);
     $("sb-view").value = state.view; // a refused view (Heatmap outside Spans) leaves it as it was
@@ -869,12 +828,32 @@ function wireBar() {
 
 // ---- view ----
 
-// syncView shows the current view in the View select and only the sidebar
-// sections whose data-views list the current view.
+// noLive: serve shows a finished import, where nothing can arrive.
+const noLive = () => !!session && !!session.temp;
+
+// syncShown shows the part of the page the view on show fills.
 //
 // The Trace, Aggregate and SQL views take the place of the search bar, the
-// results and their header.
+// results and their header; Live that of the results alone.
+function syncShown() {
+  const own = ownView(state.view);
+  const live = inLive();
+  const none = storeEmpty(session); // the empty note shows instead; Live waits for records
+  const opt = $("sb-view").querySelector('option[value="live"]');
+  opt.hidden = opt.disabled = noLive();
+  $("live-open").hidden = live || noLive();
+  $("empty").hidden = !none || live;
+  $("bar").hidden = own;
+  $("live").hidden = !live;
+  $("results").hidden = own || live || none;
+  $("results-head").hidden = own || (none && !live);
+  $("search").placeholder = live ? "search visible columns" : "search the full text of every " + (state.source === "otel" ? "span" : "log") + " in range; Enter to run";
+}
+
+// syncView shows the current view in the View select and only the sidebar
+// sections whose data-views list the current view.
 function syncView() {
+  const place = placeOnShow();
   const spansOnly = state.source !== "otel"; // only spans have durations and root spans
   for (const v of ["heatmap", "aggregate"]) {
     const o = $("sb-view").querySelector('option[value="' + v + '"]');
@@ -884,30 +863,40 @@ function syncView() {
   for (const s of document.querySelectorAll("[data-views]")) {
     s.hidden = !s.dataset.views.split(" ").includes(state.view);
   }
+  syncBranchRow(state.view);
   syncSortRow();
+  drawLimit();
   $("table").hidden = state.view === "graph";
   $("graph").hidden = state.view !== "graph";
   $("heatmap").hidden = state.view !== "heatmap";
   const tr = state.view === "trace";
   const ag = state.view === "aggregate";
   const sq = state.view === "sql";
-  const own = ownView(state.view);
-  const none = !!session && session.count === 0; // loadSession's empty note shows instead
   $("trace").hidden = !tr;
   $("agg").hidden = !ag;
   $("sqlv").hidden = !sq;
-  $("bar").hidden = own;
-  $("results").hidden = own || none;
-  $("results-head").hidden = own || none;
-  $("fav-save").disabled = own; // a view of its own values: no favorite (first version)
+  syncShown();
+  $("fav-save").disabled = tr || ag || sq; // a view of its own values: no favorite (first version)
   if (!tr) hideTraces();
   if (!ag) hideAggregate();
   if (!sq) hideSQL();
+  if (!inLive()) hideLive();
+  syncEvents();
   drawViewFilters();
+  // A narrow window's scroll is the page's, which another view moves.
+  if (place) leftPlace = place;
+  else if (leftPlace && placeOnShow()) {
+    toPlace(leftPlace);
+    leftPlace = null;
+  }
 }
 
 function setView(v) {
   if (!VIEWS.includes(v) || v === state.view) return;
+  if (v === "live") {
+    openView(v);
+    return;
+  }
   if ((v === "heatmap" || v === "aggregate") && state.source !== "otel") return;
   if (state.view === "heatmap") forgetHeatSelection(); // coming back starts afresh
   // The picker opens Trace on the query's trace_id filter when the row is
@@ -918,28 +907,29 @@ function setView(v) {
   runQuery();
 }
 
-// traceOpts is the {span, focus} openView asks the next Trace load for;
-// null: the page URL's.
+// traceOpts is the {span, focus} openView or followURL asks the next Trace load for;
+// null: the page URL's (urlSpanFocus).
 let traceOpts = null;
 
-// openView switches to view ("trace" or "aggregate") with its values (a
+// openView switches to view ("trace", "aggregate" or "live") with its values (a
 // trace ID link, a span ID link with span; a ∑ link's { name }, which
 // replaces the filters with name = <name>): a history step when push (Back
 // returns to the view and query before, filters too), else in place.
 function openView(view, values, { push = true, span = "", focus = "" } = {}) {
-  if (view !== "trace" && view !== "aggregate") return;
+  if (view !== "trace" && view !== "aggregate" && view !== "live") return;
+  if (view === "live" && (inLive() || noLive())) return;
   if (view === "aggregate" && state.source !== "otel") return;
   if (state.view === "heatmap") forgetHeatSelection();
+  if (push) pushEntry(); // before the state changes: it may save the page left
   state.view = view;
   if (view === "trace") {
     state.trace = normTrace(values);
     traceOpts = { span, focus };
-  } else {
+  } else if (view === "aggregate") {
     const name = values && typeof values.name === "string" ? values.name : "";
-    state.filters = aggToFilters({ name });
+    state.filters = name ? [{ field: "name", op: "=", values: [name] }] : [];
     rebuildTriples();
   }
-  if (push) history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
   syncView();
   runQuery();
 }
@@ -950,12 +940,6 @@ function setTraceIds(ids) {
   drawViewFilters();
 }
 
-// urlSpanFocus is the page URL's span and focus, for a Trace load.
-function urlSpanFocus() {
-  const p = new URLSearchParams(location.search);
-  return { span: p.get("span") || "", focus: p.get("focus") || "" };
-}
-
 // ---- view filters ----
 // The Trace view shows a fixed row in Filters in place of the query's filter
 // rows, which stay as they are for the other views (Aggregate uses them). A
@@ -963,6 +947,13 @@ function urlSpanFocus() {
 // the row (viewRows) and turn Apply green; Apply (submitQuery) commits it.
 
 const TRACE_IDS_ERROR = "at most " + MAX_IDS + " trace IDs";
+
+// The trace_id row's operators: "=" (one ID), "in" (a list) and "starts"
+// (a list of prefixes, resolved to IDs before the view loads). A list takes
+// the tag input.
+const ID_OPS = [["=", "="], ["in", "in"], ["starts", "starts with"]];
+const isIdList = (op) => op === "in" || op === "starts";
+const ID_OP_WIDTH = "calc(11ch + 28px)"; // "starts with", the longest label
 
 // viewRows are the fixed rows on show, else null: ids, the trace_id row
 // ({ op, tags, value, row }).
@@ -980,23 +971,23 @@ function drawViewFilters() {
     return;
   }
   const t = state.trace;
-  const r = { op: t.op === "in" ? "in" : "=", tags: t.ids.slice(), value: t.op === "in" ? "" : t.ids[0] || "", row: null };
+  const r = { op: isIdList(t.op) ? t.op : "=", tags: t.ids.slice(), value: isIdList(t.op) ? "" : t.ids[0] || "", row: null };
   viewRows = { ids: r };
   const rows = [];
   const op = el("select", "t-op");
   op.setAttribute("aria-label", "operator");
-  for (const o of ["=", "in"]) {
-    const opt = el("option", "", o);
+  for (const [o, label] of ID_OPS) {
+    const opt = el("option", "", label);
     opt.value = o;
     op.append(opt);
   }
   op.value = r.op;
-  op.style.width = "calc(2ch + 28px)"; // see drawTripleControls
+  op.style.width = ID_OP_WIDTH; // see drawTripleControls
   op.addEventListener("change", () => {
     const was = r.op;
     r.op = op.value;
-    if (r.op === "in" && was !== "in") r.tags = parseIds(fixedText(r));
-    else if (r.op !== "in" && was === "in") r.value = r.tags[0] || "";
+    if (isIdList(r.op) && !isIdList(was)) r.tags = parseIds(fixedText(r));
+    else if (!isIdList(r.op) && isIdList(was)) r.value = r.tags[0] || "";
     setFixedError(r, "");
     drawFixedValue(r);
     markPending(); // Apply commits the row
@@ -1028,7 +1019,7 @@ function fixedRow(field, title, op, control) {
 // fixedIds are the trace IDs of the trace_id row r as typed.
 function fixedIds(r) {
   const text = fixedText(r);
-  return r.op === "in" ? parseIds([...r.tags, text]) : parseIds(text);
+  return isIdList(r.op) ? parseIds([...r.tags, text]) : parseIds(text);
 }
 
 // fixedText is the text of r's value box as typed.
@@ -1040,9 +1031,9 @@ function fixedText(r) {
 function drawFixedValue(r) {
   const box = r.row.querySelector(".t-value");
   box.replaceChildren();
-  if (r.op === "in") {
+  if (isIdList(r.op)) {
     tagInput(box, r.tags, "trace_id", () => markPending());
-    box.querySelector("input").placeholder = "trace ID, Enter to add";
+    box.querySelector("input").placeholder = r.op === "starts" ? "trace ID prefix, Enter to add" : "trace ID, Enter to add";
     return;
   }
   const input = el("input");
@@ -1069,7 +1060,8 @@ function setFixedError(r, msg) {
 }
 
 // commitViewRow takes the fixed row as typed into state.trace; false (the
-// trace_id row shows why) when it names too many traces.
+// trace_id row shows why) when it names too many traces or a prefix is too
+// short.
 function commitViewRow() {
   if (!viewRows) return true;
   const r = viewRows.ids;
@@ -1077,6 +1069,13 @@ function commitViewRow() {
   if (ids.length > MAX_IDS) {
     setFixedError(r, TRACE_IDS_ERROR);
     return false;
+  }
+  if (r.op === "starts") {
+    const bad = ids.find((id) => badPrefix(id));
+    if (bad !== undefined) {
+      setFixedError(r, '"' + bad + '": ' + badPrefix(bad));
+      return false;
+    }
   }
   state.trace = normTrace({ ids, op: r.op });
   drawViewFilters();
@@ -1124,7 +1123,7 @@ const heatCount = (h, ti, bi) => ((h.counts && h.counts[ti]) || [])[bi] || 0;
 // it (range, filters, search, bucket, app, focus) clears the selection.
 function heatKey() {
   const { source, app, range, filters, search, bucket } = state;
-  return JSON.stringify({ source, app, range, filters, search, bucket, focus: focusParams() });
+  return JSON.stringify({ source, app, range, filters, search, bucket, focus: focusKey() });
 }
 
 // findHeatCell is the {ti, bi} of h with bucket start and band edges c, or
@@ -1222,17 +1221,21 @@ const GROUPED_BY = ["name", "service.name"];
 // metric's field, and over every record a field numeric in some but text in
 // others is text, so a leftover metric would fail the query.
 function request(q) {
-  const { trace, sql, ...query } = q; // the Trace and SQL views' own values: never a record query's
+  const { trace, sql, liveColumns, ...query } = q; // Trace's, SQL's and Live's own values: never a record query's
+  // serve's own default is DEFAULT_LIMIT: a longer one is sent.
+  const n = defaultLimit(query.view, query.source);
+  if (!query.limit && n !== DEFAULT_LIMIT) query.limit = n;
+  if (isReading(query.view, query.source, query.sort)) query.reading = true;
   if (query.view !== "samples" && query.view !== "heatmap") return withFocus(query);
   const { groupBy, aggregates, plot, order, top, ...rest } = query;
   return withFocus(rest);
 }
 
 // withFocus is the request body q with the page's focus (none: the
-// server's default).
+// server's default), and every app while none is chosen (askedApp).
 function withFocus(q) {
   const f = focusJSON();
-  return f ? Object.assign({}, q, { focus: f }) : q;
+  return Object.assign({}, q, { app: askedApp(q.app) }, f ? { focus: f } : null);
 }
 
 // focusQuery is the &focus= parameter of a GET that selects records; "" with
@@ -1247,10 +1250,11 @@ function focusQuery() {
 // tab longest first unless the user sorted. The Grouped tab's grouping and
 // metrics are its own and never enter state.
 function listQuery() {
-  if (state.view !== "heatmap") return request(Object.assign({}, state));
+  if (state.view !== "heatmap") return withKeep(request(Object.assign({}, state)));
   const cell = heatCell();
   if (heatTab === "grouped") {
-    return request(Object.assign({}, state, {
+    return withFocus(Object.assign({}, state, {
+      sql: undefined,
       view: "table",
       groupBy: GROUPED_BY.slice(),
       aggregates: ["p50", "p90", "p95"].map((op) => ({ op, field: "duration_ms" })).concat([{ op: "error_rate" }]),
@@ -1260,12 +1264,13 @@ function listQuery() {
       cell,
     }));
   }
-  return request(Object.assign({}, state, { view: "samples", sort: listSort(), cell }));
+  return withKeep(request(Object.assign({}, state, { view: "samples", sort: listSort(), cell })));
 }
 
 // loadHeatList runs the active tab's list query. A newer list load (another
 // cell, tab or heatmap) or a newer query drops its answer.
 async function loadHeatList() {
+  if (branchCarried()) return; // the run that waits for the branch lists again
   const mine = ++listSeq;
   moreSeq++; // a Load next on its way belongs to the old list
   const q0 = querySeq;
@@ -1382,10 +1387,10 @@ async function runHeatmapQuery(mine, owners) {
   moreSeq++;
   try {
     const sent = JSON.stringify(request(state));
-    const focusKey = resultKey();
+    const focusSent = resultKey();
     const r = await api("POST", "/api/query", request(state));
     if (!live()) return;
-    if (focusKey !== resultKey()) return runResults(); // the focus changed meanwhile
+    if (focusSent !== resultKey()) return runResults(); // the focus changed meanwhile
     renderHeatmapResult(r, key, keep);
     shownRequest = sent;
   } catch (err) {
@@ -1410,31 +1415,15 @@ function renderHeader() {
 async function loadSession() {
   session = await api("GET", "/api/session");
   renderHeader();
-  const none = session.count === 0;
-  $("empty").hidden = !none;
-  const covered = ownView(state.view); // a view in their place (syncView)
-  $("results").hidden = none || covered;
-  $("results-head").hidden = none || covered;
+  if (inLive() && noLive()) {
+    // A Live URL opened here: its columns, in Samples.
+    Object.assign(state, { view: "samples", columns: state.liveColumns || [], hide: [], fill: !state.liveColumns });
+    syncView();
+  } else syncShown();
   await chooseApp();
 }
 
 // ---- mode, app and favorites list ----
-
-function storedApp() {
-  try {
-    return localStorage.getItem(APP_KEY) || localStorage.getItem(OLD_APP_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-
-function storeApp(app) {
-  try {
-    localStorage.setItem(APP_KEY, app);
-  } catch {
-    // the last app is a per-browser convenience only
-  }
-}
 
 // rangeQuery is the &source=&from=&to= of the mode and range.
 function rangeQuery(source = state.source) {
@@ -1442,34 +1431,37 @@ function rangeQuery(source = state.source) {
     "&from=" + encodeURIComponent(state.range.from || DEFAULT_FROM) + "&to=" + encodeURIComponent(state.range.to || "now");
 }
 
-// testsParam is "&tests=1" in test mode: the URL's mode until the first app
+// testsParam is "&tests=1" in test mode: the URL's mode until the app
 // takes the URL's focus (syncFocusApp), then the focus's.
 function testsParam() {
   return (urlFocus ? urlFocus.tests : focus.tests) ? "&tests=1" : "";
 }
 
-// chooseApp picks the app when the URL named none, from the apps of the
-// mode (testsParam): with exactly one app in the interval, that one; else
-// the last one used in this browser; else the one with the most records.
-// With no records and nothing stored the choice waits for the next refresh.
+// chooseApp picks the app when the URL named none: the last one used, in this
+// tab or else in this browser; else, of the mode's apps in the interval
+// (testsParam), the one with the most records. When only the other source,
+// mode or range has records it is every app; with an empty store the choice
+// waits for the next refresh (firstChoice).
 async function chooseApp() {
   if (state.app) return;
-  const data = await api("GET", "/api/apps?" + rangeQuery() + testsParam());
-  const appList = Array.isArray(data.apps) ? data.apps : [];
-  if (appList.length === 1) {
-    state.app = appList[0].key;
+  const last = urlApp || lastPlace(memory).app;
+  urlApp = "";
+  if (last) {
+    state.app = last;
     return;
   }
-  const top = appList.reduce((a, b) => (!a || b.count > a.count ? b : a), null);
-  state.app = storedApp() || (top ? top.key : "");
+  const data = await api("GET", "/api/apps?" + rangeQuery() + testsParam());
+  if (state.app) return; // Back or Forward to an entry naming one, meanwhile
+  const appList = Array.isArray(data.apps) ? data.apps : [];
+  state.app = firstChoice(appList, storeEmpty(session));
 }
 
 let listsSeq = 0;
 
 // loadLists fetches the app's environments first and adopts one (so the
 // rest load in it), then the apps of the mode and range, the favorites of
-// the mode, app and range (uncounted) and the worktrees, and redraws the
-// header and the favorites list; the favorites' counts follow once no
+// the mode, app and range (uncounted) and the branches, and redraws the
+// header, the Branch row and the favorites list; the favorites' counts follow once no
 // query is in flight (maybeFavCounts), so a query never waits for them nor
 // shares DuckDB with them. It returns false when
 // a newer call superseded this one (its answer is dropped).
@@ -1480,26 +1472,18 @@ async function loadLists() {
   const e = await loadEnvs(app, mine);
   if (mine !== listsSeq || e === null) return false;
   // The key a result drawn so far belongs to; with no focus yet, the
-  // server's default (its default env, the latest worktree) in app mode,
-  // the mode alone in test mode.
+  // server's default (its default env) in app mode, the mode alone in test
+  // mode.
   const before = resultKey();
   const envChanged = adoptEnv(app, e);
-  let w0 = null;
-  let adopted = false;
-  if (needsDefault(app)) {
-    // No focus yet, or only the env adoptEnv just made: name the latest
-    // worktree of that env before the favorites load, so they
-    // count the focus the page shows.
-    w0 = await loadWorktrees(app, mine);
-    if (mine !== listsSeq || w0 === null) return false;
-    adopted = adoptDefault(app, w0);
-  }
-  const [a, f, w] = await Promise.all([
+  adoptDefault(app); // before the favorites load, so they count the focus the page shows
+  const adopted = resultKey(); // a carried branch may still go, once the branches are in
+  const [a, f, b] = await Promise.all([
     api("GET", "/api/apps?" + rangeQuery() + testsParam()),
     api("GET", "/api/favorites?" + favQuery() + "&counts=0"),
-    w0 || loadWorktrees(app, mine),
+    loadBranches(app, mine),
   ]);
-  if (mine !== listsSeq || w === null) return false;
+  if (mine !== listsSeq || b === null) return false;
   apps = a && Array.isArray(a.apps) ? a.apps : [];
   favs = f && Array.isArray(f.favorites) ? f.favorites : [];
   // A remembered favorite since deleted closes; its query stays.
@@ -1510,22 +1494,28 @@ async function loadLists() {
     }
     restoredFav = null;
   }
-  // With no focus in app mode the server applied its default, its default
-  // env and the most recently active worktree; the page now names it, and a
-  // result already drawn for the default belongs to the adopted focus too.
+  // With no focus in app mode the server applied its default env; the page
+  // now names it, and a result already drawn for the default belongs to the
+  // adopted focus too.
   // An env the requests did not carry (an old or retired one, or test
   // mode's default, which requests carry only once adopted) means a result
   // drawn so far is of another focus: run again.
-  if (before !== resultKey()) {
-    if (!envChanged && lastResultKey === before) lastResultKey = resultKey();
+  if (before !== adopted) {
+    if (!envChanged && lastResultKey === before) {
+      lastResultKey = adopted;
+      if (onShow && onShow.key === before) onShow.key = adopted;
+    }
     saveURL();
   }
-  // A query still on its way reruns itself (runResults); an openDefault in
-  // progress runs its own.
-  const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey() && !(pendingDefault !== 0 && pendingDefault === defaultSeq);
+  // A query still on its way reruns itself (runResults); an openDefault or a
+  // restoreState in progress runs its own; and a run that waited for the
+  // branch, or already asks for this focus, is the rerun.
+  const runs = restoring > 0 || replacing() ||
+    (liveRun !== null && (liveRun.key === "" || liveRun.key === resultKey()));
+  const rerun = envChanged && lastResultKey !== "" && lastResultKey !== resultKey() && !runs;
   renderApps();
   renderEnvs(app, e);
-  renderWorktrees(app, w);
+  renderBranches(app, b);
   renderFavList();
   if (rerun) runQuery();
   favCountsFor = mine;
@@ -1601,13 +1591,17 @@ async function loadFavCounts(mine) {
   renderFavList();
 }
 
-// syncFocusApp gives the focus to the selected app when it belongs to
-// another: the URL's focus for the first app, else the app's remembered one,
-// else none (the server's default, adopted when the worktrees load).
+// syncFocusApp gives the focus to the selected app: the URL's focus when one
+// waits for the app, else, when the focus belongs to another app, the app's
+// remembered one, else none (the server's default, adopted when the
+// environments load). The URL's favorite, which may name the app, opens too.
 function syncFocusApp() {
   if (!state.app) return;
-  useFocusFor(state.app, urlFocus);
+  const f = urlFocus;
   urlFocus = null;
+  if (!useFocusFor(state.app, f) && f) setFocusFromURL(state.app, f);
+  if (urlFav && !openFav) openFav = pageFav(urlFav);
+  urlFav = null;
 }
 
 // focusChanged follows a focus the user picked: the URL, the counts and
@@ -1622,43 +1616,66 @@ function focusChanged() {
 // left was remembered first): the new mode's remembered state returns, or
 // the source's default built-in opens.
 async function modeChanged() {
-  await keepingTrace(async () => {
+  await keepingView(async () => {
     if (await restoreState(state.app, state.source)) return;
     enterMode(state.source);
     await openDefault(state.source);
   });
 }
 
-// syncNoRecords shows, when a result is empty, a note: when the focus has
-// no records at all (result.streamTotal 0), what it looks at (emptyText);
-// else one way out: clear the search when there is one, else switch to the
+// syncNoRecords shows, when a result is empty, a note: with a branch applied,
+// what it looks at (emptyText) and the ways out, all branches and, when there
+// is a search, clearing it; when the focus has no records at all
+// (result.streamTotal 0), what it looks at and the switch to the other mode;
+// else the selected app, in bold,
+// and one way out: clear the search when there is one, else switch to the
 // other mode.
 function syncNoRecords(empty, result) {
   const note = $("no-records");
   note.hidden = !empty;
   if (!empty) return;
+  const way = (text, go) => {
+    const b = el("button", "link inline-link", text);
+    b.type = "button";
+    b.addEventListener("click", go);
+    return b;
+  };
+  const switchSource = () => {
+    const other = state.source === "otel" ? "log" : "otel";
+    return ["Switch to ", way(other === "log" ? "Logs" : "Spans", () => setMode(other)), "?"];
+  };
+  const clear = () => {
+    const b = way("Clear the search", clearSearch);
+    b.title = "search: " + state.search;
+    return b;
+  };
+  if (appliedBranch() !== undefined) {
+    const all = way("Show all branches", () => {
+      clearBranch();
+      runQuery();
+    });
+    note.replaceChildren(emptyText(), " · ", all, ...(state.search ? [" · ", clear()] : []));
+    return;
+  }
   if (hasFocus() && result && result.streamTotal === 0) {
-    note.replaceChildren(emptyText());
+    note.replaceChildren(emptyText(), ". ", ...switchSource());
     return;
   }
-  const link = el("button", "link inline-link");
-  link.type = "button";
+  const found = ["No records found in ", el("strong", "", appLabel(state.app)), "."];
   if (state.search) {
-    link.textContent = "Clear the search";
-    link.title = "search: " + state.search;
-    link.addEventListener("click", clearSearch);
-    note.replaceChildren("No records found. ", link, "?");
+    note.replaceChildren(...found, " ", clear(), "?");
     return;
   }
-  const other = state.source === "otel" ? "log" : "otel";
-  link.textContent = other === "log" ? "Logs" : "Spans";
-  link.addEventListener("click", () => setMode(other));
-  note.replaceChildren("No records found. Switch to ", link, "?");
+  note.replaceChildren(...found, " ", ...switchSource());
 }
 
 // clearSearch empties the search box and runs the query without it.
 function clearSearch() {
   $("search").value = "";
+  if (inLive()) {
+    liveSearched();
+    return;
+  }
   if (!state.search) return;
   state.search = "";
   runQuery();
@@ -1678,12 +1695,12 @@ function syncMode() {
   syncReadOnly();
 }
 
-// renderApps lists All, then the apps in the interval by count. A
+// renderApps lists All services, then the apps in the interval by count. A
 // selected app with no records in the interval stays listed.
 function renderApps() {
   const sel = $("app");
   sel.replaceChildren();
-  const all = el("option", "", "All");
+  const all = el("option", "", ALL_APPS_LABEL);
   all.value = ALL_APPS;
   sel.append(all);
   const byCount = apps.slice().sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
@@ -1692,7 +1709,7 @@ function renderApps() {
     o.value = s.key;
     sel.append(o);
   }
-  const cur = state.app || ALL_APPS;
+  const cur = askedApp(state.app);
   if (cur !== ALL_APPS && !apps.some((s) => s.key === cur)) {
     const o = el("option", "", cur + " (none in range)");
     o.value = cur;
@@ -1722,7 +1739,7 @@ const noSaveWhy = () => (readOnly() ? NEED_APP : "");
 
 // readOnly is true under All: the union of apps is shown but nothing is
 // saved for one app, because that config is per app.
-const readOnly = () => state.app === ALL_APPS;
+const readOnly = () => askedApp(state.app) === ALL_APPS;
 
 // favWritable reports whether f's menu may write: an app favorite needs its
 // app selected (not All).
@@ -1934,19 +1951,23 @@ async function deleteFav(f, confirmIt) {
 // normalization, so a favorite just opened never reads as modified.
 async function openFavorite(f, { push = true } = {}) {
   defaultSeq++; // a Reset still waiting for its list must not replace this favorite
-  if (push) history.pushState(null, "", location.search); // runQuery's saveURL writes the new URL into it
+  savePending();
+  dropRuns(); // before the push: a run still waiting would write into the entry left
+  if (push) pushEntry();
   // A favorite opened in Trace or Aggregate opens in its own view, else
   // Samples.
   const prev = { app: state.app, source: state.source, range: JSON.stringify(state.range), view: ownView(state.view) ? "samples" : state.view };
   // An app favorite under All switches to its app: All's state is kept
   // under All's key first, the favorite then becomes the app's.
-  if (f.scope === "app" && f.app && prev.app === ALL_APPS) rememberState();
+  if (f.scope === "app" && f.app && askedApp(prev.app) === ALL_APPS) rememberState();
   const q = normalizeFav(f.query, { view: prev.view, range: state.range });
-  applyQuery(q);
+  const app = f.scope === "app" && f.app && askedApp(prev.app) === ALL_APPS ? f.app : prev.app;
+  // One that names no view stays in Live, but its columns are not Live's.
+  if (prev.view === "live" && !(f.query && f.query.view)) q.liveColumns = app === prev.app ? state.liveColumns : null;
+  applyQuery(q, app);
   state.app = prev.app;
-  if (f.scope === "app" && f.app && prev.app === ALL_APPS) {
+  if (f.scope === "app" && f.app && askedApp(prev.app) === ALL_APPS) {
     state.app = f.app;
-    storeApp(f.app);
     syncReadOnly();
   }
   openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id, view: prev.view };
@@ -1963,12 +1984,14 @@ async function openFavorite(f, { push = true } = {}) {
 
 let defaultSeq = 0;
 // pendingDefault is the defaultSeq of an openDefault still waiting for its
-// list: until its favorite applies, the state is a placeholder and
-// rememberState writes nothing. Both start at 0, so the test must also
+// list: until its favorite applies, the state is a placeholder, and
+// saveURL and rememberState write nothing. Both start at 0, so the test must also
 // check pendingDefault !== 0 (else it holds before any openDefault), and
 // openDefault clears it in a finally, so a superseded or failed load can't
 // leave it set.
 let pendingDefault = 0;
+// replacing: an openDefault is still to replace the state.
+const replacing = () => pendingDefault !== 0 && pendingDefault === defaultSeq;
 
 // openDefault opens the default built-in of source (All spans, All logs)
 // once the favorites list is in, in place unless push. With no such
@@ -1981,8 +2004,13 @@ async function openDefault(source, { push = false } = {}) {
     return await openDefaultIn(source, push, mine);
   } finally {
     // However this call ends (superseded, failed, done), the state is no
-    // longer its placeholder.
-    if (pendingDefault === mine) pendingDefault = 0;
+    // longer its placeholder. When nothing replaced the state (a newer list
+    // load took over, or the load failed), the page shows it as it is: write
+    // what saveURL skipped.
+    if (pendingDefault === mine) {
+      pendingDefault = 0;
+      if (mine === defaultSeq) saveURL();
+    }
   }
 }
 
@@ -1995,7 +2023,7 @@ async function openDefaultIn(source, push, mine) {
     await openFavorite(f, { push });
     return true;
   }
-  if (push) history.pushState(null, "", location.search);
+  if (push) pushEntry();
   pendingDefault = 0;
   state.source = source;
   resetQueryParts(); // no columns and fill unset: fill on
@@ -2018,9 +2046,13 @@ async function openDefaultIn(source, push, mine) {
 async function setMode(src) {
   if (src === state.source || !SOURCES.includes(src)) return;
   rememberState();
-  if (await restoreState(state.app, src)) return;
-  enterMode(src);
-  await openDefault(src);
+  dropRuns();
+  const enter = async () => {
+    if (await restoreState(state.app, src)) return;
+    enterMode(src);
+    await openDefault(src);
+  };
+  await (inLive() ? keepingView(enter) : enter());
 }
 
 // enterMode is the page's change of mode before any load: src with q (a
@@ -2028,7 +2060,7 @@ async function setMode(src) {
 function enterMode(src, q) {
   const app = state.app;
   if (q) {
-    applyQuery(q);
+    applyQuery(q, app);
     state.app = app; // the app is the page's, not the query's
   } else {
     state.source = src;
@@ -2051,6 +2083,8 @@ function enterMode(src, q) {
 // switchMode is enterMode plus the list and schema loads. It returns false
 // when a newer selection superseded the schema load; a default still
 // waiting for its list (openDefault) is superseded too.
+// A caller sets openFav in the same tick, with no await between: the list
+// load's saveURL may write the new state with the old favorite otherwise.
 function switchMode(src, q) {
   defaultSeq++;
   enterMode(src, q);
@@ -2058,55 +2092,61 @@ function switchMode(src, q) {
   return loadSchema();
 }
 
-// followURL follows Back or Forward to an entry in another mode, or to an
-// entry of this mode with another query or favorite (a favorite opened, a
-// view opened from a link): the URL's query, favorite and focus replace the
-// page's. Between entries of one trace (a focus on one of its spans) only
-// the span and focus follow. again loads the entry also when the page shows
-// its query already.
+let followSeq = 0; // the newest followURL; an older one still choosing an app is dropped
+
+// followURL follows Back or Forward to an entry of another page: its app,
+// mode, environment, branch, query and favorite replace the page's, and an
+// environment it leaves out is filled in as on a load. Between entries of one
+// trace (a focus on one of its spans) only the span and focus follow. An entry
+// that names no app is followed as a load is.
 async function followURL({ again = false } = {}) {
-  const p = new URLSearchParams(location.search);
-  let q = {};
-  try {
-    q = JSON.parse(p.get("q") || "{}") || {};
-  } catch {
-    // an unreadable q reads as Spans
+  const page = readLocation();
+  const mine = ++followSeq;
+  const whole = (p) => formatPageURL({ ...p, span: "", focus: "" });
+  const picked = shownBranch() !== appliedBranch(); // a pick still waiting goes with the entry left
+  if (!again && !page.last && !picked && whole(page) === whole(currentPage())) {
+    if (state.view === "trace") followTraceURL();
+    return;
   }
-  if (q.source === OLD_RUNS) q = fromRuns(q); // an entry of an older page's Runs view
-  const src = SOURCES.includes(q.source) ? q.source : "otel";
-  if (src === state.source && !again) {
-    const tests = !!focusFromParams(p)?.tests;
-    if ((p.get("q") || "") === stateQ() && (p.get("fav") || "") === favValue() && tests === focus.tests) {
-      if (state.view === "trace") followTraceURL();
-      return;
-    }
+  dropRuns(); // before the focus changes: a run waiting for a carried branch would write this entry's URL
+  urlFav = null;
+  urlApp = "";
+  if (opensLast(page)) {
+    enterLast(page);
+    return start(page);
   }
-  // An entry of another app (Back past an app favorite opened under All)
-  // returns to that app, so its query is not remembered under this one.
-  if (typeof q.app === "string" && q.app && q.app !== state.app) {
-    state.app = q.app;
-    storeApp(q.app);
-    syncReadOnly();
-    syncFocusApp();
+  urlFocus = focusFromPage(page);
+  if (!page.app) {
+    state.app = "";
+    await chooseApp();
+    if (mine !== followSeq) return;
+  } else if (page.app !== state.app) {
+    // Set first, so the entry's query is not remembered under the app left.
+    state.app = page.app;
   }
-  setFocusFromURL(state.app, focusFromParams(p));
-  if (!(await switchMode(src, Object.assign({}, q, { source: src })))) return;
-  openFav = withView(parseFav(p.get("fav")));
+  syncReadOnly();
+  syncFocusApp();
+  const { query } = page;
+  traceOpts = query.view === "trace" ? { span: page.span, focus: page.focus } : null;
+  const loaded = switchMode(query.source, query);
+  openFav = pageFav(page);
   renderFavList();
+  if (!(await loaded)) return;
   rebuildExplore();
+  liveBack = inLive();
   runQuery();
 }
 
-// setApp switches the app and remembers it in this browser. In Spans and
-// Logs the state is kept per app (rememberState): the old app's is kept,
-// the new app's returns, or the mode's default built-in opens.
+// setApp switches the app. In Spans and Logs the state is kept per app
+// (rememberState): the old app's is kept, the new app's returns, or the
+// mode's default built-in opens.
 async function setApp(app) {
   if (app === state.app) return;
   rememberState();
+  dropRuns();
   state.app = app;
-  storeApp(app);
   syncReadOnly();
-  await keepingTrace(async () => {
+  await keepingView(async () => {
     if (await restoreState(app, state.source)) return;
     enterMode(state.source);
     await openDefault(state.source);
@@ -2115,7 +2155,10 @@ async function setApp(app) {
 
 // resetQueryParts clears the parts of the query that belong to one kind.
 function resetQueryParts() {
+  onShow = null;
   state.columns = [];
+  state.liveColumns = null;
+  columnsOf = placeKey(state.app, state.source);
   state.hide = [];
   delete state.fill;
   state.filters = [];
@@ -2158,21 +2201,44 @@ function aggLinked(node, cell) {
 // selects its span there); else it returns node as it is.
 function traceLinked(node, cell, path, row) {
   if (path === "name" && state.source === "otel" && row && row.spanRoot) return aggLinked(node, cell);
+  if (isBranchPath(path)) return branchLinked(node, cell);
   const isTrace = TRACE_PATHS.has(path);
   if (!isTrace && !SPAN_PATHS.has(path)) return node;
   const v = cell && !cell.bad ? cell.v : undefined;
   if (typeof v !== "string" || !v.trim()) return node;
+  return cellLink(node, isTrace ? "open this trace" : "open this span in its trace", () => {
+    if (isTrace) openView("trace", { ids: [v], op: "=" });
+    else openView("trace", { ids: [], op: "=" }, { span: v });
+  });
+}
+
+// cellLink wraps node, a rendered cell, in a link that does go.
+function cellLink(node, title, go) {
   const a = el("a", "trace-link");
   a.href = "#";
-  a.title = isTrace ? "open this trace" : "open this span in its trace";
+  a.title = title;
   a.append(node);
   a.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation(); // not the row's detail toggle
-    if (isTrace) openView("trace", { ids: [v], op: "=" });
-    else openView("trace", { ids: [], op: "=" }, { span: v });
+    go();
   });
   return a;
+}
+
+// branchLinked wraps node, the rendered branch cell, in a link that picks its
+// branch in the Branch row (none: the records without one), as a pick there:
+// it waits for Apply, so the row is brought into view. An unset cell of a
+// record (not a group) and any cell under All apps, which has no Branch row,
+// stay as they are.
+function branchLinked(node, cell, none = false) {
+  const v = cell && !cell.bad ? cell.v : undefined;
+  if (state.app === ALL_APPS || !(none || (typeof v === "string" && v))) return node;
+  return cellLink(node, none ? "show only records without a branch" : "show only this branch", () => {
+    pickBranch(none ? null : v);
+    setSidebar(true);
+    setRail("query");
+  });
 }
 
 function cellNode(row, cell, col) {
@@ -2195,13 +2261,21 @@ function addSQLCopy(td, cell, col) {
   td.append(copyButton(() => text, { cls: "cell-copy" }));
 }
 
+// addStackTitle makes the tooltip of td, a message's cell, the whole message
+// and then the record's stack trace. A title inside the cell would hide it.
+function addStackTitle(td, cell, col) {
+  if (!cell || !cell.stack) return;
+  for (const x of td.querySelectorAll("[title]")) x.removeAttribute("title");
+  td.title = cellString(cell.v, col, cell.bad) + "\n\n" + cell.stack;
+}
+
 // cellCopyText is the text of a results cell as the user sees it, but whole
 // where the page cropped it (an element marked with data-full).
 function cellCopyText(td) {
   const full = td.querySelector("[data-full]");
   if (full) return full.dataset.full;
   const c = td.cloneNode(true);
-  for (const x of c.querySelectorAll(".agg-link, .copy-btn")) x.remove(); // controls, not the value
+  for (const x of c.querySelectorAll(".agg-link, .copy-btn, .share")) x.remove(); // controls and a percentage, not the value
   return c.textContent;
 }
 
@@ -2211,18 +2285,24 @@ function cellCopyText(td) {
 // does, so the copy is the table on screen, not the first page of it.
 // In the Heatmap view that table is the span list (listQuery), not the
 // heatmap the CLI exports for the same URL: a deliberate exception (spec,
-// "Copy buttons in the page").
-function batchPart() {
-  const base = lastResult;
-  if (!base || (base.view && base.view !== "samples") || groupedList() || !base.offset) return {};
-  return { columns: base.columns.map((c) => c.path), offset: base.offset };
+// "Copy buttons in the page"). Logs that read downward are asked for as
+// sent, not as the state is now: every loaded row, in the order shown.
+function shownQuery() {
+  // lastResult is the last Samples result, also while a table shows groups.
+  const base = shownView === "samples" ? lastResult : null;
+  if (base && readsDown() && base.rows.length) return Object.assign(downQuery(base), shownRowsRequest(base.rows));
+  const q = listQuery();
+  if (!base || q.view !== "samples") return q;
+  delete q.reading; // an order picked but not applied
+  if (base.offset) Object.assign(q, { columns: base.columns.map((c) => c.path), offset: base.offset });
+  return q;
 }
 
 async function fetchExport(format) {
   const resp = await fetch("/api/query", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(Object.assign({}, listQuery(), { format }, batchPart())),
+    body: JSON.stringify(Object.assign(shownQuery(), { format })),
   });
   noteInstance(resp.headers.get("X-Loghorn-Instance"));
   if (!resp.ok) {
@@ -2253,17 +2333,49 @@ function shownTable() {
   return { headers, rows };
 }
 
+// recheckStore asks again whether the store is empty, so that #empty doesn't
+// outlive the first records: a query doesn't refresh the session. A newer
+// session drops the answer; a failed request leaves the page as it is.
+async function recheckStore() {
+  const held = session;
+  try {
+    const fresh = await apiCall("GET", "/api/session");
+    if (session !== held) return;
+    session = fresh;
+    syncShown();
+  } catch {
+    // the next query asks again
+  }
+}
+
+// shownView is the view of the result that renderResult showed last.
+let shownView = "";
+
+// downShown: the last result shown read downward (readsDown).
+let downShown = false;
+
 // renderResult shows a query result in the view it was run for.
-function renderResult(result) {
+function renderResult(result, place) {
+  if (storeEmpty(session)) recheckStore();
   const view = result.view || "samples";
+  shownView = view;
   $("more").hidden = true; // render shows it for a samples batch that has more
   $("cut-note").hidden = true; // shown when Top or Rows left rows out
+  $("start-line").hidden = $("end-line").hidden = true; // render shows them for logs that read downward
   $("table").hidden = view === "graph";
   $("graph").hidden = view !== "graph";
-  syncNoRecords(!result.rows || result.rows.length === 0, result);
+  // A graph's answer is its series: it has no rows, even when records match.
+  const shown = view === "graph" ? result.graph && result.graph.series : result.rows;
+  syncNoRecords(!shown || shown.length === 0, result);
+  if (view !== "samples") closeColumnMenu(); // the menu is of a samples column
   if (view === "table") renderTable(result);
   else if (view === "graph") renderGraph(result);
-  else render(result);
+  else render(result, place);
+  // Rows that read downward leave the scroll at their end; any others open at
+  // the top.
+  const down = view === "samples" && readsDown();
+  if (downShown && !down) $("results").scrollTop = document.scrollingElement.scrollTop = 0;
+  downShown = down;
 }
 
 // metricLabel names an aggregate: "count", or its operator and field.
@@ -2278,7 +2390,7 @@ export function metricLabel(a) {
 function tableHeaderCell(c, names) {
   const th = el("th");
   th.dataset.path = c.path;
-  th.title = c.path + " : " + c.type;
+  th.title = c.path + " : " + c.type + (c.total ? "\n% is the share of the total over all groups, those not shown included" : "");
   const inner = el("div", "th-inner");
   inner.append(breakable(colName(c, names)));
   const grip = el("span", "col-resize");
@@ -2291,7 +2403,7 @@ function tableHeaderCell(c, names) {
 // renderTable shows grouped results: one row per group, no expansion.
 function renderTable(result) {
   const head = $("head");
-  const names = shortNames(result.columns.map((c) => c.path));
+  const names = headings(result.columns.map((c) => c.path));
   head.replaceChildren(...result.columns.map((c) => tableHeaderCell(c, names)));
   const body = $("body");
   body.replaceChildren();
@@ -2301,13 +2413,21 @@ function renderTable(result) {
       const td = el("td", NUMERIC.has(c.type) ? "num" : "");
       const cell = row.cells[i];
       if (c.group && (!cell || cell.v === null || cell.v === undefined) && !(cell && cell.bad)) {
-        td.append(el("span", "muted", "(empty)"));
+        const none = el("span", "muted", "(empty)");
+        td.append(isBranchPath(c.path) ? branchLinked(none, cell, true) : none);
       } else {
         // The error-rate metric is a fraction shown as a percentage; a group-by
         // column that happens to be named error_rate is the user's data.
         const rate = !c.group && c.path === "error_rate" && cell && typeof cell.v === "number";
         td.append(traceLinked(rate ? el("span", "", percent(cell.v)) : visualize(cell, c), cell, c.path, row));
         addSQLCopy(td, cell, c);
+        const share = shareText(cell && cell.v, c.total);
+        if (share) {
+          // The space is outside the box, so selected text reads "600 60.0%".
+          const s = el("span", "share muted", " ");
+          s.append(el("span", "", share));
+          td.append(s);
+        }
       }
       tr.append(td);
     });
@@ -2316,7 +2436,7 @@ function renderTable(result) {
   const n = result.groups || 0;
   let foot = n.toLocaleString() + " " + (n === 1 ? "group" : "groups") + " · " + result.matched.toLocaleString() + " records match";
   if (result.truncated) foot += " · showing the top " + result.rows.length.toLocaleString();
-  $("summary").textContent = foot;
+  $("summary").textContent = result.streamTotal ? foot : noneStored();
   // Under the last row too: the summary is easy to miss, and a group that
   // ranks below Top looks absent rather than cut.
   const note = $("cut-note");
@@ -2354,13 +2474,26 @@ function renderGraph(result) {
     foot += " · top " + g.top + " of " + g.groups.toLocaleString() + " groups, the rest in other";
     if (state.top > g.top) foot += " (the graph draws at most " + g.top + ")";
   }
-  $("summary").textContent = foot;
+  $("summary").textContent = result.streamTotal ? foot : noneStored();
 }
 
 // lastAdaptive is the adaptive column paths of the previous Samples result,
 // in the order shown: a new result keeps them in that order and adds new
 // ones last, so columns do not jump when the range changes.
 let lastAdaptive = [];
+
+// onShow is what the last Samples result with records showed: { key, paths },
+// key its resultKey. Each query sends the paths as keep, so an edited filter,
+// search or range doesn't swap the columns. applyQuery and resetQueryParts
+// (another favorite, app, mode or history entry) clear it, which lets the
+// server choose the columns anew.
+let onShow = null;
+
+// withKeep adds the columns on show to the samples request q.
+function withKeep(q) {
+  if (q.view !== "samples" || !onShow || onShow.key !== resultKey()) return q;
+  return Object.assign({}, q, { keep: onShow.paths });
+}
 
 // orderAdaptive reorders result's adaptive columns (and their cells) in the
 // slots they already occupy; the pinned columns stay where they are.
@@ -2390,13 +2523,118 @@ function orderAdaptive(result) {
   for (const row of result.rows || []) if (Array.isArray(row.cells)) row.cells = move(row.cells);
 }
 
-export function render(result) {
+// asked is what the state asks for besides its columns. Two results whose key
+// is equal hold the same rows but for what arrived in between. query is the
+// request itself, a copy: the state's parts are edited in place.
+function asked() {
+  const { view, source, sort, filters, search, range } = state;
+  return {
+    reading: isReading(view, source, sort),
+    toNow: !range.to || range.to === "now",
+    key: JSON.stringify([resultKey(), view, sort, filters, search, range, rowLimit()]),
+    query: structuredClone(withKeep(request(state))),
+  };
+}
+
+// readsDown reports whether the rows on show are in the reading order. It goes
+// by their own query: ORDER may hold a choice not applied yet.
+const readsDown = () => !!(lastResult && lastResult.asked && lastResult.asked.reading);
+
+// ---- the reader's place ----
+
+// scrollBox is what scrolls the rows: #results in a wide window, the page in a
+// narrow one.
+function scrollBox() {
+  const r = $("results");
+  return r.scrollHeight > r.clientHeight + 1 ? r : document.scrollingElement;
+}
+
+// anchoringOff stops the browser's own scroll anchoring for the frame of a
+// change that sets the scroll itself, or the move could be corrected twice.
+function anchoringOff() {
+  $("results").style.overflowAnchor = "none";
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    $("results").style.overflowAnchor = "";
+  }));
+}
+
+// keepPlace runs change and scrolls so that anchor, an element of the table,
+// stays at the same height on screen.
+function keepPlace(anchor, change) {
+  anchoringOff();
+  const top = anchor.getBoundingClientRect().top;
+  change();
+  if (anchor.isConnected) scrollBox().scrollTop += anchor.getBoundingClientRect().top - top;
+}
+
+// placeOnShow is where the reader is in rows that read downward: { end: true }
+// with the last one in view, else the first visible row and its height on
+// screen, { seq, top }. null in another order, or with no row on show.
+function placeOnShow() {
+  const body = $("body");
+  if (!readsDown() || !body.querySelector("tr.row") || !body.getClientRects().length) return null;
+  const page = scrollBox() !== $("results");
+  const view = $("results").getBoundingClientRect();
+  if (body.lastElementChild.getBoundingClientRect().bottom <= (page ? innerHeight : view.bottom) + 1) return { end: true };
+  const tr = firstVisibleRow();
+  return tr && { seq: tr.dataset.seq, top: tr.getBoundingClientRect().top };
+}
+
+// firstVisibleRow is the first record's row in view, or partly in view; null
+// with none.
+function firstVisibleRow() {
+  // In a wide window the headings stay over the rows.
+  const from = scrollBox() !== $("results") ? 0 : $("head").firstElementChild.getBoundingClientRect().bottom;
+  for (const tr of $("body").querySelectorAll("tr.row")) if (tr.getBoundingClientRect().bottom > from + 1) return tr;
+  return null;
+}
+
+// toPlace scrolls back to place, which placeOnShow returned; to the end when
+// its row is gone.
+function toPlace(place) {
+  anchoringOff();
+  const tr = place.seq && $("body").querySelector('tr.row[data-seq="' + CSS.escape(place.seq) + '"]');
+  const box = scrollBox();
+  if (tr) box.scrollTop += tr.getBoundingClientRect().top - place.top;
+  else box.scrollTop = box.scrollHeight;
+}
+
+// holdPlace runs change, which may change the rows' heights, and keeps the
+// place of logs that read downward.
+function holdPlace(change) {
+  const place = placeOnShow();
+  change();
+  if (place) toPlace(place);
+}
+
+// leftPlace is the place in rows that another view hides, until they show again
+// (syncView).
+let leftPlace = null;
+
+// endWaits: rows that open at their end were drawn while the table wasn't
+// displayed; watchTableShown scrolls to it when the table shows.
+let endWaits = false;
+
+// render shows a samples result. Logs that read downward go to place (none: to
+// their end); any other order leaves the scroll as it is.
+export function render(result, place = null) {
   orderAdaptive(result);
   lastResult = result;
   lastResultKey = resultKey();
+  // A result with no records may show every pin, absent ones too: keep the
+  // columns of the one before.
+  // Past the tally the server shows a built-in's absent pins too: those count
+  // as on show only once some record held them or the user added them.
+  if (result.matched > 0) {
+    const was = onShow && onShow.key === lastResultKey ? onShow.paths : [];
+    const counts = result.fieldCounts || {};
+    const partial = result.fieldCountsOf < result.matched;
+    onShow = { key: lastResultKey, paths: result.columns.map((c) => c.path).filter((p, i) =>
+      !partial || result.columns[i].adaptive || counts[p] > 0 || was.includes(p)) };
+  }
   const head = $("head");
   head.replaceChildren();
-  const names = shortNames(result.columns.map((c) => c.path));
+  const names = headings(result.columns.map((c) => c.path));
   for (const c of result.columns) head.append(headerCell(c, names));
   drawSort(); // the headers' arrows and the Order control show one order
   $("body").replaceChildren();
@@ -2405,17 +2643,28 @@ export function render(result) {
   renderColumnNames();
   renderRestore();
   applyWidths();
+  refreshColumnMenu();
+  // After applyWidths, which changes the rows' heights.
+  leftPlace = null;
+  endWaits = readsDown() && widthsStale;
+  if (readsDown() && !endWaits) toPlace(place || { end: true });
 }
 
 // sourceNoun names the mode's records: spans or log records.
 const sourceNoun = () => (state.source === "otel" ? "spans" : "log records");
+
+// noneStored is the summary when the app and focus on show hold no record of
+// the mode, whatever the filters. The database isn't empty then: #empty shows
+// in place of the results when it is (syncShown).
+const noneStored = () => "No " + sourceNoun() + " stored for this selection";
 
 // isSpanKind reports whether column path holds a span's kind, stored lower
 // case and shown upper case: "span.kind", or "kind" in Spans mode (the
 // inferred field the span records carry).
 const isSpanKind = (path) => path === "span.kind" || (path === "kind" && state.source === "otel");
 
-function appendRows(rows, columns) {
+// appendRows adds the rows of records before the row before, or at the end.
+function appendRows(rows, columns, before = null) {
   const body = $("body");
   for (const row of rows) {
     const tr = el("tr", "row");
@@ -2424,28 +2673,36 @@ function appendRows(rows, columns) {
       const td = el("td", NUMERIC.has(c.type) ? "num" : isSpanKind(c.path) ? "upper" : "");
       td.append(traceLinked(cellNode(row, row.cells[i], c), row.cells[i], c.path, row));
       addSQLCopy(td, row.cells[i], c);
+      addStackTitle(td, row.cells[i], c);
       tr.append(td);
     });
     tr.addEventListener("click", () => toggleDetail(tr, columns.length));
-    body.append(tr);
+    body.insertBefore(tr, before);
   }
 }
 
 // renderSamplesFooter shows the counts, the note under the last row, and the
 // batch buttons: Load next while the sorted matches go on past this batch,
-// First after the first.
+// First after the first. Logs that read downward have a line of their own
+// above and below instead.
 function renderSamplesFooter(result) {
   const off = result.offset || 0;
   const shown = result.rows.length;
   const span = shown ? (off + 1).toLocaleString() + "–" + (off + shown).toLocaleString() : "none";
-  $("summary").textContent = result.matched.toLocaleString() + " of " + result.streamTotal.toLocaleString() + " " +
+  $("summary").textContent = !result.streamTotal ? noneStored() : result.matched.toLocaleString() + " of " + result.streamTotal.toLocaleString() + " " +
     sourceNoun() + " match · showing " + (off ? span : shown.toLocaleString());
-  $("limit").value = String(state.limit || DEFAULT_LIMIT);
+  drawLimit();
+  if (readsDown()) {
+    $("more").hidden = $("cut-note").hidden = true;
+    drawStartLine(result);
+    drawEndLine(shown > 0);
+    return;
+  }
   $("more").hidden = !result.truncated && !off;
   $("more-first").hidden = !off;
   $("more-btn").hidden = !result.truncated;
   if (result.truncated) {
-    const next = Math.min(state.limit || DEFAULT_LIMIT, result.matched - off - shown);
+    const next = Math.min(rowLimit(), result.matched - off - shown);
     $("more-btn").textContent = "Load next " + next.toLocaleString() + " ▶";
   }
   // Under the last row: rows past this batch are easy to miss in the summary.
@@ -2455,6 +2712,93 @@ function renderSamplesFooter(result) {
     (result.truncated ? " Raise Rows or load the next batch to see more." : "");
 }
 
+// drawStartLine shows the line above logs that read downward while earlier
+// matches are left out: without it the text looks as if it began there.
+function drawStartLine(result) {
+  const n = result.remaining || 0;
+  $("start-line").hidden = !n;
+  if (!n) return;
+  const more = olderRequest(result, result.rows, result.asked.query.limit);
+  $("start-text").textContent = "▲ " + n.toLocaleString() + " earlier " + (n === 1 ? "line" : "lines") + " not shown" +
+    (more ? "" : ". " + MAX_ROWS.toLocaleString() + " rows shown; narrow the time range to see older ones");
+  $("start-older").hidden = !more;
+  if (more) $("start-older").textContent = "Load " + Math.min(more.limit, n).toLocaleString() + " older";
+  $("start-older").disabled = olderFor === result;
+  $("start-first").textContent = allTime(result.asked.query.range) ? "Go to the oldest line" : "Go to the start of the range";
+}
+
+// allTime reports whether range has no start.
+const allTime = (range) => !range.from || range.from === "all";
+
+// downQuery is the request of base, logs that read downward, for more of the
+// same: its columns, and its From as the time it resolved to, so that a
+// relative range moving on leaves out no row on show. To stays as asked: a row
+// whose clock runs ahead is past serve's now.
+function downQuery(base) {
+  const q = structuredClone(base.asked.query);
+  if (!allTime(q.range)) q.range.from = exactRange(q.range, base, "").from || q.range.from;
+  return Object.assign(q, { columns: base.columns.map((c) => c.path), fill: false });
+}
+
+// olderFor is the result that a Load older on its way is for.
+let olderFor = null;
+
+// loadOlder adds the matches before the oldest line above it, without moving
+// the text on show. A new query drops its answer.
+async function loadOlder() {
+  const base = lastResult;
+  if (!readsDown() || olderFor === base || branchCarried()) return;
+  const more = olderRequest(base, base.rows, base.asked.query.limit);
+  if (!more) return;
+  const q0 = querySeq;
+  const l0 = listSeq;
+  const mine = ++moreSeq;
+  const live = () => q0 === querySeq && l0 === listSeq && mine === moreSeq && lastResult === base;
+  olderFor = base;
+  $("start-older").disabled = true;
+  try {
+    const res = await api("POST", "/api/query", Object.assign(downQuery(base), more));
+    if (!live()) return;
+    clearError();
+    const at = base.columns.map((c) => res.columns.findIndex((x) => x.path === c.path));
+    for (const row of res.rows) row.cells = at.map((i) => row.cells[i] || { v: null });
+    keepPlace(firstVisibleRow() || $("body").firstElementChild, () => {
+      appendRows(res.rows, base.columns, $("body").firstElementChild);
+      base.rows = res.rows.concat(base.rows);
+      base.remaining = res.remaining || 0;
+      renderSamplesFooter(base);
+      applyWidths();
+    });
+  } catch (err) {
+    if (live()) showError(err.message);
+  } finally {
+    if (olderFor === base) {
+      olderFor = null;
+      if (lastResult === base) $("start-older").disabled = false;
+    }
+  }
+}
+
+// goToStart shows the range from its oldest match on, as a history entry of
+// its own.
+function goToStart() {
+  pushEntry();
+  state.sort = orderChoices("samples", "log").find((c) => c.value === "oldest").sort;
+  runQuery();
+}
+
+// drawEndLine shows the line under logs that read downward, so that a still
+// list isn't taken for a quiet app.
+function drawEndLine(shown) {
+  $("end-line").hidden = !shown;
+  const { toNow } = lastResult.asked;
+  const t = lastResult.asked.at = lastResult.asked.at || new Date(); // Load older brings nothing newer
+  $("end-text").textContent = toNow
+    ? "newest as of " + pad(t.getHours()) + ":" + pad(t.getMinutes()) + ":" + pad(t.getSeconds())
+    : "end of the range";
+  $("end-live").hidden = !toNow || noLive();
+}
+
 // loadBatch replaces the rows with the batch at offset (the next one, or
 // the first again), keeping the shown columns. A new query, or a newer
 // batch, drops its answer.
@@ -2462,7 +2806,7 @@ let moreSeq = 0;
 
 async function loadBatch(next) {
   const base = lastResult;
-  if (!base || (base.view && base.view !== "samples") || groupedList()) return;
+  if (!base || (base.view && base.view !== "samples") || groupedList() || branchCarried()) return;
   const offset = next ? (base.offset || 0) + base.rows.length : 0;
   const q0 = querySeq;
   const l0 = listSeq;
@@ -2471,7 +2815,9 @@ async function loadBatch(next) {
   for (const b of buttons) b.disabled = true;
   try {
     const columns = base.columns.map((c) => c.path);
-    const res = await api("POST", "/api/query", Object.assign(listQuery(), { columns, offset, fill: false }));
+    const q = listQuery();
+    delete q.reading; // an order picked but not applied: the batches on show go newest first
+    const res = await api("POST", "/api/query", Object.assign(q, { columns, offset, fill: false }));
     if (q0 !== querySeq || l0 !== listSeq || mine !== moreSeq || lastResult !== base) return;
     res.offset = offset;
     const adaptive = new Set(base.columns.filter((c) => c.adaptive).map((c) => c.path));
@@ -2486,64 +2832,49 @@ async function loadBatch(next) {
 }
 
 function validLimit(n) {
-  return Number.isInteger(n) && n >= 1 && n <= MAX_LIMIT;
+  return Number.isInteger(n) && n >= 1 && n <= MAX_ROWS;
+}
+
+// rowLimit is the rows asked for: LIMIT, or the view's and source's default.
+const rowLimit = () => state.limit || defaultLimit(state.view, state.source);
+
+function drawLimit() {
+  $("limit").value = String(rowLimit());
 }
 
 function wireLimit() {
   const input = $("limit");
-  input.value = String(state.limit || DEFAULT_LIMIT);
+  drawLimit();
   input.addEventListener("change", () => {
     const n = Number(input.value);
     if (!validLimit(n)) {
-      input.value = String(state.limit || DEFAULT_LIMIT);
+      drawLimit();
       return;
     }
-    state.limit = n === DEFAULT_LIMIT ? 0 : n;
+    state.limit = n === defaultLimit(state.view, state.source) ? 0 : n;
     markPending();
   });
   input.addEventListener("input", () => markPending());
   $("more-btn").addEventListener("click", () => loadBatch(true));
   $("more-first").addEventListener("click", () => loadBatch(false));
+  $("start-older").addEventListener("click", loadOlder);
+  $("start-first").addEventListener("click", goToStart);
 }
 
-// VAGUE_TAILS are last path parts too generic to show alone: the part before
-// is kept too, so db.query.text shows as query.text.
-const VAGUE_TAILS = new Set(["text"]);
-
-// shortNames maps each path to its shortest dot-separated tail that no other
-// path in paths shares as a tail, so otel.attributes.httpRequest.status shows
-// as status, and latency next to otel.attributes.httpRequest.latency shows as
-// httpRequest.latency. A vague last part (VAGUE_TAILS) keeps the part before.
-export function shortNames(paths) {
-  const out = {};
-  paths.forEach((p, i) => {
-    const parts = p.split(".");
-    const first = parts.length > 1 && VAGUE_TAILS.has(parts[parts.length - 1]) ? 2 : 1;
-    for (let n = first; n <= parts.length; n++) {
-      const tail = parts.slice(-n).join(".");
-      if (!paths.some((q, j) => j !== i && (q === tail || q.endsWith("." + tail)))) {
-        out[p] = tail;
-        return;
-      }
-    }
-    out[p] = p;
-  });
-  return out;
-}
-
-// colName is a column's shown name: its label, else its short name. The
+// colName is a column's shown name: its label, else its heading (headings). The
 // server sends the path as the label when none is set.
 function colName(c, names) {
   if (c.label && c.label !== c.path) return c.label;
   return names[c.path] || c.path;
 }
 
-// breakable renders text with a line-break opportunity after each period, so
+// breakable renders text with a line-break opportunity after each period or
+// "…", so
 // a long dotted path wraps instead of setting the column's minimum width.
 function breakable(text) {
   const s = el("span", "th-label");
-  text.split(".").forEach((part, i, all) => {
-    s.append(document.createTextNode(part + (i < all.length - 1 ? "." : "")));
+  text.split(/(?<=[.…])/).forEach((part, i, all) => {
+    s.append(document.createTextNode(part));
     if (i < all.length - 1) s.append(document.createElement("wbr"));
   });
   return s;
@@ -2553,6 +2884,7 @@ const SVG = "http://www.w3.org/2000/svg";
 
 // ICONS are 16×16 stroke paths for the column menu's icon row.
 const ICONS = {
+  show: ["M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z", "M8 6.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 1 0 0-3.4"],
   hide: ["M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z", "M8 6.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 1 0 0-3.4", "M2.5 13.5l11-11"],
   filter: ["M2 3h12L9.5 8.5V13l-3-1.5v-3z"],
   group: ["M2 3.5h12", "M5 6.5h9", "M5 9.5h9", "M2 12.5h12", "M2.5 6v4"],
@@ -2682,6 +3014,10 @@ function capped(th, i, wrap) {
 let widthsStale = false;
 
 function applyWidths(extra) {
+  if (inLive()) {
+    layoutLive();
+    return;
+  }
   const table = $("table");
   if (!table.getClientRects().length) {
     widthsStale = true;
@@ -2708,17 +3044,24 @@ function applyWidths(extra) {
   table.style.width = total + "px";
   table.classList.add("fixed");
   if (!cut.some(Boolean)) return;
+  // Every cell is measured before any title is set, so reads and writes of
+  // the layout don't alternate.
+  const cropped = [];
   for (const tr of $("body").children) {
     if (tr.classList.contains("detail")) continue;
     Array.from(tr.children).forEach((td, i) => {
-      if (cut[i] && !td.title && td.scrollWidth > td.clientWidth) td.title = td.textContent;
+      if (cut[i] && !td.title && td.scrollWidth > td.clientWidth) cropped.push(td);
     });
   }
+  for (const td of cropped) td.title = td.textContent;
 }
 
 function watchTableShown() {
   new ResizeObserver(() => {
-    if (widthsStale && $("table").getClientRects().length) applyWidths();
+    if (!widthsStale || !$("table").getClientRects().length) return;
+    applyWidths();
+    if (endWaits && readsDown() && !widthsStale) toPlace({ end: true });
+    endWaits = false;
   }).observe($("results"));
 }
 
@@ -2731,6 +3074,7 @@ function startResize(e, th) {
   const path = th.dataset.path;
   const startX = e.clientX;
   const startW = th.getBoundingClientRect().width;
+  const place = placeOnShow();
   applyWidths({ [path]: startW });
   const table = $("table");
   const tableW = parseFloat(table.style.width);
@@ -2742,6 +3086,7 @@ function startResize(e, th) {
     width = Math.max(MIN_COL, Math.round(startW + ev.clientX - startX));
     th.style.width = width + "px";
     table.style.width = tableW - startW + width + "px";
+    if (place) toPlace(place);
   };
   const up = () => {
     grip.removeEventListener("pointermove", move);
@@ -2752,6 +3097,7 @@ function startResize(e, th) {
       // A press and release with no movement is a click (a double-click on
       // the grip delivers two): never save a width for it.
       applyWidths();
+      if (place) toPlace(place);
     } else if (th.dataset.temp) {
       tempWidths[path] = width;
     } else {
@@ -2766,7 +3112,8 @@ function startResize(e, th) {
 // renderRestore shows the restore button while anything is pinned or hidden
 // or Adaptive is off, and keeps the Adaptive checkbox in step with state.
 function renderRestore() {
-  $("col-restore").hidden = !state.columns.length && !state.hide.length && fillOn(state);
+  $("col-restore").hidden = inLive() ? stable(state.liveColumns) === stable(defaultQuery(state.source).columns)
+    : !state.columns.length && !state.hide.length && fillOn(state);
   $("col-all").hidden = !unshownFields().length;
   $("col-adaptive").checked = fillOn(state);
 }
@@ -2791,7 +3138,7 @@ function toggleAdaptive() {
 function unshownFields() {
   const shown = new Set(currentColumns());
   return schemaFields()
-    .filter((f) => !f.hidden && !shown.has(f.path))
+    .filter((f) => !f.hidden && !shown.has(f.path) && !isOriginal(state.source, f.path))
     .map((f) => f.path)
     .sort();
 }
@@ -2815,14 +3162,20 @@ async function toggleDetail(tr, span) {
     tr.classList.remove("open");
     return;
   }
-  tr.classList.add("open");
   const d = el("tr", "detail");
   const td = el("td");
   td.colSpan = span;
   td.append(el("span", "", "loading…"));
   d.append(td);
-  tr.after(d);
-  await fillRecordDetail(td, tr.dataset.seq);
+  // The detail can change the columns' widths, and so where the lines above
+  // the row wrap.
+  keepPlace(tr, () => {
+    tr.classList.add("open");
+    tr.after(d);
+  });
+  const box = el("div");
+  await fillRecordDetail(box, tr.dataset.seq);
+  keepPlace(tr, () => td.replaceChildren(box));
 }
 
 // detailSection is a collapsible titled block of a record's detail.
@@ -2837,7 +3190,7 @@ function detailSection(title, body, open) {
 // fields formatted and coloured, its multiline fields as they are, then the
 // raw record, each in a section that
 // opens and closes; recordOpen sets whether the raw record starts open. An
-// error shows in place.
+// error shows in place. It resolves to the answer, null on an error.
 export async function fillRecordDetail(container, seq, { recordOpen = true, context = true } = {}) {
   try {
     const rec = await api("GET", "/api/record?seq=" + encodeURIComponent(seq));
@@ -2867,8 +3220,10 @@ export async function fillRecordDetail(container, seq, { recordOpen = true, cont
       raw.append(sqlSpan(rec.rawTokens, rec.raw));
     }
     container.append(detailSection("record", raw, recordOpen));
+    return rec;
   } catch (err) {
     container.replaceChildren(el("span", "bad", err.message));
+    return null;
   }
 }
 
@@ -2968,7 +3323,8 @@ let shownRequest = ""; // the request (JSON) of the results on screen
 // Apply commits it) and turns Apply green (markPending). Apply, Enter in a
 // text box, or any other run of the query takes every pending change.
 // pendingRange: From or To changed, so the lists and an open aggregate
-// must follow too.
+// must follow too. A branch picked in the Branch row waits in focus.js
+// (applyBranchPick).
 let pendingRange = false;
 
 // sqlWaits: Apply is green only because SQL from a link or a remembered state
@@ -2982,12 +3338,14 @@ function markPending(ranged = false) {
 }
 
 // runQuery runs the query (or the Trace or Aggregate view) with the state
-// as it is, which takes any pending change. After a new range the lists
-// follow it.
+// as it is, which takes any pending change. After a new range or branch
+// the lists follow it.
 export async function runQuery() {
-  const ranged = pendingRange;
+  const ranged = applyBranchPick() || pendingRange;
   pendingRange = false;
   sqlWaits = false;
+  if (urlNotice && urlNotice.ran) urlNotice = null;
+  else if (urlNotice) urlNotice.ran = true;
   $("run-query").classList.remove("pending");
   if (ranged) reloadLists();
   return runResults();
@@ -2997,25 +3355,132 @@ export async function runQuery() {
 // favorites' counts wait for none (maybeFavCounts), so their scans never
 // slow the rows the user is waiting for.
 let resultsInFlight = 0;
+// liveRun is the newest runResults call not yet settled, null for none: key
+// is the focus (resultKey) it asks for, "" until a carried branch is settled.
+let liveRun = null;
 
 async function runResults() {
   resultsInFlight++;
+  const run = { key: "" };
+  liveRun = run;
   try {
-    return await runResultsIn();
+    return await runResultsIn(run);
   } finally {
     resultsInFlight--;
+    if (liveRun === run) liveRun = null;
     maybeFavCounts();
   }
 }
 
-async function runResultsIn() {
-  dropClearedFav();
+let resolveSeq = 0; // the newest runResultsIn; an older one still waiting (a carried branch, prefixes) is dropped
+
+// dropRuns drops the runs still out before the app, the mode or the history
+// entry changes: the change runs its own query, and an older run would run
+// the old query for the new focus.
+function dropRuns() {
+  dropSaveSoon();
+  resolveSeq++;
+  querySeq++;
+  liveRun = null;
+}
+
+// resolvedTrace is the Trace row v ({ ids, op }) ready to load: with op
+// "starts" its prefixes resolved to trace IDs, through /api/traces/resolve.
+// null when a newer run superseded this one; a refused prefix marks the
+// trace_id row with the answer's error and returns no IDs (the view's empty
+// state: no stale view, no banner).
+async function resolvedTrace(v, mine) {
+  if (v.op !== "starts") return v;
+  const none = { ids: [], op: "=" };
+  if (!v.ids.length) return none;
+  let ids;
+  try {
+    const got = await api("GET", "/api/traces/resolve?" + v.ids.map((id) => "id=" + encodeURIComponent(id)).join("&"));
+    ids = got.ids || [];
+  } catch (err) {
+    if (mine !== resolveSeq) return null;
+    if (viewRows) setFixedError(viewRows.ids, err.detail || err.message);
+    return none;
+  }
+  if (mine !== resolveSeq) return null;
+  if (viewRows) setFixedError(viewRows.ids, "");
+  return { ids, op: ids.length > 1 ? "in" : "=" };
+}
+
+// liveBack: the next run follows Back or Forward to Live, which returns to the
+// lines as they were left.
+let liveBack = false;
+
+// runLive opens the Live view's lines (live.js) for the state.
+function runLive(key, back) {
+  lastResult = null; // the columns and counts of a result aren't Live's
+  lastResultKey = key;
+  state.search = $("search").value; // it may hold text not applied before Live
+  if (!state.liveColumns) {
+    state.liveColumns = liveStart(onShow && onShow.key === key ? onShow.paths : [], state.columns, defaultQuery(state.source).columns);
+  }
+  saveURL();
   syncFavHead();
+  $("summary").textContent = "";
+  const owners = filterOwners();
+  const { source, app, filters } = state;
+  const query = withFocus({ source, app, filters });
+  showLive(query, state.liveColumns, {
+    // The one form a URL has, so an entry come back to compares equal.
+    key: formatPageURL({ ...currentPage(), fav: undefined, query: { source, filters, view: "live" } }),
+    search: state.search,
+    back,
+    // A refusal may come long after this run, with the rows redrawn since (a
+    // field's format saved): then the rows of the same filters are the owners.
+    onRefused: (err) => filterRefused(err,
+      !rowsWait && key === resultKey() && sameFilter(state.filters, filters) ? filterOwners() : owners,
+      () => keepLive(query)),
+  });
+  drawLiveColumns();
+}
+
+// liveSearched takes what is typed in the search box in Live.
+function liveSearched() {
+  state.search = $("search").value;
+  searchLive(state.search);
+  saveSoon();
+}
+
+// drawLiveColumns redraws what shows Live's columns outside the list.
+function drawLiveColumns() {
+  renderColumnNames();
+  renderRestore();
+  refreshColumnMenu();
+}
+
+async function runResultsIn(run) {
+  const back = liveBack;
+  liveBack = false;
+  if (rowsWait) syncFilters();
+  dropClearedFav();
+  holdPlace(syncFavHead); // its line can come or go above the rows
+  const mineResolve = ++resolveSeq;
+  if (branchCarried()) {
+    ++querySeq; // a query still out belongs to the place left
+    await branchSettled();
+    if (mineResolve !== resolveSeq) return; // a newer run superseded this one
+  }
+  run.key = resultKey();
+  if (inLive()) {
+    ++querySeq; // a record query still out must not land
+    return runLive(run.key, back);
+  }
   if (state.view === "trace") {
     ++querySeq; // a record query still out must not land
     const opts = traceOpts || urlSpanFocus();
     traceOpts = null;
-    const done = showTraces(state.trace, opts); // sets the span and focus saveURL keeps
+    let v = state.trace;
+    if (v.op === "starts") {
+      saveURL(); // the prefixes stay in the URL while they resolve
+      v = await resolvedTrace(v, mineResolve);
+      if (!v) return;
+    }
+    const done = showTraces(v, v.ids.length || state.trace.op !== "starts" ? opts : {}); // sets the span and focus saveURL keeps
     saveURL();
     return done;
   }
@@ -3024,13 +3489,13 @@ async function runResultsIn() {
     saveURL();
     // The one place that decides whether SQL runs: Apply, or a view taken from
     // an AI client, marked this history entry with its text. A link didn't.
-    const run = mayRunSQL(history.state, state.sql);
-    if (state.sql && !run) {
+    const go = mayRunSQL(history.state, state.sql);
+    if (state.sql && !go) {
       markPending();
       sqlWaits = true;
     }
-    if (!run) setRail("query"); // the box and Apply, which the user needs now
-    return showSQL(state.sql, { tests: focus.tests, run });
+    if (!go) setRail("query"); // the box and Apply, which the user needs now
+    return showSQL(state.sql, { tests: focus.tests, run: go });
   }
   if (state.view === "aggregate") {
     ++querySeq; // a record query still out must not land
@@ -3045,11 +3510,15 @@ async function runResultsIn() {
   try {
     const sent = JSON.stringify(request(state));
     const key = resultKey();
-    const result = await api("POST", "/api/query", request(state));
+    const now = asked();
+    const result = await api("POST", "/api/query", now.query);
     if (mine !== querySeq) return; // a newer query superseded this one
     if (key !== resultKey()) return runResults(); // the focus changed meanwhile (loadLists adopted one)
     clearError();
-    renderResult(result);
+    result.asked = now;
+    // The same query again (Refresh, a column change) keeps the place.
+    const again = lastResult && lastResult.asked && lastResult.asked.key === now.key;
+    renderResult(result, again ? placeOnShow() : null);
     shownRequest = sent;
   } catch (err) {
     if (mine === querySeq && !filterRefused(err, owners)) showError(err.message);
@@ -3077,13 +3546,19 @@ function filterOwners() {
   }));
 }
 
+// rowsWait: state.filters is what Live's lines were selected by, not what the
+// rows say; the next run takes the rows.
+let rowsWait = false;
+
 // filterRefused takes a query the server refused for one of its filters
 // (the error names its place): the row shows the message and its filter is
 // dropped, then the query runs again without it unless the results on
 // screen are already that query's (a new filter refused). A filter is validated only
-// this way, inside the query itself, so an edit costs one query. It reports
+// this way, inside the query itself, so an edit costs one query. Live instead
+// keeps the lines it had: keep holds on to them and returns their filters,
+// which stay the state's; rows that differ from them wait for Apply. It reports
 // whether err was such a refusal of a row still as it was sent.
-function filterRefused(err, owners) {
+function filterRefused(err, owners, keep) {
   const d = err && err.data;
   if (!d || !Number.isInteger(d.filter)) return false;
   const o = owners[d.filter];
@@ -3092,7 +3567,14 @@ function filterRefused(err, owners) {
   who.t.filter = null;
   syncFilters();
   setTripleError(who.t, d.error || err.detail);
-  if (JSON.stringify(request(state)) === shownRequest) saveURL();
+  const held = keep && keep();
+  if (held) {
+    rowsWait = JSON.stringify(state.filters) !== JSON.stringify(held);
+    state.filters = held;
+    if (rowsWait) markPending();
+    saveURL();
+    syncFavHead();
+  } else if (!inLive() && JSON.stringify(request(state)) === shownRequest) saveURL();
   else runQuery();
   return true;
 }
@@ -3152,8 +3634,16 @@ function badge(text, cls) {
   return el("span", "badge" + (cls ? " badge-" + cls : ""), text);
 }
 
+// shownColumns is the columns on show, as a result names them; Live's have
+// their paths alone.
+function shownColumns() {
+  if (inLive()) return (state.liveColumns || []).map((path) => ({ path }));
+  return lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+}
+
 // currentColumns is the column paths the table shows now.
 function currentColumns() {
+  if (inLive()) return (state.liveColumns || []).slice();
   if (lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns)) return lastResult.columns.map((c) => c.path);
   if (state.columns.length) return state.columns.slice();
   return schemaData && schemaData.schema && Array.isArray(schemaData.schema.columns) ? schemaData.schema.columns.slice() : [];
@@ -3162,6 +3652,7 @@ function currentColumns() {
 // sharePercent is how many of the tallied records (the newest
 // fieldCountsOf matched ones) hold path, as a whole percent ("<1%" for a share under 1%); "" when the result has no counts.
 function sharePercent(path, shown) {
+  if (isOriginal(state.source, path)) return ""; // computed: a tally counts only logs that carry the field
   const r = lastResult && lastResultKey === resultKey() ? lastResult : null;
   const of = r && (r.fieldCountsOf || r.matched);
   if (!r || !r.fieldCounts || !of) return "";
@@ -3177,7 +3668,10 @@ function sharePercent(path, shown) {
 // the interval), hidden (removed), or none.
 function fieldMark(path, cols) {
   const c = cols.find((x) => x.path === path);
+  if (c && inLive()) return ["pin", "a column of the Live view"];
   if (c) return c.adaptive ? ["auto", "adaptive: added automatically"] : ["pin", "pinned"];
+  if (inLive()) return ["", ""]; // pins and hidden paths are the other views'
+  if (state.columns.includes(path)) return ["pin", "pinned, but in none of these results"];
   if (state.hide.includes(path)) return ["hid", "hidden"];
   return ["", ""];
 }
@@ -3185,17 +3679,18 @@ function fieldMark(path, cols) {
 // renderColumnNames draws the Columns tab's field list: every field by
 // path, A to Z, marked pinned / adaptive / hidden, with its share of the
 // matches; the fields no match holds (0%) come last, under their own
-// heading. The filter box narrows it to the paths holding its text. A shown
-// field opens its menu; any other is added as a pin.
+// heading. The filter box narrows it to the paths or labels holding its
+// text. A shown field opens its menu; any other is added as a pin.
 function renderColumnNames() {
   const box = $("colnames");
   box.replaceChildren();
-  const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+  const cols = shownColumns();
   const paths = new Set(cols.map((c) => c.path));
   for (const f of schemaFields()) paths.add(f.path);
-  for (const p of state.hide) paths.add(p);
+  if (!inLive()) for (const p of state.columns.concat(state.hide)) paths.add(p);
   const want = $("col-filter").value.trim().toLowerCase();
-  const sorted = Array.from(paths).filter((p) => !want || p.toLowerCase().includes(want)).sort();
+  const label = (p) => ((fieldByPath(p) || {}).label || "").toLowerCase();
+  const sorted = Array.from(paths).filter((p) => !want || p.toLowerCase().includes(want) || label(p).includes(want)).sort();
   const absent = (p) => sharePercent(p, cols.some((c) => c.path === p)) === "0%";
   const held = sorted.filter((p) => !absent(p));
   const none = sorted.filter(absent);
@@ -3213,10 +3708,14 @@ function columnName(path, cols) {
   const [mark, tip] = fieldMark(path, cols);
   const b = el("button", "colname" + (mark ? " col-" + mark : ""));
   b.type = "button";
-  b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to add as a column");
+  b.dataset.path = path;
+  b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to show it as a column");
   b.setAttribute("aria-label", path + (tip ? ", " + tip : "") + (sharePercent(path, !!c) ? ", " + sharePercent(path, !!c) + " of records" : ""));
   b.append(el("span", "col-mark", mark === "pin" ? "●" : mark === "auto" ? "○" : mark === "hid" ? "–" : ""));
-  b.append(el("span", "col-path", path));
+  const name = el("span", "col-path", path);
+  const f = fieldByPath(path);
+  if (f && f.label) name.append(el("span", "flabel", " " + f.label));
+  b.append(name);
   b.append(el("span", "col-pct", sharePercent(path, !!c)));
   if (c) {
     b.setAttribute("aria-haspopup", "true");
@@ -3258,14 +3757,14 @@ function closeFieldMenu() {
   fieldMenuEl().hidden = true;
 }
 
-// drawFieldMenu lists the fields whose path or label holds the typed text,
-// placed under the picker.
+// drawFieldMenu lists the fields the picker offers whose path or label holds
+// the typed text, placed under the picker.
 function drawFieldMenu() {
   const m = fieldMenuEl();
   if (!fieldMenu) return;
   const { input } = fieldMenu;
   const q = input.value.trim().toLowerCase();
-  const items = schemaFields().filter((f) => !q || f.path.toLowerCase().includes(q) || (f.label || "").toLowerCase().includes(q));
+  const items = schemaFields().filter(fieldMenu.offer).filter((f) => !q || f.path.toLowerCase().includes(q) || (f.label || "").toLowerCase().includes(q));
   fieldMenu.items = items;
   fieldMenu.active = Math.min(fieldMenu.active, items.length - 1);
   if (!items.length) {
@@ -3282,12 +3781,7 @@ function drawFieldMenu() {
     row.addEventListener("click", () => pickFromFieldMenu(f.path));
     return row;
   }));
-  const r = input.getBoundingClientRect();
-  m.style.left = r.left + "px";
-  m.style.top = r.bottom + 2 + "px";
-  m.style.minWidth = r.width + "px";
-  m.style.maxHeight = Math.max(120, Math.min(320, window.innerHeight - r.bottom - 8)) + "px";
-  m.hidden = false;
+  placeUnder(m, input);
   const on = m.children[fieldMenu.active];
   if (on) on.scrollIntoView({ block: "nearest" });
 }
@@ -3300,9 +3794,10 @@ function pickFromFieldMenu(path) {
 }
 
 // fieldPicker returns a text input offering the schema's field paths. onPick
-// gets the trimmed path when the user commits one (change, or choosing from
-// the menu), and "" when the input is cleared.
-function fieldPicker(path, onPick) {
+// gets the path when the user commits one (change, or choosing from the
+// menu), and "" when the input is cleared. A typed name resolves as
+// pickedPath says. offer narrows the fields the menu lists.
+function fieldPicker(path, onPick, offer = () => true) {
   const input = el("input", "field-pick");
   input.type = "text";
   input.placeholder = "field";
@@ -3311,13 +3806,14 @@ function fieldPicker(path, onPick) {
   input.value = path;
   let last = path;
   const fire = () => {
-    const v = input.value.trim();
+    const v = pickedPath(input.value.trim(), schemaFields());
+    input.value = v;
     if (v === last) return;
     last = v;
     onPick(v);
   };
   const open = () => {
-    fieldMenu = { input, commit: fire, items: [], active: -1 };
+    fieldMenu = { input, commit: fire, offer, items: [], active: -1 };
     drawFieldMenu();
   };
   const mine = () => fieldMenu && fieldMenu.input === input;
@@ -3382,43 +3878,76 @@ function distinctValues(path) {
   return out.sort();
 }
 
+// whenReleased runs fn once no pointer is pressed: now, or after the click the
+// press ends in. Leaving a box by a press changes the sidebar's height, which
+// would move the pressed button away before its click.
+let pointerDown = false;
+let released = [];
+
+function whenReleased(fn) {
+  if (pointerDown) released.push(fn);
+  else fn();
+}
+
+function wirePointer() {
+  const up = () => {
+    pointerDown = false;
+    const run = released;
+    released = [];
+    if (run.length) setTimeout(() => run.forEach((fn) => fn()), 0); // after the click
+  };
+  document.addEventListener("pointerdown", () => { pointerDown = true; }, true);
+  document.addEventListener("pointerup", up, true);
+  document.addEventListener("pointercancel", up, true);
+}
+
 // tagInput fills box with an editable list of values (tags, changed in
 // place) plus suggestions from the current result's values of path, and
-// calls onChange after each add or remove.
-function tagInput(box, tags, path, onChange) {
+// calls onChange after each add or remove. opts.exact keeps the text as typed
+// (a comma and spaces are part of the value; else a comma adds the value) and
+// shows the suggestions only while the box has the focus; opts.suggest false
+// leaves them out.
+function tagInput(box, tags, path, onChange, { exact = false, suggest = true } = {}) {
   const list = el("span", "tags");
   const input = el("input");
   input.type = "text";
   input.placeholder = "value, Enter to add";
   const sugg = el("div", "suggestions");
-  const all = distinctValues(path);
+  const all = suggest ? distinctValues(path) : [];
+  const typed = () => (exact ? input.value : input.value.trim());
 
   const addTag = (v) => {
-    v = v.trim();
+    const next = withPending(tags, v);
     input.value = "";
-    if (v && !tags.includes(v)) {
+    if (next.length > tags.length) {
       tags.push(v);
+      list.append(tagChip(v)); // the others stay: one may be about to take the focus
       onChange();
     }
-    draw();
-    input.focus();
+    drawSuggestions();
+  };
+  const tagChip = (t) => {
+    const tag = el("span", "tag", t);
+    const x = el("button", "chip-x", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", "remove " + t);
+    // Keep focus in the input, so text typed there stays as it is.
+    x.addEventListener("mousedown", (e) => e.preventDefault());
+    x.addEventListener("click", () => {
+      tags.splice(tags.indexOf(t), 1);
+      draw();
+      onChange();
+    });
+    tag.append(x);
+    return tag;
   };
   const draw = () => {
-    list.replaceChildren();
-    tags.forEach((t, i) => {
-      const tag = el("span", "tag", t);
-      const x = el("button", "chip-x", "×");
-      x.type = "button";
-      x.setAttribute("aria-label", "remove " + t);
-      x.addEventListener("click", () => {
-        tags.splice(i, 1);
-        draw();
-        onChange();
-      });
-      tag.append(x);
-      list.append(tag);
-    });
+    list.replaceChildren(...tags.map(tagChip));
+    drawSuggestions();
+  };
+  const drawSuggestions = () => {
     sugg.replaceChildren();
+    if (exact && document.activeElement !== input) return;
     const q = input.value.trim().toLowerCase();
     for (const v of all) {
       if (tags.includes(v) || (q && !v.toLowerCase().includes(q))) continue;
@@ -3427,24 +3956,33 @@ function tagInput(box, tags, path, onChange) {
       // Keep focus in the input, so its blur doesn't add the typed text as a
       // tag and redraw this button away before the click lands.
       b.addEventListener("mousedown", (e) => e.preventDefault());
-      b.addEventListener("click", () => addTag(v));
+      b.addEventListener("click", () => {
+        addTag(v);
+        input.focus();
+      });
       sugg.append(b);
     }
   };
-  input.addEventListener("input", draw);
+  input.addEventListener("input", drawSuggestions);
+  input.addEventListener("focus", drawSuggestions);
   input.addEventListener("keydown", (e) => {
-    if ((e.key === "Enter" || e.key === ",") && input.value.trim()) {
+    if (e.isComposing) return;
+    if ((e.key === "Enter" || (e.key === "," && !exact)) && typed()) {
       e.preventDefault();
-      addTag(input.value);
+      addTag(typed());
     } else if (e.key === "Backspace" && !input.value && tags.length) {
       tags.pop();
       draw();
       onChange();
     }
   });
-  input.addEventListener("change", () => {
-    if (input.value.trim()) addTag(input.value);
-  });
+  // Leaving the box adds its text, without taking the focus back. Apply or
+  // another operator may have taken the text first and redrawn the box.
+  input.addEventListener("blur", () => whenReleased(() => {
+    if (!input.isConnected || document.activeElement === input) return;
+    if (typed()) addTag(typed());
+    else drawSuggestions();
+  }));
   box.append(list, input, sugg);
   draw();
 }
@@ -3455,9 +3993,13 @@ function tagInput(box, tags, path, onChange) {
 // filters, in row order. A triple the server rejects shows the message on
 // its row and stays out of the query. The last row is always empty.
 //
+// t.many: the row was drawn with tags (takesMany), so its values are t.tags and
+// not t.value. It is kept because the schema can change under a drawn row.
+//
 // A row may have alternatives ("or" rows under it, in t.alts; each has
-// t.parent): the row's filter carries the accepted ones in its or list.
-// triples holds only the main rows.
+// t.parent): the row's filter carries the accepted ones in its or list. They
+// come from a favorite or a link and show as text, which can be removed but not
+// edited: t.kept is the filter as it came. triples holds only the main rows.
 
 let triples = [];
 
@@ -3467,28 +4009,32 @@ const allTriples = () => triples.flatMap((t) => [t, ...t.alts]);
 // liveTriple reports whether t is still shown (not removed meanwhile).
 const liveTriple = (t) => (t.parent ? triples.includes(t.parent) && t.parent.alts.includes(t) : triples.includes(t));
 
-const isMulti = (op) => op === "in" || op === "not-in";
+// fieldType is the type of the field at path; one the schema doesn't know
+// counts as a string.
+const fieldType = (path) => (fieldByPath(path) || { type: "string" }).type;
 const noValue = (op) => op === "empty" || op === "not-empty";
 
 function newTriple(f) {
-  const t = { path: "", op: "", tags: [], value: "", filter: null, error: "", row: null, alts: [], parent: null };
+  const t = { path: "", op: "", many: false, tags: [], value: "", filter: null, kept: null, error: "", row: null, alts: [], parent: null };
   if (!f) return t;
   t.path = f.field;
   t.op = f.op;
   t.filter = { field: f.field, op: f.op, values: f.values }; // its alternatives live in t.alts
   const vals = Array.isArray(f.values) ? f.values.map(String) : [];
-  if (isMulti(f.op)) t.tags = vals;
+  t.many = takesMany(fieldType(f.field), f.op);
+  if (t.many) t.tags = vals;
   else {
     t.value = vals[0] ?? "";
-    const field = fieldByPath(f.field);
-    if (field && field.type === "timestamp") t.value = localInputValue(t.value) || t.value;
+    if (fieldType(f.field) === "timestamp") t.value = localInputValue(t.value) || t.value;
   }
   return t;
 }
 
 // clearTriples drops every row at once, so no in-flight commit can write an
-// old query's filter back while the new schema loads.
+// old query's filter back while the new schema loads. A run meanwhile must
+// not take the missing rows for state.filters.
 function clearTriples() {
+  rowsWait = false;
   triples = [];
   $("triples").replaceChildren();
 }
@@ -3497,6 +4043,7 @@ function clearTriples() {
 // filter, with its accepted alternatives as its or list. A group whose main
 // row isn't accepted stays out.
 function syncFilters() {
+  rowsWait = false;
   state.filters = triples.filter((t) => t.filter).map((t) => {
     const or = t.alts.filter((a) => a.filter).map((a) => a.filter);
     return or.length ? { ...t.filter, or } : t.filter;
@@ -3506,9 +4053,13 @@ function syncFilters() {
 // rebuildTriples redraws the rows from state.filters; call it once the
 // schema is loaded.
 function rebuildTriples() {
+  rowsWait = false;
   triples = state.filters.map((f) => {
     const t = newTriple(f);
-    t.alts = (Array.isArray(f.or) ? f.or : []).map((a) => Object.assign(newTriple(a), { parent: t }));
+    t.alts = (Array.isArray(f.or) ? f.or : []).map((a) => {
+      const alt = newTriple(a);
+      return Object.assign(alt, { parent: t, kept: alt.filter });
+    });
     return t;
   });
   $("triples").replaceChildren(...allTriples().map(tripleRow));
@@ -3528,7 +4079,7 @@ function ensureEmptyTriple() {
 function candidate(t) {
   if (!t.path || !t.op) return null;
   if (noValue(t.op)) return { field: t.path, op: t.op, values: [] };
-  if (isMulti(t.op)) return t.tags.length ? { field: t.path, op: t.op, values: t.tags.slice() } : null;
+  if (t.many) return t.tags.length ? { field: t.path, op: t.op, values: t.tags.slice() } : null;
   let v = t.value;
   if (v === "") return null;
   const field = fieldByPath(t.path);
@@ -3554,9 +4105,10 @@ function setTripleError(t, msg) {
 // commitTriple brings t's filter in line with its inputs, for Apply
 // (submitQuery), which then runs the query: a complete triple takes its
 // place, an incomplete one is dropped. The query validates it
-// (filterRefused puts a refusal on the row).
+// (filterRefused puts a refusal on the row). An alternative offers the filter it
+// came with.
 function commitTriple(t) {
-  const f = candidate(t);
+  const f = t.parent ? t.kept : candidate(t);
   if (!f) {
     setTripleError(t, "");
     if (t.filter) {
@@ -3569,6 +4121,26 @@ function commitTriple(t) {
   t.filter = f;
   setTripleError(t, "");
   syncFilters();
+}
+
+// typedText is the text in t's value box.
+function typedText(t) {
+  const box = t.row && t.row.querySelector(".t-value > input, .t-value > select");
+  return box ? box.value : "";
+}
+
+// takeTyped brings t's values up to what its box shows, so text not entered
+// yet counts. The caller redraws the box (drawValue) if it reports new tags.
+function takeTyped(t) {
+  if (!t.row || !t.row.querySelector(".t-value > input, .t-value > select")) return false; // no value, or an "or" row
+  const text = typedText(t);
+  if (!t.many) {
+    t.value = text;
+    return false;
+  }
+  if (text === "") return false;
+  t.tags = withPending(t.tags, text);
+  return true;
 }
 
 // submitQuery is the sidebar's default button (Apply): it takes every filter
@@ -3586,22 +4158,24 @@ async function submitQuery(e) {
   }
   const rows = allTriples();
   for (const t of rows) {
-    const v = t.row && t.row.querySelector(".t-value > input, .t-value > select");
-    if (v && !isMulti(t.op)) t.value = v.value;
+    if (takeTyped(t)) drawValue(t);
   }
   state.search = $("search").value;
   for (const t of rows) commitTriple(t);
   runQuery();
 }
 
-// resetQuery is the Query pane's Reset: no filters and no search, From and
+// resetQuery is the Query pane's Reset: no filters, search or branch, From and
 // To, LIMIT and ORDER back to their defaults, the newest records in Samples.
 // Spans and Logs open the mode's default built-in (All spans, All logs),
 // which takes the range and view set here when it names none.
 async function resetQuery() {
+  savePending();
+  dropRuns(); // see openFavorite
   state.range = { from: DEFAULT_FROM, to: "now" };
   state.search = "";
   state.view = "samples";
+  clearBranch();
   await openDefault(state.source, { push: true });
 }
 
@@ -3688,11 +4262,13 @@ function syncAggDraft() {
 
 // untouchedDraft reports whether t is syncAggDraft's starter row as it was.
 function untouchedDraft(t) {
-  return !!t.draft && t.path === "trace_id" && t.op === "=" && !t.filter && !t.value && !t.alts.length;
+  return !!t.draft && t.path === "trace_id" && t.op === "=" && !t.filter && !t.value &&
+    !t.tags.length && !typedText(t) && !t.alts.length;
 }
 
 // removeTriple drops row t. An alternative leaves its group; a main row
-// with alternatives hands its place to the first of them.
+// with alternatives hands its place to the first of them, which can then be
+// edited as any row.
 function removeTriple(t) {
   if (t.parent) {
     const alts = t.parent.alts;
@@ -3713,11 +4289,11 @@ function removeTriple(t) {
   const changed = !!t.filter || t.alts.some((a) => a.filter);
   if (t.alts.length) {
     const [p, ...rest] = t.alts;
-    p.parent = null;
+    p.parent = p.kept = null;
     p.alts = rest;
     for (const a of rest) a.parent = p;
     triples.splice(i, 0, p);
-    p.row.replaceWith(tripleRow(p)); // now a main row: no "or" label, an "or" button
+    p.row.replaceWith(tripleRow(p)); // now a main row, no longer text
   }
   ensureEmptyTriple();
   if (changed) {
@@ -3726,18 +4302,8 @@ function removeTriple(t) {
   }
 }
 
-// addAlternative puts an empty "or" row under t's group and opens its
-// field box.
-function addAlternative(t) {
-  const a = Object.assign(newTriple(), { parent: t });
-  const after = t.alts.length ? t.alts[t.alts.length - 1].row : t.row;
-  t.alts.push(a);
-  after.after(tripleRow(a));
-  a.row.querySelector(".field-pick").focus();
-}
-
 function pickTripleField(t, path) {
-  if (!path && (t.parent || t !== triples[triples.length - 1])) {
+  if (!path && t !== triples[triples.length - 1]) {
     removeTriple(t); // keep exactly one empty triple, at the end
     return;
   }
@@ -3751,8 +4317,7 @@ function pickTripleField(t, path) {
   t.op = ops[0] || "";
   drawTripleControls(t);
   setTripleError(t, path && !field ? "no field " + path + " in these " + (state.source === "otel" ? "spans" : "logs") : "");
-  if (path && !t.parent) ensureEmptyTriple();
-  t.row.querySelector(".t-or").hidden = !path || !!t.parent;
+  if (path) ensureEmptyTriple();
   if (had) {
     syncFilters();
     markPending();
@@ -3771,29 +4336,23 @@ function tripleRow(t) {
   x.title = "remove this filter";
   x.setAttribute("aria-label", "remove filter");
   x.addEventListener("click", () => removeTriple(t));
-  const op = el("select", "t-op");
-  op.setAttribute("aria-label", "operator");
-  op.addEventListener("change", () => {
-    const was = t.op;
-    t.op = op.value;
-    if (isMulti(t.op) && !isMulti(was)) t.tags = t.value ? [t.value] : [];
-    else if (!isMulti(t.op) && isMulti(was)) t.value = t.tags[0] || "";
-    drawValue(t);
-    markPending(); // Apply commits the row
-  });
   const err = el("span", "inline-error t-error");
   err.setAttribute("role", "alert");
   err.hidden = true;
-  // The field box redraws on blur, so the press must not take focus.
-  const or = el("button", "link t-or", "+ or");
-  or.type = "button";
-  or.title = "add an alternative: the filter matches when this row or any \"or\" row does";
-  or.hidden = !t.path || !!t.parent;
-  or.addEventListener("mousedown", (e) => e.preventDefault());
-  or.addEventListener("click", () => addAlternative(t));
-  if (t.parent) row.append(el("span", "t-or-label", "or"));
-  row.append(fieldPicker(t.path, (p) => pickTripleField(t, p)), x, op, el("span", "t-value"), err, or);
-  drawTripleControls(t);
+  if (t.parent) {
+    row.append(el("span", "t-or-label", "or"), el("span", "t-alt-text", filterWords(t.kept)), x, err);
+  } else {
+    const op = el("select", "t-op");
+    op.setAttribute("aria-label", "operator");
+    op.addEventListener("change", () => {
+      takeTyped(t);
+      t.op = op.value;
+      drawValue(t);
+      markPending(); // Apply commits the row
+    });
+    row.append(fieldPicker(t.path, (p) => pickTripleField(t, p)), x, op, el("span", "t-value"), err);
+    drawTripleControls(t);
+  }
   if (t.error) setTripleError(t, t.error);
   return row;
 }
@@ -3801,14 +4360,14 @@ function tripleRow(t) {
 // drawTripleControls fills the operator select and value input for t's field.
 function drawTripleControls(t) {
   const row = t.row;
-  row.querySelector(".t-x").hidden = !t.path && !t.parent; // an empty "or" row can go too
+  row.querySelector(".t-x").hidden = !t.path;
   const op = row.querySelector(".t-op");
   op.replaceChildren();
   const field = fieldByPath(t.path);
   const ops = field && schemaData && schemaData.ops ? (schemaData.ops[field.type] || []).slice() : [];
   if (t.op && !ops.includes(t.op)) ops.push(t.op);
   for (const o of ops) {
-    const opt = el("option", "", o);
+    const opt = el("option", "", opLabel(o));
     opt.value = o;
     op.append(opt);
   }
@@ -3816,21 +4375,32 @@ function drawTripleControls(t) {
   op.hidden = !ops.length;
   // As wide as its longest operator: a customizable select's own width
   // leaves out its label, so it would shrink to the arrow.
-  op.style.width = "calc(" + Math.max(1, ...ops.map((o) => o.length)) + "ch + 28px)";
+  op.style.width = "calc(" + Math.max(1, ...ops.map((o) => opLabel(o).length)) + "ch + 28px)";
   drawValue(t);
 }
 
+// drawValue draws the value box t's operator takes, moving its values between
+// tags and a single value when that changed. An operator without a value leaves
+// them as they are, for the next one.
 function drawValue(t) {
   const box = t.row.querySelector(".t-value");
+  const focused = box.contains(document.activeElement);
   box.replaceChildren();
   if (!t.op || noValue(t.op)) return;
-  const field = fieldByPath(t.path) || { path: t.path, type: "string" };
-  if (isMulti(t.op)) {
-    tagInput(box, t.tags, t.path, () => markPending());
+  const type = fieldType(t.path);
+  const many = takesMany(type, t.op);
+  if (many !== t.many) Object.assign(t, carryValues(t.tags, t.value, many), { many });
+  if (many) {
+    tagInput(box, t.tags, t.path, () => markPending(), { exact: true, suggest: t.op === "=" || t.op === "!=" });
+    const text = box.querySelector("input");
+    if (t.op === "like" || t.op === "not-like") text.placeholder = text.title = "pattern: % any text, _ one character";
+    else if (type === "duration") text.placeholder = "e.g. 50ms, Enter to add";
+    text.setAttribute("aria-label", "value");
+    if (focused) text.focus();
     return;
   }
   let input;
-  if (field.type === "bool") {
+  if (type === "bool") {
     input = el("select");
     for (const v of ["", "true", "false"]) {
       const o = el("option", "", v || "value");
@@ -3839,12 +4409,12 @@ function drawValue(t) {
     }
   } else {
     input = el("input");
-    if (field.type === "timestamp") {
+    if (type === "timestamp") {
       input.type = "datetime-local";
       input.step = "0.001";
     } else {
       input.type = "text";
-      input.placeholder = field.type === "duration" ? "e.g. 50ms" : t.op === "regex" ? "RE2 regex" : "value";
+      input.placeholder = type === "duration" ? "e.g. 50ms" : t.op === "regex" ? "RE2 regex" : "value";
     }
   }
   input.value = t.value;
@@ -3919,14 +4489,14 @@ function drawGroupBy() {
     tags.append(tag);
   });
   const pick = fieldPicker("", (p) => {
-    if (p && fieldByPath(p) && !state.groupBy.includes(p)) {
+    if (p && fieldByPath(p) && !state.groupBy.includes(p) && !isOriginal(state.source, p)) {
       state.groupBy.push(p);
       drawGroupBy();
       markPending();
       return;
     }
     drawGroupBy();
-  });
+  }, (f) => !isOriginal(state.source, f.path));
   pick.placeholder = "add a field";
   pick.setAttribute("aria-label", "group by field");
   box.append(tags, pick);
@@ -3948,7 +4518,6 @@ function syncAggregates() {
   drawOrder();
 }
 
-const BUCKETS = ["auto", "1s", "5s", "10s", "30s", "1m", "5m", "15m", "1h", "6h", "1d"];
 
 // autoBucket is the size the server chose for "auto" in the last graph.
 let autoBucket = "";
@@ -4066,6 +4635,8 @@ function drawOrder() {
 // with no sort chosen it reads as the default (timestamp, newest first; the
 // Heatmap list by duration, longest first). The column headers' arrows set
 // the same state.sort, and render redraws this control, so the two agree.
+// Where timestamp has choices of its own (orderChoices), a select of them
+// stands in the toggle's place.
 // The shown columns come first, then the schema's other fields.
 function drawSort() {
   const box = $("sb-sort-body");
@@ -4080,9 +4651,11 @@ function drawSort() {
     o.title = path;
     parent.append(o);
   };
-  const first = shown.includes(s.field) ? shown : [s.field, ...shown];
+  // No order by raw; it is listed only when a URL already sorts by it.
+  const offered = (p) => p === s.field || !isOriginal(state.source, p);
+  const first = (shown.includes(s.field) ? shown : [s.field, ...shown]).filter(offered);
   for (const p of first) add(sel, p);
-  const rest = schemaFields().map((f) => f.path).filter((p) => !first.includes(p)).sort();
+  const rest = schemaFields().map((f) => f.path).filter((p) => !first.includes(p) && offered(p)).sort();
   if (rest.length) {
     const g = el("optgroup");
     g.label = "other fields";
@@ -4093,9 +4666,33 @@ function drawSort() {
   // Both handlers read the order when they fire: a click while a query is
   // in flight must not put back the field this control was drawn with.
   sel.addEventListener("change", () => {
-    state.sort = { field: sel.value, desc: listSort().desc };
+    const picks = orderChoices(state.view, state.source);
+    state.sort = picks.length && sel.value === "timestamp" ? { ...picks[0].sort } : { field: sel.value, desc: listSort().desc };
+    if (picks.length) { // timestamp's choices come or go
+      drawSort();
+      box.querySelector("select").focus();
+    }
     markPending();
   });
+  const row = el("div", "metric");
+  const choices = s.field === "timestamp" ? orderChoices(state.view, state.source) : [];
+  if (choices.length) {
+    const pick = el("select");
+    pick.setAttribute("aria-label", "which end of the time range, and which way it reads");
+    for (const c of choices) {
+      const o = el("option", "", c.label);
+      o.value = c.value;
+      pick.append(o);
+    }
+    pick.value = choices.find((c) => c.sort.field === state.sort.field && (!c.sort.field || c.sort.desc === state.sort.desc)).value;
+    pick.addEventListener("change", () => {
+      state.sort = { ...choices.find((c) => c.value === pick.value).sort };
+      markPending();
+    });
+    row.append(sel);
+    box.replaceChildren(row, pick); // a line of its own: both don't fit in one
+    return;
+  }
   const dir = el("button", "order-dir", s.desc ? "↓ desc" : "↑ asc");
   dir.type = "button";
   dir.title = s.desc ? "descending; click for ascending" : "ascending; click for descending";
@@ -4106,7 +4703,6 @@ function drawSort() {
     drawSort();
     markPending();
   });
-  const row = el("div", "metric");
   row.append(sel, dir);
   box.replaceChildren(row);
 }
@@ -4208,6 +4804,7 @@ function drawMetrics() {
 let menuPath = "";
 let menuAnchor = null;
 let labelCommit = null; // saves the menu's label input if it changed
+let labelDraft = null; // the label input's text while it is unsaved, else null
 
 // colInfo is what the page knows of a column: its schema field, else its
 // result column, else a bare string field.
@@ -4221,37 +4818,41 @@ function colInfo(path) {
 
 // setPins sets the pinned columns (and optionally the hidden ones) and runs
 // the query. fill is written explicitly: pinning would otherwise turn the
-// unset fill off and drop the adaptive columns the user is looking at.
+// unset fill off and drop the adaptive columns the user is looking at. In Live
+// it sets Live's own columns (pinEdit), and the lines and the place stay.
 function setPins(columns, hide) {
-  closeColumnMenu();
-  const fill = fillOn(state);
-  state.columns = columns;
-  if (hide) state.hide = hide;
-  state.fill = fill;
-  return runQuery();
+  Object.assign(state, pinEdit(state, columns, hide));
+  if (!inLive()) return runQuery();
+  setLiveColumns(columns);
+  saveURL();
+  syncFavHead();
+  drawLiveColumns();
 }
 
-// pinList is the list pinAt edits: the pins.
+// pinList is the list pinAt edits: the pins, or Live's columns.
 function pinList() {
-  return state.columns;
+  return inLive() ? state.liveColumns || [] : state.columns;
 }
 
-// shownPinned is the pinned paths the result shows, in display order.
+// shownPinned is the pinned paths the result shows, in the pins' order: a
+// move not yet drawn counts, so quick clicks on an arrow add up.
 function shownPinned() {
-  const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
-  return cols.filter((c) => !c.adaptive && state.columns.includes(c.path)).map((c) => c.path);
+  const shown = new Set(shownColumns().map((c) => c.path));
+  return pinList().filter((p) => shown.has(p));
 }
 
 // hideColumn unpins path and hides it, so the interval does not bring it
 // back; the last shown column stays.
 function hideColumn(path) {
   if (currentColumns().filter((p) => p !== path).length < 1) return;
-  const r = removeColumn({ columns: state.columns, hide: state.hide }, path);
+  const r = removeColumn({ columns: pinList(), hide: state.hide }, path);
   setPins(r.columns, r.hide);
 }
 
-// addColumn pins path at the end of the pinned columns and unhides it.
+// addColumn pins path at the end of the pinned columns and unhides it. It
+// counts as on show, so it appears even when no matched record holds it.
 function addColumn(path) {
+  if (onShow && !inLive()) onShow.paths = onShow.paths.filter((p) => p !== path).concat(path);
   setPins(pinAt(pinList(), shownPinned(), path, Infinity), unhide(state.hide, path));
 }
 
@@ -4264,7 +4865,7 @@ function moveColumnAfter(path, afterPath) {
   setPins(pinAt(pinList(), shownPinned(), path, i + 1), unhide(state.hide, path));
 }
 
-// columnIcons is the column menu's icon row: hide; move to the start, left,
+// columnIcons is the column menu's icon row: hide (or show again); move to the start, left,
 // right and to the end; then filter, group by, fit width and crop/wrap.
 function columnIcons(path, shown) {
   const row = el("div", "menu-icons");
@@ -4277,7 +4878,7 @@ function columnIcons(path, shown) {
   const add = (content, tip, disabled, onClick) => {
     const b = el("button", "menu-icon");
     b.type = "button";
-    b.title = tip;
+    b.dataset.tip = tip; // shown under the row at once (app.css), unlike a title
     b.setAttribute("aria-label", tip + " (" + path + ")");
     b.disabled = disabled;
     if (typeof content === "string") {
@@ -4288,32 +4889,33 @@ function columnIcons(path, shown) {
     row.append(b);
   };
   const gap = () => row.append(el("span", "menu-icons-gap"));
-  add(icon("hide"), shown.length <= 1 ? "the last column cannot be hidden" : "hide column", i < 0 || shown.length <= 1, () => hideColumn(path));
+  if (i < 0) add(icon("show"), "show column", false, () => addColumn(path));
+  else add(icon("hide"), shown.length <= 1 ? "the last column cannot be hidden" : "hide column", shown.length <= 1, () => hideColumn(path));
   gap();
   add(VCR.first, "move to start", i <= 0, () => moveColumnTo(path, 0));
-  add(VCR.left, "move left", i <= 0, () => moveColumnTo(path, i - 1));
-  add(VCR.right, "move right", i < 0 || i === last, () => moveColumnTo(path, i + 1));
+  add(VCR.left, "move left", i <= 0, () => stepColumn(path, -1));
+  add(VCR.right, "move right", i < 0 || i === last, () => stepColumn(path, 1));
   add(VCR.last, "move to end", i < 0 || i === last, () => moveColumnTo(path, last));
   gap();
   // The Grouped list's grouping is fixed: no filter or group by from it.
   if (!groupedList()) {
     add(icon("filter"), f ? "filter by this column" : "not a field of these records", !f, () => filterByColumn(path));
     const grouped = state.groupBy.includes(path);
-    add(icon("group"), !f ? "not a field of these records" : grouped ? "already grouped by this column" : "group by this column", !f || grouped, () => groupByColumn(path));
+    if (!isOriginal(state.source, path)) {
+      add(icon("group"), !f ? "not a field of these records" : grouped ? "already grouped by this column" : "group by this column", !f || grouped, () => groupByColumn(path));
+    }
   }
   const th = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"]');
-  const temp = !!(th && th.dataset.temp);
+  const temp = !inLive() && !!(th && th.dataset.temp);
   const sized = temp ? path in tempWidths : !!(f && f.width);
-  add(icon("fit"), sized ? "fit width to content" : "width already fits its content", !sized, () => {
-    closeColumnMenu();
+  const fit = inLive() ? ["default width", "the width is the default"] : ["fit width to content", "width already fits its content"];
+  add(icon("fit"), fit[sized ? 0 : 1], !sized, () => {
     fitColumn(path, temp);
+    refreshColumnMenu();
   });
-  if (f) {
+  if (f && !inLive()) { // a line of Live never wraps
     const tip = ro ? noSaveWhy() : f.wrap ? "crop long text" : "wrap long text";
-    add(icon(f.wrap ? "crop" : "wrap"), tip, ro, () => {
-      closeColumnMenu();
-      saveFieldFormat(path, { wrap: !f.wrap });
-    });
+    add(icon(f.wrap ? "crop" : "wrap"), tip, ro, () => saveFieldFormat(path, { wrap: !f.wrap }));
   }
   return row;
 }
@@ -4351,43 +4953,53 @@ function groupByColumn(path) {
   closeColumnMenu();
   if (!state.groupBy.includes(path)) state.groupBy.push(path);
   drawGroupBy();
-  if (state.view === "samples" || state.view === "heatmap") setView("table");
+  if (state.view === "samples" || state.view === "heatmap" || inLive()) setView("table");
   else runQuery();
 }
 
 // copyColumnValues copies the column's shown values, one per line.
 async function copyColumnValues(path, button) {
-  const ths = Array.from($("head").children);
-  const i = ths.findIndex((th) => th.dataset.path === path);
-  if (i < 0) return;
-  const vals = [];
-  for (const tr of $("body").children) {
-    if (tr.classList.contains("detail")) continue; // an opened record, not a value
-    const td = tr.children[i];
-    if (td) vals.push(td.textContent);
+  const vals = inLive() ? liveValues(path) : [];
+  if (!inLive()) {
+    const ths = Array.from($("head").children);
+    const i = ths.findIndex((th) => th.dataset.path === path);
+    if (i < 0) return;
+    for (const tr of $("body").children) {
+      if (tr.classList.contains("detail")) continue; // an opened record, not a value
+      const td = tr.children[i];
+      if (td) vals.push(td.textContent);
+    }
   }
   try {
     await navigator.clipboard.writeText(vals.join("\n"));
     button.textContent = "✓ Copied " + vals.length.toLocaleString() + (vals.length === 1 ? " value" : " values");
-    setTimeout(closeColumnMenu, 700);
+    setTimeout(() => {
+      button.textContent = "Copy values";
+    }, 1200);
   } catch (err) {
     button.textContent = "Copy failed: " + err.message;
   }
 }
 
-// moveColumnTo puts shown column path at index to, then reopens the menu on
-// its new heading so the arrows can be clicked again.
-async function moveColumnTo(path, to) {
-  await setPins(pinAt(pinList(), shownPinned(), path, to), unhide(state.hide, path));
-  const label = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"] .th-menu');
-  if (label) openColumnMenu(path, label);
+// moveColumnTo puts shown column path at index to.
+function moveColumnTo(path, to) {
+  setPins(pinAt(pinList(), shownPinned(), path, to), unhide(state.hide, path));
 }
 
-// alphabetizeColumns orders the shown columns by their last path element,
-// ignoring case, then by full path. A shown timestamp column stays first.
+// stepColumn moves shown column path by one place, from where it is now.
+function stepColumn(path, by) {
+  const pins = shownPinned();
+  const at = pins.includes(path) ? pins.indexOf(path) : currentColumns().indexOf(path);
+  if (at + by >= 0) moveColumnTo(path, at + by);
+}
+
+// alphabetizeColumns orders the shown columns by the name on show, ignoring
+// case, then by full path. A shown timestamp column stays first.
 function alphabetizeColumns() {
-  const key = (p) => p.slice(p.lastIndexOf(".") + 1).toLowerCase();
-  const cols = currentColumns().sort((a, b) => {
+  const shown = currentColumns();
+  const names = headings(shown);
+  const key = (p) => colName(colInfo(p), names).toLowerCase();
+  const cols = shown.sort((a, b) => {
     if (a === "timestamp" || b === "timestamp") return a === "timestamp" ? -1 : b === "timestamp" ? 1 : 0;
     const ka = key(a);
     const kb = key(b);
@@ -4400,6 +5012,7 @@ function alphabetizeColumns() {
 function closeColumnMenu() {
   if (labelCommit) labelCommit();
   labelCommit = null;
+  labelDraft = null;
   $("col-menu").hidden = true;
   $("col-sub").hidden = true;
   $("col-menu").replaceChildren();
@@ -4445,7 +5058,56 @@ function openColumnMenu(path, anchorEl) {
   closeColumnMenu();
   menuPath = path;
   menuAnchor = anchorEl;
+  drawColumnMenu();
+  placeMenu($("col-menu"), anchorEl, false);
+}
+
+// refreshColumnMenu redraws the open column menu where it is, after a change
+// made in it (or a new result): only a click outside it or Esc closes it. The
+// focused control and a label being typed are kept.
+function refreshColumnMenu() {
+  if (!menuPath) return;
   const menu = $("col-menu");
+  const sub = $("col-sub");
+  // A redraw would close a drop-down that is open: redraw once it is done.
+  const open = CSS.supports("selector(:open)") ? menu.querySelector("select:open") : null;
+  if (open) {
+    open.addEventListener("blur", refreshColumnMenu, { once: true });
+    return;
+  }
+  const controls = (m) => Array.from(m.querySelectorAll("button, select, input"));
+  const at = document.activeElement;
+  const box = [menu, sub].find((m) => m.contains(at));
+  const i = box ? controls(box).indexOf(at) : -1;
+  const caret = i >= 0 && at.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
+  const draft = labelDraft ? labelDraft() : null;
+  const scrolls = Array.from(sub.querySelectorAll(".menu-list"), (l) => l.scrollTop);
+  labelCommit = null; // removing a focused input blurs it, which must not save
+  // The result redrew the headings and the Columns tab's list.
+  if (!menuAnchor.isConnected) {
+    const path = '[data-path="' + CSS.escape(menuPath) + '"]';
+    menuAnchor = (menuAnchor.classList.contains("ll-th") ? $("live-list").querySelector(".ll-th" + path)
+      : menuAnchor.classList.contains("th-menu") ? $("head").querySelector("th" + path + " .th-menu") : $("colnames").querySelector(path)) || menuAnchor;
+  }
+  drawColumnMenu(draft);
+  if (!sub.hidden) {
+    openColumnSubmenu(menuPath, menu.querySelector("[aria-haspopup]"));
+    sub.querySelectorAll(".menu-list").forEach((l, k) => {
+      l.scrollTop = scrolls[k] || 0;
+    });
+  }
+  const again = i >= 0 ? controls(box)[i] : null;
+  if (!again) return;
+  again.focus({ preventScroll: true });
+  if (caret && again.type === "text") again.setSelectionRange(caret[0], caret[1]);
+}
+
+// drawColumnMenu fills the menu for menuPath; draft is the label's unsaved
+// text, if any.
+function drawColumnMenu(draft) {
+  const path = menuPath;
+  const menu = $("col-menu");
+  menu.replaceChildren();
   const f = colInfo(path);
   const shown = currentColumns();
   const title = el("div", "menu-title fpath");
@@ -4469,6 +5131,8 @@ function openColumnMenu(path, anchorEl) {
   label.placeholder = path;
   label.value = f.label || "";
   let saved = label.value;
+  if (typeof draft === "string") label.value = draft;
+  labelDraft = () => (label.value === saved ? null : label.value);
   labelCommit = () => {
     if (label.value === saved) return;
     saved = label.value;
@@ -4483,7 +5147,8 @@ function openColumnMenu(path, anchorEl) {
   label.addEventListener("blur", () => labelCommit && labelCommit());
   menu.append(menuRow("label", fmt(label)));
   menu.append(el("hr"));
-  for (const [text, d] of [["Sort ascending", false], ["Sort descending", true]]) {
+  // Live's order is the lines' arrival.
+  for (const [text, d] of inLive() || isOriginal(state.source, path) ? [] : [["Sort ascending", false], ["Sort descending", true]]) {
     const on = sortedBy(path, d);
     const b = menuButton((on ? "✓ " : "") + text, () => sortBy(path, d));
     b.setAttribute("role", "menuitemcheckbox");
@@ -4495,32 +5160,37 @@ function openColumnMenu(path, anchorEl) {
   sub.setAttribute("aria-haspopup", "true");
   menu.append(sub);
   menu.append(menuButton("Copy values", (e) => copyColumnValues(path, e.currentTarget), !shown.includes(path)));
-  placeMenu(menu, anchorEl, false);
 }
 
 // sortedBy reports whether the rows are in path's order, descending or not.
 // With no sort chosen the server orders by timestamp, newest first (the
-// Heatmap list by duration, longest first).
+// Heatmap list by duration, longest first); logs in Samples then read
+// downward, so they are in ascending order.
 function sortedBy(path, desc) {
+  if (isReading(state.view, state.source, state.sort)) return path === "timestamp" && !desc;
   const s = listSort();
   return s.field === path && s.desc === desc;
 }
 
 // sortArrows are a column's ascending and descending buttons. The one matching
 // the current order is lit (with no sort chosen, the server orders by
-// timestamp, newest first); clicking a lit arrow returns to that default.
+// timestamp, newest first); clicking a lit arrow returns to that default. For
+// logs that read downward ▲ is lit and names that order; a click on it goes
+// to the oldest ones.
 function sortArrows(path) {
   const box = el("span", "col-sort");
+  if (isOriginal(state.source, path)) return box; // no order by raw
+  const reading = isReading(state.view, state.source, state.sort);
   for (const d of [false, true]) {
     const b = el("button", "sort-btn", d ? "▼" : "▲");
     b.type = "button";
     const on = sortedBy(path, d);
     b.classList.toggle("on", on);
     b.setAttribute("aria-pressed", on ? "true" : "false");
-    b.title = on ? "sorted " + (d ? "descending" : "ascending") + "; click for the default order" : "sort " + (d ? "descending" : "ascending");
+    b.title = on && reading ? orderChoices(state.view, state.source)[0].label : on ? "sorted " + (d ? "descending" : "ascending") + "; click for the default order" : "sort " + (d ? "descending" : "ascending");
     b.setAttribute("aria-label", "sort " + path + (d ? " descending" : " ascending"));
     b.addEventListener("click", () => {
-      state.sort = on ? { field: "", desc: true } : { field: path, desc: d };
+      state.sort = on && !reading ? { field: "", desc: true } : { field: path, desc: d };
       runQuery();
     });
     box.append(b);
@@ -4529,7 +5199,6 @@ function sortArrows(path) {
 }
 
 function sortBy(path, desc) {
-  closeColumnMenu();
   state.sort = { field: path, desc };
   runQuery();
 }
@@ -4544,7 +5213,7 @@ function openColumnSubmenu(path, anchorEl) {
   for (const f of schemaFields()) {
     if (!shown.includes(f.path) && !add.includes(f.path)) add.push(f.path);
   }
-  for (const p of state.hide) if (!shown.includes(p) && !add.includes(p)) add.push(p);
+  if (!inLive()) for (const p of state.hide) if (!shown.includes(p) && !add.includes(p)) add.push(p);
   add.sort();
   const list = (title, paths, empty, onPick, tip) => {
     const box = el("div", "menu-list");
@@ -4556,7 +5225,7 @@ function openColumnSubmenu(path, anchorEl) {
       b.classList.add("fpath");
       b.append(document.createTextNode(p));
       if (f && f.label) b.append(el("span", "flabel", " " + f.label));
-      if (state.hide.includes(p) && !shown.includes(p)) b.append(el("span", "flabel", " · hidden"));
+      if (!inLive() && state.hide.includes(p) && !shown.includes(p)) b.append(el("span", "flabel", " · hidden"));
       const pct = sharePercent(p, shown.includes(p));
       if (pct) b.append(el("span", "flabel", " · " + pct));
       b.title = tip(p);
@@ -4582,7 +5251,8 @@ function wireColumns() {
   }
   document.addEventListener("click", (e) => {
     if (!menuPath) return;
-    if (menus.some((m) => m.contains(e.target))) return;
+    // The path, not the target: a redraw may have taken the target out.
+    if (menus.some((m) => e.composedPath().includes(m))) return;
     if (menuAnchor && menuAnchor.contains(e.target)) return;
     closeColumnMenu();
   });
@@ -4591,6 +5261,11 @@ function wireColumns() {
   });
   $("col-restore").addEventListener("click", () => {
     closeColumnMenu();
+    if (inLive()) {
+      setPins(defaultQuery(state.source).columns);
+      return;
+    }
+    onShow = null;
     state.columns = [];
     state.hide = [];
     state.fill = true;
@@ -4625,7 +5300,7 @@ async function saveFieldFormat(path, patch) {
     if ("width" in patch) {
       if (patch.width) tempWidths[path] = patch.width;
       else delete tempWidths[path];
-      applyWidths();
+      holdPlace(applyWidths);
     }
     return;
   }
@@ -4647,7 +5322,7 @@ async function saveFieldFormat(path, patch) {
   // once the save lands; a width shows now. Wrap is visual: it changes how
   // much of each value a cell shows.
   const visual = Object.keys(patch).some((k) => k !== "width");
-  if (!visual) applyWidths();
+  if (!visual) holdPlace(applyWidths);
   const app = state.app;
   const run = async () => {
     if (state.app !== app || state.source !== source || !loaded()) return;
@@ -4665,11 +5340,17 @@ async function saveFieldFormat(path, patch) {
       const fresh = await api("GET", schemaURL(source));
       if (state.app !== app || state.source !== source) return;
       schemaData = fresh;
-      if (visual) {
+      if (visual && inLive()) {
+        rebuildExplore();
+        // A label is only in the headings.
+        if (Object.keys(patch).every((k) => k === "label")) layoutLive();
+        else reformatLive(path);
+        drawLiveColumns();
+      } else if (visual) {
         rebuildExplore();
         runQuery();
       } else {
-        applyWidths();
+        holdPlace(applyWidths);
       }
     } catch (err) {
       showError("saving the schema: " + (err.detail || err.message));
@@ -4867,7 +5548,7 @@ function favSaved(name) {
 // savedQuery is the query a favorite keeps: state without the app (the
 // scope says where it belongs), the batch offset, a heatmap cell or format.
 function savedQuery() {
-  const { app, offset, cell, format, sql, ...q } = JSON.parse(JSON.stringify(state));
+  const { app, offset, cell, format, sql, ...q } = JSON.parse(JSON.stringify(pageQuery(state)));
   return q;
 }
 
@@ -4875,9 +5556,10 @@ function savedQuery() {
 // columns on show), with fill written as a boolean so a saved favorite
 // never reads as an override saved before favorites carried columns.
 function pinsOf(q) {
-  q.columns = Array.isArray(state.columns) ? state.columns.slice() : [];
-  q.hide = Array.isArray(state.hide) ? state.hide.slice() : [];
-  q.fill = fillOn(state);
+  const { columns, hide, fill } = pageQuery(state);
+  q.columns = Array.isArray(columns) ? columns.slice() : [];
+  q.hide = Array.isArray(hide) ? hide.slice() : [];
+  q.fill = fillOn({ columns, fill });
   return q;
 }
 
@@ -4891,7 +5573,9 @@ function curFav() {
 // favModified reports whether the state differs from f's query (range,
 // focus and app don't count; see columns.js isModified).
 function favModified(f) {
-  return isModified(state, f.query, { DEFAULT_FROM, DEFAULT_TOP, view: (openFav && openFav.view) || state.view, range: state.range });
+  // A favorite naming no view has the other views' columns, also in Live.
+  const q = f.query && f.query.view ? pageQuery(state) : state;
+  return isModified(q, f.query, { DEFAULT_FROM, DEFAULT_TOP, view: (openFav && openFav.view) || state.view, range: state.range });
 }
 
 // dropClearedFav closes the open favorite's label when the filters and the
@@ -4951,6 +5635,9 @@ function wireFavHead() {
     if (f) openFavorite(f, { push: false }).catch((err) => showError(err.message));
   });
   $("fav-reset").addEventListener("click", () => {
+    savePending();
+    dropRuns(); // see openFavorite
+    clearBranch();
     openDefault(state.source, { push: true }).catch((err) => showError(err.message));
   });
 }
@@ -5010,7 +5697,7 @@ function openCopyMenu() {
       JSON.stringify(request(state)) === shownRequest && !$("run-query").classList.contains("pending");
     const ex = exactRange(state.range, lastResult, new Date().toISOString());
     const span = ex.from ? shortLocal(ex.from) + "–" + shortLocal(ex.to) : "all → " + shortLocal(ex.to);
-    add("Copy link (exact times " + span + ")", ready ? linkWithRange(location.href, ex) : "", ready, ready ? "" : "waiting for a result of the applied query");
+    add("Copy link (exact times " + span + ")", ready ? withRange(location.href, ex) : "", ready, ready ? "" : "waiting for a result of the applied query");
   } else {
     add("Copy link", location.href);
   }
@@ -5215,6 +5902,7 @@ function rootLabel() {
 
 let instance = "";
 let events = null; // the EventSource while the tab holds the stream
+let eventsURL = ""; // its URL: Live's also says when new records are in
 
 const tabUse = makeTabUse(typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("loghorn.used"), () => syncEvents(), tabStore());
 
@@ -5239,17 +5927,34 @@ function closeEvents() {
 }
 
 // syncEvents opens the stream when the tab should hold it, and closes it
-// otherwise. A stale page keeps it: a view to show reloads it.
+// otherwise. A stale page keeps it: a view to show reloads it. Live, while
+// visible, needs a stream that also tells of new records. There is one stream
+// at a time.
 function syncEvents() {
-  if (!tabUse.holds(document.hidden)) {
-    closeEvents();
-    return;
-  }
-  if (events) return;
-  const es = new EventSource("/api/events?used=" + tabUse.at());
+  const live = inLive() && !document.hidden;
+  const url = "/api/events?" + (live ? "live=1&" : "") + "used=" + tabUse.at();
+  const want = tabUse.holds(document.hidden);
+  if (!want || eventsURL !== url) closeEvents();
+  if (!want || events) return;
+  const es = new EventSource(url);
   events = es;
-  es.addEventListener("instance", (e) => noteInstance(e.data));
+  eventsURL = url;
+  es.addEventListener("instance", (e) => {
+    if (events !== es) return;
+    noteInstance(e.data);
+    if (live) liveEvents.instance(e.data);
+  });
   es.addEventListener("show", (e) => takeView(e.data));
+  if (live) {
+    es.addEventListener("data", (e) => {
+      if (events !== es) return;
+      liveEvents.data(JSON.parse(e.data));
+      if (!state.app) firstApp();
+    });
+    es.addEventListener("error", () => {
+      if (events === es) liveEvents.offline();
+    });
+  }
   // EventSource retries a dropped stream itself (serve down: connection
   // refused); it gives up only on a bad answer. Start over a little later.
   es.addEventListener("error", () => {
@@ -5257,6 +5962,32 @@ function syncEvents() {
     events = null;
     setTimeout(syncEvents, 2000);
   });
+}
+
+// firstApp takes the app of the first records to arrive when Live was opened on
+// an empty store, which had none to choose.
+let findingApp = false, findAgain = false;
+
+async function firstApp() {
+  if (!session) return;
+  // Data that comes while it looks, or soon after, may be the first there is.
+  if (findingApp) {
+    findAgain = true;
+    return;
+  }
+  findingApp = true;
+  findAgain = false;
+  try {
+    await loadSession(); // the store was empty when last asked; it chooses the app
+    if (state.app) await refresh();
+  } catch {
+    // the next records try again
+  } finally {
+    setTimeout(() => {
+      findingApp = false;
+      if (findAgain && !state.app) firstApp();
+    }, 1000);
+  }
 }
 
 // tabUsed marks this tab as the last used one.
@@ -5268,11 +5999,17 @@ function tabUsed() {
 
 function watchEvents() {
   $("reload").addEventListener("click", () => location.reload());
-  document.addEventListener("visibilitychange", syncEvents);
+  document.addEventListener("visibilitychange", () => {
+    syncEvents();
+    if (!document.hidden) liveEvents.visible();
+  });
   window.addEventListener("focus", tabUsed);
   if (document.hidden) syncEvents();
   else tabUsed();
 }
+
+// typedTag: text in the value box of a row with several values, not entered yet.
+const typedTag = (t) => !!t.many && typedText(t) !== "";
 
 // unsavedEdits reports whether showing another view would lose what the user
 // is doing: a change Apply hasn't taken, a filter row outside the query (it
@@ -5280,7 +6017,7 @@ function watchEvents() {
 // dialog or column menu.
 function unsavedEdits() {
   return ($("run-query").classList.contains("pending") && !sqlWaits)
-    || allTriples().some((t) => t.path && !t.filter && !untouchedDraft(t))
+    || allTriples().some((t) => (typedTag(t) || (t.path && !t.filter)) && !untouchedDraft(t))
     || metricRows.some((r) => !metricReady(r))
     || !$("col-menu").hidden
     || !!document.querySelector("dialog[open]");
@@ -5321,6 +6058,7 @@ async function showView(url, stale) {
     location.assign(url);
     return;
   }
+  savePending(); // the entry about to be left
   history.pushState(takenState(url), "", url);
   if (!session || session.count === 0) await loadSession(); // records may have arrived since
   await followURL({ again: true }); // the client's count is new, so the rows must be
@@ -5329,31 +6067,36 @@ async function showView(url, stale) {
 // takenState is the history state of url, a view taken from serve: its SQL,
 // if any, runs without Apply.
 function takenState(url) {
-  const sql = sqlFromQ(JSON.parse(new URLSearchParams(url.slice(1)).get("q") || "{}").sql);
+  const u = new URL(url, location.origin);
+  const read = parsePageURL(u.pathname, u.search);
+  const sql = read && read.page.query && read.page.query.sql;
   return sql ? ranSQLState(null, sql) : null;
 }
 
 // takeHeld takes the view that serve holds for this page, opened as
 // /?show=<id>, and puts the view's own URL in its place. It is given once and
-// for a minute; later the page opens as it does with no query, and says so.
+// for a minute; later the page opens its last query, and the message returned
+// says why.
 async function takeHeld(id) {
   try {
     const { url } = await api("POST", "/api/show/" + encodeURIComponent(id), { hidden: document.hidden });
     history.replaceState(takenState(url), "", url);
+    return "";
   } catch (err) {
-    notice = (err.detail || err.message) + ": ask for it again";
     history.replaceState(null, "", location.pathname);
+    return (err.detail || err.message) + ": ask for it again";
   }
 }
 
-// start is the first load: with a q in the URL, the URL's state (refresh);
-// else the state remembered for the app, source and mode (the URL's mode, or
-// the app's remembered focus's), or the source's default built-in. The source
-// itself is not remembered: a load with no q starts in Spans.
-async function start() {
-  if (urlHadQuery) return refresh();
+// start is the first load of page (loadURL's): a complete one opens as it
+// says; else the query remembered for the last place (enterLast) returns, or
+// its source's default built-in opens.
+async function start(page) {
+  if (!opensLast(page)) return refresh();
+  const mine = followSeq;
   try {
     await loadSession();
+    if (mine !== followSeq) return; // Back or Forward took over
     syncFocusApp(); // the mode says which remembered state returns
     if (!(await restoreState(state.app, state.source))) await openDefault(state.source);
   } catch (err) {
@@ -5365,8 +6108,36 @@ async function init() {
   wireSidebarToggle();
   watchEvents();
   const held = new URLSearchParams(location.search).get("show");
-  if (held !== null) await takeHeld(held);
-  loadURL();
+  const gone = held === null ? "" : await takeHeld(held);
+  const page = loadURL();
+  if (gone) {
+    urlNotice = { text: gone, ran: false };
+    showError(gone);
+  }
+  // Before anything shows a view (syncView).
+  initLive({
+    el, showError, clearError, fillRecordDetail, openView, openMenu: openColumnMenu, addColumn, noun: sourceNoun,
+    post: (body, signal) => apiCall("POST", "/api/live", body, signal), // no wait cursor: Live asks all the time
+    column: (path) => {
+      const c = colInfo(path);
+      return { ...c, visualizer: c.visualizer || defaultVisualizer(path, c.type) };
+    },
+    heading: colName,
+    widths: savedWidths,
+    saveWidth: (path, width) => saveFieldFormat(path, { width }),
+    menuOpen: () => menuPath !== "",
+  });
+  initFocus({
+    api,
+    onChange: focusChanged,
+    beforeMode: () => {
+      rememberState();
+      dropRuns();
+    },
+    onMode: () => modeChanged().catch((err) => showError(err.message)),
+    onPick: () => markPending(),
+    onRow: syncBranchStart,
+  });
   wireBar();
   syncView();
   initHeatSplit();
@@ -5376,13 +6147,14 @@ async function init() {
   wireSchema();
   wireFavorites();
   wireFavHead();
+  wirePointer();
   wireSubmit();
   wireRail();
   watchTableShown();
   window.addEventListener("popstate", () => {
     followURL().catch((err) => showError(err.message));
   });
-  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL, getSource: () => state.source });
+  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL, saveURL, inTests: () => focus.tests, getSource: () => state.source });
   if (state.view !== "trace") hideTraces(); // a stale span= or focus= goes with the next saveURL
   initAggregate({ api, el, showError, clearError, formatDuration, openView });
   initSQLView({
@@ -5403,18 +6175,9 @@ async function init() {
       markPending();
     },
   });
-  initFocus({
-    api,
-    onChange: focusChanged,
-    beforeMode: rememberState,
-    onMode: () => modeChanged().catch((err) => showError(err.message)),
-  });
   try {
-    await start();
+    await start(page);
   } finally {
-    carry = null; // a legacy trace or agg URL's view is in the state now
-    if (notice) showError(notice); // also when no loader cleared the banner
-    notice = "";
     markStarted();
   }
   rebuildExplore();

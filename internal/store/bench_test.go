@@ -176,12 +176,14 @@ func logRecordOK(line string) (record.Record, bool) {
 
 var parser = adapter.New(config.Input{})
 
-// BenchmarkQueryFocus times a samples query with a worktree focus (env,
-// repo and branch as column conditions) over 1,000,000 log records of 40
-// instances in 4 worktrees (10 restarts each), half of them archived to
-// Parquet. The target is under 500 ms per query.
-func BenchmarkQueryFocus(b *testing.B) {
-	const n = 1_000_000
+// benchN is how many records openBench stores.
+const benchN = 1_000_000
+
+// openBench is a store of benchN log records of app shop, of 40 instances in
+// 4 worktrees (10 restarts each), half of them archived to Parquet, and their
+// schema.
+func openBench(b *testing.B) (*Store, schema.Schema) {
+	const n = benchN
 	dir := b.TempDir()
 	start := time.Date(2026, 11, 23, 0, 0, 0, 0, time.Local)
 	open := func(now time.Time) *Store {
@@ -207,7 +209,7 @@ func BenchmarkQueryFocus(b *testing.B) {
 	write(s, 0, n/2, start)
 	s.Close()
 	s = open(start.Add(30 * time.Hour)) // the next day: archives the first half
-	defer s.Close()
+	b.Cleanup(func() { s.Close() })
 	write(s, n/2, n, start.Add(24*time.Hour))
 	if m, _ := filepath.Glob(filepath.Join(dir, duckstore.ArchiveDir, "*.parquet")); len(m) == 0 {
 		b.Fatal("the first day was not archived")
@@ -219,7 +221,17 @@ func BenchmarkQueryFocus(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	sch = schema.Effective(sch, nil)
+	return s, schema.Effective(sch, nil)
+}
+
+// BenchmarkQueryFocus times a samples query with a worktree focus (env,
+// repo and branch as column conditions) over 1,000,000 log records of 40
+// instances in 4 worktrees (10 restarts each), half of them archived to
+// Parquet. The target is under 500 ms per query.
+func BenchmarkQueryFocus(b *testing.B) {
+	const n = benchN
+	s, sch := openBench(b)
+	start := time.Date(2026, 11, 23, 0, 0, 0, 0, time.Local)
 	f := query.WorktreeFocus("shop", sp(record.EnvDefault), sp("git@github.com:me/shop.git"), sp("b2"))
 	q := query.Query{Source: record.SourceLog, App: "shop", Range: query.Range{From: "all"}, Focus: &f}
 	now := start.Add(47 * time.Hour)
@@ -231,5 +243,42 @@ func BenchmarkQueryFocus(b *testing.B) {
 		if r.Matched != n/4 {
 			b.Fatalf("matched %d; want %d", r.Matched, n/4)
 		}
+	}
+}
+
+// BenchmarkLive times Live's requests over openBench's records: opening,
+// following, older lines from the archives, and a filter that matches one
+// record in a million. The target is under 500 ms each.
+func BenchmarkLive(b *testing.B) {
+	s, sch := openBench(b)
+	q := query.Query{Source: record.SourceLog, App: "shop", Columns: []string{"message", "severity", "service.instance.id", "otel.resource.vcs.ref.head.name"}}
+	rare := q
+	rare.Filters = []query.Filter{{Field: "message", Op: "=", Values: []string{"request 7"}}}
+	written := s.LiveState().Written
+	old := int64(DayNumber(time.Date(2026, 11, 23, 0, 0, 0, 0, time.Local)))<<32 + benchN/4
+	for _, c := range []struct {
+		name string
+		q    query.Query
+		r    query.LiveRequest
+		rows int
+	}{
+		{"open", q, query.LiveRequest{}, 1000},
+		{"follow", q, query.LiveRequest{After: written - 100}, 100},
+		{"behind", q, query.LiveRequest{After: old, Limit: 10000}, 10000},
+		{"older", q, query.LiveRequest{Before: old, Limit: 10000}, 10000},
+		{"count", q, query.LiveRequest{After: old, Count: true}, 0},
+		{"rare", rare, query.LiveRequest{}, 1},
+	} {
+		b.Run(c.name, func(b *testing.B) {
+			for b.Loop() {
+				r, err := s.Live(context.Background(), sch, c.q, c.r)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(r.Rows) != c.rows {
+					b.Fatalf("%d rows; want %d", len(r.Rows), c.rows)
+				}
+			}
+		})
 	}
 }

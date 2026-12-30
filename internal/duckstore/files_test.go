@@ -2,9 +2,12 @@ package duckstore
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +25,8 @@ func openFiles(t *testing.T, dir string, warn func(string)) *Engine {
 	return e
 }
 
+// addSync uses Add, which skips records past the queue bound (200,000): a
+// test adding that many must use Reserve and AddReserved.
 func addSync(t *testing.T, e *Engine, rs ...record.Record) {
 	t.Helper()
 	for _, r := range rs {
@@ -133,8 +138,8 @@ func TestFilesAreOwnerOnly(t *testing.T) {
 	}
 }
 
-// TestOutOfRangeTimeKeepsTheBatch: a time DuckDB can't hold (TIMESTAMP_NS
-// covers 1677 to 2262) is stored as NULL, so neither the record nor the rest
+// TestOutOfRangeTimeKeepsTheBatch: a time _time can't take (it
+// covers 1678 to 2262) is stored as NULL, so neither the record nor the rest
 // of its batch is lost and the files stay in use (review §1.1).
 func TestOutOfRangeTimeKeepsTheBatch(t *testing.T) {
 	var warns []string
@@ -154,40 +159,202 @@ func TestOutOfRangeTimeKeepsTheBatch(t *testing.T) {
 	}
 }
 
-// TestBadRowSkipsOnlyItself: a row DuckDB refuses for its data, in memory
-// as well as in the file, is skipped with a warning; the rest of the batch
-// is stored, the files stay in use (review §1.1), and the row isn't counted
-// as skipped, so the files aren't imported again. That holds when the bad
-// row comes first too, where the batch fails with the row's own error.
-// The batch is written directly: through Add, the writer could take the
-// bad row alone, and a lone row failing with its batch's error reads as
-// DuckDB failing.
-func TestBadRowSkipsOnlyItself(t *testing.T) {
-	for _, bad := range []int{1, 2} {
-		var warns []string
-		e := openFiles(t, t.TempDir(), func(m string) { warns = append(warns, m) })
-		e.wmu.Lock()
-		e.rejectRow = func(r record.Record) bool { return r.Seq == bad }
-		e.write([]record.Record{withSeq(logRec(t, "api", "s", ``), 1), withSeq(logRec(t, "api", "s", ``), 2), withSeq(logRec(t, "api", "s", ``), 3)})
-		e.rejectRow = nil
-		e.wmu.Unlock()
-		if e.failed {
-			t.Fatalf("bad=%d: a bad row sent the session to memory", bad)
+// TestTimeBoundsAreTheWriters: the bounds are what the writer can store, found
+// by probing it: 1678-01-01 is the first time the Go driver takes (it refuses
+// an earlier one, which would skip the record; DuckDB itself holds it), and
+// DuckDB reads MaxInt64 ns as infinity. Outside them the record is kept with
+// a NULL time.
+func TestTimeBoundsAreTheWriters(t *testing.T) {
+	e := openFiles(t, t.TempDir(), nil)
+	defer e.Close()
+	times := []time.Time{
+		time.Date(1677, 12, 31, 23, 59, 59, 999999999, time.UTC), // NULL
+		time.Date(1678, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Unix(0, math.MaxInt64-1).UTC(),
+		time.Unix(0, math.MaxInt64).UTC(), // NULL
+	}
+	var recs []record.Record
+	for i, tm := range times {
+		r := logRec(t, "api", "s", ``)
+		r.Time = tm
+		recs = append(recs, withSeq(r, i+1))
+	}
+	addSync(t, e, recs...)
+	var n, nulls int
+	var kept string
+	err := e.DB().QueryRow(`SELECT count(*), count(*) FILTER (WHERE _time IS NULL),
+		coalesce(string_agg(epoch_ns(_time)::VARCHAR, ' ' ORDER BY _time), '') FROM loghorn_db.main.records`).Scan(&n, &nulls, &kept)
+	want := fmt.Sprint(times[1].UnixNano(), " ", times[2].UnixNano())
+	if err != nil || n != 4 || nulls != 2 || kept != want {
+		t.Fatalf("%d records, %d without a time, times %q (%v); want 4, 2, %q", n, nulls, kept, err, want)
+	}
+}
+
+// TestBadRowsSkipOnlyThemselves: rows DuckDB refuses for their data, in
+// memory as well as in the file, are skipped with a warning; the rest of the
+// batch is stored, the files stay in use (review §1.1), and the rows aren't
+// counted as skipped. That holds when bad rows head the batch too, where the
+// batch and each of them fail with one error text (#5), and for a batch of
+// one. The batch is written directly: through Add, the writer could split it.
+func TestBadRowsSkipOnlyThemselves(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		n    int // records, Seq 1 to n
+		bad  []int
+	}{
+		{"first", 3, []int{1}},
+		{"second", 3, []int{2}},
+		{"first two", 5, []int{1, 2}},
+		{"first three", 5, []int{1, 2, 3}},
+		{"lone", 1, []int{1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var warns []string
+			e := openFiles(t, t.TempDir(), func(m string) { warns = append(warns, m) })
+			defer e.Close()
+			var recs []record.Record
+			for i := 1; i <= tc.n; i++ {
+				recs = append(recs, withSeq(logRec(t, "api", "s", ``), i))
+			}
+			e.wmu.Lock()
+			e.rejectRow = func(r record.Record) bool { return slices.Contains(tc.bad, r.Seq) }
+			e.write(recs)
+			e.rejectRow = nil
+			e.wmu.Unlock()
+			if e.failed {
+				t.Fatal("a bad row sent the session to memory")
+			}
+			if n := count(t, e); n != tc.n-len(tc.bad) {
+				t.Errorf("%d records in all, want %d (the probe's must not stay)", n, tc.n-len(tc.bad))
+			}
+			var n int
+			if err := e.DB().QueryRow("SELECT count(*) FROM loghorn_db.main.records").Scan(&n); err != nil || n != tc.n-len(tc.bad) {
+				t.Errorf("file holds %d records (%v), want %d", n, err, tc.n-len(tc.bad))
+			}
+			if want := fmt.Sprintf("skipped %d record(s)", len(tc.bad)); len(warns) != 1 || !strings.Contains(warns[0], want) {
+				t.Errorf("warnings %q, want one with %q", warns, want)
+			}
+			e.mu.Lock()
+			skipped := e.skipped
+			e.mu.Unlock()
+			if skipped != 0 {
+				t.Errorf("skipped %d, want 0 (the fault is in the data)", skipped)
+			}
+		})
+	}
+}
+
+// TestFileFailsAroundABadRow: when the file fails, a bad record in the batch
+// must not keep the good ones from moving to memory, whether the file failed
+// before the batch, part way through its row-by-row retry, or for one of its
+// tables only.
+func TestFileFailsAroundABadRow(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		after  int  // the file fails once this record was tried alone
+		fields bool // the file only loses its _fields table
+	}{
+		{name: "before"}, {name: "part way", after: 4}, {name: "one table", fields: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var warns []string
+			e := openFiles(t, t.TempDir(), func(m string) { warns = append(warns, m) })
+			defer e.Close()
+			var recs []record.Record
+			for i := 1; i <= 10; i++ {
+				recs = append(recs, withSeq(logRec(t, "api", "s", ``), i))
+			}
+			const bad = 2
+			e.wmu.Lock()
+			if tc.fields {
+				if err := e.exec("DROP TABLE " + e.dest.fieldsRef()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.failWrites = tc.after == 0 && !tc.fields
+			seen := 0 // times record tc.after was looked at: alone, as the batch stops at bad
+			e.rejectRow = func(r record.Record) bool {
+				if r.Seq == tc.after {
+					seen++
+					e.failWrites = seen == 1
+				}
+				return r.Seq == bad
+			}
+			e.write(recs)
+			e.failWrites, e.rejectRow = false, nil
+			failed := e.failed
+			e.wmu.Unlock()
+			if !failed {
+				t.Error("the session did not move to memory")
+			}
+			if n := count(t, e); n != 9 {
+				t.Errorf("%d records stored, want the 9 good ones", n)
+			}
+			all := strings.Join(warns, "\n")
+			if len(warns) != 2 || !strings.Contains(all, "write failed (") || !strings.Contains(all, "skipped 1 record(s)") {
+				t.Errorf("warnings %q, want the failed file and 1 skipped record", warns)
+			}
+		})
+	}
+}
+
+// TestMemoryFailsAroundABadRow: a bad record's batch still goes to the file
+// when only memory is failing.
+func TestMemoryFailsAroundABadRow(t *testing.T) {
+	e := openFiles(t, t.TempDir(), func(string) {})
+	defer e.Close()
+	var recs []record.Record
+	for i := 1; i <= 10; i++ {
+		recs = append(recs, withSeq(logRec(t, "api", "s", ``), i))
+	}
+	e.wmu.Lock()
+	if err := e.exec("DROP TABLE " + e.mem.ref()); err != nil {
+		t.Fatal(err)
+	}
+	e.rejectRow = func(r record.Record) bool { return r.Seq == 3 }
+	e.write(recs)
+	e.rejectRow = nil
+	e.wmu.Unlock()
+	var n int
+	if err := e.DB().QueryRow("SELECT count(*) FROM loghorn_db.main.records").Scan(&n); err != nil || n != 9 {
+		t.Errorf("file holds %d records (%v), want the 9 good ones", n, err)
+	}
+}
+
+// TestGivingUpPartWayCountsTheRest: when DuckDB fails part way through the
+// row-by-row retry, only the records from there on count as skipped.
+func TestGivingUpPartWayCountsTheRest(t *testing.T) {
+	var warns []string
+	e, err := OpenMemory(config.Input{}, func(m string) { warns = append(warns, m) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	var recs []record.Record
+	for i := 1; i <= 10; i++ {
+		recs = append(recs, withSeq(logRec(t, "api", "s", ``), i))
+	}
+	e.wmu.Lock()
+	e.rejectRow = func(r record.Record) bool {
+		if r.Seq == 5 { // reached only alone, as the batch stops at 2
+			if err := e.exec("DROP TABLE " + e.mem.ref()); err != nil {
+				t.Error(err)
+			}
 		}
-		var n int
-		if err := e.DB().QueryRow("SELECT count(*) FROM loghorn_db.main.records").Scan(&n); err != nil || n != 2 {
-			t.Errorf("bad=%d: file holds %d records (%v), want 2", bad, n, err)
-		}
-		if len(warns) != 1 || !strings.Contains(warns[0], "skipped") {
-			t.Errorf("bad=%d: warnings %q", bad, warns)
-		}
-		e.mu.Lock()
-		skipped := e.skipped
-		e.mu.Unlock()
-		if skipped != 0 {
-			t.Errorf("bad=%d: skipped %d, want 0 (a data fault must not force a re-import)", bad, skipped)
-		}
-		e.Close()
+		return r.Seq == 2
+	}
+	e.write(recs)
+	e.rejectRow = nil
+	e.wmu.Unlock()
+	e.mu.Lock()
+	skipped := e.skipped
+	e.mu.Unlock()
+	if skipped != 6 {
+		t.Errorf("skipped %d, want 6 (records 5 to 10)", skipped)
+	}
+	all := strings.Join(warns, "\n")
+	if len(warns) != 2 || !strings.Contains(all, "skipped 6 record(s)") || !strings.Contains(all, "skipped 1 record(s)") {
+		t.Errorf("warnings %q, want 6 records skipped for DuckDB and 1 for its data", warns)
 	}
 }
 

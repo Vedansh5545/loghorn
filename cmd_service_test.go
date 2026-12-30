@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -167,6 +168,50 @@ func TestServiceInstallDarwin(t *testing.T) {
 	if code, out, _ := runSvc("uninstall"); code != 0 || !strings.Contains(out, "removed "+plist) {
 		t.Fatalf("uninstall: %d %q", code, out)
 	}
+}
+
+// brew upgrade deletes the versioned Cellar folder that os.Executable names on
+// Linux: the service records the opt link, which follows the upgrade.
+func TestServiceRecordsHomebrewOptPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Homebrew has no Windows")
+	}
+	prefix := t.TempDir()
+	keg := filepath.Join(prefix, "Cellar", "loghorn", "1.2.3")
+	exe := filepath.Join(keg, "bin", "loghorn")
+	opt := filepath.Join(prefix, "opt", "loghorn")
+	for _, d := range []string{filepath.Dir(exe), filepath.Dir(opt)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(exe, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fakeService(t, "linux")
+	serviceExe = func() (string, error) { return exe, nil }
+	recorded := func(want string) {
+		t.Helper()
+		s, err := serviceSpec("linux")
+		if err != nil || s.Exe != want {
+			t.Errorf("Exe = %q, %v; want %q", s.Exe, err, want)
+		}
+	}
+	recorded(exe) // no opt link: the path as it is
+	if err := os.Symlink(keg, opt); err != nil {
+		t.Fatal(err)
+	}
+	recorded(filepath.Join(opt, "bin", "loghorn"))
+	// An older keg's binary is not the one opt names.
+	old := filepath.Join(prefix, "Cellar", "loghorn", "1.0.0", "bin", "loghorn")
+	if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exe = old
+	recorded(old)
 }
 
 func TestServiceRefusesGoRun(t *testing.T) {

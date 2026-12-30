@@ -55,11 +55,15 @@
   changed query must still rank the cause first and show no change for the
   healthy decoys. Help that was asked for prints on stdout; a bad flag prints the
   flag package's error and a one-line pointer on stderr (`newFlagSet`).
+  `queryUsage` is at that cap. A new help topic also changes `topHelp`,
+  README.md and `dispatch_test.go`: the no-such-topic message lists every
+  topic.
 - `loghorn docs` renders every help text as Markdown (`helpMarkdown` in
   `help_markdown.go`), so write help in its shape: indent what is typed
   or printed (commands, SQL, tables), quote a command in prose
-  (`'loghorn help focus'`), and give a flag-table line two spaces after
-  the flag (`-tests  test data`). `loghorn docs` shows the result.
+  (`'loghorn help focus'`), give a flag-table line two spaces after
+  the flag (`-tests  test data`), and wrap a `- ` bullet with two
+  spaces (it holds text only, no code block). `loghorn docs` shows the result.
 - `Store.SQL` takes the favorites (`/api/sql` reads `Book.List("*", mode)`,
   the mode's favorites); favorite views are applied after the model's core
   DDL, one by one, so a bad one is skipped; `where_sql` and the views are
@@ -75,18 +79,25 @@
 - Clients find serve only through its socket (`sock.DefaultPath()`:
   `$LOGHORN_SOCKET`, else `/tmp/loghorn.sock`) and ask `/api/session` for its
   ports. Never assume 4380/4318 in a client.
+- `query -view` (the Trace and Aggregate exports) goes through `POST /api/view`.
+  A trace-ID entry is resolved only by `trace.ParsePrefixes`,
+  `Store.MatchTracePrefixes` and `trace.Resolve` (the page too, through
+  `/api/traces/resolve`); never match one another way.
 - `ui`, `query` and `here` share `repoFocus` (`workspace.go`): git in cwd, serve's host
   from `/api/session`, the match from `/api/focus/locate`. Never compute a focus
   another way in a client.
 - Tests must never reach a real serve or the real data folder: set
   `LOGHORN_SOCKET` and `LOGHORN_DATA_DIR` (the e2e helpers `loghornCmd` and
   `newServeEnv` do), and make socket paths under `os.MkdirTemp("/tmp", …)`:
-  macOS `t.TempDir()` paths overflow sun_path (103 bytes).
+  macOS `t.TempDir()` paths overflow sun_path (103 bytes). A test that also
+  runs on Windows must pass `""` there instead: it has no `/tmp`.
 - A page query that selects records by time must add a case to
   `TestPageQueriesPushTimeDown` (`internal/store/pushdown_test.go`).
   Plan tests use `plantest.TimeFilters` over `duckstoretest.OpenPushdown`;
   their bounds must fall inside every part's time range, or DuckDB's
   statistics drop the filter (always true) or the scan (always false).
+  Likewise a pushdown check of `trace_id IN (…)` must use IDs the fixture
+  stores: an ID outside a file's min/max skips the scan (`EMPTY_RESULT`).
 - Only `serve`, `run -serve` and `service install` check for an AI agent
   (`CLAUDECODE`, `AI_AGENT`, `CODEX_SANDBOX` set; see `agent.go`): `serve`
   and `service install` refuse and `run -serve` is ignored. `service
@@ -107,7 +118,7 @@
   used tab while hidden too: `tabuse.js`), so stop a
   web `http.Server` with `Close`: `Shutdown` would wait for the streams.
 - `loghorn mcp` (`cmd_mcp.go`) prints only the protocol on stdout, and its
-  tools never return record contents (D-055): counts, names and the URL only.
+  tools never return record contents (D-078): counts, names and the URL only.
   An error a SQL view returns to it goes through `store.SafeSQLError`, since
   DuckDB quotes values in some messages.
   A key added to the page's `q` that a model should set needs an argument in
@@ -116,12 +127,16 @@
 - gRPC exporters retry `Unavailable` for about a minute. An e2e test child
   that may hit the wrong port (or a closed one) needs a bounded context, or
   the test waits out the retries.
-- The web handler maps an empty query app to `default`, and records from
-  `run` carry the run's app, so a hand-written `/?q=` that should see them
-  needs `"app":"*"` (or the app). The old `"service"` key and `?service=`
-  are still read for one release.
-- The page's default mode is Spans: a `/?q=` with no `source` opens Spans,
-  so a hand-written log query needs `"source":"log"`.
+- The web handler maps an empty query app to `default`, so the page sends
+  `askedApp(state.app)` (`columns.js`: `*` while no app is chosen), never
+  `state.app` as it is. Records from
+  `run` carry the run's app, so a hand-written page URL or request that
+  should see them names the app (`/app/<app>`, or `/app/*`; `"app":"*"` in
+  `/api/*`). The old `"service"` key and `?service=` are still read on
+  `/api/*` for one release.
+- The page's default mode is Spans: a page URL is Spans unless its path ends
+  `/logs` (with no app in the path, `q` holds `"source":"log"`), so a
+  hand-written log URL needs one of them.
 - A request's focus is `Focus.Bound` (records: `_env`,
   `"vcs.repository.url.full"`, `"vcs.ref.head.name"`, values bound) /
   `Focus.ModelCond` (generated SQL, literals over the model views). It
@@ -140,7 +155,13 @@
 - Input that is deleted once recorded (the incoming spool) must go through
   `Store.AddWait` (`recorder.Options.Wait`), never `Store.Add`: `Add` skips
   records past the queue bound, and with no text logs a skipped record is
-  lost. A memory-fallback serve adopts nothing.
+  lost. `AddWait` waits for its queue slot (`Engine.Reserve`, up to half the
+  queue) before it takes `s.mu`, so it never holds up a live `Add`; never
+  wait for engine room under `s.mu` (D-058). A memory-fallback serve adopts
+  nothing. serve's `/import` is not such input: it goes through
+  `store.ImportRequest` (`recorder.Options.Import`) to the engine's import
+  sink, numbering from `Store.TakeIDs` blocks with its own time state; never
+  route an import through `AddWait` or `Store.Add`.
 - `internal/collect` stays free of DuckDB, `wrap` and `recorder`
   (`cmd/loghorn-ci` builds without cgo). A failed write answers a status SDKs
   don't retry (500, `Internal`). `ServeBoth` never `GracefulStop`s its gRPC
@@ -148,6 +169,17 @@
   `ChildEnv` on purpose: it overrides the user's OTLP endpoint and protocol.
   It listens on 4318 and 4317 when they are free, so a test that runs the
   program passes `-otlp-http-port 0 -otlp-grpc-port 0`.
+- A plain-text line in a known format (`internal/textformat`: glog, logfmt, Java)
+  may print a time with no year, date or zone, so a new caller that parses
+  lines uses `Parser.ParseLineAt` with a reference (arrival, or the file's
+  modification time), not `ParseLine`. A rebuild passes the stored `_time` as
+  an exact one. What the parser learns must come from the line and that time
+  alone, or the rebuilt record differs from the stored one.
+- A plain-text stack trace is recognised twice: `ingest.Joiner` joins its lines,
+  and `cutStack` (`internal/textformat/stack.go`) finds it again in the joined
+  line, also at a rebuild, to fill `exception.*` (D-074). A new kind of trace or
+  lead line needs both, and a lead that is another thread's log line must stay a
+  record of its own.
 
 ## Web view (`internal/web`)
 
@@ -188,6 +220,13 @@
   filter's 400 names its place (`filter`, `alt`; `query.FilterError`), and
   `filterRefused` marks the row. Never add a separate validation query: over
   all time each one cost a full scan.
+- Filter rows are ANDed, a row's values are ORed (D-076). Which operators take
+  several values is decided by `query.MultiValue` and `takesMany`
+  (`filterrow.js`): keep them equal. `in` and `not-in` are only read, as `=`
+  and `!=` (`query.CanonOp`, `canonOp`): never write them.
+- The filter rows' value box (`tagInput` with `exact`) adds its text when it is
+  left, but only once the pointer is released (`whenReleased`): the new tag
+  moves the rows below, and a pressed button would miss its click.
 - Sidebar controls are `.sb-field` rows: a `.sb-l` label in the fixed label
   column, then a `.sb-body`. A new control must use that row shape (with
   `data-views` on the row) or its box won't line up with the others.
@@ -200,7 +239,7 @@
   `python packaging/windows/make-icon.py` after a change.
 - The SQL view (`state.view` `sql`, `sqlview.js`) keeps `state.sql` out of
   `/api/query` and in `q` only while it shows. A link must never run SQL
-  (D-056): `mayRunSQL` (`viewstate.js`) lets it run only when the history
+  (D-079): `mayRunSQL` (`viewstate.js`) lets it run only when the history
   entry's `ranSQL` equals the text, so call `showSQL` through `runResultsIn`
   only, and put values into the page with `textContent`.
 - A SQL view's chart is worked out in serve (`buildChart`, `sqlchart.go`), for
@@ -233,24 +272,34 @@
   write them for `state.app` only. Under All (`*`) the favorites list shows
   every app's favorites, but writes to app favorites (and field settings)
   stay refused; global favorites can be written under any app.
-- The page's focus is not in `q`: it is URL parameters (`app`, `env`,
-  `repo`, `branch`; empty = NULL; `mode=tests` in test mode), remembered
-  per app (`loghorn.focus.<app>`), and sent with each record request
-  (`focus.js`). A new request that selects records must send
-  `focusJSON()`. An older page's `run`, `at`, `tests`, `host`, `commit`
-  (and `service` beside `app`) are dropped as they are read
-  (`dropLegacyFocus` in `envs.js`, after `testsFromParams` reads `tests`
-  and `env`); `env=dev/app` and `env=dev/test` read as a mode. The
-  header's group is ordered, mode › app › environment › worktree: a pick
-  keeps only what still holds below it (`nextFocus` in `envs.js`).
-- The page state (query and open favorite) is remembered per app and mode
-  in `localStorage` under `loghorn.state.<app>.<app|test>.<source>` (`*`
-  for All; app mode reads the older `loghorn.state.<app>.<source>`),
-  written by `saveURL`. A load with no `q`, a mode switch
-  and an app switch restore it, or open the mode's default built-in
-  (`all_spans`, `all_logs`; `DEFAULT_FAV` in `columns.js`). Unreadable
-  state is ignored without a banner. `columns.js` holds the page's pure
-  column and favorite logic; its tests in `internal/web/jstest/` run under
+- Page URLs (`/<app|tests>/<app>[/logs | /<span name>]?…`, D-062) are built
+  and read only by `pageurl.js` and `internal/pageurl`, which share
+  `internal/pageurl/testdata/cases.json`: add a case there with any change. A
+  changed default built-in (`all_spans`, `all_logs`) changes its `defaults`,
+  and both modules' defaults, too: a setting at its default is left out of `q`.
+- The page's focus is not in `q`: the mode and app are the URL's path, and
+  `env` and `branch` are parameters (no `branch` = all, `branch=` = NULL), and
+  it is sent with each record request (`focus.js`). A new request that
+  selects records must send `focusJSON()`. A URL with no `env` takes the
+  app's remembered environment in that mode, else the default; the branch is
+  never remembered. The header's group is ordered, mode › app › environment:
+  a pick keeps only what still holds below it (`nextFocus` in `envs.js`), and
+  the branch is carried if the new place has it.
+- The page never picks a branch, and the server's default focus
+  (`Store.DefaultFocus`) is the default environment alone.
+- A branch pick waits in `focus.js` until `runQuery` applies it, so a new
+  request reads `focusJSON()`, never the row. One sent outside
+  `runResultsIn` must send nothing while `branchCarried()`.
+- The page remembers the place (`loghorn.last`: app, mode, source), each
+  app's environment per mode (`loghorn.env.<app>.<app|test>`) and its query
+  and open favorite (`loghorn.state.<app>.<app|test>.<source>`, `*` for All),
+  each in `sessionStorage` (the tab's, read first) and `localStorage`
+  (`lastused.js`); `rememberState` writes them with every `saveURL`. `/`,
+  `/app` and `/tests` with no parameter, a mode switch, an app switch and a
+  switch between Spans and Logs restore the query, or open the mode's default built-in (`DEFAULT_FAV` in
+  `columns.js`); a URL that names an app opens what it says. Unreadable state
+  is ignored without a banner. `columns.js` holds the page's pure column and
+  favorite logic; its tests in `internal/web/jstest/` run under
   `node --test` from `go test ./internal/web/` (`TestColumnsJS`).
 - Tests and demos must not touch the real `~/.config/loghorn`. Point `HOME`
   at a temp dir (`svcconf` puts config under `$HOME/.config/loghorn` when
@@ -280,15 +329,37 @@
   which pushes a history entry, so Back returns to the view and query
   before (a ∑ link replaces the filters with `name = <root name>`). Trace
   shows a fixed row in Filters (`drawViewFilters`) in place of the query's
-  filters: `state.trace` (`{ids, op}`), which `stateQ` writes into `q`
+  filters: `state.trace` (`{ids, op}`), which the page URL's `q` holds
   only while Trace is on show and which survives other views in memory.
   Aggregate's rows are the query's own `state.filters` (`#triples`, Apply,
   `filterRefused`), its GROUP BY a fixed `trace_id` (with a draft
-  `trace_id =` row, `syncAggDraft`, while no row names a field); an older page's
-  `q.agg` or `agg=` URL is read once into filters (`aggToFilters`). The Trace view's
-  span and focus stay URL parameters (`traceURLParams`); a focus on a span
-  is its own entry, marked `history.state.traceFocus`. There is no view
+  `trace_id =` row, `syncAggDraft`, while no row names a field). The Trace
+  view's span and focus are URL parameters (`traceParts`, `urlSpanFocus` in
+  `trace.js`); a focus on a span is its own entry, marked
+  `history.state.traceFocus`. There is no view
   stack, breadcrumb or sidebar lock: Back is the browser's.
+- Live (`live.js`, `livefeed.js`, `livelist.js`; D-073) is the exception to
+  three rules above. Its Search runs in the page as you type and never marks
+  Apply. Its loaders drop stale answers by an AbortSignal per lane, checked
+  after every `await`, not by a sequence number. Its columns are
+  `state.liveColumns`, edited only through `pinEdit`: never write
+  `state.columns`, `hide` or `fill` for it.
+- Every Live row is `ROW_H` high and is never measured: no wrapping, nothing
+  opened inside the list. Check a change to the list with
+  `internal/web/demo/livebench.mjs` (headless by default): it takes pictures
+  of fast scrolls, because blank rows don't show in the frame times.
+- Logs in Samples read downward, from the unset sort (D-075). Whether a query
+  does is decided only by `isReading` (`reading.js`), and whether the rows on
+  show do only by `readsDown()`: the state may hold an ORDER not applied yet.
+  A request for more of those rows starts from the one they were sent with
+  (`downQuery`), never from the state.
+- Never change the table's class in a way that restyles its cells, or
+  alternate measuring and writing, with every row in place: one class on the
+  table cost 0.9 s of styles for 1,500 rows and 40 s for 10,000. Measure all,
+  then write all (`applyWidths`), and check with
+  `internal/web/demo/samplesbench.mjs` (2,500 rows: about 340 ms).
+- `document.getSelection()`'s properties force a layout in Chrome: read them
+  in a redraw only after `selectionchange` said there is a selection.
 - The demo loads spans with `-spans FILE` (one span JSON per line, as
   `loghorn run`'s incoming spool writes them).
 - Table and graph groups that tie order by count descending, then by the
@@ -297,13 +368,21 @@
 
 ## CI and releases
 
-- `test.yml` tests pushes and pull requests. `build.yml` tests a commit on
+- `test.yml` and `action.yml` test pushes and pull requests, on macOS only for
+  pull requests (and manual runs of `action.yml`). `build.yml` tests a commit on
   every release platform and builds its files; `release.yml` (tag `vX.Y.Z`)
   and `nightly.yml` call it and publish. Steps are in `docs/RELEASING.md`.
 - `install.sh`, `loghorn-ci/install.sh`, `scripts/homebrew-formula.sh` and the
   Scoop and winget manifests find release files by name. The list is in
   `scripts/release-checksums.sh`, which stops a release that differs from
   it: change a name in all of them.
+- `THIRD_PARTY_NOTICES` is generated: after a dependency change, or when code,
+  patterns or samples are taken from another project, follow
+  `licenses/README.md` and run `scripts/third-party-notices.sh`
+  (`notices.yml` fails while the file is stale).
+- A workflow that builds or tests loghorn on Linux or macOS first runs
+  `scripts/duckdb-without-tpc.sh` into `$GITHUB_ENV`: a plain `go build`
+  links DuckDB's TPC extensions, which no release may hold (D-071).
 - `loghorn-ci/` is the GitHub action's folder, so `go build ./cmd/loghorn-ci`
   at the root needs `-o` with another path.
 - An untracked file in the checkout makes `go build` stamp `+dirty` on the
@@ -378,10 +457,12 @@ float64 math.
 - The test hooks `failWrites` and `rejectRow` return one fixed error text for
   every row. Calling `e.write` directly under `e.wmu` gives a test
   deterministic batches.
-- `writeRows` gives up on a batch as "DuckDB is failing" only when its first
-  two rows (or its only row) each fail with the batch's own error text. A bad
-  row makes its whole batch fail with that row's error, so one failing row
-  proves nothing.
+- `writeRows` tells bad data from a failing part by writing elsewhere: a
+  record the file refuses and memory takes moves the session to memory; one
+  memory refuses too is bad data, unless `probe` (an empty record, rolled
+  back) fails in memory and the file, which gives up on the batch. Never
+  judge by error text: a bad row makes its whole batch fail with that row's
+  error, and several bad rows may share one. A skipped record is lost.
 - `_instances` (one row per instance, pid session, launch and per-day group)
   is upserted in `writeTx`, in the batch's transaction. The pid-session
   cache in `indexer` is writer state under `wmu`, and changes only after
@@ -393,7 +474,10 @@ float64 math.
   files exist. A file put back by hand (or left by a lost journal) whose
   rows a later commit holds is superseded (`markSuperseded`, from names
   alone): never read, warned about at open, deleted by expiry or first by
-  the cap; any other file put in by hand is read as current. A merge must
+  the cap. Import files (`.i<gen>`, `importArchiveName`) of one day coexist:
+  none supersedes another, and only `archiveDay` (one day, every tag) or a
+  merge (a run of days, one tag, `mergeGroups`) replaces them. The
+  cap spares today's files; any other file put in by hand is read as current. A merge must
   consume every current file of its tag its range overlaps (`mergeGroups`),
   or the names stop telling which files it replaced. Archives are tagged
   (`.app.`: `_test` false, `.test.`: true; `archiveName`), and `commit`
@@ -401,6 +485,24 @@ float64 math.
   versions and are superseded once a higher-gen tagged file contains their
   range (rule 4). A current mixed file blocks its week's merges until the
   v5 finish splits it.
+- Stored rows are deleted one by one only by `Engine.RemoveReplaced`
+  (`remove.go`, `import -replace`), after their newer copy is stored. It
+  rewrites whole archive groups through `commit`, the groups
+  `markSuperseded` expects, and subtracts the rows from `_fields` and
+  `_instances`: a new tally or index column must be handled there too.
+- Imports never go through the writer (D-059). `store.ImportRequest`
+  numbers its records from id blocks (`Store.TakeIDs`) and writes them to
+  the import sink (`ImportSink`, `importsink.go`), whose scratch parts are
+  `duckdb-import/import-<n>.duckdb` on a connection of their own.
+  `publishImport` (`importpublish.go`) is the only writer of `.i<gen>`
+  files: export, journal, rename, side tables once under the
+  `import-applied:<gen>` marker, then the scratch file and marker go;
+  recovery at open finishes or re-attaches what a crash left. Scratch
+  parts are outside schema migration (`checkVersions` never sees
+  `duckdb-import/`): a `SchemaVersion` bump must publish or migrate any
+  pending part first, or it is read with the old columns. Lock order:
+  sink mutex → `impMu` → `wmu` → `schemaMu` (`e.mu` a leaf); never take
+  the sink mutex under `wmu` or `schemaMu`.
 - Each mode reads its own view: `all_app_records` / `all_test_records`
   (`recordsView(tests)`, `RecordsView` from package store) over the hot
   tables and that tag's archives (`archiveSelects(tag)`), with mixed files
@@ -416,6 +518,11 @@ float64 math.
 - To store an untimed record in a store test, give it a time
   `TimeFits` rejects (year 1600): a zero `Record.Time` is filled in from
   the next timed record, so it never reaches `_time` as NULL.
+- DuckDB refuses a whole row, and the record is lost with one warning, when a
+  field that is a column isn't valid UTF-8 or the fields can't be marshalled
+  as JSON (`±Inf`, `map[any]any`); protobuf likewise refuses a whole batch.
+  `Normalize` alone doesn't show it: test an odd line in
+  `TestOddLinesAreStored` (`internal/store/lossless_test.go`).
 - A record added straight to an engine in a test needs
   `Seq = DayNumber(day)<<32 + n`: the archive reads the arrival day from
   `_id`'s high 32 bits, so a small `Seq` is day 0 and expires at once.
@@ -430,8 +537,18 @@ float64 math.
   not wrap the query in `count(*)`: that drops the wide columns, and it
   looks fast.
 - `loghorn.columns` (`columnsView`) marks a column `fast` when `storedRead`
-  reads it from a stored column; the help and the out-of-memory hint send
-  callers there, so never hand-write that list elsewhere.
+  or `isLogID` reads it from a stored column; the help and the out-of-memory
+  hint send callers there, so never hand-write that list elsewhere.
+- `log.record.original` (the page's "raw") is computed (`schema.OriginalSQL`),
+  not stored for it (D-077). `Store.Schema` has it only when logs carry the
+  field themselves, with an inferred type; the web server's `effective`
+  always adds it to the log schema, as a string.
+- The SQL model's `logs.trace_id` and `logs.span_id` are the stored,
+  normalized columns (`isLogID` in `model.go`); a log's own field of that name
+  is read through `fieldSQL` in `tosql.go` (`logIDs`; keep the two lists
+  equal). If a model column stops matching the page's field of that name,
+  change `ToSQL` and `WhereSQL` too, and keep samples reading `FROM logs`
+  itself, or `FindTopN` silently stops splitting them.
 - `relation` reads a field from its own column where the writer (`row`)
   fills it with exactly what the JSON read gives (`storedRead`); a
   `TestStoredReadParity` case must cover any new one, and a writer change
@@ -471,3 +588,23 @@ float64 math.
   or through `fetchJobLog`, which warns on a failure) with the import's
   `ghBudget`, so `-gh-max-mb` counts it; a new path that calls
   `ghjob.FetchLog` directly escapes the limit.
+- An artifact's only trusted ID is the resource key `otel.resource.gh.artifact_id`
+  (`duckstore.ArtifactResourceKey`), which the importer `Set`s over the file's.
+  Clean every value taken from GitHub (`ghjob.CleanText`) before `Set`.
+- Artifacts are sent before job logs: only the keys of an artifact serve
+  confirmed stored may drop a job-log line (`dupKeys`, D-065).
+- Every artifact download is charged to the import's `ghBudget`
+  (`addArtifact`), so `-gh-max-mb` counts it.
+- A row can hold both a job's and an artifact's keys, so a query for one must
+  exclude the other.
+- An import record is in the mode of the command, not of its records. To learn
+  what a mode holds, use `readCaptures` with `addSelfMarked` or `addAllTests`,
+  never one mode's import records (D-068).
+- A stored job is known by its span (`StoredSpansSQL`), and a job's log can
+  forge one, so a span with a `loghorn.run.id` doesn't count (`HoldsRunSQL`):
+  serve gives every log line one. Never put it on the spans `ghtrace` makes,
+  or every import stores its jobs again.
+- Lines are untrusted: whatever `internal/record` writes per member or per
+  collision must stay linear in the line (`prefixBudget`, `freeNested`,
+  `shallow`; D-070). Test a change there with a wide object under a long name
+  and with many spellings of one path (`prefix_test.go`).

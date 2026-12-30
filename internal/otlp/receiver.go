@@ -44,10 +44,11 @@ type Receiver struct {
 	now      func() time.Time
 	host     string // "": no host.name fill
 
-	// A capturing receiver (NewCaptureReceiver) uses capture and refused
-	// in place of the line callbacks.
+	// A capturing receiver (NewCaptureReceiver) uses capture in place of the
+	// line callbacks. refused and cutOff may be nil.
 	capture Capture
 	refused func()
+	cutOff  func()
 
 	// dmu orders delivery against Drain: handlers hold the read side while
 	// they deliver, Drain takes the write side to close, so no delivery can
@@ -55,9 +56,12 @@ type Receiver struct {
 	dmu    sync.RWMutex
 	closed bool
 
-	mu       sync.Mutex // guards inflight, last, srv, gsrv, hgsrv, lastHint
+	// mu guards every field below but wrongTransport. It is taken after dmu.
+	mu       sync.Mutex
 	inflight int
 	last     time.Time
+	pushes   map[*push]struct{} // the pushes in flight
+	counted  bool               // Drain is done: refused and cutOff run no more
 
 	srv  *http.Server
 	gsrv *grpc.Server // from ServeGRPC
@@ -124,14 +128,16 @@ func (r *Receiver) Serve(lns ...net.Listener) {
 
 // Drain blocks until no request has been in flight or started for idle
 // (measured from the call or the last request's end, whichever is later), or
-// max has passed since the call. It then closes the receiver, so neither the
-// logs, spans nor capture callback is running or called again once Drain
-// returns, and shuts the server down.
+// max has passed since the call. It then closes the receiver, shuts the server
+// down and counts every push still arriving as cut off. Neither the logs, spans
+// and capture callbacks nor the counting ones are running or called again once
+// Drain returns.
 //
 // Call Drain before closing whatever the callbacks write to (the log writer,
 // whose Close also closes the span writer): a batch the SDK flushes as the
 // child exits would otherwise arrive after the writers are closed and be lost.
 func (r *Receiver) Drain(idle, max time.Duration) {
+	defer r.finishCounting()
 	start := time.Now()
 	r.mu.Lock()
 	if r.last.Before(start) {
@@ -271,31 +277,32 @@ func (r *Receiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	r.begin()
-	defer r.end()
+	p := newPush(req.Body)
+	r.beginPush(p)
+	defer r.endPush(p)
 
-	var src io.Reader = http.MaxBytesReader(w, req.Body, MaxBody)
+	var src io.Reader = http.MaxBytesReader(w, p.body, MaxBody)
 	if enc == "gzip" {
 		gr, err := gzip.NewReader(src)
 		if err != nil {
-			r.readFailed(w, err)
+			r.readFailed(w, p, err)
 			return
 		}
 		src = gr
 	}
 	body, err := io.ReadAll(io.LimitReader(src, MaxBody+1))
 	if err != nil {
-		r.readFailed(w, err)
+		r.readFailed(w, p, err)
 		return
 	}
 	if len(body) > MaxBody {
-		r.refuse()
+		r.settle(p, pushRefused)
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return
 	}
 
 	if r.capture != nil {
-		r.serveCapture(w, req.URL.Path, ct, body)
+		r.serveCapture(w, p, req.URL.Path, ct, body)
 		return
 	}
 
@@ -361,8 +368,14 @@ func writeResponse(w http.ResponseWriter, ct string, resp proto.Message) {
 	_, _ = w.Write(out)
 }
 
-func (r *Receiver) readFailed(w http.ResponseWriter, err error) {
-	r.refuse()
+// readFailed answers a push whose body could not be read: cut off when the body
+// itself failed, else too large or malformed.
+func (r *Receiver) readFailed(w http.ResponseWriter, p *push, err error) {
+	if p.body.failed() {
+		r.settle(p, pushCutOff)
+	} else {
+		r.settle(p, pushRefused)
+	}
 	var mb *http.MaxBytesError
 	if errors.As(err, &mb) {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)

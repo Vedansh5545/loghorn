@@ -1,6 +1,6 @@
 # The web view
 
-[← README](../../README.md) · Samples, Table and Graph, favorites and field settings, the trace waterfall and the aggregate view.
+[← README](../../README.md) · Samples, Table and Graph, the Live view, favorites and field settings, the trace waterfall and the aggregate view.
 
 `serve` serves a browser view of the stored records at `http://127.0.0.1:4380/`
 (`loghorn ui` opens it), and `import -temp -serve` serves the same page for one finished log. The
@@ -10,10 +10,16 @@ that do not come from its own origin. The unix socket is reachable only by you
 
 ## The records
 
-It shows the records in a table, newest first, with typed filters, a time range and
-text search, and lists favorites — saved queries, each with its count in the range. Fields get types by inference (int, float, bool, string, timestamp,
+It shows the records in a table (logs reading downward to the newest, spans newest
+first), with typed filters, a time range and text search, and lists favorites — saved queries, each with its count in the range. Fields get types by inference (int, float, bool, string, timestamp,
 duration); a value that does not fit its type is shown raw and flagged, and is
 left out of comparisons. `serve` loads the stored days when it starts.
+
+The header reads `<app> › <environment>`. The first row under *Filters* is **Branch**:
+`all` (the default), `(no branch)` or one branch, chosen from a searchable menu. Like
+the other query controls a pick waits for **Apply**, and with a named branch applied the
+From box offers "since this branch began". See
+[Environments and branches](focus.md#the-branch-row).
 
 The sidebar's Query tab holds the rest of the query: the mode, the view tabs, the time
 range and the filters, one row per field / operator / value (a bad value is flagged on
@@ -22,7 +28,8 @@ its own row and the other filters keep working). Three modes share it:
 - **Samples** — the matching records themselves; click a row for the full
   record, with each SQL or multiline field (a stack trace, or any text with
   line breaks) in its own block above it. A multiline cell shows its first
-  line and how many more there are.
+  line and how many more there are. Hover over a message to see the record's
+  stack trace (`exception.stacktrace`) under it.
   The detail also lists the records around it from the same run (or service),
   ignoring the filters, with a button for more.
   Click a column name (in the header or under *Columns*) for its
@@ -34,10 +41,15 @@ its own row and the other filters keep working). Three modes share it:
   `httpRequest.status`); *restore defaults* brings back the default
   columns. Drag a header's edge to set its width, which is saved in the
   schema too; double-click the edge to return to the natural width.
+  See [The order of the rows](#the-order-of-the-rows).
 - **Table** — one row per group. *Group by* takes one or more fields (records
   with an empty or bad value group as `(empty)`); *Metrics* always includes
   `count` and adds `sum`, `avg`, `min`, `max`, `p50`, `p95` or `p99` of a
-  number field (int, float or duration).
+  number field (int, float or duration). Beside each `count` and `sum` is its
+  percentage of the total over all groups, those *Top* leaves out included;
+  the other metrics don't add up to a total, so they have none. Nor does a
+  table with no *Group by*, or a `sum` that is negative for any
+  group or zero for all of them.
 - **Graph** — a line over time per group: the top 10 groups by count, the
   rest folded into `other`. *Plot* picks the metric drawn (`count` or one of
   the metrics); *Granularity* sets the time bucket (`1s` to `1d`), or `auto`,
@@ -45,7 +57,110 @@ its own row and the other filters keep working). Three modes share it:
   would need more than 2,000 buckets asks for a coarser granularity. Hover
   for each group's value in a bucket.
 
-The URL carries the query, and a favorite saves the mode with it.
+The [URL](#page-urls) carries the query, and a favorite saves the mode with it.
+
+### The order of the rows
+
+In Samples, logs read downward as a text file does: the newest matches, oldest first,
+opened at the last line. Under it stands when it was the newest (with **Refresh** and
+**▶ Live**), or that the range ends there. With *timestamp* chosen, ORDER offers three
+orders for logs:
+
+- **latest, reading down** — the default.
+- **newest first** — from the newest match back.
+- **oldest first** — from the first match in the range on.
+
+The last two open at the top, with **Load next** below the rows, and so does an order by
+any other field. Spans are newest first unless you choose otherwise.
+
+LIMIT is 2,500 rows for logs in Samples and 100 everywhere else, unless you set it, and
+at most 10,000. While earlier matches are left out, a row above the first line says how
+many. **Load 2,500 older** there adds that many above without moving the text you are
+reading (as many as LIMIT, up to 10,000 rows in all; narrow the time range to see older
+ones), and **Go to the start of the range** (**Go to the oldest line** with no From)
+shows it oldest first from its first match; Back returns. Copying the table copies every
+loaded row, in the order shown.
+
+## Live view
+
+**▶ Live**, beside the search box (or *Live* in the view list), follows new logs or
+spans as they arrive, oldest at the top and newest at the bottom. The header's app,
+environment and branch and the filters narrow it as they do Samples; it has no time
+range, sort or limit.
+
+- **Lines.** Each record is one line of a fixed height. A line break shows as `⏎`, a
+  tab as a space, any other control character as `�`, and a cell over 2,048
+  characters ends in `…`. Click a line for the whole record.
+- **Pause.** Scrolling up, selecting text, opening a line or stepping to a match
+  pauses, and so does **Pause** or Space. Nothing on screen moves then; the bar
+  counts the new lines. **Resume**, Space, End or scrolling back to the end follows
+  again.
+- **Search** looks in the text of the columns on show, ignoring case, as you type.
+  *Filter* shows only the lines that match, *Find* marks them among the others, and
+  ◀ ▶ step through them. It never asks serve: to select by a field you don't show,
+  use a filter.
+- **Columns.** Live has its own list of columns. Add one under *Columns* or from an
+  opened line's fields; the lines already held get its values too. Drag a heading's edge
+  to set the width.
+- **What is held.** The page holds the newest 50,000 lines, or fewer when their text
+  comes to 100 MB; the oldest go first. If more than 50,000 arrive while you are
+  paused, resuming goes to the newest and a row says that lines were skipped: open
+  them in Samples. Rows also say when serve restarted or skipped records.
+
+Spans show once they end. Records from `loghorn import` aren't followed: read them in
+Samples.
+
+## Page URLs
+
+A page URL says what you are looking at in its path, and how in its parameters:
+
+```
+/<app|tests>/<app name>[/logs | /<span name>][?parameters]
+
+/app/shop-api                              all spans
+/app/shop-api/checkout.submit              the spans named checkout.submit
+/app/shop-api/logs                         logs
+/tests/shop-api/checkout.submit            the same spans in test data
+/app/*                                     All services
+/app/shop-api/checkout.submit?env=local/dev&branch=feature-x&from=1h&view=graph
+```
+
+Each part of the path is percent-encoded, so `GET /users/{id}` is
+`GET%20%2Fusers%2F%7Bid%7D`.
+
+| Parameter | Meaning | Left out |
+|---|---|---|
+| `env` | the environment; `*` is all | the page picks one, and writes it |
+| `branch` | the branch; empty is `(no branch)` | all branches |
+| `from`, `to` | the range: `from` takes `all`, a time such as `1h` or RFC 3339; `to` takes `now` or RFC 3339 | `all`, `now` |
+| `view` | `live`, `table`, `graph`, `heatmap`, `trace` or `aggregate` (`heatmap` and `aggregate` for spans only) | Samples |
+| `fav` | the open favorite; empty is none | the default favorite (All spans, All logs) |
+| `span`, `focus` | the Trace view's selected and focused span | none |
+| `q` | JSON of every other setting that differs from its default | all defaults |
+
+The span name in the path is the filter `name = <span name>`. Apply that filter in the
+sidebar and it moves into the path; remove it and the path loses it. Any other condition
+on `name`, and a span named `logs`, `.` or `..`, stays in `q`.
+
+A URL that names an app opens that app. With no parameters it opens the default settings,
+not the query you last had there; the page fills in the environment and writes it, so a
+copied link is exact. `/` opens the last app, mode and query, and ignores any parameters.
+`/app` and `/tests` alone do the same in that mode; with parameters they open what those
+say in the last app (a global favorite's link has this form). The last query also returns
+when you switch app, mode or Spans and Logs in the page.
+
+Each tab keeps its own app, mode, environment and query, so `/` or a reload in one tab
+doesn't move it to the service another tab used last. A new tab starts from what the
+browser used last. The branch is never remembered.
+
+Old `/?q=…` and `/?app=…` URLs are not read.
+
+### A span as a dataset
+
+The span name is how loghorn names a set of records with its own fields. To make one,
+give the span its own name (`checkout.submit`), and put every attribute you want to
+query on that one span: a child span's attributes aren't on its parent, so a filter or
+group on the parent doesn't see them.
 
 ## Favorites and field settings
 
@@ -92,7 +207,7 @@ span of a trace, gets its own waterfall starting at zero; a later one says
 how long after the first it started. `Same scale` (the default) draws every
 waterfall on the longest one's axis; `Fill width` gives each the full width.
 Browser Back returns to the view and query you came from. The page URL
-carries the view, so it can be shared or reloaded.
+carries the view (`view=trace`, the trace IDs in `q`), so it can be shared or reloaded.
 
 ## Aggregate operation view
 

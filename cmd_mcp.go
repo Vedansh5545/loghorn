@@ -20,6 +20,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/pageurl"
 	"github.com/jimbeveridge/loghorn/internal/query"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
@@ -177,12 +178,12 @@ type showViewArgs struct {
 
 	From    string       `json:"from,omitempty" jsonschema:"start of the time range: a time ago such as 15m, 1h or 7d, an RFC 3339 time, or all (default)"`
 	To      string       `json:"to,omitempty" jsonschema:"end of the time range: now (default) or an RFC 3339 time"`
-	Filters []filterArgs `json:"filters,omitempty" jsonschema:"conditions a record must all meet"`
+	Filters []filterArgs `json:"filters,omitempty" jsonschema:"conditions a record must all meet. There is no or between two of them; for one field, give several values"`
 	Search  string       `json:"search,omitempty" jsonschema:"text the record must contain; not for view aggregate"`
 
-	Columns []string `json:"columns,omitempty" jsonschema:"samples: the fields to show as columns. Default: chosen from the records"`
+	Columns []string `json:"columns,omitempty" jsonschema:"samples: the fields to show as columns. Default: the page's, and more chosen from the records"`
 	Sort    *sortArg `json:"sort,omitempty" jsonschema:"samples: the order of the records. Default: newest first"`
-	Limit   int      `json:"limit,omitempty" jsonschema:"samples: how many records to show (default 100, at most 10000)"`
+	Limit   int      `json:"limit,omitempty" jsonschema:"samples: how many records to show (default 100 spans or 2500 logs, at most 10000)"`
 
 	GroupBy []string     `json:"group_by,omitempty" jsonschema:"table and graph: the fields to group by"`
 	Metrics []metricArgs `json:"metrics,omitempty" jsonschema:"table and graph: metrics beside the record count"`
@@ -224,15 +225,10 @@ type sqlChartArgs struct {
 	To     string   `json:"to,omitempty" jsonschema:"line over time and timeline: the end of that range"`
 }
 
-type conditionArgs struct {
+type filterArgs struct {
 	Field  string   `json:"field" jsonschema:"a field name from list_fields"`
 	Op     string   `json:"op" jsonschema:"an operator list_fields gives for the field's type"`
-	Values []string `json:"values,omitempty" jsonschema:"the value as text; several for in and not-in; none for empty and not-empty"`
-}
-
-type filterArgs struct {
-	conditionArgs
-	Or []conditionArgs `json:"or,omitempty" jsonschema:"alternatives: the filter passes when it or any of these holds"`
+	Values []string `json:"values,omitempty" jsonschema:"the value as text. Where list_fields marks the operator with *, several values are alternatives: any of them matches, or with != and the not- operators none may. None for empty and not-empty"`
 }
 
 type sortArg struct {
@@ -250,7 +246,7 @@ type orderArgs struct {
 	Asc bool `json:"asc,omitempty" jsonschema:"true: smallest first"`
 }
 
-func (c conditionArgs) filter() query.Filter {
+func (c filterArgs) filter() query.Filter {
 	if c.Values == nil {
 		c.Values = []string{} // the page expects a list
 	}
@@ -271,11 +267,7 @@ func (a showViewArgs) query() query.Query {
 		q.Range.To = "now"
 	}
 	for _, f := range a.Filters {
-		qf := f.filter()
-		for _, o := range f.Or {
-			qf.Or = append(qf.Or, o.filter())
-		}
-		q.Filters = append(q.Filters, qf)
+		q.Filters = append(q.Filters, f.filter())
 	}
 	if a.Sort != nil {
 		q.Sort = query.Sort{Field: a.Sort.Field, Desc: a.Sort.Desc}
@@ -406,7 +398,20 @@ func (m mcpTools) place(c serveConn, tests bool) (app string, focus *query.Focus
 			if l.Step == store.StepNone {
 				note = "nothing is recorded from this checkout yet, so app " + shownName(l.App) + " is a guess"
 			}
-			return l.App, &l.Focus, note, nil
+			// The page's own focus of the checkout, as ui opens it: no repo.
+			u, err := url.Parse(l.URL)
+			if err != nil {
+				return "", nil, "", fmt.Errorf("can't place %s on its checkout: %w", m.cwd, err)
+			}
+			p, err := pageurl.Parse(u)
+			if err != nil {
+				return "", nil, "", fmt.Errorf("can't place %s on its checkout: %w", m.cwd, err)
+			}
+			focus := p.Focus()
+			if focus == nil {
+				focus = &query.Focus{Tests: tests}
+			}
+			return l.App, focus, note, nil
 		}
 	}
 	return "*", &query.Focus{Tests: tests}, "", nil
@@ -600,9 +605,16 @@ func writeFields(b *strings.Builder, fields []schema.Field, ops map[schema.Type]
 	if total > len(fields) {
 		fmt.Fprintf(b, "  … and %d more; pass contains to search them\n", total-len(fields))
 	}
-	b.WriteString("Operators by type:\n")
+	b.WriteString("Operators by type (* takes several values):\n")
 	for _, t := range types {
-		fmt.Fprintf(b, "  %s: %s\n", t, strings.Join(ops[t], " "))
+		var names []string
+		for _, op := range ops[t] {
+			if query.MultiValue(t, op) {
+				op += "*"
+			}
+			names = append(names, op)
+		}
+		fmt.Fprintf(b, "  %s: %s\n", t, strings.Join(names, " "))
 	}
 }
 

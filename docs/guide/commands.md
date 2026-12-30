@@ -12,12 +12,13 @@ and every topic, and `loghorn docs` prints the same as Markdown, a heading per p
 | `serve` | `-data`, `-socket`, `-web-port`, `-otlp-http-port`, `-otlp-grpc-port`, `-log FILE` |
 | `run` | `-filter`, `-serve`, `-service`, `-spool`, `-grpc`, `-notify`, `-notify-max-age`, `-notify-reset`, `-notify-sound`, `-shutdown-grace` |
 | `collect` | `-output-dir DIR` (required), `-grpc`, `-otlp-http-port`, `-otlp-grpc-port` |
-| `import` | `-app`, `-tests`, `-temp`, `-serve`, `-web-port`, `-gh-job`, `-gh-run`, `-gh-all-jobs`, `-gh-since`, `-gh-workflow`, `-gh-branch`, `-gh-max-mb`, `-gh-trace` |
+| `import` | `-app`, `-tests`, `-replace`, `-temp`, `-serve`, `-web-port`, `-gh-job`, `-gh-run`, `-gh-all-jobs`, `-gh-since`, `-gh-workflow`, `-gh-branch`, `-gh-max-mb`, `-gh-no-artifacts`, `-gh-trace` |
 | `query` | `-tests`, `-o`, `-format`, `-limit`, `-to-sql`, `-sql` (at most 100,000 rows), `-max-cell`, `-max-bytes`, `-timeout` (10 s, at most 60 s) |
 | `ui` | `-tests`, `-print` |
 | `mcp` | none: an AI client starts it ([Views from an AI client](web-view.md#views-from-an-ai-client)) |
 | `here` | `-tests`, `-json` |
 | `status` | `-env` |
+| `bug` | `-print`, `-data` |
 
 ## loghorn collect
 

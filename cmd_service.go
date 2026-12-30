@@ -115,6 +115,26 @@ func socketIn(args []string) string {
 	return sock.DefaultPath()
 }
 
+// stableExe is exe by a path that outlives an upgrade. Homebrew installs in
+// <prefix>/Cellar/loghorn/<version>/bin, which os.Executable names on Linux
+// (it follows <prefix>/bin's link) and brew upgrade deletes;
+// <prefix>/opt/loghorn links to the current version.
+func stableExe(exe string) string {
+	keg := filepath.Dir(filepath.Dir(exe))
+	rack := filepath.Dir(keg)
+	cellar := filepath.Dir(rack)
+	if filepath.Base(cellar) != "Cellar" {
+		return exe
+	}
+	opt := filepath.Join(filepath.Dir(cellar), "opt", filepath.Base(rack), "bin", filepath.Base(exe))
+	a, errA := os.Stat(exe)
+	b, errB := os.Stat(opt)
+	if errA != nil || errB != nil || !os.SameFile(a, b) {
+		return exe
+	}
+	return opt
+}
+
 // serviceSpec is the serve the service runs: this binary, with the
 // environment's data folder, socket and XDG folders made explicit, since a
 // service doesn't start from the user's shell.
@@ -126,7 +146,7 @@ func serviceSpec(goos string) (service.Spec, error) {
 	if strings.Contains(exe, "go-build") {
 		return service.Spec{}, fmt.Errorf("%s is a temporary build ('go run'); install from a built loghorn", exe)
 	}
-	s := service.Spec{Exe: exe, Env: map[string]string{}}
+	s := service.Spec{Exe: stableExe(exe), Env: map[string]string{}}
 	if d := os.Getenv(datadir.EnvVar); d != "" {
 		if d, err = filepath.Abs(d); err != nil {
 			return service.Spec{}, err

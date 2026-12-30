@@ -30,8 +30,8 @@ type RunLine struct {
 }
 
 // SplitRunLines removes every RunScope ScopeLogs from req and returns their
-// records with a string body as RunLines, in request order. Records with any
-// other body are dropped: run only sends strings.
+// records as RunLines, in request order. The body is a string, or bytes for a
+// line that isn't UTF-8; records with any other are dropped: run sends none.
 func SplitRunLines(req *collogspb.ExportLogsServiceRequest) []RunLine {
 	var out []RunLine
 	for _, rl := range req.GetResourceLogs() {
@@ -67,11 +67,16 @@ func SplitRunLines(req *collogspb.ExportLogsServiceRequest) []RunLine {
 				}
 			}
 			for _, lr := range sl.GetLogRecords() {
-				s, ok := lr.GetBody().GetValue().(*commonpb.AnyValue_StringValue)
-				if !ok {
+				var line []byte
+				switch b := lr.GetBody().GetValue().(type) {
+				case *commonpb.AnyValue_StringValue:
+					line = []byte(b.StringValue)
+				case *commonpb.AnyValue_BytesValue:
+					line = b.BytesValue
+				default:
 					continue
 				}
-				out = append(out, RunLine{Service: svc, RunID: id, Input: input, Attrs: attrs, Line: []byte(s.StringValue)})
+				out = append(out, RunLine{Service: svc, RunID: id, Input: input, Attrs: attrs, Line: line})
 			}
 		}
 		rl.ScopeLogs = keep

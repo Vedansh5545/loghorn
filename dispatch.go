@@ -42,9 +42,12 @@ Read
   config           show the config file in effect
   docs             print all of the help as Markdown
 
+Report
+  bug              open a GitHub issue with your version and serve's last crash
+
 Shortcuts: 'loghorn -- <cmd>' is 'loghorn run'; 'loghorn <url>' is 'loghorn query'.
 Run 'loghorn help <command>' for its flags. query's help also lists its
-topics (sql, favorites, incident: 'loghorn help query sql'). Topics several
+topics (sql, views, favorites, incident: 'loghorn help query sql'). Topics several
 commands share: 'loghorn help focus', 'loghorn help tests'. 'loghorn help all'
 prints everything; 'loghorn help <command> all', one command and its topics.
 `
@@ -67,6 +70,7 @@ func commands() map[string]func(args []string, env cliEnv) int {
 		"here":    cmdHere,
 		"mcp":     cmdMCP,
 		"config":  cmdConfig,
+		"bug":     cmdBug,
 		"service": cmdService,
 		"docs":    cmdDocs,
 		"help":    cmdHelp,
