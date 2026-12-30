@@ -2,6 +2,8 @@ package textformat
 
 import (
 	"bytes"
+
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
 
 // parseJava reads the console lines Java programs print by default:
@@ -34,7 +36,8 @@ func parseSpring(s []byte) (Record, bool) {
 	if !ok {
 		return Record{}, false
 	}
-	if r.Severity, ok = levelSeverity(level); !ok {
+	number := severity.Number(string(level))
+	if number == 0 {
 		return Record{}, false
 	}
 	sp := bytes.IndexByte(s, ' ')
@@ -74,6 +77,7 @@ func parseSpring(s []byte) (Record, bool) {
 		if len(tail) > 1 {
 			r.Message = string(tail[2:])
 		}
+		r.SeverityText, r.SeverityNumber = string(level), number
 		r.Fields = map[string]any{
 			"pid":         integer(pid),
 			"thread.name": string(thread),
@@ -146,8 +150,9 @@ func parseLogback(s []byte) (Record, bool) {
 		if end < 1 {
 			continue
 		}
-		sev, ok := levelSeverity(after[:end])
-		if !ok {
+		level := after[:end]
+		number := severity.Number(string(level))
+		if number == 0 {
 			continue
 		}
 		tail := bytes.TrimLeft(after[end:], " ")
@@ -160,7 +165,7 @@ func parseLogback(s []byte) (Record, bool) {
 		if !ok || i == 0 {
 			continue
 		}
-		r.Severity = sev
+		r.SeverityText, r.SeverityNumber = string(level), number
 		r.Message = string(msg)
 		r.Fields = map[string]any{
 			"thread.name": string(body[:i]),

@@ -45,7 +45,7 @@ func TestRepoConfigNotice(t *testing.T) {
 	got := repoConfigNotice(sub, base)
 	cfg := filepath.Join(repo, ".config", "loghorn")
 	if !strings.HasPrefix(got, "loghorn: ") || !strings.Contains(got, filepath.Join(base, "services")) ||
-		!strings.Contains(got, cfg) {
+		!strings.Contains(got, filepath.Join(base, "fields-log.toml")) || !strings.Contains(got, cfg) {
 		t.Fatalf("notice = %q", got)
 	}
 	if again := repoConfigNotice(repo, base); again != "" {

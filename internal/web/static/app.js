@@ -9,13 +9,14 @@ import { followTraceURL, hideTraces, initTrace, showTraces, traceParts, urlSpanF
 import { MAX_IDS, badPrefix, normTrace, parseIds, seedTrace } from "./viewstate.js";
 import { copyButton, copyTableBar, copyText } from "./copy.js";
 import { makeTabUse } from "./tabuse.js";
-import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, exactRange, fillOn, firstChoice, headings, isModified, isOriginal, ORIGINAL, pickedPath, liveFrom, liveStart, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide } from "./columns.js";
-import { asText, cellString, formatDuration, localTime, pad, severityClass, toDate } from "./celltext.js";
+import { ALL_APPS, ALL_APPS_LABEL, DEFAULT_FAV, appLabel, askedApp, canHide, exactRange, fieldBox, fillOn, firstChoice, headings, isModified, isOriginal, ORIGINAL, pickedPath, listMove, liveFrom, liveStart, noFormatWhy, normalizeFav, normFilters, pageQuery, pinAt, pinEdit, removeColumn, shareText, splitColumns, stable, stableAdaptive, storeEmpty, timeSet, unhide, withToggles } from "./columns.js";
+import { asText, cellString, formatDuration, localTime, pad, rowSeverity, severityClass, severityName, toDate } from "./celltext.js";
 import { DEFAULT_LIMIT, MAX_ROWS, defaultLimit, isReading, olderRequest, orderChoices, shownRequest as shownRowsRequest } from "./reading.js";
 import { BUCKETS, CHARTS, defaultQuery, formatPageURL, isAgo, parsePageURL, withRange } from "./pageurl.js";
 import { hideAggregate, initAggregate, showAggregate } from "./agg.js";
 import { hideLive, initLive, keepLive, layoutLive, liveEvents, liveValues, reformatLive, searchLive, setLiveColumns, showLive, stepLive } from "./live.js";
-import { KEYS, lastPlace, memory } from "./lastused.js";
+import { KEYS, lastPlace, memory, opened } from "./lastused.js";
+import { tabWidths } from "./widths.js";
 import { isBranchPath } from "./branches.js";
 import { placeUnder } from "./branchrow.js";
 import { adoptDefault, adoptEnv, applyBranchPick, appliedBranch, branchCarried, branchSettled, clearBranch, currentBranch, emptyText, focus, focusFromPage, focusJSON, focusKey, focusParts, fullTitle, hasFocus, initFocus, loadBranches, loadEnvs, pickBranch, rememberEnv, renderBranches, renderEnvs, setFocusFromURL, shortLocal, shownBranch, syncBranchRow, useFocusFor } from "./focus.js";
@@ -266,8 +267,9 @@ function truncated(s, n) {
 }
 
 // visualize renders one result cell ({v, bad}) of a column ({path, type,
-// visualizer, ...}) as a DOM node.
-export function visualize(cell, column) {
+// visualizer, ...}) as a DOM node. sev is the severity number that colors a
+// level, 0 for none.
+export function visualize(cell, column, sev = 0) {
   const v = cell ? cell.v : undefined;
   if (cell && cell.bad) {
     const e = el("span", "bad", cellString(v, column, true));
@@ -301,7 +303,7 @@ export function visualize(cell, column) {
       return a;
     }
     case "severity":
-      return el("span", "sev sev-" + severityClass(v), text);
+      return el("span", "sev sev-" + severityClass(v, sev), text);
     case "json":
       // The server sends JSON cells as text; never re-parse it, because
       // JSON.parse rounds integers above 2^53.
@@ -1272,7 +1274,9 @@ async function loadHeatList() {
     renderResult(r);
     if (grouped) linkGroupedNames(r);
   } catch (err) {
-    if (live()) showError(err.message);
+    if (!live()) return;
+    dropToggles();
+    showError(err.message);
   }
 }
 
@@ -1383,7 +1387,10 @@ async function runHeatmapQuery(mine, owners) {
     renderHeatmapResult(r, key, keep);
     shownRequest = sent;
   } catch (err) {
-    if (live() && !filterRefused(err, owners)) showError(err.message);
+    if (!live()) return;
+    const taken = filterRefused(err, owners);
+    if (live()) dropToggles(); // as in runResultsIn
+    if (!taken) showError(err.message);
     return;
   }
   await loadHeatList();
@@ -1681,7 +1688,6 @@ function syncMode() {
     b.classList.toggle("active", on);
     b.setAttribute("aria-pressed", String(on));
   }
-  syncReadOnly();
 }
 
 // renderApps lists All services, then the apps in the interval by count. A
@@ -1706,28 +1712,12 @@ function renderApps() {
   }
   sel.value = cur;
   fullTitle(sel);
-  syncReadOnly();
 }
 
 const NEED_APP = "Choose an app to save";
 
-// syncReadOnly disables the schema save under All and re-enables it for
-// one app. (The favorites menu and the column menu read readOnly() as they
-// are drawn; the heart saves a global favorite under All.)
-function syncReadOnly() {
-  const b = $("schema-save");
-  const why = noSaveWhy();
-  b.disabled = !!why;
-  if (why) b.title = why;
-  else b.removeAttribute("title");
-}
-
-// noSaveWhy says why field settings can't be saved now (under All); "" when
-// they can. Favorites read readOnly() alone.
-const noSaveWhy = () => (readOnly() ? NEED_APP : "");
-
-// readOnly is true under All: the union of apps is shown but nothing is
-// saved for one app, because that config is per app.
+// readOnly is true under All: the union of apps is shown, and no app's
+// favorite is saved, because favorites are per app.
 const readOnly = () => askedApp(state.app) === ALL_APPS;
 
 // favWritable reports whether f's menu may write: an app favorite needs its
@@ -1957,7 +1947,6 @@ async function openFavorite(f, { push = true } = {}) {
   state.app = prev.app;
   if (f.scope === "app" && f.app && askedApp(prev.app) === ALL_APPS) {
     state.app = f.app;
-    syncReadOnly();
   }
   openFav = { scope: f.scope, app: f.scope === "app" ? f.app || state.app : "", id: f.id, view: prev.view };
   closeColumnMenu();
@@ -2111,7 +2100,6 @@ async function followURL() {
     // Set first, so the entry's query is not remembered under the app left.
     state.app = page.app;
   }
-  syncReadOnly();
   syncFocusApp();
   const { query } = page;
   traceOpts = query.view === "trace" ? { span: page.span, focus: page.focus } : null;
@@ -2132,7 +2120,6 @@ async function setApp(app) {
   rememberState();
   dropRuns();
   state.app = app;
-  syncReadOnly();
   await keepingView(async () => {
     if (await restoreState(app, state.source)) return;
     enterMode(state.source);
@@ -2235,7 +2222,9 @@ function cellNode(row, cell, col) {
     e.title = "no timestamp on this record; time inherited (" + d.toISOString() + ")";
     return e;
   }
-  return visualize(cell, col);
+  const sev = rowSeverity(col, row);
+  if (sev && (!cell || cell.v === null || cell.v === undefined)) cell = { v: severityName(sev) };
+  return visualize(cell, col, sev);
 }
 
 // addSQLCopy gives td, a cell of a column shown as SQL, a copy button that
@@ -2608,6 +2597,7 @@ export function render(result, place = null) {
   orderAdaptive(result);
   lastResult = result;
   lastResultKey = resultKey();
+  toggled.clear();
   // A result with no records may show every pin, absent ones too: keep the
   // columns of the one before.
   // Past the tally the server shows a built-in's absent pins too: those count
@@ -2873,8 +2863,6 @@ const SVG = "http://www.w3.org/2000/svg";
 const ICONS = {
   show: ["M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z", "M8 6.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 1 0 0-3.4"],
   hide: ["M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4z", "M8 6.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 1 0 0-3.4", "M2.5 13.5l11-11"],
-  filter: ["M2 3h12L9.5 8.5V13l-3-1.5v-3z"],
-  group: ["M2 3.5h12", "M5 6.5h9", "M5 9.5h9", "M2 12.5h12", "M2.5 6v4"],
   fit: ["M2.5 3v10", "M13.5 3v10", "M5 8h6", "M6.8 6.2L5 8l1.8 1.8", "M9.2 6.2L11 8l-1.8 1.8"],
   wrap: ["M2 4h12", "M2 8h9.5a2 2 0 0 1 0 4H8", "M9.5 10.5L8 12l1.5 1.5", "M2 12h3.5"],
   crop: ["M2 4h12", "M2 8h12", "M2 12h8", "M12 12h.5", "M13.8 12h.2"],
@@ -2925,10 +2913,11 @@ function headerCell(c, names) {
 }
 
 // ---- column widths ----
-// A dragged width is saved in the app's schema (field width; 0 = natural).
-// Table-view metric columns are not schema fields: their widths last until
-// another favorite, mode or app.
+// A dragged width lasts as long as the browser tab, by source and path
+// (widths.js). Table-view metric columns are not fields: their widths last
+// until another favorite, mode or app.
 
+const widths = tabWidths(opened("sessionStorage"));
 let tempWidths = {};
 
 function resizeGrip(th) {
@@ -2940,17 +2929,22 @@ function resizeGrip(th) {
     if (th.dataset.temp) {
       delete tempWidths[path];
       applyWidths();
-    } else if ((fieldByPath(path) || {}).width) {
-      saveFieldFormat(path, { width: 0 });
+    } else {
+      saveWidth(path, 0);
     }
   });
   return grip;
 }
 
 function savedWidths() {
-  const w = {};
-  for (const f of schemaFields()) if (f.width > 0) w[f.path] = f.width;
-  return Object.assign(w, tempWidths);
+  return Object.assign(widths.all(state.source), tempWidths);
+}
+
+// saveWidth keeps path's width (0 = natural) for this tab and lays the rows
+// out again.
+function saveWidth(path, px) {
+  widths.set(state.source, path, px);
+  holdPlace(applyWidths);
 }
 
 // applyWraps marks the cells of columns set to wrap; the others crop. It
@@ -3088,7 +3082,7 @@ function startResize(e, th) {
     } else if (th.dataset.temp) {
       tempWidths[path] = width;
     } else {
-      saveFieldFormat(path, { width });
+      saveWidth(path, width);
     }
   };
   grip.addEventListener("pointermove", move);
@@ -3112,8 +3106,7 @@ function toggleAdaptive() {
   if ($("col-adaptive").checked) {
     state.fill = true;
   } else {
-    const cols = lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
-    const adaptive = cols.filter((c) => c.adaptive).map((c) => c.path);
+    const adaptive = shownColumns().filter((c) => c.adaptive).map((c) => c.path);
     state.columns = state.columns.concat(adaptive.filter((p) => !state.columns.includes(p)));
     state.fill = false;
   }
@@ -3231,7 +3224,7 @@ function contextRow(it, anchor) {
   const row = el("div", "ctx-row" + (anchor ? " anchor" : ""));
   const t = it.time ? toDate(it.time) : null;
   row.append(el("span", "ctx-time", t && !isNaN(t) ? localTime(t) : ""));
-  row.append(el("span", "sev sev-" + severityClass(it.severity), it.severity || "-"));
+  row.append(el("span", "sev sev-" + severityClass(it.severity_text, it.severity_number), it.severity_text || severityName(it.severity_number) || "-"));
   const msg = el("span", "ctx-msg");
   msg.append(firstLine(it.message || ""));
   row.append(msg);
@@ -3489,7 +3482,10 @@ async function runResultsIn(run) {
     renderResult(result, again ? placeOnShow() : null);
     shownRequest = sent;
   } catch (err) {
-    if (mine === querySeq && !filterRefused(err, owners)) showError(err.message);
+    if (mine !== querySeq) return;
+    const taken = filterRefused(err, owners);
+    if (mine === querySeq) dropToggles(); // else the refused filter's run answers them
+    if (!taken) showError(err.message);
   }
 }
 
@@ -3572,6 +3568,7 @@ async function refresh() {
 // ---- schema of the mode and app ----
 
 let schemaSeq = 0;
+let fieldSaves = 0; // saves of field settings the server has taken
 
 // loadSchema loads the schema of the mode and app. It returns false,
 // dropping the answer, when a newer call (another favorite, mode or app)
@@ -3581,7 +3578,12 @@ async function loadSchema() {
   schemaData = null;
   let data = null;
   try {
-    data = await api("GET", schemaURL(state.source));
+    // A save that lands while this is out may not be in the answer: ask again.
+    let saves;
+    do {
+      saves = fieldSaves;
+      data = await api("GET", schemaURL(state.source));
+    } while (saves !== fieldSaves && mine === schemaSeq);
   } catch (err) {
     if (mine === schemaSeq) showError(err.message);
   }
@@ -3602,19 +3604,39 @@ function badge(text, cls) {
   return el("span", "badge" + (cls ? " badge-" + cls : ""), text);
 }
 
-// shownColumns is the columns on show, as a result names them; Live's have
-// their paths alone.
-function shownColumns() {
-  if (inLive()) return (state.liveColumns || []).map((path) => ({ path }));
-  return lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns) ? lastResult.columns : [];
+// toggled is the columns shown or hidden since the last Samples result, whose
+// answer is still to come (withToggles).
+const toggled = new Set();
+
+// dropToggles redraws the Columns tab after a failed query: its boxes show the
+// columns that are on show again, not the clicks.
+function dropToggles() {
+  if (!toggled.size) return;
+  toggled.clear();
+  renderColumnNames();
+  refreshColumnMenu();
 }
 
-// currentColumns is the column paths the table shows now.
+// shownColumns is the columns on show, as a result names them, with the
+// toggles not answered yet; Live's have their paths alone.
+function shownColumns() {
+  if (inLive()) return (state.liveColumns || []).map((path) => ({ path }));
+  if (!lastResult || lastResultKey !== resultKey() || !Array.isArray(lastResult.columns)) return [];
+  return withToggles(lastResult.columns, toggled, state.columns, state.hide);
+}
+
+// currentColumns is the column paths the table shows now, or will once the
+// toggles are answered.
 function currentColumns() {
   if (inLive()) return (state.liveColumns || []).slice();
-  if (lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns)) return lastResult.columns.map((c) => c.path);
+  if (lastResult && lastResultKey === resultKey() && Array.isArray(lastResult.columns)) return shownColumns().map((c) => c.path);
   if (state.columns.length) return state.columns.slice();
   return schemaData && schemaData.schema && Array.isArray(schemaData.schema.columns) ? schemaData.schema.columns.slice() : [];
+}
+
+// hideable reports whether path can be hidden: the last column on show can't.
+function hideable(path) {
+  return inLive() ? canHide(path, currentColumns(), [], []) : canHide(path, currentColumns(), state.columns, state.hide);
 }
 
 // sharePercent is how many of the tallied records (the newest
@@ -3625,33 +3647,32 @@ function sharePercent(path, shown) {
   const of = r && (r.fieldCountsOf || r.matched);
   if (!r || !r.fieldCounts || !of) return "";
   const n = r.fieldCounts[path];
-  if (n === undefined) return shown ? "" : "0%"; // a basic column is not an attribute: no count
+  if (n === undefined) return shown && hasValues(r, path) ? "" : "0%"; // a value with no count is no attribute
   if (n <= 0) return "0%";
   const pct = (n / of) * 100;
   if (pct < 1) return "<1%";
   return Math.min(n < of ? 99 : 100, Math.round(pct)) + "%";
 }
 
-// fieldMarks says how the picker shows a field: pinned, adaptive (shown by
-// the interval), hidden (removed), or none.
-function fieldMark(path, cols) {
-  const c = cols.find((x) => x.path === path);
-  if (c && inLive()) return ["pin", "a column of the Live view"];
-  if (c) return c.adaptive ? ["auto", "adaptive: added automatically"] : ["pin", "pinned"];
-  if (inLive()) return ["", ""]; // pins and hidden paths are the other views'
-  if (state.columns.includes(path)) return ["pin", "pinned, but in none of these results"];
-  if (state.hide.includes(path)) return ["hid", "hidden"];
-  return ["", ""];
+// hasValues reports whether a loaded row of result r has a value in column path.
+function hasValues(r, path) {
+  const i = r.columns.findIndex((c) => c.path === path);
+  return i >= 0 && r.rows.some(({ cells: { [i]: cell } }) => cell && (cell.bad || (cell.v !== null && cell.v !== undefined)));
 }
 
-// renderColumnNames draws the Columns tab's field list: every field by
-// path, A to Z, marked pinned / adaptive / hidden, with its share of the
-// matches; the fields no match holds (0%) come last, under their own
-// heading. The filter box narrows it to the paths or labels holding its
-// text. A shown field opens its menu; any other is added as a pin.
+// colStop is the field whose box is the list's one tab stop: the last one
+// focused, else the first.
+let colStop = "";
+
+// renderColumnNames draws the Columns tab's field list: every field by path,
+// A to Z, checked while it is a column, with its share of the matches; the
+// fields no match holds (0%) come last, below a divider. The filter box narrows
+// it to the paths or labels holding its text. A redraw keeps the scroll, and
+// the focus when it is in the list.
 function renderColumnNames() {
   const box = $("colnames");
-  box.replaceChildren();
+  const at = box.contains(document.activeElement) ? document.activeElement : null;
+  const scroll = box.scrollTop;
   const cols = shownColumns();
   const paths = new Set(cols.map((c) => c.path));
   for (const f of schemaFields()) paths.add(f.path);
@@ -3662,36 +3683,99 @@ function renderColumnNames() {
   const absent = (p) => sharePercent(p, cols.some((c) => c.path === p)) === "0%";
   const held = sorted.filter((p) => !absent(p));
   const none = sorted.filter(absent);
+  const row = (path) => columnName(path, cols);
+  box.replaceChildren(...held.map(row), ...(held.length && none.length ? [el("hr")] : []), ...none.map(row));
   if (!sorted.length) box.append(el("p", "muted col-none", "No field matches."));
-  for (const path of held) box.append(columnName(path, cols));
-  if (none.length) {
-    box.append(el("div", "col-group", "Not in these results"));
-    for (const path of none) box.append(columnName(path, cols));
+  else {
+    if (!sorted.includes(colStop)) colStop = held.concat(none)[0];
+    const stop = columnRow(colStop);
+    const check = stop.querySelector("input");
+    check.tabIndex = 0;
+    if (at) ((at.matches(".col-more") && stop.querySelector(".col-more")) || check).focus({ preventScroll: true });
   }
+  box.scrollTop = scroll;
+  syncMenuAnchor();
 }
 
-// columnName is one entry of the Columns tab's field list.
+// columnRow is path's row in the Columns tab's list, null when it has none.
+function columnRow(path) {
+  return $("colnames").querySelector('.colname[data-path="' + CSS.escape(path) + '"]');
+}
+
+// columnName is one entry of the Columns tab's field list: the checkbox that
+// shows or hides the column and, for one on show, the button of its options.
 function columnName(path, cols) {
-  const c = cols.find((x) => x.path === path);
-  const [mark, tip] = fieldMark(path, cols);
-  const b = el("button", "colname" + (mark ? " col-" + mark : ""));
-  b.type = "button";
-  b.dataset.path = path;
-  b.title = path + (tip ? " (" + tip + ")" : "") + (c ? "" : "; click to show it as a column");
-  b.setAttribute("aria-label", path + (tip ? ", " + tip : "") + (sharePercent(path, !!c) ? ", " + sharePercent(path, !!c) + " of records" : ""));
-  b.append(el("span", "col-mark", mark === "pin" ? "●" : mark === "auto" ? "○" : mark === "hid" ? "–" : ""));
+  const on = cols.some((c) => c.path === path);
+  const { checked, mark, tip } = fieldBox({ path, cols, pins: state.columns, hide: state.hide, live: inLive() });
+  const pct = sharePercent(path, on);
+  const fixed = on && !hideable(path);
+  const last = "the last column cannot be hidden";
+  const row = el("div", "colname" + (checked ? " col-on" : "") + (mark ? " col-" + mark : ""));
+  row.dataset.path = path;
+  const label = el("label");
+  label.title = path + (tip ? " (" + tip + ")" : "") + (checked ? "" : "; click to show it as a column") + (fixed ? "; " + last : "");
+  const check = el("input");
+  check.type = "checkbox";
+  check.checked = checked;
+  check.tabIndex = -1;
+  check.setAttribute("aria-label", path + (tip ? ", " + tip : "") + (pct ? ", " + pct + " of records" : ""));
+  if (fixed) {
+    // Not the disabled property: a disabled box takes no focus, so the arrow
+    // keys would stop at it.
+    check.setAttribute("aria-disabled", "true");
+    check.title = last;
+    check.addEventListener("click", (e) => e.preventDefault());
+  }
+  check.addEventListener("change", () => (check.checked ? addColumn : hideColumn)(path));
   const name = el("span", "col-path", path);
   const f = fieldByPath(path);
   if (f && f.label) name.append(el("span", "flabel", " " + f.label));
-  b.append(name);
-  b.append(el("span", "col-pct", sharePercent(path, !!c)));
-  if (c) {
-    b.setAttribute("aria-haspopup", "true");
-    b.addEventListener("click", () => openColumnMenu(path, b));
-  } else {
-    b.addEventListener("click", () => addColumn(path));
+  label.append(check, name, el("span", "col-pct", pct));
+  row.append(label);
+  if (on) {
+    const more = el("button", "col-more", "⋯");
+    more.type = "button";
+    more.tabIndex = -1;
+    more.title = "options";
+    more.setAttribute("aria-label", "options for " + path);
+    more.setAttribute("aria-haspopup", "true");
+    more.addEventListener("click", (e) => {
+      openColumnMenu(path, more);
+      // From the keyboard (no click count) the focus goes along: the panel is
+      // the last thing in the document.
+      if (e.detail === 0 && menuPath) $("col-menu").querySelector(MENU_CONTROL).focus();
+    });
+    row.append(more);
   }
-  return b;
+  return row;
+}
+
+// wireColumnNames gives the list its keys: ↑ ↓ Home End go from field to
+// field, → to the field's options button and ← back. Space is the checkbox's
+// own.
+function wireColumnNames() {
+  const box = $("colnames");
+  box.addEventListener("focusin", (e) => {
+    const row = e.target.closest(".colname");
+    if (!row) return;
+    const old = box.querySelector('input[tabindex="0"]');
+    if (old) old.tabIndex = -1;
+    row.querySelector("input").tabIndex = 0;
+    colStop = row.dataset.path;
+  });
+  box.addEventListener("keydown", (e) => {
+    const row = e.target.closest(".colname");
+    if (!row || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const rows = Array.from(box.querySelectorAll(".colname"));
+    const i = listMove(e.key, rows.indexOf(row), rows.length);
+    let to = null;
+    if (i >= 0) to = rows[i].querySelector("input");
+    else if (e.key === "ArrowRight") to = row.querySelector(".col-more");
+    else if (e.key === "ArrowLeft") to = row.querySelector("input");
+    if (!to) return;
+    e.preventDefault();
+    to.focus();
+  });
 }
 
 // ---- field picker ----
@@ -4761,11 +4845,12 @@ function drawMetrics() {
 }
 
 // ---- column menu ----
-// Clicking a Samples header label or a sidebar column name opens a menu with
+// A click on a Samples header label or on ⋯ in the Columns tab opens a menu with
 // the column's formatting (saved to the schema), hide, sort and placement.
 
 let menuPath = "";
 let menuAnchor = null;
+const MENU_CONTROL = "button:enabled, select:enabled, input:enabled";
 let labelCommit = null; // saves the menu's label input if it changed
 let labelDraft = null; // the label input's text while it is unsaved, else null
 
@@ -4807,29 +4892,31 @@ function shownPinned() {
 // hideColumn unpins path and hides it, so the interval does not bring it
 // back; the last shown column stays.
 function hideColumn(path) {
-  if (currentColumns().filter((p) => p !== path).length < 1) return;
+  if (!hideable(path)) {
+    renderColumnNames(); // its box is still checked
+    return;
+  }
   const r = removeColumn({ columns: pinList(), hide: state.hide }, path);
-  setPins(r.columns, r.hide);
+  toggleColumn(path, r.columns, r.hide);
+}
+
+// toggleColumn sets the columns after path was shown or hidden, and draws the
+// Columns tab's list before the answer.
+function toggleColumn(path, columns, hide) {
+  if (!inLive()) toggled.add(path);
+  setPins(columns, hide);
+  if (!inLive()) renderColumnNames(); // in Live setPins did
 }
 
 // addColumn pins path at the end of the pinned columns and unhides it. It
 // counts as on show, so it appears even when no matched record holds it.
 function addColumn(path) {
   if (onShow && !inLive()) onShow.paths = onShow.paths.filter((p) => p !== path).concat(path);
-  setPins(pinAt(pinList(), shownPinned(), path, Infinity), unhide(state.hide, path));
-}
-
-// moveColumnAfter places shown column path immediately right of afterPath.
-function moveColumnAfter(path, afterPath) {
-  if (path === afterPath) return;
-  const rest = currentColumns().filter((p) => p !== path);
-  const i = rest.indexOf(afterPath);
-  if (i < 0) return;
-  setPins(pinAt(pinList(), shownPinned(), path, i + 1), unhide(state.hide, path));
+  toggleColumn(path, pinAt(pinList(), shownPinned(), path, Infinity), unhide(state.hide, path));
 }
 
 // columnIcons is the column menu's icon row: hide (or show again); move to the start, left,
-// right and to the end; then filter, group by, fit width and crop/wrap.
+// right and to the end; then fit width and crop/wrap.
 function columnIcons(path, shown) {
   const row = el("div", "menu-icons");
   const i = shown.indexOf(path);
@@ -4837,7 +4924,6 @@ function columnIcons(path, shown) {
   const sp = shownPinned();
   const last = sp.includes(path) ? sp.length - 1 : shown.length - 1;
   const f = fieldByPath(path); // null for a Table-view metric column
-  const ro = !!noSaveWhy();
   const add = (content, tip, disabled, onClick) => {
     const b = el("button", "menu-icon");
     b.type = "button";
@@ -4853,32 +4939,24 @@ function columnIcons(path, shown) {
   };
   const gap = () => row.append(el("span", "menu-icons-gap"));
   if (i < 0) add(icon("show"), "show column", false, () => addColumn(path));
-  else add(icon("hide"), shown.length <= 1 ? "the last column cannot be hidden" : "hide column", shown.length <= 1, () => hideColumn(path));
+  else add(icon("hide"), hideable(path) ? "hide column" : "the last column cannot be hidden", !hideable(path), () => hideColumn(path));
   gap();
   add(VCR.first, "move to start", i <= 0, () => moveColumnTo(path, 0));
   add(VCR.left, "move left", i <= 0, () => stepColumn(path, -1));
   add(VCR.right, "move right", i < 0 || i === last, () => stepColumn(path, 1));
   add(VCR.last, "move to end", i < 0 || i === last, () => moveColumnTo(path, last));
   gap();
-  // The Grouped list's grouping is fixed: no filter or group by from it.
-  if (!groupedList()) {
-    add(icon("filter"), f ? "filter by this column" : "not a field of these records", !f, () => filterByColumn(path));
-    const grouped = state.groupBy.includes(path);
-    if (!isOriginal(state.source, path)) {
-      add(icon("group"), !f ? "not a field of these records" : grouped ? "already grouped by this column" : "group by this column", !f || grouped, () => groupByColumn(path));
-    }
-  }
   const th = $("head").querySelector('th[data-path="' + CSS.escape(path) + '"]');
   const temp = !inLive() && !!(th && th.dataset.temp);
-  const sized = temp ? path in tempWidths : !!(f && f.width);
+  const sized = Object.hasOwn(temp ? tempWidths : widths.all(state.source), path);
   const fit = inLive() ? ["default width", "the width is the default"] : ["fit width to content", "width already fits its content"];
   add(icon("fit"), fit[sized ? 0 : 1], !sized, () => {
     fitColumn(path, temp);
     refreshColumnMenu();
   });
   if (f && !inLive()) { // a line of Live never wraps
-    const tip = ro ? noSaveWhy() : f.wrap ? "crop long text" : "wrap long text";
-    add(icon(f.wrap ? "crop" : "wrap"), tip, ro, () => saveFieldFormat(path, { wrap: !f.wrap }));
+    const tip = f.wrap ? "crop long text" : "wrap long text";
+    add(icon(f.wrap ? "crop" : "wrap"), tip, false, () => saveFieldFormat(path, { wrap: !f.wrap }));
   }
   return row;
 }
@@ -4888,36 +4966,9 @@ function fitColumn(path, temp) {
   if (temp) {
     delete tempWidths[path];
     applyWidths();
-  } else if ((fieldByPath(path) || {}).width) {
-    saveFieldFormat(path, { width: 0 });
+  } else {
+    saveWidth(path, 0);
   }
-}
-
-// filterByColumn fills the sidebar's empty filter row with path and puts the
-// cursor in its value box.
-function filterByColumn(path) {
-  closeColumnMenu();
-  const t = triples[triples.length - 1];
-  if (!t) return;
-  setSidebar(true);
-  const old = t.row;
-  pickTripleField(t, path);
-  old.replaceWith(tripleRow(t)); // tripleRow shows path in the field box
-  const box = t.row.querySelector(".t-value input, .t-value select") || t.row.querySelector(".t-op");
-  if (box) {
-    box.scrollIntoView({ block: "nearest" });
-    box.focus();
-  }
-}
-
-// groupByColumn adds path to the group-by fields, switching Samples to the
-// Table view, where grouping shows.
-function groupByColumn(path) {
-  closeColumnMenu();
-  if (!state.groupBy.includes(path)) state.groupBy.push(path);
-  drawGroupBy();
-  if (state.view === "samples" || state.view === "heatmap" || inLive()) setView("table");
-  else runQuery();
 }
 
 // copyColumnValues copies the column's shown values, one per line.
@@ -4977,22 +5028,19 @@ function closeColumnMenu() {
   labelCommit = null;
   labelDraft = null;
   $("col-menu").hidden = true;
-  $("col-sub").hidden = true;
   $("col-menu").replaceChildren();
-  $("col-sub").replaceChildren();
   menuPath = "";
   menuAnchor = null;
 }
 
-// placeMenu puts a menu below anchor (or to the right of it with side),
-// kept inside the viewport.
-function placeMenu(menu, anchor, side) {
+// placeMenu puts a menu below anchor, kept inside the viewport.
+function placeMenu(menu, anchor) {
   menu.hidden = false;
   const r = anchor.getBoundingClientRect();
   const m = menu.getBoundingClientRect();
-  let left = side ? r.right + 2 : r.left;
-  let top = side ? r.top : r.bottom + 4;
-  if (left + m.width > window.innerWidth - 8) left = side ? r.left - m.width - 2 : window.innerWidth - 8 - m.width;
+  let left = r.left;
+  let top = r.bottom + 4;
+  if (left + m.width > window.innerWidth - 8) left = window.innerWidth - 8 - m.width;
   if (top + m.height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - 8 - m.height);
   menu.style.left = Math.max(8, left) + window.scrollX + "px";
   menu.style.top = top + window.scrollY + "px";
@@ -5022,7 +5070,38 @@ function openColumnMenu(path, anchorEl) {
   menuPath = path;
   menuAnchor = anchorEl;
   drawColumnMenu();
-  placeMenu($("col-menu"), anchorEl, false);
+  placeMenu($("col-menu"), anchorEl);
+  if (schemaData && !fieldByPath(path)) lookForField(path);
+}
+
+// lookForField asks for the schema again when the open menu's column isn't in
+// it: records that came since it was loaded (in Live, say) may hold the field,
+// and then it can be formatted. An answer overtaken by a schema load, a save
+// or another menu is dropped.
+async function lookForField(path) {
+  const app = state.app, source = state.source, seq = schemaSeq, saves = fieldSaves;
+  let fresh;
+  try {
+    fresh = await api("GET", schemaURL(source));
+  } catch {
+    return; // the menu keeps its reason
+  }
+  if (seq !== schemaSeq || saves !== fieldSaves || state.app !== app || state.source !== source) return;
+  if (menuPath !== path || fieldByPath(path)) return;
+  schemaData = fresh;
+  if (fieldByPath(path)) refreshColumnMenu();
+}
+
+// syncMenuAnchor finds the open menu's anchor again after a redraw of the
+// headings or the Columns tab's list. A field no longer on show has no ⋯: its
+// box stands in.
+function syncMenuAnchor() {
+  if (!menuPath || menuAnchor.isConnected) return;
+  const path = '[data-path="' + CSS.escape(menuPath) + '"]';
+  const row = columnRow(menuPath);
+  menuAnchor = (menuAnchor.classList.contains("ll-th") ? $("live-list").querySelector(".ll-th" + path)
+    : menuAnchor.classList.contains("th-menu") ? $("head").querySelector("th" + path + " .th-menu")
+    : row && (row.querySelector(".col-more") || row.querySelector("input"))) || menuAnchor;
 }
 
 // refreshColumnMenu redraws the open column menu where it is, after a change
@@ -5031,35 +5110,22 @@ function openColumnMenu(path, anchorEl) {
 function refreshColumnMenu() {
   if (!menuPath) return;
   const menu = $("col-menu");
-  const sub = $("col-sub");
   // A redraw would close a drop-down that is open: redraw once it is done.
   const open = CSS.supports("selector(:open)") ? menu.querySelector("select:open") : null;
   if (open) {
     open.addEventListener("blur", refreshColumnMenu, { once: true });
     return;
   }
-  const controls = (m) => Array.from(m.querySelectorAll("button, select, input"));
+  const controls = () => Array.from(menu.querySelectorAll("button, select, input"));
   const at = document.activeElement;
-  const box = [menu, sub].find((m) => m.contains(at));
-  const i = box ? controls(box).indexOf(at) : -1;
+  const i = controls().indexOf(at);
   const caret = i >= 0 && at.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
   const draft = labelDraft ? labelDraft() : null;
-  const scrolls = Array.from(sub.querySelectorAll(".menu-list"), (l) => l.scrollTop);
   labelCommit = null; // removing a focused input blurs it, which must not save
-  // The result redrew the headings and the Columns tab's list.
-  if (!menuAnchor.isConnected) {
-    const path = '[data-path="' + CSS.escape(menuPath) + '"]';
-    menuAnchor = (menuAnchor.classList.contains("ll-th") ? $("live-list").querySelector(".ll-th" + path)
-      : menuAnchor.classList.contains("th-menu") ? $("head").querySelector("th" + path + " .th-menu") : $("colnames").querySelector(path)) || menuAnchor;
-  }
+  syncMenuAnchor();
   drawColumnMenu(draft);
-  if (!sub.hidden) {
-    openColumnSubmenu(menuPath, menu.querySelector("[aria-haspopup]"));
-    sub.querySelectorAll(".menu-list").forEach((l, k) => {
-      l.scrollTop = scrolls[k] || 0;
-    });
-  }
-  const again = i >= 0 ? controls(box)[i] : null;
+  // A control the change disabled (a move that reached the end) takes no focus.
+  const again = i < 0 ? null : controls()[i] && !controls()[i].disabled ? controls()[i] : menu.querySelector(MENU_CONTROL);
   if (!again) return;
   again.focus({ preventScroll: true });
   if (caret && again.type === "text") again.setSelectionRange(caret[0], caret[1]);
@@ -5072,22 +5138,20 @@ function drawColumnMenu(draft) {
   const menu = $("col-menu");
   menu.replaceChildren();
   const f = colInfo(path);
+  const why = noFormatWhy(fieldByPath(path), !!(schemaData && schemaData.schema), state.app);
+  const row = (name, control) => {
+    control.disabled = !!why;
+    if (why) control.setAttribute("aria-describedby", "col-menu-why");
+    menu.append(menuRow(name, control));
+  };
   const shown = currentColumns();
   const title = el("div", "menu-title fpath");
   title.append(breakable(path));
   menu.append(title, columnIcons(path, shown));
-  const ro = !!noSaveWhy();
-  const fmt = (control) => {
-    if (ro) {
-      control.disabled = true;
-      control.title = noSaveWhy();
-    }
-    return control;
-  };
-  const vis = fmt(selectOf(VISUALIZERS, f.visualizer || defaultVisualizer(path, f.type), (v) => saveFieldFormat(path, { visualizer: v })));
-  menu.append(menuRow("visualizer", vis));
+  const vis = selectOf(VISUALIZERS, f.visualizer || defaultVisualizer(path, f.type), (v) => saveFieldFormat(path, { visualizer: v }));
+  row("visualizer", vis);
   if (UNIT_TYPES.has(f.type)) {
-    menu.append(menuRow("unit", fmt(selectOf(UNITS, f.unit || "", (v) => saveFieldFormat(path, { unit: v })))));
+    row("unit", selectOf(UNITS, f.unit || "", (v) => saveFieldFormat(path, { unit: v })));
   }
   const label = el("input");
   label.type = "text";
@@ -5108,7 +5172,12 @@ function drawColumnMenu(draft) {
     }
   });
   label.addEventListener("blur", () => labelCommit && labelCommit());
-  menu.append(menuRow("label", fmt(label)));
+  row("label", label);
+  if (why) {
+    const note = el("div", "menu-why", why);
+    note.id = "col-menu-why";
+    menu.append(note);
+  }
   menu.append(el("hr"));
   // Live's order is the lines' arrival.
   for (const [text, d] of inLive() || isOriginal(state.source, path) ? [] : [["Sort ascending", false], ["Sort descending", true]]) {
@@ -5119,9 +5188,6 @@ function drawColumnMenu(draft) {
     b.classList.toggle("checked", on);
     menu.append(b);
   }
-  const sub = menuButton("Add / Move ▸", () => openColumnSubmenu(path, sub));
-  sub.setAttribute("aria-haspopup", "true");
-  menu.append(sub);
   menu.append(menuButton("Copy values", (e) => copyColumnValues(path, e.currentTarget), !shown.includes(path)));
 }
 
@@ -5166,62 +5232,27 @@ function sortBy(path, desc) {
   runQuery();
 }
 
-// openColumnSubmenu lists fields to add, and the other shown columns to move,
-// right of path: Add lists the fields not shown, A to Z (hidden ones marked).
-function openColumnSubmenu(path, anchorEl) {
-  const sub = $("col-sub");
-  sub.replaceChildren();
-  const shown = currentColumns();
-  const add = [];
-  for (const f of schemaFields()) {
-    if (!shown.includes(f.path) && !add.includes(f.path)) add.push(f.path);
-  }
-  if (!inLive()) for (const p of state.hide) if (!shown.includes(p) && !add.includes(p)) add.push(p);
-  add.sort();
-  const list = (title, paths, empty, onPick, tip) => {
-    const box = el("div", "menu-list");
-    box.append(el("div", "menu-title", title));
-    if (!paths.length) box.append(el("div", "muted menu-empty", empty));
-    for (const p of paths) {
-      const f = fieldByPath(p);
-      const b = menuButton("", () => onPick(p));
-      b.classList.add("fpath");
-      b.append(document.createTextNode(p));
-      if (f && f.label) b.append(el("span", "flabel", " " + f.label));
-      if (!inLive() && state.hide.includes(p) && !shown.includes(p)) b.append(el("span", "flabel", " · hidden"));
-      const pct = sharePercent(p, shown.includes(p));
-      if (pct) b.append(el("span", "flabel", " · " + pct));
-      b.title = tip(p);
-      box.append(b);
-    }
-    return box;
-  };
-  sub.append(
-    list("Add", add, "every field is shown", addColumn, (p) => "pin " + p + " as the last pinned column"),
-    list("Move", shown.filter((p) => p !== path), "no other columns", (p) => moveColumnAfter(path, p), (p) => "put " + path + " right of " + p),
-  );
-  placeMenu(sub, anchorEl, true);
-}
-
 function wireColumns() {
-  const menus = [$("col-menu"), $("col-sub")];
-  for (const m of menus) {
-    // Keep focus (and the label input) from being lost to a button press
-    // before its click lands; the label still saves when the menu closes.
-    m.addEventListener("mousedown", (e) => {
-      if (e.target.closest("button")) e.preventDefault();
-    });
-  }
+  const menu = $("col-menu");
+  // Keep focus (and the label input) from being lost to a button press
+  // before its click lands; the label still saves when the menu closes.
+  menu.addEventListener("mousedown", (e) => {
+    if (e.target.closest("button")) e.preventDefault();
+  });
   document.addEventListener("click", (e) => {
     if (!menuPath) return;
     // The path, not the target: a redraw may have taken the target out.
-    if (menus.some((m) => e.composedPath().includes(m))) return;
+    if (e.composedPath().includes(menu)) return;
     if (menuAnchor && menuAnchor.contains(e.target)) return;
     closeColumnMenu();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && menuPath) closeColumnMenu();
+    if (e.key !== "Escape" || !menuPath) return;
+    const back = menu.contains(document.activeElement) ? menuAnchor : null;
+    closeColumnMenu();
+    if (back) back.focus();
   });
+  wireColumnNames();
   $("col-restore").addEventListener("click", () => {
     closeColumnMenu();
     if (inLive()) {
@@ -5250,70 +5281,62 @@ function wireColumns() {
 
 let formatSaves = Promise.resolve();
 
-// saveFieldFormat merges patch (visualizer, unit, label, width, type) into
-// path's field of the mode's effective schema and saves the whole
-// schema, keeping its default columns. Saves run one after another,
-// each from the schema the previous one reloaded, so none loses another's edit.
+// saveFieldFormat merges patch (visualizer, unit, label, wrap, type) into
+// path's field of the mode's effective schema and saves that field, for every
+// app. Saves run one after another, each from the schema the previous one
+// reloaded, so none loses another's edit.
 async function saveFieldFormat(path, patch) {
   const source = state.source;
   const loaded = () => schemaData && schemaData.schema && (schemaData.schema.source || "log") === source;
-  if (!loaded()) return;
-  if (noSaveWhy()) {
-    // Under All nothing is saved: a width drag only lasts for this query.
-    if ("width" in patch) {
-      if (patch.width) tempWidths[path] = patch.width;
-      else delete tempWidths[path];
-      holdPlace(applyWidths);
-    }
-    return;
-  }
-  if (!fieldByPath(path) && Object.keys(patch).length === 1 && (patch.width === 0 || patch.wrap === false)) return;
+  // A field the schema lacks would be sent blank, over what is saved for its
+  // name (noFormatWhy).
+  if (!loaded() || !fieldByPath(path)) return;
   // Apply locally first so the page shows the change before the reload, and
   // again when the save runs: an earlier save's reload replaces schemaData.
   const apply = () => {
-    const fields = schemaData.schema.fields || (schemaData.schema.fields = []);
-    let f = fields.find((x) => x.path === path);
-    if (!f) {
-      f = { path, type: "string", visualizer: defaultVisualizer(path, "string") };
-      fields.push(f);
-    }
-    Object.assign(f, patch);
+    const f = Object.assign(fieldByPath(path), patch);
     if (!UNIT_TYPES.has(f.type)) f.unit = "";
+    return f;
   };
-  apply();
-  // Headers and cells are formatted by the server, so a visual change shows
-  // once the save lands; a width shows now. Wrap is visual: it changes how
-  // much of each value a cell shows.
-  const visual = Object.keys(patch).some((k) => k !== "width");
-  if (!visual) holdPlace(applyWidths);
-  const app = state.app;
-  const run = async () => {
-    if (state.app !== app || state.source !== source || !loaded()) return;
-    apply();
-    // Only the edited field is sent; the server merges it by path. Field
-    // settings are source-wide, so the kind's inferred type and visualizer go
-    // along only when this edit set them (a unit edit needs its type).
-    const edited = schemaData.schema.fields.find((x) => x.path === path);
-    const fb = schemaFieldBody(edited);
+  // Only the edited field is sent; the server merges it by path. Field
+  // settings are source-wide, so the kind's inferred type and visualizer go
+  // along only when this edit set them (a unit edit needs its type).
+  const bodyOf = () => {
+    const fb = schemaFieldBody(apply());
     if (!("type" in patch) && !("unit" in patch)) fb.type = "";
     if (!("visualizer" in patch)) fb.visualizer = "";
-    const body = { fields: [fb] };
+    return { fields: [fb] };
+  };
+  const made = bodyOf();
+  // Headers and cells are formatted by the server, so a change shows once the
+  // save lands.
+  const app = state.app;
+  const current = () => state.app === app && state.source === source;
+  const run = async () => {
+    // The edit is saved even when the user has left its app or source: the
+    // schema is then another's, and the body made at the edit is sent. So it
+    // is when a reload no longer has the field.
+    const body = current() && loaded() && fieldByPath(path) ? bodyOf() : made;
     try {
       await api("PUT", schemaURL(source), body);
+      fieldSaves++;
+      // The app shown now may be another than the edit's: the setting is its
+      // too, and an edit made from its stale schema would erase it. A load
+      // still out (not loaded) asks again itself.
+      if (state.source !== source || !loaded()) return;
+      const shown = state.app, seq = schemaSeq;
       const fresh = await api("GET", schemaURL(source));
-      if (state.app !== app || state.source !== source) return;
+      if (seq !== schemaSeq || state.app !== shown || state.source !== source) return;
       schemaData = fresh;
-      if (visual && inLive()) {
+      if (inLive()) {
         rebuildExplore();
         // A label is only in the headings.
         if (Object.keys(patch).every((k) => k === "label")) layoutLive();
         else reformatLive(path);
         drawLiveColumns();
-      } else if (visual) {
+      } else {
         rebuildExplore();
         runQuery();
-      } else {
-        holdPlace(applyWidths);
       }
     } catch (err) {
       showError("saving the schema: " + (err.detail || err.message));
@@ -5327,8 +5350,7 @@ async function saveFieldFormat(path, patch) {
 function schemaFieldBody(f) {
   return {
     path: f.path, type: f.type, unit: UNIT_TYPES.has(f.type) ? f.unit || "" : "",
-    visualizer: f.visualizer, label: f.label || "", hidden: !!f.hidden, width: f.width || 0,
-    wrap: !!f.wrap,
+    visualizer: f.visualizer, label: f.label || "", hidden: !!f.hidden, wrap: !!f.wrap,
   };
 }
 
@@ -5350,7 +5372,7 @@ function defaultVisualizer(path, type) {
   if (path === "pid" || path === "httpRequest.status") return "plain";
   if (["insertId", "trace", "spanId", "hostname"].includes(path) || path.startsWith("labels.")) return "raw";
   if (path === "timestamp" || path === "receiveTimestamp") return "local-time";
-  if (path === "severity") return "severity";
+  if (path === "severity_text") return "severity";
   if (path === "httpRequest.latency") return "duration";
   if (path === "httpRequest.requestUrl") return "link";
   if (path === "db.query.text" || path === "db.statement") return "sql";
@@ -5436,7 +5458,7 @@ function renderSchemaTable() {
 function fillSchemaDialog() {
   schemaDraft = schemaFields().map((f) => Object.assign({}, f));
   const mode = state.source === "otel" ? "Spans" : "Logs";
-  $("schema-title").textContent = "Schema · " + mode + (readOnly() ? "" : " · " + state.app);
+  $("schema-title").textContent = "Schema · " + mode;
   renderSchemaTable();
 }
 
@@ -5449,7 +5471,6 @@ async function openSchema() {
 }
 
 async function saveSchema() {
-  if (noSaveWhy()) return;
   const status = $("schema-status");
   status.className = "status";
   status.textContent = "saving…";
@@ -6056,7 +6077,7 @@ async function init() {
     },
     heading: colName,
     widths: savedWidths,
-    saveWidth: (path, width) => saveFieldFormat(path, { width }),
+    saveWidth,
     menuOpen: () => menuPath !== "",
   });
   initFocus({
@@ -6086,7 +6107,7 @@ async function init() {
   window.addEventListener("popstate", () => {
     followURL().catch((err) => showError(err.message));
   });
-  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, openView, setTraceIds, pageURL, saveURL, inTests: () => focus.tests, getSource: () => state.source });
+  initTrace({ api, el, showError, clearError, fillRecordDetail, localTime, formatDuration, severityClass, severityName, openView, setTraceIds, pageURL, saveURL, inTests: () => focus.tests, getSource: () => state.source });
   if (state.view !== "trace") hideTraces(); // a stale span= or focus= goes with the next saveURL
   initAggregate({ api, el, showError, clearError, formatDuration, openView });
   try {

@@ -104,13 +104,25 @@ func listArchives(dir string) ([]archiveFile, []commitMeta, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	for _, en := range entries {
+		if strings.HasSuffix(en.Name(), ".parquet.tmp") {
+			os.Remove(filepath.Join(dir, en.Name()))
+		}
+	}
+	files, imports, err := recoverCommits(dir, archivesIn(dir, entries))
+	if err != nil {
+		return nil, nil, err
+	}
+	files = sortArchives(files)
+	markSuperseded(files)
+	return files, imports, nil
+}
+
+// archivesIn are the archives among dir's entries, by name.
+func archivesIn(dir string, entries []os.DirEntry) []archiveFile {
 	var files []archiveFile
 	for _, en := range entries {
 		name := en.Name()
-		if strings.HasSuffix(name, ".parquet.tmp") {
-			os.Remove(filepath.Join(dir, name))
-			continue
-		}
 		first, last, tag, legacyProducer, gen, imported, ok := parseArchiveName(name)
 		if !ok {
 			continue
@@ -121,13 +133,7 @@ func listArchives(dir string) ([]archiveFile, []commitMeta, error) {
 		}
 		files = append(files, f)
 	}
-	files, imports, err := recoverCommits(dir, files)
-	if err != nil {
-		return nil, nil, err
-	}
-	files = sortArchives(files)
-	markSuperseded(files)
-	return files, imports, nil
+	return files
 }
 
 // sortArchives orders archives oldest first: by first day, last day, gen.
@@ -412,104 +418,21 @@ func (e *Engine) archiveDay(p *part, day int) error {
 	return e.commit(out, replaces, lo, hi)
 }
 
-// validateRows compares the rows of query src, one per _id as
-// exportParquet writes them, with the Parquet file: the count, the ids, and
-// hashes of every _raw, and of every attributes when attrs is set (a
-// migration may change attributes, so it doesn't compare them), and that
-// the file's _ts, _env, _test and vcs columns are what the writer stores (checkStored).
-func (e *Engine) validateRows(src, file string, attrs bool) error {
-	dst := archiveSelect([]string{file})
-	if err := e.compareRows(e.wc, src, dst, attrs, true); err != nil {
-		return err
-	}
-	return e.checkStored(dst)
-}
-
-// checkStored fails unless every row of query src holds what the writer
-// stores: _ts equal to tsExpr (NULL where _time is), _env and _test set, and the vcs
-// columns equal to the attributes' value (attrIdentitySQL). The vcs check
-// reads attributes as JSON, so it runs in ranges of jsonBatch rows
-// (idBounds), and so does naming the wrong column: one pass over a day of
-// wide rows ran out of memory.
-func (e *Engine) checkStored(src string) error {
-	count := func(what, where string) (int64, error) {
-		var n int64
-		if err := e.wc.QueryRowContext(bg, "SELECT count(*) FROM ("+src+") WHERE "+where).Scan(&n); err != nil {
-			return 0, fmt.Errorf("validating %s: %w", what, err)
-		}
-		return n, nil
-	}
-	if n, err := count("_ts", "_ts IS DISTINCT FROM "+tsExpr); err != nil || n > 0 {
-		return orRows(err, "%d rows with _ts not their _time", n)
-	}
-	if n, err := count("_env", "_env IS NULL"); err != nil || n > 0 {
-		return orRows(err, "%d rows with _env NULL", n)
-	}
-	if n, err := count("_test", "_test IS NULL"); err != nil || n > 0 {
-		return orRows(err, "%d rows with _test NULL", n)
-	}
-	n, err := e.jsonBatch(src)
-	if err != nil {
-		return fmt.Errorf("validating, sizing: %w", err)
-	}
-	bounds, err := e.idBounds(src, n)
-	if err != nil {
-		return fmt.Errorf("validating, reading _id bounds: %w", err)
-	}
-	bad := func(a string) string { return ident(a) + " IS DISTINCT FROM " + attrIdentitySQL(a) }
-	both := "(" + bad(record.AttrRepo) + " OR " + bad(record.AttrBranch) + ")"
-	for _, in := range idRanges(bounds) {
-		in += " AND "
-		n, err := count("vcs columns", in+both)
-		if err != nil {
-			return err
-		}
-		if n == 0 {
-			continue
-		}
-		// Name the first column that is wrong, in this range only.
-		for _, a := range []string{record.AttrRepo, record.AttrBranch} {
-			if n, err := count(a, in+bad(a)); err != nil || n > 0 {
-				return orRows(err, "%d rows with "+a+" not its attribute", n)
-			}
-		}
-		return fmt.Errorf("%d rows with vcs columns not their attributes", n)
-	}
-	return nil
-}
-
-// orRows is err, or the formatted count when err is nil.
-func orRows(err error, format string, n int64) error {
-	if err != nil {
-		return err
-	}
-	return fmt.Errorf(format, n)
-}
-
-// compareRows compares the rows of queries src and dst as validateRows does;
-// with once, src's rows count once per _id (dedup). Each row is reduced to
-// its _id and hashes before any dedup, so the dedup sorts narrow rows: over
-// whole rows it spilled, and took ~10 s for a day of 1M wide rows under 1 GB.
-func (e *Engine) compareRows(c *sql.Conn, src, dst string, attrs, once bool) error {
+// compareRows fails unless the rows of query dst are those of query src, one
+// per _id (dedup), as exportParquet writes them: the count, the ids, and
+// hashes of every _raw and every attributes. Each row is reduced to its _id
+// and hashes before the dedup, so the dedup sorts narrow rows: over whole
+// rows it spilled, and took ~10 s for a day of 1M wide rows under 1 GB.
+func (e *Engine) compareRows(c *sql.Conn, src, dst string) error {
 	if e.failArchive {
 		return errors.New("validation refused (test)")
 	}
 	hashed := func(q string) string {
 		return "SELECT _id, hash(_raw) AS hr, hash(CAST(attributes AS VARCHAR)) AS ha FROM (" + q + ")"
 	}
-	from := hashed(src)
-	if once {
-		from = dedup(from)
-	}
-	agg := "SELECT count(*), min(_id), max(_id), sum(_id), bit_xor(hr)"
-	if attrs {
-		agg += ", bit_xor(ha)"
-	} else {
-		agg += ", NULL"
-	}
-	agg += " FROM "
+	const agg = "SELECT count(*), min(_id), max(_id), sum(_id), bit_xor(hr), bit_xor(ha) FROM "
 	var a, b [6]any
-	if err := c.QueryRowContext(bg, agg+"("+from+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]); err != nil {
+	if err := c.QueryRowContext(bg, agg+"("+dedup(hashed(src))+")").Scan(&a[0], &a[1], &a[2], &a[3], &a[4], &a[5]); err != nil {
 		return fmt.Errorf("validating, reading the source: %w", err)
 	}
 	if err := c.QueryRowContext(bg, agg+"("+hashed(dst)+")").Scan(&b[0], &b[1], &b[2], &b[3], &b[4], &b[5]); err != nil {

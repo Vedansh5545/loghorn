@@ -516,6 +516,8 @@ function drawnSections() {
 const allVisible = () => drawnSections().flatMap((x) => x.vis);
 
 const fmtMs = (ms) => d.formatDuration(ms / 1000, "ms");
+// levelName is a log node's level as it shows, "" for none.
+const levelName = (n) => n.severity_text || d.severityName(n.severity_number);
 
 // axisStep is the smallest 1/2/5 × 10ⁿ ms step giving at most 10 intervals.
 function axisStep(D) {
@@ -1005,7 +1007,7 @@ function traceRow(n, guides, { D, t0, multi, run, inRun }) {
   else if (isEvent) text = (n.error && msg ? msg.split("\n")[0] : n.name) || "(event)";
   if (isLog) {
     row.classList.add("log");
-    name.append(d.el("span", "sev sev-" + d.severityClass(n.severity), n.severity || ""));
+    name.append(d.el("span", "sev sev-" + d.severityClass(n.severity_text, n.severity_number), levelName(n)));
   }
   if (isEvent) {
     row.classList.add("event");
@@ -1044,7 +1046,7 @@ function traceRow(n, guides, { D, t0, multi, run, inRun }) {
   if (isLog || isEvent) {
     const mark = d.el("span", isEvent ? "tmark emark" + (n.error ? " err" : "") : "tmark");
     mark.style.left = (Math.max((n.startMs || 0) - t0, 0) / D) * 100 + "%";
-    mark.title = (isEvent ? n.name || "event" : n.severity || "") + " · " + fmtMs(n.startMs || 0);
+    mark.title = (isEvent ? n.name || "event" : levelName(n)) + " · " + fmtMs(n.startMs || 0);
     cell.append(mark);
     row.append(cell);
     row.addEventListener("click", () => selectNode(n.id, { scroll: false }));

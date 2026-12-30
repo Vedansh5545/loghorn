@@ -22,11 +22,9 @@ type Options struct {
 	Dir  string
 	Now  func() time.Time // nil: time.Now
 	Warn func(string)     // nil: print to stderr
-	// Progress receives the lines of an upgrade of the stored files to the
-	// current schema (nil: silent); ProgressLive says it is a terminal, so
-	// the current file's line counts records in place.
-	Progress     io.Writer
-	ProgressLive bool
+	// Progress receives the lines of a rebuild of the run index (nil:
+	// silent).
+	Progress io.Writer
 	// RunAttrs maps an app to the attribute that names its runs
 	// (svcconf.RunAttributes); the run index is rebuilt when it changes.
 	RunAttrs map[string]string
@@ -69,20 +67,16 @@ func newStore(e *duckstore.Engine, o Options) *Store {
 	return s
 }
 
-// openWriter opens the files for writing: it retires old text logs
-// (upgradeText), brings the files to the current schema (duckstore.Migrate,
-// a no-op on current files), opens them, archives closed days, and brings
-// the run index up to date. A file from a newer loghorn
-// (*duckstore.NewerSchemaError) or a failed migration
-// (*duckstore.MigrationError) fails the open; the next open migrates what's
-// left.
+// openWriter opens the files for writing: it checks that they are at the
+// current schema (duckstore.CheckVersions), retires old text logs
+// (upgradeText), opens the files, archives closed days, and brings the run
+// index up to date. Files of a newer or an older loghorn (SchemaFailure) fail
+// the open before anything in o.Dir changes.
 func openWriter(o Options, today int) (*Store, error) {
-	if err := upgradeText(o, today); err != nil {
+	if err := duckstore.CheckVersions(o.Input, o.Warn, o.Dir); err != nil {
 		return nil, err
 	}
-	err := duckstore.Migrate(o.Input, o.Warn, duckstore.MigrateOptions{
-		Dir: o.Dir, Progress: o.Progress, Live: o.ProgressLive, Now: o.Now})
-	if err != nil {
+	if err := upgradeText(o, today); err != nil {
 		return nil, err
 	}
 	e, err := duckstore.OpenFiles(o.Input, o.Warn, fileOptions(o))
@@ -103,14 +97,13 @@ func ensureInstances(e *duckstore.Engine, o Options) {
 	}
 }
 
-// SchemaFailure reports whether err from Open is a stored file from a newer
-// loghorn or a failed upgrade of the stored files: serve must not start on
-// them (nor keep records in memory in their place), but stop, so they are
-// neither overwritten nor left half done.
+// SchemaFailure reports whether err from Open is stored files of a newer or
+// an older loghorn: serve must not start on them, nor keep records in memory
+// in their place, but stop.
 func SchemaFailure(err error) bool {
 	var newer *duckstore.NewerSchemaError
-	var mig *duckstore.MigrationError
-	return errors.As(err, &newer) || errors.As(err, &mig)
+	var older *duckstore.OlderSchemaError
+	return errors.As(err, &newer) || errors.As(err, &older)
 }
 
 // ready continues today's ids after the stored ones. A failed read fails

@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jimbeveridge/loghorn/internal/entry"
 	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
 
 // ModelTable is one table of the SQL table model ('loghorn help query sql'): the
@@ -33,7 +33,8 @@ var FixedFields = []schema.Field{
 	{Path: "span_id", Type: schema.TString},
 	{Path: "parent_span_id", Type: schema.TString},
 	{Path: "span.kind", Type: schema.TString},
-	{Path: "severity", Type: schema.TString},
+	{Path: "severity_text", Type: schema.TString},
+	{Path: "severity_number", Type: schema.TInt},
 	{Path: "message", Type: schema.TString},
 	{Path: "duration_ms", Type: schema.TFloat},
 }
@@ -150,12 +151,12 @@ FROM ` + sessionSchema + `all_instances WHERE test = ` + boolLit(tests)
 // span that names no result). A span that only carries test.case.name is
 // not one: an app may stamp the name on every span a test makes. Its status
 // is the result as given, lowercased (pass, fail, or the app's own value
-// such as skip), else fail at ERROR severity or worse, else pass. Its test
-// is test.case.name, else the span's name. An app should report a result
-// once, on the test's span or as a log: a span named after its test with no
-// status is a pass, so a failure sent only as a log would also show that
-// pass (rows aren't matched across sources: that needs a join the caller's
-// range can't bound).
+// such as skip), else fail for a span with status error or a log with an
+// error's severity_number, else pass. Its test is test.case.name, else the
+// span's name. An app should report a result once, on the test's span or as a
+// log: a span named after its test with no status is a pass, so a failure sent
+// only as a log would also show that pass (rows aren't matched across sources:
+// that needs a join the caller's range can't bound).
 //
 // test_cases reads the records view itself (testCaseSelect), once per
 // source, with no self-join or shared CTE, so a "time" filter on it reaches
@@ -167,16 +168,11 @@ func testViews(tests bool, base string) []string {
 	if base == "" {
 		base = "main"
 	}
-	levels := entry.SevereNames()
-	severe := make([]string, len(levels))
-	for i, l := range levels {
-		severe[i] = lit(l)
-	}
 	parts := []string{testCaseSelect(record.SourceOtel, tests), testCaseSelect(record.SourceLog, tests)}
 	cases := `CREATE VIEW memory.loghorn.test_cases AS
 SELECT "time", trace_id, span_id, coalesce(case_name, name) AS test, suite,
   CASE WHEN coalesce(result, '') <> '' THEN lower(result)
-    WHEN severity IN (` + strings.Join(severe, ", ") + `) THEN 'fail' ELSE 'pass' END AS status,
+    WHEN failed THEN 'fail' ELSE 'pass' END AS status,
   coalesce(nullif(status_message, ''), nullif(exception_message, ''), nullif(exception_type, '')) AS error,
   duration_ms, "commit", branch, env_key, app_key, repo
 FROM (
@@ -218,12 +214,13 @@ func testCaseSelect(source string, tests bool) string {
 	attr := func(key string) string { return "memory.loghorn.attr(attributes, " + lit(key) + ")" }
 	result, caseName := attr("test.case.result.status"), attr("test.case.name")
 	// A log has no name of its own: it is a result only with the test's.
-	name, cond := "NULL", "("+result+" IS NOT NULL AND "+caseName+" IS NOT NULL)"
+	name, failed := "NULL", "severity_number >= "+itoa(severity.Error)
+	cond := "(" + result + " IS NOT NULL AND " + caseName + " IS NOT NULL)"
 	if source == record.SourceOtel {
-		name = attr("name")
+		name, failed = attr("name"), "status = 'error'"
 		cond = "(" + result + " IS NOT NULL OR " + name + " = " + caseName + ")"
 	}
-	return `  SELECT _ts AS "time", trace_id, span_id, severity, ` + attr("status_message") + ` AS status_message,
+	return `  SELECT _ts AS "time", trace_id, span_id, ` + failed + ` AS failed, ` + attr("status_message") + ` AS status_message,
     duration_ms, ` + caseName + ` AS case_name, ` + name + ` AS name,
     ` + result + ` AS result, ` + attr("test.suite.name") + ` AS suite,
     ` + attr("exception.message") + ` AS exception_message, ` + attr("exception.type") + ` AS exception_type,
@@ -369,7 +366,7 @@ func identityColumn(attr string) string {
 
 // attrIdentitySQL is attribute attr's identity value over the attributes
 // column: JSON, resource first, strings only, "" as NULL (record.Identity).
-// The vcs columns are stored from it, and checkStored holds them to it.
+// The vcs columns are stored from it, and TestPromotedVcsColumns holds them to it.
 func attrIdentitySQL(attr string) string {
 	one := func(key string) string {
 		p := lit(jsonPointer(key))
@@ -439,7 +436,8 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 	// A fixed path wins a case clash with a tallied field, whatever the counts:
 	// it overrides the most-counted variant's entry, never deletes it, or the
 	// column is lost. DuckDB names are case-insensitive, and query.fieldIdent
-	// doesn't refuse a case variant, so a filter on Severity reads severity.
+	// doesn't refuse a case variant, so a filter on Severity_Text reads
+	// severity_text.
 	for _, fx := range FixedFields {
 		for _, f := range t.Fields {
 			if f.Path == fx.Path {
@@ -480,7 +478,7 @@ func modelColumnsOf(t ModelTable) []schema.Field {
 // modelSelect is the body of t's view, of the records of one mode: that
 // mode's records view, with _test equal to tests (a literal in the
 // relation's innermost WHERE). Its "time"
-// is the stored _ts (tsExpr), not a cast of _time, so a filter on it
+// is the stored _ts, not a cast of _time, so a filter on it
 // reaches the scans and prunes.
 func modelSelect(t ModelTable, tests bool) string {
 	cols := modelColumnsOf(t)

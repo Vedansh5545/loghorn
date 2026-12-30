@@ -44,12 +44,12 @@ func TestIsSpanAttribute(t *testing.T) {
 	for p, want := range map[string]bool{
 		"db.query.text": true, "http.route": true, "attributes.name": true, "attributes.kind.x": true,
 		"_nested.attributes.name": true, "_nested.4.attributes.name": true,
-		"_nested.http.route": true, "_nested.service.name": false, "_nested._nested.severity": false,
+		"_nested.http.route": true, "_nested.service.name": false, "_nested._nested.timestamp": false,
 		"_nested.4.otel.resource.host.name": false, "_nested.12.http.route": true,
 		"name": false, "kind": false, "span_id": false, "trace_id": false, "parent_span_id": false,
 		"start": false, "end": false, "duration_ms": false, "status": false, "status_message": false,
 		"events": false, "links": false, "service.name": false, "loghorn.run.id": false, "span.event_count": false,
-		"timestamp": false, "severity": false, "otel.resource.host.name": false, "otel.scope.name": false,
+		"timestamp": false, "severity": true, "severity_text": false, "severity_number": false, "otel.resource.host.name": false, "otel.scope.name": false,
 		"otel.scope.version": false, "attributes": false,
 	} {
 		if got := IsSpanAttribute(p); got != want {

@@ -29,7 +29,7 @@ func TestNotificationBody(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			co := NewCoalescer(time.Second, 15*time.Second, nil)
-			_, _, got := co.Observe(entry.Entry{Severity: entry.SevError, Message: c.msg})
+			_, _, got := co.Observe(entry.Entry{SeverityText: "ERROR", SeverityNumber: 17, Message: c.msg})
 			if got != c.want {
 				t.Errorf("body = %q, want %q", got, c.want)
 			}
@@ -41,5 +41,29 @@ func TestNotificationBody(t *testing.T) {
 				t.Errorf("body %q needs an escape AppleScript doesn't know", got)
 			}
 		})
+	}
+}
+
+// TestNotificationLevel: the text as the source wrote it, else the number's
+// short name, else DEFAULT.
+func TestNotificationLevel(t *testing.T) {
+	for _, c := range []struct {
+		text   string
+		number int
+		want   string
+	}{
+		{"err", 17, "[err] m"},
+		{"custom", 0, "[custom] m"},
+		{"", 18, "[ERROR2] m"},
+		{"", 0, "[DEFAULT] m"},
+		{"\x1b[31m\n", 17, "[ERROR] m"},
+		{"a\nb\u200b", 17, "[a b] m"},
+		{strings.Repeat("é", 21), 17, "[" + strings.Repeat("é", 20) + "…] m"},
+	} {
+		co := NewCoalescer(time.Second, 15*time.Second, nil)
+		_, _, got := co.Observe(entry.Entry{SeverityText: c.text, SeverityNumber: c.number, Message: "m"})
+		if got != c.want {
+			t.Errorf("level %q, %d: body %q, want %q", c.text, c.number, got, c.want)
+		}
 	}
 }

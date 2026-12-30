@@ -59,8 +59,8 @@ func wideDay(t *testing.T, n, first int, start time.Time, width int) []record.Re
 // before threads came from the limit: memory that grows with the threads
 // still runs out here. On Windows a thread keeps DuckDB's guide minimum
 // (125 MB): DuckDB has no jemalloc there, and 4 threads in 256 MB (64 MB
-// each, a quarter of what threadsFor ever gives) ran the v3 column step out
-// of memory on CI, where Linux and macOS fit.
+// each, a quarter of what threadsFor ever gives) ran a copy of wide
+// rows out of memory on CI, where Linux and macOS fit.
 func lowMemory(t *testing.T, limit int64) {
 	old, oldThread := memoryLimit, threadMemory
 	memoryLimit, threadMemory = limit, 1

@@ -129,35 +129,6 @@ func TestAttributeValueTypes(t *testing.T) {
 	}
 }
 
-func TestSeverity(t *testing.T) {
-	cases := []struct {
-		text string
-		num  logspb.SeverityNumber
-		want string // "" = absent
-	}{
-		{"WARN", 13, "WARNING"},
-		{"error", 0, "ERROR"},
-		{"", 3, "DEBUG"},
-		{"", 9, "INFO"},
-		{"", 17, "ERROR"},
-		{"", 21, "CRITICAL"},
-		{"Verbose", 0, "Verbose"},
-		{"default", 0, "DEFAULT"},
-		{"", 0, ""},
-	}
-	for _, c := range cases {
-		m := one(t, rec(&logspb.LogRecord{SeverityText: c.text, SeverityNumber: c.num}))
-		got, ok := m["severity"]
-		if c.want == "" {
-			if ok {
-				t.Errorf("%q/%d: severity present %v", c.text, c.num, got)
-			}
-		} else if got != c.want {
-			t.Errorf("%q/%d: severity %v, want %s", c.text, c.num, got, c.want)
-		}
-	}
-}
-
 func TestTimestamp(t *testing.T) {
 	m := one(t, rec(&logspb.LogRecord{TimeUnixNano: 1763584812123456789}))
 	if m["timestamp"] != "2025-11-19T20:40:12.123456789Z" {
@@ -238,7 +209,7 @@ func TestCollisions(t *testing.T) {
 	want := map[string]any{
 		"otel.attributes.severity": "a", "otel.attributes.otel.resource": "b",
 		"otel.attributes.labels.schema": "c", "otel.attributes.user": "d",
-		"user": "body", "severity": "INFO",
+		"user": "body", "severity_text": "INFO",
 	}
 	for k, w := range want {
 		if m[k] != w {
@@ -310,10 +281,60 @@ func TestEventNameStoredOnce(t *testing.T) {
 	}
 }
 
+func TestSeverityFields(t *testing.T) {
+	cases := []struct {
+		text     string
+		num      logspb.SeverityNumber
+		wantText string // "" = absent
+		wantNum  string // "" = absent
+	}{
+		{"WARN", 0, "WARN", "13"},
+		{"WARN", 14, "WARN", "14"},
+		{"", 18, "", "18"},
+		{"custom", 0, "custom", ""},
+		{"", 0, "", ""},
+		{"x", 99, "x", ""},
+	}
+	for _, c := range cases {
+		m := one(t, rec(&logspb.LogRecord{SeverityText: c.text, SeverityNumber: c.num}))
+		for k, want := range map[string]any{"severity_text": c.wantText, "severity_number": json.Number(c.wantNum)} {
+			got, ok := m[k]
+			if want == "" || want == json.Number("") {
+				if ok {
+					t.Errorf("%q/%d: %s present: %v", c.text, c.num, k, got)
+				}
+			} else if got != want {
+				t.Errorf("%q/%d: %s = %#v, want %#v", c.text, c.num, k, got, want)
+			}
+		}
+	}
+}
+
+// An attribute or body key named like the level is kept aside: it never takes
+// the record's own.
+func TestSeverityNamesReserved(t *testing.T) {
+	var kvs []*commonpb.KeyValue
+	names := []string{"severity", "severity_text", "severity_number"}
+	for _, k := range names {
+		kvs = append(kvs, kv(k, sv("forged "+k)))
+	}
+	m := one(t, rec(&logspb.LogRecord{Attributes: kvs, Body: kvl(kvs...)}))
+	for _, k := range names {
+		if v, ok := m[k]; ok {
+			t.Errorf("%s = %v, want absent", k, v)
+		}
+		for _, p := range []string{"otel.attributes.", "otel.body."} {
+			if m[p+k] != "forged "+k {
+				t.Errorf("%s%s = %v", p, k, m[p+k])
+			}
+		}
+	}
+}
+
 func TestMappedLineNormalizes(t *testing.T) {
 	ts := uint64(1763584812123456789)
 	lr := &logspb.LogRecord{
-		EventName: "app.db", SeverityNumber: 17, TimeUnixNano: ts, Body: sv("boom"),
+		EventName: "app.db", SeverityNumber: 18, TimeUnixNano: ts, Body: sv("boom"),
 		Attributes: []*commonpb.KeyValue{kv("http.response.status_code", iv(503))},
 	}
 	lines := MapLogs(req([]*commonpb.KeyValue{kv("service.name", sv("api"))}, nil, lr), now)
@@ -331,8 +352,8 @@ func TestMappedLineNormalizes(t *testing.T) {
 	if r.Fields["http.response.status_code"] != json.Number("503") {
 		t.Errorf("status %#v", r.Fields["http.response.status_code"])
 	}
-	if r.Fields["severity"] != "ERROR" {
-		t.Errorf("severity %v", r.Fields["severity"])
+	if text, n := record.Level(r.Fields); text != "" || n != 18 || r.Fields["severity"] != nil {
+		t.Errorf("level %q, %d, severity %v; want the number 18 alone", text, n, r.Fields["severity"])
 	}
 	if !r.Time.Equal(time.Unix(0, int64(ts))) {
 		t.Errorf("time %v", r.Time)

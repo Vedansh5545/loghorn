@@ -368,7 +368,7 @@ export function createFeed({ post, format, changed, now, later, place, limits })
     if (res.reset) return reset();
     await turn();
     if (signal.aborted) return false;
-    const rows = linesOf(res).map(({ id, cells, bad }) => [id, cells[0], !!bad]);
+    const rows = linesOf(res).map(({ id, cells, bad, sev }) => [id, cells[0], !!bad, sev]);
     buffer.fillColumn(job.path, rows);
     // The first answer is small, for it alone tells how wide the column is.
     if (rows.length) job.page = pageOf(rows.reduce((sum, r) => sum + r[1].length, 0) / rows.length);
@@ -388,6 +388,7 @@ export function createFeed({ post, format, changed, now, later, place, limits })
       id: row.id,
       cells: row.c.map((v, i) => cellText(String((row.bad?.includes(i) ? v : format(columns[i], v, row)) ?? ""))),
       bad: row.bad?.length ? row.bad : null,
+      sev: row.sev || 0,
     }));
   }
 

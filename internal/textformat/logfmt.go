@@ -3,9 +3,8 @@ package textformat
 import (
 	"encoding/json"
 	"strconv"
-	"strings"
 
-	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
 
 // parseLogfmt reads a line that is nothing but key=value pairs, at least two,
@@ -34,8 +33,8 @@ func parseLogfmt(s []byte) (Record, bool) {
 	if key, v, ok := first("msg", "message"); ok {
 		r.Message, taken[key] = v, true
 	}
-	if key, v, ok := first("level", "lvl", "severity"); ok {
-		r.Severity, taken[key] = slogSeverity(v)
+	if key, v, ok := first("level", "lvl", "severity"); ok && v != "" {
+		r.SeverityText, r.SeverityNumber, taken[key] = v, severity.Number(v), true
 	}
 	if key, v, ok := first("time", "ts", "timestamp", "t"); ok {
 		r.Clock, taken[key] = clockValue(v)
@@ -76,18 +75,6 @@ func text(v any) string {
 		return string(v)
 	}
 	return v.(string)
-}
-
-// slogSeverity is the severity of a level's name, which slog may follow with
-// an offset ("INFO+2").
-func slogSeverity(v string) (entry.Severity, bool) {
-	if i := strings.IndexAny(v, "+-"); i >= 0 {
-		if _, ok := digits([]byte(v[i+1:])); !ok {
-			return entry.SevDefault, false
-		}
-		v = v[:i]
-	}
-	return levelSeverity([]byte(v))
 }
 
 // clockValue reads a time key's value, which must be a date and a time.

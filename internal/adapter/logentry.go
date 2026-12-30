@@ -11,6 +11,7 @@ import (
 
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
 
 // LogEntryAdapter parses one JSON LogEntry. In selects which spelling of a
@@ -41,7 +42,8 @@ func fromLogEntryObject(raw []byte, obj map[string]any, in config.Input) entry.E
 		Format: entry.FormatLogEntry,
 		JSON:   obj,
 	}
-	e.Severity = severityOf(obj, in.Severity)
+	l := LevelOf(obj, in.Severity)
+	e.SeverityText, e.SeverityNumber = l.Text, l.Number
 	if hr, ok := fieldMap(obj, "httpRequest", in.FieldNaming); ok {
 		if st, ok := hr["status"].(float64); ok {
 			e.HTTPStatus = httpStatus(st)
@@ -107,60 +109,100 @@ func snakeCase(camel string) string {
 	return b.String()
 }
 
-// severityOf reads the entry's severity. The canonical LogEntry carries a
-// string name; gcloud's --json and --format=yaml emit the numeric LogSeverity
-// code instead. Under auto either is accepted.
-func severityOf(obj map[string]any, mode config.SeverityMode) entry.Severity {
-	v, ok := obj["severity"] // spelled the same in both conventions
-	if !ok {
-		return entry.SevDefault
+// gcloudName is the name of a code of Google's LogSeverity enum, which gcloud
+// writes in place of the name. A code between two of the enum's takes the lower
+// one, so a new code still gets a level; one below 100 is DEFAULT.
+func gcloudName(code int) string {
+	switch {
+	case code >= 800:
+		return "EMERGENCY"
+	case code >= 700:
+		return "ALERT"
+	case code >= 600:
+		return "CRITICAL"
+	case code >= 500:
+		return "ERROR"
+	case code >= 400:
+		return "WARNING"
+	case code >= 300:
+		return "NOTICE"
+	case code >= 200:
+		return "INFO"
+	case code >= 100:
+		return "DEBUG"
 	}
-	if mode != config.SeverityNumeric {
-		if s, ok := v.(string); ok {
-			return entry.ParseSeverity(s)
-		}
-		if mode == config.SeverityString {
-			return entry.SevDefault
-		}
-	}
-	if n, ok := v.(float64); ok {
-		return numericSeverity(n)
-	}
-	return entry.SevDefault
+	return "DEFAULT"
 }
 
-// severityLadder is GCP's LogSeverity enum, highest first so the first code at
-// or below a value wins.
-var severityLadder = []struct {
-	code int
-	sev  entry.Severity
-}{
-	{800, entry.SevEmergency}, {700, entry.SevAlert}, {600, entry.SevCritical},
-	{500, entry.SevError}, {400, entry.SevWarning}, {300, entry.SevNotice},
-	{200, entry.SevInfo}, {100, entry.SevDebug},
+// Level is the level a LogEntry's root keys give.
+type Level struct {
+	Text   string   // as written, but a gcloud code as its name; "" for none
+	Number int      // OpenTelemetry's number, 0 for none
+	Keys   []string // the root keys it was read from
 }
 
-// numericSeverity maps a LogSeverity code. A value not exactly on the ladder
-// takes the nearest one at or below it, so a future intermediate code degrades
-// sensibly instead of becoming DEFAULT. A negative or fractional value is no
-// LogSeverity code at all, so it is DEFAULT.
-//
-// The comparison stays in float space rather than converting to int: a
-// converted float too large for an int is implementation-dependent in Go, and
-// {"severity":1e19} parses cleanly and is integral, so it reaches here. On
-// arm64 int(n) saturates high and the entry became EMERGENCY; on amd64 it
-// wraps and the same entry became DEFAULT. Comparing the float keeps the
-// ladder's own answer — 1e19 is above 800, so EMERGENCY — on every machine.
-func numericSeverity(n float64) entry.Severity {
-	if n < 0 || n != math.Trunc(n) {
-		return entry.SevDefault
+// LevelOf reads obj's level. severity_text and severity_number are taken as
+// they are when they are a string that isn't empty and a whole number from 1
+// to 24. Without such a severity_text the text is severity's: a string as
+// written, a gcloud code as its name, any other number as written. Without
+// such a severity_number the number is the text's (severity.Number), unless
+// the text is a severity that mode refuses. A key whose value isn't taken is
+// not in Keys. obj's numbers may be float64 (the adapter's) or json.Number
+// (record.Normalize's); a literal such as 1e400 differs between them.
+func LevelOf(obj map[string]any, mode config.SeverityMode) Level {
+	var l Level
+	if s, _ := obj["severity_text"].(string); s != "" {
+		l.Text, l.Keys = s, append(l.Keys, "severity_text")
 	}
-	for _, l := range severityLadder {
-		if n >= float64(l.code) {
-			return l.sev
+	if n, ok := wholeNumber(obj["severity_number"]); ok && n >= severity.Min && n <= severity.Max {
+		l.Number, l.Keys = n, append(l.Keys, "severity_number")
+	}
+	refused := false
+	if l.Text == "" {
+		switch v := obj["severity"].(type) {
+		case string:
+			l.Text, refused = v, mode == config.SeverityNumeric
+		case float64, json.Number:
+			n, ok := wholeNumber(v)
+			refused = mode == config.SeverityString
+			if ok && !refused && (n == 0 || n >= 100 && n <= 899) {
+				l.Text = gcloudName(n)
+			} else {
+				l.Text = numberText(v)
+			}
+		}
+		if l.Text != "" {
+			l.Keys = append(l.Keys, "severity")
 		}
 	}
-	return entry.SevDefault
+	if l.Number == 0 && !refused {
+		l.Number = severity.Number(l.Text)
+	}
+	return l
+}
+
+// wholeNumber is v when it is a whole number from 0 to 999. A literal that
+// float64 may have rounded to one is none, so that it is kept as written.
+func wholeNumber(v any) (int, bool) {
+	f, ok := v.(float64)
+	if lit, isLit := v.(json.Number); isLit {
+		var err error
+		f, err = strconv.ParseFloat(string(lit), 64)
+		// float64 holds 15 digits exactly, but 1e-400 is 0.
+		ok = err == nil && len(lit) <= 15 && (f != 0 || lit == "0")
+	}
+	if !ok || f != math.Trunc(f) || f < 0 || f > 999 {
+		return 0, false
+	}
+	return int(f), true
+}
+
+// numberText is a decoded number as text: as written when it is a json.Number.
+func numberText(v any) string {
+	if f, ok := v.(float64); ok {
+		return strconv.FormatFloat(f, 'g', -1, 64)
+	}
+	return string(v.(json.Number))
 }
 
 // httpStatus narrows a decoded status without an implementation-dependent

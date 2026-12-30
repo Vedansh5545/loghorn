@@ -35,9 +35,9 @@ version of the action.
   replaced each time, and then `nightly.yml` tries the action at `@nightly`. It has no
   Windows installer, whose version must be a number.
 
-Upgrades can't be undone: a new `serve` may upgrade the data folder, and an older one
-then refuses to start on it. The release notes (`.github/release-notes.md`) and the
-nightly's notes say so.
+A data folder is read only by versions with its schema: `serve` refuses to start on an
+older or a newer one, and converts nothing. The release notes
+(`.github/release-notes.md`) and the nightly's notes say so.
 
 ## Cutting a stable release
 
