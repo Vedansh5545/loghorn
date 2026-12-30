@@ -712,15 +712,15 @@ func TestFallbackStoreUsesTheInputConfig(t *testing.T) {
 	s := start(t, o)
 	ship(s, "api", "r1", `{"labels":{"schema":"web"},"severity":"ERROR","message":"m"}`)
 	waitFor(t, "the record", func() bool { return len(records(s)) == 1 })
-	if sev := records(s)[0].Fields["severity"]; sev != "DEFAULT" {
-		t.Errorf("severity %v; with severity = numeric the text ERROR is DEFAULT", sev)
+	if text, n := record.Level(records(s)[0].Fields); text != "ERROR" || n != 0 {
+		t.Errorf("level %q, %d; with severity = numeric the text ERROR has no number", text, n)
 	}
 }
 
-// TestNothingBoundWhileTheStoreOpens: opening the store can upgrade the
-// stored files, which takes a while. Meanwhile the socket and ports are
-// not bound, so a probe finds serve not running at once instead of hanging
-// on a bound socket nobody serves (review §4, silent ports).
+// TestNothingBoundWhileTheStoreOpens: opening the store can take a while.
+// Meanwhile the socket and ports are not bound, so a probe finds serve not
+// running at once instead of hanging on a bound socket nobody serves (review
+// §4, silent ports).
 func TestNothingBoundWhileTheStoreOpens(t *testing.T) {
 	o := testOpts(t)
 	var probeErr error
@@ -768,16 +768,14 @@ func TestFailedStartClosesTheStore(t *testing.T) {
 // nothing, so a supervisor's restart (once loghorn is upgraded) can take it.
 func TestStartFailsOnNewerSchema(t *testing.T) {
 	o := testOpts(t)
-	day := time.Now().AddDate(0, 0, -1)
-	row := duckstoretest.V1Row{Time: day, Source: "log", Service: "default", Stream: "api", Raw: `{"message":"m"}`}
-	if err := duckstoretest.WriteV1(o.DataDir, nil, map[time.Time][]duckstoretest.V1Row{day: {row}}); err != nil {
+	arch, err := duckstoretest.WriteStore(o.DataDir, time.Now())
+	if err != nil {
 		t.Fatal(err)
 	}
-	arch := duckstoretest.ArchivePath(o.DataDir, day)
 	if err := duckstoretest.StampArchive(arch, duckstore.SchemaVersion+1); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Start(o)
+	_, err = Start(o)
 	var newer *duckstore.NewerSchemaError
 	if !errors.As(err, &newer) {
 		t.Fatalf("Start = %v, want a *NewerSchemaError", err)
@@ -790,6 +788,62 @@ func TestStartFailsOnNewerSchema(t *testing.T) {
 	}
 	// The lock is free: with the newer file gone, serve starts.
 	os.Remove(arch)
+	start(t, o)
+}
+
+// TestOlderStoreIsRefused: stored files of an earlier loghorn fail the start
+// (no memory fallback) with a message naming the folder, and every file keeps
+// its bytes.
+func TestOlderStoreIsRefused(t *testing.T) {
+	const v = duckstore.SchemaVersion - 1
+	o := testOpts(t)
+	arch, err := duckstoretest.WriteStore(o.DataDir, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(duckstoretest.StampArchive(arch, v), duckstoretest.StampFile(o.DataDir, v)); err != nil {
+		t.Fatal(err)
+	}
+	read := func() map[string]string {
+		files := map[string]string{}
+		if err := filepath.WalkDir(o.DataDir, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			b, err := os.ReadFile(p)
+			files[p] = string(b)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return files
+	}
+	before := read()
+	s, err := Start(o)
+	if err == nil {
+		s.Close()
+		t.Fatal("serve started on an older store")
+	}
+	want := fmt.Sprintf("%s holds records in an older format (schema %d; this loghorn reads schema %d). Delete the folder, then import your logs again.", o.DataDir, v, duckstore.SchemaVersion)
+	if err.Error() != want {
+		t.Errorf("Start = %q, want %q", err, want)
+	}
+	after := read()
+	maps.DeleteFunc(after, func(p, _ string) bool { // the lock's own files
+		_, was := before[p]
+		return !was && filepath.Dir(p) == o.DataDir && !strings.HasPrefix(filepath.Base(p), duckstore.FileName)
+	})
+	if !maps.Equal(after, before) {
+		t.Error("the refused files changed")
+	}
+	if _, err := os.Stat(o.Socket); !os.IsNotExist(err) {
+		t.Errorf("socket after the failed start: %v, want none", err)
+	}
+	// The lock is free, and with the folder deleted, as the message says,
+	// serve starts.
+	if err := os.RemoveAll(o.DataDir); err != nil {
+		t.Fatal(err)
+	}
 	start(t, o)
 }
 

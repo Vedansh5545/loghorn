@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/adapter"
 	"github.com/jimbeveridge/loghorn/internal/config"
 	"github.com/jimbeveridge/loghorn/internal/duckstore/plantest"
 	"github.com/jimbeveridge/loghorn/internal/record"
@@ -333,12 +334,12 @@ func TestModelFieldNamedAttributes(t *testing.T) {
 // that has more values, so the fixed column is always there.
 func TestModelFixedColumnCaseClash(t *testing.T) {
 	g := newRig(t)
-	g.add(logRec(t, "api", "app", `,"Severity":"WARN"`))
+	g.add(logRec(t, "api", "app", `,"Severity_Text":"WARN"`))
 	tbl := ModelTable{Source: record.SourceLog, Fields: WithFixed(schema.Schema{Fields: []schema.Field{
-		{Path: "Severity", Type: schema.TString, Count: 5}}}).Fields}
+		{Path: "Severity_Text", Type: schema.TString, Count: 5}}}).Fields}
 	withModel(t, g, func() {
 		var names []string
-		rows, err := g.e.DB().Query(`SELECT column_name FROM duckdb_columns() WHERE table_name = 'logs' AND lower(column_name) = 'severity'`)
+		rows, err := g.e.DB().Query(`SELECT column_name FROM duckdb_columns() WHERE table_name = 'logs' AND lower(column_name) = 'severity_text'`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -348,8 +349,8 @@ func TestModelFixedColumnCaseClash(t *testing.T) {
 			rows.Scan(&n)
 			names = append(names, n)
 		}
-		if strings.Join(names, ",") != "severity" {
-			t.Fatalf("severity columns = %v, want [severity]", names)
+		if strings.Join(names, ",") != "severity_text" {
+			t.Fatalf("severity_text columns = %v, want [severity_text]", names)
 		}
 	}, tbl)
 }
@@ -448,6 +449,14 @@ func TestTestViews(t *testing.T) {
 	vcs := func(commit, branch string) string {
 		return `"vcs.ref.head.revision":"` + commit + `","vcs.ref.head.name":"` + branch + `"`
 	}
+	levelLog := func(fields string) record.Record {
+		line := `{"timestamp":"2026-11-23T10:00:00Z","message":"m","service":{"name":"shop-test"},"test.case.result.status":"",` + fields + `}`
+		r, ok := record.Normalize(adapter.New(config.Input{}).ParseLine([]byte(line)), config.Input{})
+		if !ok {
+			t.Fatalf("not a record: %s", line)
+		}
+		return r
+	}
 	g.add(
 		// A: TestA fails on c1 (feat).
 		testSpan(t, "1", "a", "", "run TestA", 1, "", `"test.case.name":"TestA","test.case.result.status":"fail","exception.message":"want 2",`+vcs("c1", "feat")),
@@ -468,6 +477,10 @@ func TestTestViews(t *testing.T) {
 		// I, J: results that arrive as logs: TestE skipped, TestF failed.
 		logRec(t, "shop-test", "x", `,"test.case.name":"TestE","test.case.result.status":"skip",`+vcs("c2", "feat")),
 		logRec(t, "shop-test", "x", `,"test.case.name":"TestF","test.case.result.status":"FAIL","exception.type":"AssertionError",`+vcs("c2", "feat")),
+		// L, M: logs with an empty result, judged by their level: TestG failed,
+		// TestH, whose level has no number, passed.
+		levelLog(`"severity_text":"boom","severity_number":18,"test.case.name":"TestG"`),
+		levelLog(`"severity_text":"error?","test.case.name":"TestH"`),
 		// K: a result log that names no test: no test case.
 		logRec(t, "shop-test", "x", `,"test.case.result.status":"pass",`+vcs("c2", "feat")),
 	)
@@ -515,6 +528,8 @@ func TestTestViews(t *testing.T) {
 			"10:03 TestB <nil> fail <nil> 1003 c2 feat local/dev 3 c",
 			"10:04 TestC <nil> fail <nil> 1004 c9 feat local/dev 6 f",
 			"10:05 TestC <nil> pass <nil> 1005 c0 main local/dev 7 g",
+			"10:00 TestG <nil> fail <nil> <nil> <nil> <nil> local/dev <nil> <nil>",
+			"10:00 TestH <nil> pass <nil> <nil> <nil> <nil> local/dev <nil> <nil>",
 			"10:00 TestE <nil> skip <nil> <nil> c2 feat local/dev <nil> <nil>",
 			"10:00 TestF <nil> fail AssertionError <nil> c2 feat local/dev <nil> <nil>",
 		}, "\n")

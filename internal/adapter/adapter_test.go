@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/entry"
+	"github.com/jimbeveridge/loghorn/internal/severity"
 )
 
 func TestLogEntryTimeAlias(t *testing.T) {
@@ -33,8 +34,8 @@ func TestLogEntryParse(t *testing.T) {
 	if e.Format != entry.FormatLogEntry {
 		t.Fatalf("Format = %v, want FormatLogEntry", e.Format)
 	}
-	if e.Severity != entry.SevError {
-		t.Fatalf("Severity = %v, want SevError", e.Severity)
+	if e.SeverityText != "ERROR" || e.SeverityNumber != severity.Error {
+		t.Fatalf("level = %q, %d, want ERROR", e.SeverityText, e.SeverityNumber)
 	}
 	if e.HTTPStatus != 503 {
 		t.Fatalf("HTTPStatus = %d, want 503", e.HTTPStatus)
@@ -143,8 +144,8 @@ func TestYAMLParse(t *testing.T) {
 	if e.Format != entry.FormatLogEntry {
 		t.Fatalf("Format = %v, want FormatLogEntry", e.Format)
 	}
-	if e.Severity != entry.SevError {
-		t.Fatalf("Severity = %v, want SevError", e.Severity)
+	if e.SeverityText != "ERROR" || e.SeverityNumber != severity.Error {
+		t.Fatalf("level = %q, %d, want ERROR", e.SeverityText, e.SeverityNumber)
 	}
 	if e.HTTPStatus != 503 {
 		t.Fatalf("HTTPStatus = %d, want 503", e.HTTPStatus)
@@ -185,8 +186,8 @@ func TestParseLineYAMLDocument(t *testing.T) {
 	if e.Format != entry.FormatLogEntry {
 		t.Fatalf("YAML document should parse as LogEntry, got Format=%v Malformed=%v", e.Format, e.Malformed)
 	}
-	if e.Severity != entry.SevWarning {
-		t.Fatalf("Severity = %v, want SevWarning", e.Severity)
+	if e.SeverityText != "WARNING" || e.SeverityNumber != 13 {
+		t.Fatalf("level = %q, %d, want WARNING", e.SeverityText, e.SeverityNumber)
 	}
 	if e.Message != "from-yaml" {
 		t.Fatalf("Message = %q, want from-yaml", e.Message)

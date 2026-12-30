@@ -62,8 +62,8 @@ func postSQL(t *testing.T, c *http.Client, url, body string) (*http.Response, st
 
 func TestSQLOverSocket(t *testing.T) {
 	c, _ := sqlServer(t, 3)
-	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT severity, count(*) AS n FROM logs GROUP BY ALL"}`)
-	if resp.StatusCode != 200 || body != "severity\tn\nERROR\t3\n" {
+	resp, body := postSQL(t, c, "http://loghorn/api/sql", `{"sql":"SELECT severity_text, count(*) AS n FROM logs GROUP BY ALL"}`)
+	if resp.StatusCode != 200 || body != "severity_text\tn\nERROR\t3\n" {
 		t.Fatalf("%d %q", resp.StatusCode, body)
 	}
 	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/tab-separated-values") {

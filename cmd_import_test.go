@@ -215,8 +215,8 @@ func TestImportViewUsesTheInputConfig(t *testing.T) {
 	}
 	ws.st.Add(r, time.Time{})
 	recs := ws.st.Records()
-	if len(recs) != 1 || recs[0].Fields["severity"] != "DEFAULT" {
-		t.Fatalf("records %v; with severity = numeric the text ERROR is DEFAULT", recs)
+	if len(recs) != 1 || recs[0].Fields["severity_text"] != "ERROR" || recs[0].Fields["severity_number"] != nil {
+		t.Fatalf("records %v; with severity = numeric the text ERROR has no number", recs)
 	}
 }
 

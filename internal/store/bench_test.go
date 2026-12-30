@@ -106,7 +106,7 @@ func TestSpeedAtScale(t *testing.T) {
 		run("samples filter+sort", query.Query{App: "*", Filters: []query.Filter{{Field: "httpRequest.status", Op: ">=", Values: []string{"400"}}}, Sort: query.Sort{Field: "bytes", Desc: true}})
 		run("search", query.Query{App: "*", Search: "user 4242"})
 		run("table p95 by status", query.Query{App: "*", View: "table", GroupBy: []string{"httpRequest.status"}, Aggregates: []query.Aggregate{{Op: "p95", Field: "httpRequest.latency"}, {Op: "error_rate"}}})
-		run("graph auto by severity", query.Query{App: "*", View: "graph", GroupBy: []string{"severity"}})
+		run("graph auto by severity", query.Query{App: "*", View: "graph", GroupBy: []string{"severity_text"}})
 		run("heatmap spans", query.Query{Source: "otel", App: "*", View: "heatmap"})
 		measure(label+" apps", func() error { s.Apps("log", false, time.Time{}, time.Time{}); return nil })
 		measure(label+" schema (cache cold)", func() error { s.cache = map[[2]string]cached{}; _, err := s.Schema("*", "log"); return err })
@@ -251,7 +251,7 @@ func BenchmarkQueryFocus(b *testing.B) {
 // record in a million. The target is under 500 ms each.
 func BenchmarkLive(b *testing.B) {
 	s, sch := openBench(b)
-	q := query.Query{Source: record.SourceLog, App: "shop", Columns: []string{"message", "severity", "service.instance.id", "otel.resource.vcs.ref.head.name"}}
+	q := query.Query{Source: record.SourceLog, App: "shop", Columns: []string{"message", "severity_text", "service.instance.id", "otel.resource.vcs.ref.head.name"}}
 	rare := q
 	rare.Filters = []query.Filter{{Field: "message", Op: "=", Values: []string{"request 7"}}}
 	written := s.LiveState().Written

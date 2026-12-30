@@ -29,15 +29,12 @@ var validVisualizers = map[string]bool{
 // constants; the error names the field.
 func validateField(f Field) error {
 	// Type and Visualizer may be empty: a saved field then leaves the inferred
-	// value alone, so a width-only edit never pins the kind's inferred type.
+	// value alone, so a label-only edit never pins the kind's inferred type.
 	if f.Type != "" && !validTypes[f.Type] {
 		return fmt.Errorf("field %q: unknown type %q", f.Path, f.Type)
 	}
 	if f.Visualizer != "" && !validVisualizers[f.Visualizer] {
 		return fmt.Errorf("field %q: unknown visualizer %q", f.Path, f.Visualizer)
-	}
-	if f.Width < 0 {
-		return fmt.Errorf("field %q: negative width %d", f.Path, f.Width)
 	}
 	if f.Type != "" && !ValidUnit(f.Type, f.Unit) {
 		return fmt.Errorf("field %q: invalid unit %q for type %s", f.Path, f.Unit, f.Type)
@@ -184,7 +181,7 @@ func MergeFields(dir, source string, fields []Field) (path string, err error) {
 }
 
 // Effective applies saved field settings over an inferred schema. Saved
-// Type/Unit/Visualizer/Label/Hidden/Width/Wrap win for fields present in both
+// Type/Unit/Visualizer/Label/Hidden/Wrap win for fields present in both
 // (flagged Saved); saved paths absent from inferred are ignored, since the
 // saved file is source-wide. Columns are inferred.Columns minus hidden fields.
 // Fields come out sorted by path.
@@ -206,7 +203,7 @@ func Effective(inferred Schema, saved []Field) Schema {
 			if sf.Visualizer != "" {
 				f.Visualizer = sf.Visualizer
 			}
-			f.Unit, f.Label, f.Hidden, f.Width, f.Wrap = sf.Unit, sf.Label, sf.Hidden, sf.Width, sf.Wrap
+			f.Unit, f.Label, f.Hidden, f.Wrap = sf.Unit, sf.Label, sf.Hidden, sf.Wrap
 			if !ValidUnit(f.Type, f.Unit) {
 				f.Unit = ""
 			}

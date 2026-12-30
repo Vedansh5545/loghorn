@@ -10,8 +10,6 @@ package textformat
 import (
 	"bytes"
 	"time"
-
-	"github.com/jimbeveridge/loghorn/internal/entry"
 )
 
 // Reference is the time a partial Clock is resolved against.
@@ -22,10 +20,11 @@ type Reference struct {
 
 // Record is what a line in a known format says.
 type Record struct {
-	Severity entry.Severity
-	Message  string
-	Fields   map[string]any // all but timestamp, severity and message
-	Clock    Clock
+	SeverityText   string // the level as written, a glog letter as its word; "" for none
+	SeverityNumber int    // of SeverityText (severity.Number); 0 for none
+	Message        string
+	Fields         map[string]any // all but timestamp, level and message
+	Clock          Clock
 }
 
 // Parse reads line, which has no Actions prefix. Of a record of several
@@ -55,7 +54,7 @@ func parseLines(line []byte) (Record, bool) {
 	var r Record
 	var ok bool
 	switch c := first[0]; {
-	case c == 'I' || c == 'W' || c == 'E' || c == 'F':
+	case glogLevel(c) != "":
 		r, ok = parseGlog(first)
 	case c >= '0' && c <= '9':
 		r, ok = parseJava(first)
@@ -71,35 +70,6 @@ func parseLines(line []byte) (Record, bool) {
 		r.Message += "\n" + string(rest)
 	}
 	return r, true
-}
-
-// levelSeverity is the severity of a format's level name, in any case.
-func levelSeverity(name []byte) (entry.Severity, bool) {
-	var buf [8]byte // the longest name
-	if len(name) > len(buf) {
-		return entry.SevDefault, false
-	}
-	for i, c := range name {
-		if c >= 'a' && c <= 'z' {
-			c -= 'a' - 'A'
-		}
-		buf[i] = c
-	}
-	switch string(buf[:len(name)]) {
-	case "TRACE", "DEBUG":
-		return entry.SevDebug, true
-	case "INFO":
-		return entry.SevInfo, true
-	case "NOTICE":
-		return entry.SevNotice, true
-	case "WARN", "WARNING":
-		return entry.SevWarning, true
-	case "ERR", "ERROR":
-		return entry.SevError, true
-	case "FATAL", "CRITICAL", "PANIC", "DPANIC":
-		return entry.SevCritical, true
-	}
-	return entry.SevDefault, false
 }
 
 // digits reads s, which must be all ASCII digits and not empty.

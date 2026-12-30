@@ -25,7 +25,7 @@ import (
 // any gen in the folder then, so a name is never reused. Every file a
 // commit writes is tagged; an untagged file (no tag, or an earlier
 // version's 12 hex digit producer key) holds both kinds of rows: a mixed
-// file, which only the v5 split replaces.
+// file, which no commit writes or merges.
 
 // Archive tags: which rows a file holds.
 const (
@@ -313,7 +313,7 @@ func (e *Engine) commit(out []newFile, replaces []archiveFile, hotLo, hotHi int6
 // disk, and the journal. It sets meta's gen and files, and returns the
 // listing entries of the files once published.
 //
-// The files are checked only against their own sources (never checkStored),
+// The files are checked only against their own sources,
 // and commit then deletes the whole hot range: a row that no source selects
 // is lost. The sources must put every row in exactly one file (a NULL-safe
 // condition such as IS NOT TRUE, not = false).
@@ -372,7 +372,7 @@ func (e *Engine) writeFiles(c *sql.Conn, dir string, out []newFile, commitJSON [
 	}
 	// The files together hold the sources' rows, each _id once.
 	got := archiveSelect(tmps)
-	err := e.compareRows(c, strings.Join(srcs, " UNION ALL "), got, true, true)
+	err := e.compareRows(c, strings.Join(srcs, " UNION ALL "), got)
 	if err == nil {
 		var n, distinct int64
 		if err = c.QueryRowContext(bg, "SELECT count(*), count(DISTINCT _id) FROM ("+got+")").Scan(&n, &distinct); err == nil && n != distinct {

@@ -181,7 +181,7 @@ func TestHereOutsideRepo(t *testing.T) {
 func TestHereServeDown(t *testing.T) {
 	path := noSocket()
 	code, out, errs := hereRunCmd(t, path, namedRepo(t, "shop", "main"), false)
-	if code != 1 || out != "" || !strings.Contains(errs, downMessage(path)) {
+	if code != 1 || out != "" || !strings.Contains(errs, notRunningMessage(path)) {
 		t.Errorf("exit %d, out %q, stderr %q", code, out, errs)
 	}
 }

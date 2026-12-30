@@ -64,7 +64,7 @@ func TestFavoritesTable(t *testing.T) {
 	favs := []SQLFavorite{
 		{ID: "errs", Name: "Errors", Scope: "global", URL: "/?fav=global:errs",
 			Query: query.Query{Source: record.SourceLog, Range: query.Range{From: "1h", To: "now"}, Columns: []string{"message", "code"},
-				Filters: []query.Filter{eqFilter("severity", "ERROR")}}},
+				Filters: []query.Filter{eqFilter("severity_text", "ERROR")}}},
 		{ID: "slow", Name: "Slow", Scope: "app", App: "shop-api",
 			Query: query.Query{Source: record.SourceOtel, Range: query.Range{From: "this-run"}}},
 	}
@@ -74,7 +74,7 @@ func TestFavoritesTable(t *testing.T) {
 		t.Fatalf("columns %s\nwant    %s", got, want)
 	}
 	got := rowsText(res.Rows)
-	wantRows := `[[errs Errors <nil> global <nil> logs "severity" = 'ERROR' 1h now ["message","code"] /?fav=global:errs] [slow Slow <nil> app shop-api spans TRUE all now <nil> <nil>]]`
+	wantRows := `[[errs Errors <nil> global <nil> logs "severity_text" = 'ERROR' 1h now ["message","code"] /?fav=global:errs] [slow Slow <nil> app shop-api spans TRUE all now <nil> <nil>]]`
 	if got != wantRows {
 		t.Fatalf("rows %s\nwant %s", got, wantRows)
 	}
@@ -515,7 +515,7 @@ func TestRunsFavoriteSkipped(t *testing.T) {
 		{ID: "main-runs", Name: "Main runs", Scope: "global",
 			Query: query.Query{Source: "runs", Columns: []string{"key", "branch"}, Filters: []query.Filter{eqFilter("branch", "main")}}},
 		{ID: "errs", Name: "Errors", Scope: "global",
-			Query: query.Query{Source: record.SourceLog, Columns: []string{"message"}, Filters: []query.Filter{eqFilter("severity", "ERROR")}}},
+			Query: query.Query{Source: record.SourceLog, Columns: []string{"message"}, Filters: []query.Filter{eqFilter("severity_text", "ERROR")}}},
 	}
 	if got := fmt.Sprint(favSQL(t, s, `SELECT id FROM loghorn.favorites`, favs).Rows); got != "[[errs]]" {
 		t.Errorf("loghorn.favorites %s", got)

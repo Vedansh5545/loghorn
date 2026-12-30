@@ -54,6 +54,7 @@ func pushdownSpan(seq int, ts time.Time, n int) record.Record {
 	}
 	if n == 5 { // a parent, so a plan of parent_span_id IS NOT NULL is not empty
 		f["parent_span_id"] = fmt.Sprintf("%016x", 4)
+		f["status"] = "error" // the day's other app span has none
 	}
 	raw, _ := json.Marshal(f)
 	return record.Record{Seq: seq, Time: ts, Source: record.SourceOtel, AppKey: "shop", Fields: f, Raw: raw}

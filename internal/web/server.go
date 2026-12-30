@@ -34,7 +34,6 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/sqlcolor"
 	"github.com/jimbeveridge/loghorn/internal/sqlfmt"
 	"github.com/jimbeveridge/loghorn/internal/store"
-	"github.com/jimbeveridge/loghorn/internal/svcconf"
 	"github.com/jimbeveridge/loghorn/internal/trace"
 )
 
@@ -47,8 +46,8 @@ const maxBody = 1 << 20
 // Options configures the handler.
 type Options struct {
 	Store *store.Store
-	// ConfigBase holds the per-app config: <ConfigBase>/services/<key>/
-	// (svcconf.Dir) with its favorites and field settings.
+	// ConfigBase holds the config: the field settings and global favorites,
+	// and each app's favorites in <ConfigBase>/services/<key>/ (svcconf.Dir).
 	ConfigBase string
 	Now        func() time.Time // nil means time.Now
 
@@ -265,22 +264,6 @@ func orDefault(app string) string {
 	return app
 }
 
-// saveApp is the ?app= a write applies to. All apps can't be written: it
-// writes a 400 and returns false.
-func saveApp(w http.ResponseWriter, r *http.Request) (string, bool) {
-	app := appParam(r)
-	if app == allApps {
-		writeError(w, http.StatusBadRequest, "Choose an app to save")
-		return "", false
-	}
-	return app, true
-}
-
-// appDir is the config directory of one app (never allApps).
-func (s *server) appDir(app string) string {
-	return svcconf.Dir(s.o.ConfigBase, app)
-}
-
 // timePtr is nil for the zero time, so JSON shows null rather than year 1.
 func timePtr(t time.Time) *time.Time {
 	if t.IsZero() {
@@ -433,20 +416,18 @@ func (s *server) apps(w http.ResponseWriter, r *http.Request) {
 
 // effective returns the effective schema of source's records within app:
 // the inferred schema (cached by the store until the data changes) with the
-// app's saved field settings applied, and for logs schema.OriginalPath, which
-// a record holds only when the log carries the field itself. For allApps it infers over every app and applies no saved
-// settings. source must already be parsed (record.ParseSource).
+// saved field settings applied, which are every app's, and for logs
+// schema.OriginalPath, which a record holds only when the log carries the field
+// itself. For allApps it infers over every app. source must already be parsed
+// (record.ParseSource).
 func (s *server) effective(app, source string) (schema.Schema, error) {
 	inferred, err := s.o.Store.Schema(app, source)
 	if err != nil {
 		return schema.Schema{}, err
 	}
-	var saved []schema.Field
-	if app != allApps {
-		saved, err = schema.LoadFields(s.appDir(app), source)
-		if err != nil {
-			return schema.Schema{}, err
-		}
+	saved, err := schema.LoadFields(s.o.ConfigBase, source)
+	if err != nil {
+		return schema.Schema{}, err
 	}
 	if !schema.IsOriginal(source, schema.OriginalPath) {
 		return schema.Effective(inferred, saved), nil
@@ -520,15 +501,11 @@ func (s *server) getSchema(w http.ResponseWriter, r *http.Request) {
 	}{sch, ops})
 }
 
-// putSchema merges the body's fields, by path, into the app's saved
-// field settings for the source; other saved fields are kept. Field
-// settings apply to every kind of the source.
+// putSchema merges the body's fields, by path, into the saved field settings
+// for the source; other saved fields are kept. Field settings apply to every
+// app and every kind of the source, so ?app= makes no difference.
 func (s *server) putSchema(w http.ResponseWriter, r *http.Request) {
 	src, ok := sourceParam(w, r)
-	if !ok {
-		return
-	}
-	app, ok := saveApp(w, r)
 	if !ok {
 		return
 	}
@@ -540,7 +517,7 @@ func (s *server) putSchema(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeMu.Lock()
-	path, err := schema.MergeFields(s.appDir(app), src, body.Fields)
+	path, err := schema.MergeFields(s.o.ConfigBase, src, body.Fields)
 	s.writeMu.Unlock()
 	if err != nil {
 		writeError(w, saveStatus(err), err.Error())
@@ -1067,10 +1044,11 @@ func eventText(text map[string]string, raw []byte) {
 
 // contextItem is one record of /api/context.
 type contextItem struct {
-	Seq      int    `json:"seq"`
-	Time     string `json:"time"`
-	Severity string `json:"severity"`
-	Message  string `json:"message"`
+	Seq            int    `json:"seq"`
+	Time           string `json:"time"`
+	SeverityText   string `json:"severity_text,omitempty"`
+	SeverityNumber int    `json:"severity_number,omitempty"`
+	Message        string `json:"message"`
 }
 
 func contextItems(recs []record.Record) []contextItem {
@@ -1080,7 +1058,7 @@ func contextItems(recs []record.Record) []contextItem {
 		if !r.Time.IsZero() {
 			it.Time = r.Time.UTC().Format(time.RFC3339Nano)
 		}
-		it.Severity, _ = r.Fields["severity"].(string)
+		it.SeverityText, it.SeverityNumber = record.Level(r.Fields)
 		if m, ok := r.Fields["message"].(string); ok {
 			it.Message = m
 		} else {

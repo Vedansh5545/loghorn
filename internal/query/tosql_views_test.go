@@ -5,27 +5,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/schema"
 )
 
-// viewSchema is sqlSchema with a string severity, which error_rate reads.
-var viewSchema = func() schema.Schema {
-	s := sqlSchema
-	s.Fields = nil
-	for _, f := range sqlSchema.Fields {
-		if f.Path == "time" {
-			s.Fields = append(s.Fields, schema.Field{Path: "severity", Type: schema.TString})
-		}
-		s.Fields = append(s.Fields, f)
-	}
-	return s
-}()
-
-// viewBody runs ToSQL on viewSchema and returns what follows the header and
+// viewBody runs ToSQL on sqlSchema and returns what follows the header and
 // the notes, which the caller checks apart.
 func viewBody(t *testing.T, q Query, r *Result) (notes, body string) {
 	t.Helper()
-	got, err := ToSQL(q, viewSchema, r)
+	got, err := ToSQL(q, sqlSchema, r)
 	if err != nil {
 		t.Fatalf("ToSQL: %v", err)
 	}
@@ -52,7 +40,7 @@ func TestToSQLTable(t *testing.T) {
 		Aggregates: []Aggregate{{Op: "avg", Field: "duration_ms"}, {Op: "p95", Field: "duration_ms"}, {Op: "error_rate"}},
 		Order:      &Order{Op: "count"}, Top: 10}
 	notes, body := viewBody(t, q, &Result{View: "table"})
-	for _, want := range []string{"nearest-rank", "quantile_cont", "ERROR, CRITICAL, ALERT, EMERGENCY or FATAL"} {
+	for _, want := range []string{"nearest-rank", "quantile_cont", "severity_number is 17"} {
 		if !strings.Contains(notes, want) {
 			t.Errorf("notes lack %q:\n%s", want, notes)
 		}
@@ -62,7 +50,7 @@ func TestToSQLTable(t *testing.T) {
   count(*) AS "count",
   CAST(printf('%.14e', avg("duration_ms")) AS DOUBLE) AS "avg(duration_ms)",
   list_sort(list("duration_ms") FILTER (WHERE "duration_ms" IS NOT NULL))[CAST(ceil(CAST(0.95 AS DOUBLE) * count("duration_ms")) AS BIGINT)] AS "p95(duration_ms)",
-  CAST(printf('%.14e', CAST(count(*) FILTER (WHERE regexp_full_match(upper("severity"), '[\t-\r\x{85}\p{Z}]*(ERROR|CRITICAL|ALERT|EMERGENCY|FATAL)[\t-\r\x{85}\p{Z}]*')) AS DOUBLE) / nullif(count(*), 0)) AS DOUBLE) AS "error_rate"
+  CAST(printf('%.14e', CAST(count(*) FILTER (WHERE "severity_number" >= 17) AS DOUBLE) / nullif(count(*), 0)) AS DOUBLE) AS "error_rate"
 FROM logs
 WHERE test = false
 GROUP BY "message"
@@ -121,14 +109,24 @@ LIMIT 10;
 	}
 }
 
-func TestToSQLErrorRateNoSeverity(t *testing.T) {
-	// sqlSchema has no severity: no record counts as an error.
-	got, err := ToSQL(Query{View: "table", Aggregates: []Aggregate{{Op: "error_rate"}}}, sqlSchema, &Result{View: "table"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(got, `count(*) FILTER (WHERE false)`) {
-		t.Errorf("got\n%s", got)
+// TestToSQLErrorRateSpans: a span is an error by its status; a schema that
+// types status as something else holds no "error".
+func TestToSQLErrorRateSpans(t *testing.T) {
+	q := Query{Source: record.SourceOtel, View: "table", Aggregates: []Aggregate{{Op: "error_rate"}}}
+	for _, c := range []struct {
+		s    schema.Schema
+		want string
+	}{
+		{schema.Schema{Source: record.SourceOtel}, `count(*) FILTER (WHERE "status" = 'error')`},
+		{schema.Schema{Source: record.SourceOtel, Fields: []schema.Field{{Path: "status", Type: schema.TInt}}}, `count(*) FILTER (WHERE false)`},
+	} {
+		got, err := ToSQL(q, c.s, &Result{View: "table"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(got, c.want) || !strings.Contains(got, "status is 'error'") {
+			t.Errorf("want %s in\n%s", c.want, got)
+		}
 	}
 }
 
@@ -254,8 +252,8 @@ ORDER BY bucket, band;
 }
 
 func TestToSQLViewErrors(t *testing.T) {
-	durStr := viewSchema
-	durStr.Fields = append([]schema.Field(nil), viewSchema.Fields...)
+	durStr := sqlSchema
+	durStr.Fields = append([]schema.Field(nil), sqlSchema.Fields...)
 	for i := range durStr.Fields {
 		if durStr.Fields[i].Path == "duration_ms" {
 			durStr.Fields[i].Type = schema.TDuration
@@ -268,20 +266,20 @@ func TestToSQLViewErrors(t *testing.T) {
 		s    schema.Schema
 		r    *Result
 	}{
-		{"float group-by", Query{View: "table", GroupBy: []string{"ratio"}}, viewSchema, &Result{View: "table"}},
-		{"duration group-by", Query{View: "graph", GroupBy: []string{"latency"}}, viewSchema, &Result{View: "graph", Graph: &Graph{Bucket: "1m"}}},
-		{"time group-by", Query{View: "table", GroupBy: []string{"at"}}, viewSchema, &Result{View: "table"}},
-		{"json group-by", Query{View: "table", GroupBy: []string{"body"}}, viewSchema, &Result{View: "table"}},
-		{"model column group-by", Query{View: "table", GroupBy: []string{"Raw"}}, viewSchema, &Result{View: "table"}},
-		{"graph without result", Query{View: "graph"}, viewSchema, &Result{View: "graph"}},
-		{"graph nil result", Query{View: "graph"}, viewSchema, nil},
-		{"graph auto bucket", Query{View: "graph"}, viewSchema, &Result{View: "graph", Graph: &Graph{Bucket: "auto"}}},
+		{"float group-by", Query{View: "table", GroupBy: []string{"ratio"}}, sqlSchema, &Result{View: "table"}},
+		{"duration group-by", Query{View: "graph", GroupBy: []string{"latency"}}, sqlSchema, &Result{View: "graph", Graph: &Graph{Bucket: "1m"}}},
+		{"time group-by", Query{View: "table", GroupBy: []string{"at"}}, sqlSchema, &Result{View: "table"}},
+		{"json group-by", Query{View: "table", GroupBy: []string{"body"}}, sqlSchema, &Result{View: "table"}},
+		{"model column group-by", Query{View: "table", GroupBy: []string{"Raw"}}, sqlSchema, &Result{View: "table"}},
+		{"graph without result", Query{View: "graph"}, sqlSchema, &Result{View: "graph"}},
+		{"graph nil result", Query{View: "graph"}, sqlSchema, nil},
+		{"graph auto bucket", Query{View: "graph"}, sqlSchema, &Result{View: "graph", Graph: &Graph{Bucket: "auto"}}},
 		{"graph group named series", Query{View: "graph", GroupBy: []string{"Series"}}, func() schema.Schema {
-			s := viewSchema
-			s.Fields = append([]schema.Field{{Path: "Series", Type: schema.TString}}, viewSchema.Fields...)
+			s := sqlSchema
+			s.Fields = append([]schema.Field{{Path: "Series", Type: schema.TString}}, sqlSchema.Fields...)
 			return s
 		}(), &Result{View: "graph", Graph: &Graph{Bucket: "1m"}}},
-		{"heatmap without result", Query{Source: "otel", View: "heatmap"}, viewSchema, &Result{View: "heatmap"}},
+		{"heatmap without result", Query{Source: "otel", View: "heatmap"}, sqlSchema, &Result{View: "heatmap"}},
 		{"heatmap duration typed duration", Query{Source: "otel", View: "heatmap"}, durStr, hm},
 	}
 	for _, c := range cases {
@@ -305,7 +303,7 @@ func TestToSQLRepeatedDSTHour(t *testing.T) {
 	// its midnight (23:00 local) is not one SQL can place.
 	st := time.Date(2026, 11, 2, 4, 0, 0, 0, time.UTC)
 	for _, b := range []string{"6h", "1d"} {
-		_, err := ToSQL(Query{View: "graph", Bucket: b}, viewSchema, &Result{View: "graph", Graph: &Graph{Bucket: b, Starts: []time.Time{st}}})
+		_, err := ToSQL(Query{View: "graph", Bucket: b}, sqlSchema, &Result{View: "graph", Graph: &Graph{Bucket: b, Starts: []time.Time{st}}})
 		if err == nil || !strings.Contains(err.Error(), "25-hour") {
 			t.Errorf("%s: err = %v", b, err)
 		}

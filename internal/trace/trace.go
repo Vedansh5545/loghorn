@@ -46,27 +46,28 @@ type Trace struct {
 
 // Node is a span, a span event, a log line or a placeholder for an absent span.
 type Node struct {
-	ID         string         `json:"id"`     // span ID, "missing:<id>", "log:<seq>", "event:<span id>:<index>"
-	Parent     string         `json:"parent"` // "" at top level
-	Depth      int            `json:"depth"`
-	Kind       string         `json:"kind"`                 // "span" | "log" | "missing" | "event"
-	Seq        int            `json:"seq,omitempty"`        // not set for events
-	Name       string         `json:"name,omitempty"`       // span or event name; missing: the absent ID
-	Type       string         `json:"type,omitempty"`       // colour group (spanGroup)
-	App        string         `json:"app,omitempty"`        // the record's app key
-	StartMs    float64        `json:"startMs"`              // from Trace.Start
-	DurationMs float64        `json:"durationMs"`           // 0 for logs and events
-	SelfMs     float64        `json:"selfMs"`               // set by analyze
-	Error      bool           `json:"error,omitempty"`      // span status "error"; an "exception" event
-	Critical   bool           `json:"critical,omitempty"`   // set by analyze
-	Children   int            `json:"children"`             // direct children, spans + logs + events
-	LogTicks   []float64      `json:"logTicks,omitempty"`   // StartMs of direct child logs
-	EventTicks []EventTick    `json:"eventTicks,omitempty"` // direct child events
-	Severity   string         `json:"severity,omitempty"`   // logs
-	Message    string         `json:"message,omitempty"`    // logs: message, else msg, else raw; exception events: "type: message"
-	Time       string         `json:"time,omitempty"`       // events: the time as stored
-	SkewMs     float64        `json:"skewMs,omitempty"`     // spans: the clock correction applied here (see fixSkew)
-	Attributes map[string]any `json:"attributes,omitempty"` // events
+	ID             string         `json:"id"`     // span ID, "missing:<id>", "log:<seq>", "event:<span id>:<index>"
+	Parent         string         `json:"parent"` // "" at top level
+	Depth          int            `json:"depth"`
+	Kind           string         `json:"kind"`                      // "span" | "log" | "missing" | "event"
+	Seq            int            `json:"seq,omitempty"`             // not set for events
+	Name           string         `json:"name,omitempty"`            // span or event name; missing: the absent ID
+	Type           string         `json:"type,omitempty"`            // colour group (spanGroup)
+	App            string         `json:"app,omitempty"`             // the record's app key
+	StartMs        float64        `json:"startMs"`                   // from Trace.Start
+	DurationMs     float64        `json:"durationMs"`                // 0 for logs and events
+	SelfMs         float64        `json:"selfMs"`                    // set by analyze
+	Error          bool           `json:"error,omitempty"`           // span status "error"; an "exception" event
+	Critical       bool           `json:"critical,omitempty"`        // set by analyze
+	Children       int            `json:"children"`                  // direct children, spans + logs + events
+	LogTicks       []float64      `json:"logTicks,omitempty"`        // StartMs of direct child logs
+	EventTicks     []EventTick    `json:"eventTicks,omitempty"`      // direct child events
+	SeverityText   string         `json:"severity_text,omitempty"`   // logs
+	SeverityNumber int            `json:"severity_number,omitempty"` // logs
+	Message        string         `json:"message,omitempty"`         // logs: message, else msg, else raw; exception events: "type: message"
+	Time           string         `json:"time,omitempty"`            // events: the time as stored
+	SkewMs         float64        `json:"skewMs,omitempty"`          // spans: the clock correction applied here (see fixSkew)
+	Attributes     map[string]any `json:"attributes,omitempty"`      // events
 }
 
 // EventTick marks a child event on its span's bar.
@@ -489,7 +490,7 @@ func logItem(r *record.Record) *item {
 	f := r.Fields
 	it := &item{Node: Node{ID: "log:" + strconv.Itoa(r.Seq), Kind: KindLog, Seq: r.Seq}}
 	it.App = appOf(r)
-	it.Severity, _ = f["severity"].(string)
+	it.SeverityText, it.SeverityNumber = record.Level(f)
 	msg := ""
 	for _, k := range []string{"message", "msg"} {
 		if s, ok := f[k].(string); ok && s != "" {

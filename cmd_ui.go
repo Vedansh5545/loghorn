@@ -50,7 +50,7 @@ func runUI(printOnly, tests bool, env cliEnv, cwd string) int {
 	sess, err := sock.Probe(path)
 	if err != nil {
 		if errors.Is(err, sock.ErrNotRunning) {
-			fmt.Fprintln(env.stderr, "loghorn: "+downMessage(path))
+			fmt.Fprintln(env.stderr, "loghorn: "+notRunningMessage(path))
 		} else {
 			fmt.Fprintf(env.stderr, "loghorn: serve on %s: %v\n", path, err)
 		}

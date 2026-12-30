@@ -67,6 +67,7 @@ type LiveRow struct {
 	Time  int64 `json:"t"`             // Unix ms, 0 for none
 	Cells []any `json:"c"`             // per column; text cut to MaxLiveCell+1 runes
 	Bad   []int `json:"bad,omitempty"` // cells whose value doesn't fit the type: raw text
+	Sev   int   `json:"sev,omitempty"` // as Row.Sev
 }
 
 // LiveOnly is q with only what Live reads: the source, app, focus, filters
@@ -224,6 +225,11 @@ func (x *liveRun) rows(fields []schema.Field, first, last int64, n int) ([]LiveR
 		raw := "CASE WHEN " + xb(i) + " THEN " + cut(text) + " END"
 		sel = append(sel, val, xb(i), raw)
 	}
+	sevCol := "NULL"
+	if slices.ContainsFunc(fields, func(f schema.Field) bool { return f.Path == "severity_text" }) {
+		sevCol = v(x.need(schema.Field{Path: "severity_number", Type: schema.TInt}))
+	}
+	sel = append(sel, sevCol)
 	x.bound(first-1, last)
 	rows, err := x.query("SELECT "+strings.Join(sel, ", ")+" FROM m ORDER BY _id", nil)
 	if err != nil {
@@ -236,15 +242,17 @@ func (x *liveRun) rows(fields []schema.Field, first, last int64, n int) ([]LiveR
 	raws := make([]sql.NullString, len(fields))
 	var id int64
 	var tm sql.NullTime
+	var sev sql.NullInt64
 	dest := []any{&id, &tm}
 	for i := range fields {
 		dest = append(dest, &vals[i], &bad[i], &raws[i])
 	}
+	dest = append(dest, &sev)
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
-		row := LiveRow{ID: id, Cells: make([]any, len(fields))}
+		row := LiveRow{ID: id, Sev: int(sev.Int64), Cells: make([]any, len(fields))}
 		if tm.Valid {
 			row.Time = tm.Time.UnixMilli()
 		}

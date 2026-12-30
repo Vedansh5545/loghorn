@@ -2,7 +2,9 @@ package duckstore
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -111,6 +113,72 @@ func TestStoredReadPushdown(t *testing.T) {
 		return nil
 	})
 	if err != nil {
+		t.Error(err)
+	}
+}
+
+// TestLevelPushdown: a filter on a log's level, as the logs view and Relation
+// give it, reaches every records scan.
+func TestLevelPushdown(t *testing.T) {
+	const today = 20415
+	e, err := OpenFiles(config.Input{}, nil, FileOptions{Dir: t.TempDir(), KeepDays: 3650, NoMerge: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { e.Close() })
+	for day := today - 2; day <= today; day++ {
+		for n, level := range []string{"DEBUG", "INFO", "WARN", "ERROR", "FATAL"} {
+			r := logRec(t, "shop", "app", "")
+			r.Fields["severity_text"] = level
+			r.Fields["severity_number"] = json.Number(fmt.Sprint(5 + 4*n))
+			r.Seq = day<<32 + n + 1
+			e.Add(r)
+		}
+		if !e.Sync(time.Minute) {
+			t.Fatal("sync timed out")
+		}
+	}
+	if err := e.Archive(today); err != nil {
+		t.Fatal(err)
+	}
+	min := plantest.Scans{Tables: 1, Parquet: 1}
+	check := func(q, col string, args []any, want int) {
+		t.Helper()
+		if got := countRows(t, e, q, args); got != want {
+			t.Errorf("%s: %d rows, want %d", q, got, want)
+		}
+		if col == "severity_number" {
+			// Read as a BIGINT, so the filter is on a cast, which plantest
+			// doesn't take for one on the column.
+			var kind, plan string
+			if err := e.DB().QueryRow("EXPLAIN (FORMAT json) "+q, args...).Scan(&kind, &plan); err != nil {
+				t.Fatal(err)
+			}
+			if n := strings.Count(plan, `"Filters": "(CAST(severity_number AS BIGINT) `); n != 2 {
+				t.Errorf("%s: the filter reaches %d scans, want 2:\n%s", q, n, plan)
+			}
+			return
+		}
+		if _, err := plantest.Check(e.DB(), q, args, col, min); err != nil {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+	fs := WithFixed(schema.Schema{Source: record.SourceLog}).Fields
+	var level []schema.Field
+	for _, f := range fs {
+		if f.Path == "severity_text" || f.Path == "severity_number" {
+			level = append(level, f)
+		}
+	}
+	rel, args := e.Relation(record.SourceLog, "*", false, level, "", nil)
+	check("SELECT _id FROM ("+rel+") WHERE v0 = ?", "severity_text", append(args[:len(args):len(args)], "WARN"), 3)
+	check("SELECT _id FROM ("+rel+") WHERE v1 >= ?", "severity_number", append(args[:len(args):len(args)], 17), 6)
+	core, views := ModelDDL(Model{Tables: []ModelTable{{Source: record.SourceLog, Fields: fs}}})
+	if err := e.WithModel(context.Background(), core, views, func() error {
+		check("SELECT * FROM logs WHERE severity_text = 'WARN'", "severity_text", nil, 3)
+		check("SELECT * FROM logs WHERE severity_number >= 17", "severity_number", nil, 6)
+		return nil
+	}); err != nil {
 		t.Error(err)
 	}
 }

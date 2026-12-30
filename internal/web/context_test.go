@@ -15,10 +15,11 @@ import (
 )
 
 type ctxItem struct {
-	Seq      int    `json:"seq"`
-	Time     string `json:"time"`
-	Severity string `json:"severity"`
-	Message  string `json:"message"`
+	Seq            int    `json:"seq"`
+	Time           string `json:"time"`
+	SeverityText   string `json:"severity_text"`
+	SeverityNumber int    `json:"severity_number"`
+	Message        string `json:"message"`
 }
 
 type ctxAnswer struct {
@@ -69,14 +70,14 @@ func TestContextEndpoint(t *testing.T) {
 	if a.Scope != "run" || len(a.Before) != 10 || len(a.After) != 10 || !a.MoreBefore || !a.MoreAfter {
 		t.Fatalf("defaults: %+v", a)
 	}
-	if a.Anchor.Seq != 100 || a.Anchor.Message != "m100" || a.Anchor.Severity != "ERROR" || a.Anchor.Time == "" {
+	if a.Anchor.Seq != 100 || a.Anchor.Message != "m100" || a.Anchor.SeverityText != "ERROR" || a.Anchor.SeverityNumber != 17 || a.Anchor.Time == "" {
 		t.Fatalf("anchor = %+v", a.Anchor)
 	}
 	if a.Before[0].Seq != 90 || a.After[9].Seq != 110 {
 		t.Fatalf("order: %d..%d", a.Before[0].Seq, a.After[9].Seq)
 	}
 	it := a.After[0]
-	if it.Seq != 101 || it.Message != "m101" || it.Severity != "ERROR" || it.Time != "2026-11-23T10:00:00Z" {
+	if it.Seq != 101 || it.Message != "m101" || it.SeverityText != "ERROR" || it.SeverityNumber != 17 || it.Time != "2026-11-23T10:00:00Z" {
 		t.Fatalf("item = %+v", it)
 	}
 

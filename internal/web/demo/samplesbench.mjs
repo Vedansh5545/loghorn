@@ -59,7 +59,7 @@ async function startDemo(...args) {
 function line(n) {
   return JSON.stringify({
     time: new Date(Date.now() - 1e6 + n).toISOString(),
-    severity: ["INFO", "DEBUG", "WARNING", "ERROR"][n % 4],
+    severity_text: ["INFO", "DEBUG", "WARNING", "ERROR"][n % 4],
     message: `GET /items/${n} finished in ${n % 480} ms`,
     "service.name": "synthetic",
     module: ["api", "auth", "billing"][n % 3],

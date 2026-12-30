@@ -96,14 +96,13 @@ func cmdServe(args []string, env cliEnv) int {
 		DataDir: *data, Socket: *socket,
 		WebPort: ports.Web, OTLPPort: ports.OTLPHTTP, OTLPGRPCPort: ports.OTLPGRPC,
 		Config: cfg, ConfigBase: base, Version: version(), Log: log,
-		LogIsTerminal: isTerminal(log),
 	})
 	if err != nil {
 		fmt.Fprintln(log, "loghorn serve: "+startError(err, cfgPath))
 		return 1
 	}
 	// Before the address line: whoever reads it may stop serve at once. Not before
-	// Start, whose migration a signal must still be able to end.
+	// Start: opening the store can take a while, and a signal must still end it.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	sess := srv.Session()
 	fmt.Fprintf(log, "loghorn serve: web %s  otlp %s  grpc %s  socket %s  data %s\n",

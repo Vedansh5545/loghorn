@@ -70,9 +70,9 @@ jobs:
             echo "Built from main at $short on $(date -u +%Y-%m-%d). Untested beyond CI:"
             echo "use the latest stable release unless you need what's on main."
             echo
-            echo "**Can't go back:** a nightly may upgrade the data folder past what the"
-            echo "latest stable release can read. Once a nightly has run \`serve\` on your"
-            echo "data folder, a stable release may refuse to start on it until it catches up."
+            echo "**Data folder:** a nightly may store records in a newer format than the"
+            echo "latest stable release reads. Then each refuses to start \`serve\` on a data"
+            echo "folder the other wrote."
             echo
             echo "The GitHub action is \`jimbeveridge/loghorn/loghorn-ci@nightly\`. There is no"
             echo "Windows installer here, only the zip."
