@@ -2,6 +2,7 @@ package export
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 )
@@ -12,12 +13,24 @@ import (
 // TSV prints nil as NULL.
 func WriteRows(w io.Writer, f Format, cols []string, rows [][]any) error {
 	t := table{header: cols, rows: rows}
+	if f == TSV {
+		// NULL, as the DuckDB CLI prints it: an empty cell would read as ''.
+		t.null = "NULL"
+	}
+	if err := writeTable(w, f, t); !errors.Is(err, errBadRowsFormat) {
+		return err
+	}
+	return fmt.Errorf("%w for SQL: %s (want tsv, csv, md, json or jsonl)", ErrUnsupported, f)
+}
+
+var errBadRowsFormat = errors.New("not a rows format")
+
+// writeTable writes t in a flat format; nil cells print as t.null.
+func writeTable(w io.Writer, f Format, t table) error {
 	switch f {
 	case CSV:
 		return writeCSV(w, t)
 	case TSV:
-		// NULL, as the DuckDB CLI prints it: an empty cell would read as ''.
-		t.null = "NULL"
 		return writeLines(w, t, tsvEscape, "\t", "", "")
 	case MD:
 		return writeMD(w, t)
@@ -26,7 +39,7 @@ func WriteRows(w io.Writer, f Format, cols []string, rows [][]any) error {
 	case JSON:
 		return writeJSONArray(w, t)
 	}
-	return fmt.Errorf("%w for SQL: %s (want tsv, csv, md, json or jsonl)", ErrUnsupported, f)
+	return errBadRowsFormat
 }
 
 // writeJSONArray writes the rows as a JSON array of objects, one per line.

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -84,11 +85,32 @@ func runHelper(name string) error {
 		return nil
 	case "post":
 		return postAll()
+	case "fixed":
+		// Apps that ignore OTEL_EXPORTER_OTLP_ENDPOINT.
+		for _, u := range strings.Fields(os.Getenv(markVar)) {
+			os.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", u)
+			if err := post("logs", logJSON(u)); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "malformed":
 		if err := post("logs", "{"); err == nil {
 			return errors.New("a malformed request was accepted")
 		}
 		return nil
+	case "cut-off":
+		addr := strings.TrimPrefix(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"), "http://")
+		c, err := net.Dial("tcp", addr)
+		if err != nil {
+			return err
+		}
+		_, err = io.WriteString(c, "POST /v1/logs HTTP/1.1\r\nHost: "+addr+
+			"\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n"+`{"resource`)
+		return errors.Join(err, c.Close())
+	case "orphan":
+		return post("traces", `{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"0102030405060708090a0b0c0d0e0f10",`+
+			`"spanId":"0102030405060708","parentSpanId":"1112131415161718","flags":256,"name":"x"}]}]}]}`)
 	case "twenty":
 		for i := range 20 {
 			if err := post("logs", logJSON(strconv.Itoa(i))); err != nil {
@@ -214,7 +236,7 @@ func cleanEnv(t *testing.T, helper string) {
 	t.Helper()
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "OTEL_") || strings.HasPrefix(k, "GITHUB_") {
+		if strings.HasPrefix(k, "OTEL_") || strings.HasPrefix(k, "GITHUB_") || strings.HasPrefix(k, "LOGHORN_CI_") {
 			t.Setenv(k, "") // restores it after the test
 			os.Unsetenv(k)
 		}
@@ -225,11 +247,17 @@ func cleanEnv(t *testing.T, helper string) {
 // run runs collect in this process on args, or on the helper with none.
 func run(t *testing.T, dir string, args ...string) (status int, stderr string) {
 	t.Helper()
+	return runOn(t, 0, 0, dir, args...)
+}
+
+// runOn is run on the given ports. The default ones may be a serve's.
+func runOn(t *testing.T, httpPort, grpcPort int, dir string, args ...string) (status int, stderr string) {
+	t.Helper()
 	if len(args) == 0 {
 		args = os.Args[:1]
 	}
 	var b bytes.Buffer
-	status = Run(Options{Prog: "loghorn", Dir: dir, Args: args, Stderr: &b})
+	status = Run(Options{Prog: "loghorn", Dir: dir, Args: args, Stderr: &b, HTTPPort: httpPort, GRPCPort: grpcPort})
 	for line := range strings.Lines(b.String()) {
 		if !strings.HasPrefix(line, "loghorn: ") {
 			t.Errorf("stderr line %q does not start with loghorn: ", line)
@@ -397,6 +425,34 @@ func TestRunCapturesSDK(t *testing.T) {
 	if want := "loghorn: collected 1 log record, 1 span and 0 metric points\n"; !strings.HasSuffix(stderr, want) {
 		t.Errorf("stderr = %q, want it to end %q", stderr, want)
 	}
+	if strings.Contains(stderr, "never arrived") {
+		t.Errorf("stderr = %q, want no missing parent", stderr)
+	}
+}
+
+// A matrix job's label is in the file names and its values are attributes. The
+// variables that carry them don't reach the command.
+func TestRunMatrix(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs sh")
+	}
+	cleanEnv(t, "")
+	t.Setenv("GITHUB_ACTIONS", "true")
+	t.Setenv("GITHUB_JOB", "integration")
+	t.Setenv("LOGHORN_CI_MATRIX", `{"shard":2}`)
+	t.Setenv("LOGHORN_CI_LABEL", "2")
+	dir := t.TempDir()
+	status, stderr := run(t, dir, "sh", "-c", `[ -z "${LOGHORN_CI_MATRIX+x}${LOGHORN_CI_LABEL+x}" ]`)
+	if status != 0 {
+		t.Errorf("the command sees LOGHORN_CI_MATRIX or LOGHORN_CI_LABEL (status %d); stderr:\n%s", status, stderr)
+	}
+	s := readSummary(t, dir)
+	if got := s.Resource["github.matrix.shard"]; got != "2" {
+		t.Errorf("github.matrix.shard = %q, want 2", got)
+	}
+	if got, want := filepath.Base(only(t, dir, ".collect.json")), s.RunID+".integration-2.collect.json"; got != want {
+		t.Errorf("the summary is %s, want %s", got, want)
+	}
 }
 
 func TestRunFillsAttributes(t *testing.T) {
@@ -488,6 +544,43 @@ func TestRunRefusedRequest(t *testing.T) {
 	}
 	if s := readSummary(t, dir); s.RefusedRequests != 1 {
 		t.Errorf("summary = %+v, want 1 refused request", s)
+	}
+}
+
+func TestRunCutOffRequest(t *testing.T) {
+	cleanEnv(t, "cut-off")
+	dir := t.TempDir()
+	status, stderr := run(t, dir)
+	if status != 0 {
+		t.Errorf("status = %d", status)
+	}
+	if want := "loghorn: warning: 1 request was cut off or came too late; its records may be missing\n"; !strings.Contains(stderr, want) {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	for _, not := range []string{"no telemetry arrived", "refused"} {
+		if strings.Contains(stderr, not) {
+			t.Errorf("stderr = %q, want no %q", stderr, not)
+		}
+	}
+	if s := readSummary(t, dir); s.CutOffRequests != 1 || s.RefusedRequests != 0 {
+		t.Errorf("summary = %+v, want 1 request cut off and none refused", s)
+	}
+}
+
+func TestRunMissingParent(t *testing.T) {
+	cleanEnv(t, "orphan")
+	dir := t.TempDir()
+	status, stderr := run(t, dir)
+	if status != 0 {
+		t.Errorf("status = %d", status)
+	}
+	want := "loghorn: warning: 1 span has a parent that never arrived; the capture may be incomplete\n"
+	before, _, _ := strings.Cut(stderr, "loghorn: collected")
+	if !strings.Contains(before, want) || before == stderr {
+		t.Errorf("stderr = %q, want %q before the collected line", stderr, want)
+	}
+	if s := readSummary(t, dir); s.SpansMissingParent != 1 {
+		t.Errorf("summary = %+v, want 1 span with a missing parent", s)
 	}
 }
 
@@ -651,6 +744,8 @@ func TestCheck(t *testing.T) {
 		{Options{Prog: "loghorn-ci", Args: []string{"x"}}, "-output-dir is required: the directory to write the files to"},
 		{Options{Prog: "loghorn-ci", Dir: "d"}, "collect needs a command: loghorn-ci collect -output-dir DIR -- <command>"},
 		{Options{Prog: "loghorn-ci", Dir: "d", Args: []string{"x"}}, ""},
+		{Options{Prog: "loghorn-ci", Dir: "d", Args: []string{"x"}, HTTPPort: 65536}, "-otlp-http-port must be 0 to 65535, not 65536"},
+		{Options{Prog: "loghorn-ci", Dir: "d", Args: []string{"x"}, GRPCPort: -1}, "-otlp-grpc-port must be 0 to 65535, not -1"},
 	} {
 		got := ""
 		if err := tc.o.Check(); err != nil {
@@ -667,13 +762,13 @@ func TestFlags(t *testing.T) {
 	fs := flag.NewFlagSet("collect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	Flags(fs, &o)
-	if err := fs.Parse([]string{"-output-dir", "my out", "-grpc", "--", "go", "test", "-v"}); err != nil {
+	if err := fs.Parse([]string{"-output-dir", "my out", "-grpc", "-otlp-http-port", "0", "--", "go", "test", "-v"}); err != nil {
 		t.Fatal(err)
 	}
-	if o.Dir != "my out" || !o.GRPC || !slices.Equal(fs.Args(), []string{"go", "test", "-v"}) {
+	if o.Dir != "my out" || !o.GRPC || o.HTTPPort != 0 || o.GRPCPort != 4317 || !slices.Equal(fs.Args(), []string{"go", "test", "-v"}) {
 		t.Errorf("options = %+v, args = %v", o, fs.Args())
 	}
-	if u := Usage("loghorn-ci"); !strings.HasPrefix(u, "Usage: loghorn-ci collect -output-dir DIR [-grpc] [--] <command> [args...]\n") {
+	if u := Usage("loghorn-ci"); !strings.HasPrefix(u, "Usage: loghorn-ci collect -output-dir DIR [flags] [--] <command> [args...]\n") {
 		t.Errorf("usage = %q", u)
 	}
 }

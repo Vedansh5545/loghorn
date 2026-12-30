@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { MAX_IDS, parseIds, normTrace, aggToFilters, legacyView, seedTrace, splitSections, sectionScales } from "../static/viewstate.js";
+import { MAX_IDS, badPrefix, parseIds, normTrace, seedTrace, splitSections, sectionScales } from "../static/viewstate.js";
 
 test("MAX_IDS", () => assert.equal(MAX_IDS, 20));
 
@@ -11,34 +11,23 @@ test("parseIds", () => {
   assert.deepEqual(parseIds("projects/x/traces/AB,ab"), ["projects/x/traces/AB", "ab"]);
 });
 
+test("starts with keeps its op and badPrefix checks the digits", () => {
+  assert.deepEqual(normTrace({ ids: ["4bf9a1"], op: "starts" }), { ids: ["4bf9a1"], op: "starts" });
+  assert.deepEqual(normTrace({ ids: ["4bf9a1", "aabbcc"], op: "starts" }), { ids: ["4bf9a1", "aabbcc"], op: "starts" });
+  assert.equal(badPrefix("4BF9A1"), "");
+  assert.equal(badPrefix("4bf9a1c2d3e4f5a6b7c8d9e0f1a2b3c4"), "");
+  assert.equal(badPrefix("projects/x/traces/4BF9A1"), "");
+  assert.notEqual(badPrefix("projects/x/traces/4bf9"), "");
+  assert.notEqual(badPrefix("4bf9"), "");
+  assert.notEqual(badPrefix("zzzzzz"), "");
+  assert.notEqual(badPrefix(""), "");
+});
+
 test("normTrace", () => {
   assert.deepEqual(normTrace({ ids: ["a", "b"], op: "=" }), { ids: ["a", "b"], op: "in" });
   assert.deepEqual(normTrace({ ids: ["a"], op: "in" }), { ids: ["a"], op: "in" });
   assert.deepEqual(normTrace(null), { ids: [], op: "=" });
   assert.deepEqual(normTrace("x"), { ids: [], op: "=" });
-});
-
-test("aggToFilters", () => {
-  const name = { field: "name", op: "=", values: ["GET /x"] };
-  assert.deepEqual(aggToFilters({ name: "GET /x", app: "api", ids: [], op: "=" }), [name]);
-  assert.deepEqual(aggToFilters({ name: "GET /x", app: "api", ids: ["a", "b"], op: "in" }),
-    [name, { field: "trace_id", op: "in", values: ["a", "b"] }]);
-  assert.deepEqual(aggToFilters({ name: "", ids: ["a"], op: "in" }), [{ field: "trace_id", op: "=", values: ["a"] }]);
-  assert.deepEqual(aggToFilters({ ids: [" A ,a"] }), [{ field: "trace_id", op: "=", values: ["A"] }]);
-  assert.deepEqual(aggToFilters({ name: "", app: "*", ids: [], op: "=" }), []);
-  assert.deepEqual(aggToFilters(undefined), []);
-  assert.deepEqual(aggToFilters("x"), []);
-  assert.deepEqual(aggToFilters({ name: 3, ids: "a" }), []);
-});
-
-test("legacyView", () => {
-  assert.deepEqual(legacyView(new URLSearchParams("trace=abc&span=s1&focus=f")),
-    { view: "trace", trace: { ids: ["abc"], op: "=" }, span: "s1", focus: "f" });
-  const name = { field: "name", op: "=", values: ["GET /x"] };
-  assert.deepEqual(legacyView(new URLSearchParams("agg=GET%20%2Fx&aggapp=a")), { view: "aggregate", filters: [name] });
-  assert.deepEqual(legacyView(new URLSearchParams("agg=GET%20%2Fx&aggsvc=api")), { view: "aggregate", filters: [name] });
-  assert.deepEqual(legacyView(new URLSearchParams("agg=")), { view: "aggregate", filters: [] });
-  assert.equal(legacyView(new URLSearchParams("")), null);
 });
 
 test("seedTrace", () => {

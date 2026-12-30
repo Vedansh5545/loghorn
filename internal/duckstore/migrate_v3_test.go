@@ -24,7 +24,7 @@ const v2ColumnNames = `_id, _time, _time_inherited, _source, _app_key, service.n
 func downgradeV2(t *testing.T, dir string) {
 	t.Helper()
 	e := rawEngine(t)
-	archives, err := listArchives(filepath.Join(dir, ArchiveDir))
+	archives, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func rawEngineAttached(t *testing.T, dir string) *Engine {
 // too), then the DuckDB file's records as f.main.records.
 func storedSrcs(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	archives, err := listArchives(filepath.Join(dir, ArchiveDir))
+	archives, _, err := listArchives(filepath.Join(dir, ArchiveDir))
 	if err != nil {
 		t.Fatal(err)
 	}

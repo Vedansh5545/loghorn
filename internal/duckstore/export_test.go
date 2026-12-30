@@ -168,7 +168,7 @@ func TestExportKeepsOneCopyWhenTimesDiffer(t *testing.T) {
 		path := filepath.Join(dir, "x.parquet")
 		os.Remove(path)
 		e.wmu.Lock()
-		err := e.exportParquet(src, path, "")
+		err := e.exportParquet(e.wc, src, path, "")
 		e.wmu.Unlock()
 		if err != nil {
 			t.Fatal(err)

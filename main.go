@@ -40,12 +40,14 @@ type opts struct {
 	// when given (unset: serve's defaults, or none with -o).
 	maxCell, maxBytes       int
 	maxCellSet, maxBytesSet bool
-	timeout                 time.Duration // -timeout (-sql only); set when given
+	timeout                 time.Duration // -timeout (-sql, -view); set when given
 	timeoutSet              bool
 	toSQL                   bool
 	sql                     string // -sql: SQL text, @file or @-
 	focus                   string // -focus: a focus like env=local/dev,branch=main
 	tests                   bool   // -tests: test data instead of app data
+	view                    string // -view: trace or aggregate (Trace or Aggregate view)
+	trace                   string // -trace: trace IDs or prefixes, @file or @-
 
 	args []string
 }

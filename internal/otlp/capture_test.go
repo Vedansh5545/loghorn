@@ -1,8 +1,10 @@
 package otlp
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -36,11 +38,12 @@ type captured struct {
 	req proto.Message
 }
 
-// recorder is a Capture and a refused callback that remember what they saw.
+// recorder is a Capture and the two counting callbacks, which remember what they saw.
 type recorder struct {
 	mu       sync.Mutex
 	got      []captured
 	refusals atomic.Int32
+	cutOffs  atomic.Int32
 	err      error
 }
 
@@ -52,6 +55,20 @@ func (c *recorder) capture(sig Signal, req proto.Message) error {
 }
 
 func (c *recorder) refused() { c.refusals.Add(1) }
+func (c *recorder) cutOff()  { c.cutOffs.Add(1) }
+
+// reaches fails unless n gets to want and stays there. A gRPC count may land
+// just after the client has its status.
+func reaches(t *testing.T, name string, n *atomic.Int32, want int32) {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Second); n.Load() < want && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	if got := n.Load(); got != want {
+		t.Fatalf("%s: %d, want %d", name, got, want)
+	}
+}
 
 func (c *recorder) all() []captured {
 	c.mu.Lock()
@@ -129,7 +146,7 @@ func TestCaptureSignalString(t *testing.T) {
 
 func TestCaptureBothProtocolsOnePort(t *testing.T) {
 	rec := &recorder{}
-	addr := startBoth(t, NewCaptureReceiver(rec.capture, rec.refused))
+	addr := startBoth(t, NewCaptureReceiver(rec.capture, rec.refused, rec.cutOff))
 	for _, v := range []string{
 		"OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
 		"OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_COMPRESSION",
@@ -173,7 +190,7 @@ func TestCaptureBothProtocolsOnePort(t *testing.T) {
 
 func TestCaptureWholeRequest(t *testing.T) {
 	rec := &recorder{}
-	addr := startBoth(t, NewCaptureReceiver(rec.capture, rec.refused))
+	addr := startBoth(t, NewCaptureReceiver(rec.capture, rec.refused, rec.cutOff))
 	cc := dial(t, addr)
 	want := 0
 	check := func(t *testing.T, sig Signal, sent proto.Message) {
@@ -220,7 +237,7 @@ func TestCaptureWholeRequest(t *testing.T) {
 
 func TestCaptureErrorIsNotRetryable(t *testing.T) {
 	rec := &recorder{err: io.ErrShortWrite}
-	addr := startBoth(t, NewCaptureReceiver(rec.capture, rec.refused))
+	addr := startBoth(t, NewCaptureReceiver(rec.capture, rec.refused, rec.cutOff))
 	cc := dial(t, addr)
 	for _, s := range signals {
 		resp, _ := post(t, "http://"+addr+s.path, ctProto, mustProto(t, s.req()), nil)
@@ -246,24 +263,20 @@ func (rawCodec) Name() string                  { return "proto" }
 
 func TestCaptureRefused(t *testing.T) {
 	rec := &recorder{}
-	addr := startBoth(t, NewCaptureReceiver(rec.capture, rec.refused))
+	addr := startBoth(t, NewCaptureReceiver(rec.capture, rec.refused, rec.cutOff))
 	cc := dial(t, addr)
 	want := int32(0)
-	// The gRPC count may land just after the client has its status.
 	check := func(name string) {
 		t.Helper()
 		want++
-		deadline := time.Now().Add(2 * time.Second)
-		for rec.refusals.Load() < want && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-		}
-		time.Sleep(20 * time.Millisecond)
-		if got := rec.refusals.Load(); got != want {
-			t.Fatalf("after %s: refused %d times, want %d", name, got, want)
+		reaches(t, "refused after "+name, &rec.refusals, want)
+		if n := rec.cutOffs.Load(); n != 0 {
+			t.Fatalf("after %s: cut off %d times, want 0", name, n)
 		}
 	}
 	big := req(nil, nil, &logspb.LogRecord{Body: sv(strings.Repeat("x", MaxBody))})
 	url := "http://" + addr + "/v1/logs"
+	zipped := gz(t, mustProto(t, twoRecords()))
 	for _, c := range []struct {
 		name, ct string
 		body     []byte
@@ -276,6 +289,7 @@ func TestCaptureRefused(t *testing.T) {
 		{"malformed protobuf", ctProto, []byte{0xff, 0xff, 0xff}, "", 400},
 		{"malformed JSON", ctJSON, []byte(`{"resourceLogs":`), "", 400},
 		{"not gzip", ctProto, []byte("plain"), "gzip", 400},
+		{"truncated gzip", ctProto, zipped[:len(zipped)-10], "gzip", 400},
 	} {
 		hdr := map[string]string{}
 		if c.enc != "" {
@@ -314,7 +328,7 @@ func TestCaptureDrain(t *testing.T) {
 			<-release
 		}
 		return nil
-	}, nil)
+	}, nil, nil)
 	addr := startBoth(t, rcv)
 	cc := dial(t, addr)
 	callDone := make(chan error, 1)
@@ -346,24 +360,23 @@ func TestCaptureDrain(t *testing.T) {
 	}
 }
 
-// A client that opens a gRPC call and never finishes its message must not
-// keep Drain past max, nor an idle connection that stays open.
-func TestCaptureDrainStalledClients(t *testing.T) {
-	rec := &recorder{}
-	rcv := NewCaptureReceiver(rec.capture, rec.refused)
-	addr := startBoth(t, rcv)
-	if err := exportGRPC(ctx5(t), dial(t, addr), twoRecords()); err != nil {
-		t.Fatal(err)
-	}
+const logsMethod = "/opentelemetry.proto.collector.logs.v1.LogsService/Export"
 
+// partMessage is a gRPC message header for n bytes, then part, some or all of them.
+func partMessage(n byte, part ...byte) []byte { return append([]byte{0, 0, 0, 0, n}, part...) }
+
+// stallGRPC opens a gRPC logs call that sends first and then nothing more. The
+// call ends with the test, or when cancel is called.
+func stallGRPC(t *testing.T, addr string, first []byte) (cancel func()) {
+	t.Helper()
 	pr, pw := io.Pipe()
-	defer pw.Close()
+	t.Cleanup(func() { pw.Close() })
 	p := new(http.Protocols)
 	p.SetUnencryptedHTTP2(true)
 	client := &http.Client{Transport: &http.Transport{Protocols: p}}
-	ctx := ctx5(t)
-	hr, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		"http://"+addr+"/opentelemetry.proto.collector.logs.v1.LogsService/Export", pr)
+	ctx, cancel := context.WithCancel(ctx5(t))
+	t.Cleanup(cancel)
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+logsMethod, pr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,37 +386,221 @@ func TestCaptureDrainStalledClients(t *testing.T) {
 			resp.Body.Close()
 		}
 	}()
-	// Half a message header: the server is now waiting for the rest.
-	if _, err := pw.Write([]byte{0, 0}); err != nil {
+	if _, err := pw.Write(first); err != nil {
 		t.Fatal(err)
 	}
+	return cancel
+}
+
+// stallHTTP opens an HTTP/1 logs push that sends 10 of its 100 bytes, with the
+// given extra header lines. The connection closes with the test, or when cancel
+// is called.
+func stallHTTP(t *testing.T, addr, header string) (cancel func()) {
+	t.Helper()
+	c, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	if _, err := io.WriteString(c, "POST /v1/logs HTTP/1.1\r\nHost: "+addr+"\r\nContent-Type: "+ctProto+
+		"\r\n"+header+"Content-Length: 100\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	// The start of a real gzip stream, so only the missing rest is wrong.
+	if _, err := c.Write(gz(t, []byte("0123456789"))[:10]); err != nil {
+		t.Fatal(err)
+	}
+	return func() { c.Close() }
+}
+
+// waitInflight waits until some request is in flight, or with none until none is.
+func waitInflight(t *testing.T, rcv *Receiver, some bool) {
+	t.Helper()
 	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		rcv.mu.Lock()
 		n := rcv.inflight
 		rcv.mu.Unlock()
-		if n > 0 {
-			break
+		if n > 0 == some {
+			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the stalled call never counted as in flight")
+			t.Fatalf("inflight = %d, want some = %t", n, some)
 		}
 	}
-	start := time.Now()
-	drained := make(chan struct{})
-	go func() { rcv.Drain(0, 500*time.Millisecond); close(drained) }()
-	select {
-	case <-drained:
-	case <-time.After(3 * time.Second):
-		t.Fatal("Drain did not return with a stalled client")
+}
+
+// A client that opens a push and never finishes it must not keep Drain past
+// max, nor an idle connection that stays open. The push counts as cut off.
+func TestCaptureDrainStalledClients(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		stall func(t *testing.T, addr string)
+	}{
+		{"gRPC", func(t *testing.T, addr string) { stallGRPC(t, addr, []byte{0, 0}) }},
+		{"HTTP", func(t *testing.T, addr string) { stallHTTP(t, addr, "") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recorder{}
+			rcv := NewCaptureReceiver(rec.capture, rec.refused, rec.cutOff)
+			addr := startBoth(t, rcv)
+			if err := exportGRPC(ctx5(t), dial(t, addr), twoRecords()); err != nil {
+				t.Fatal(err)
+			}
+			waitInflight(t, rcv, false)
+			c.stall(t, addr)
+			waitInflight(t, rcv, true)
+			start := time.Now()
+			drained := make(chan int32, 1)
+			go func() { rcv.Drain(0, 500*time.Millisecond); drained <- rec.cutOffs.Load() }()
+			select {
+			case n := <-drained:
+				if n != 1 {
+					t.Errorf("cut off %d when Drain returned, want 1", n)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("Drain did not return with a stalled client")
+			}
+			if d := time.Since(start); d < 500*time.Millisecond {
+				t.Errorf("Drain returned after %s, before max, with a call in flight", d)
+			}
+			time.Sleep(200 * time.Millisecond)
+			if cut, refused := rec.cutOffs.Load(), rec.refusals.Load(); cut != 1 || refused != 0 {
+				t.Errorf("after Drain: cut off %d, refused %d, want 1 and 0", cut, refused)
+			}
+			if n := len(rec.all()); n != 1 {
+				t.Errorf("captured %d, want the one whole request", n)
+			}
+		})
 	}
-	if d := time.Since(start); d < 500*time.Millisecond {
-		t.Errorf("Drain returned after %s, before max, with a call in flight", d)
+}
+
+func TestCaptureCutOff(t *testing.T) {
+	http1 := func(header string) func(*testing.T, string) func() {
+		return func(t *testing.T, addr string) func() { return stallHTTP(t, addr, header) }
+	}
+	grpcCall := func(first ...byte) func(*testing.T, string) func() {
+		return func(t *testing.T, addr string) func() { return stallGRPC(t, addr, first) }
+	}
+	for _, c := range []struct {
+		name  string
+		stall func(t *testing.T, addr string) (cancel func())
+	}{
+		{"HTTP", http1("")},
+		{"HTTP gzip", http1("Content-Encoding: gzip\r\n")},
+		{"gRPC in a message header", grpcCall(0, 0)},
+		{"gRPC in a message", grpcCall(partMessage(100, 1, 2, 3)...)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recorder{}
+			rcv := NewCaptureReceiver(rec.capture, rec.refused, rec.cutOff)
+			cancel := c.stall(t, startBoth(t, rcv))
+			waitInflight(t, rcv, true)
+			cancel()
+			reaches(t, "cut off", &rec.cutOffs, 1)
+			if n := rec.refusals.Load(); n != 0 {
+				t.Errorf("refused %d times", n)
+			}
+			if n := len(rec.all()); n != 0 {
+				t.Errorf("captured %d requests", n)
+			}
+		})
+	}
+}
+
+// A malformed message is refused at once, while its stream is still open: the
+// server closing the body is not the client cutting it off.
+func TestCaptureRefusedOpenStream(t *testing.T) {
+	rec := &recorder{}
+	rcv := NewCaptureReceiver(rec.capture, rec.refused, rec.cutOff)
+	stallGRPC(t, startBoth(t, rcv), partMessage(3, 0xff, 0xff, 0xff))
+	reaches(t, "refused", &rec.refusals, 1)
+	waitInflight(t, rcv, false)
+	rcv.Drain(0, 100*time.Millisecond)
+	reaches(t, "cut off", &rec.cutOffs, 0)
+}
+
+// A push that reached capture is stored, even if its client has left.
+func TestCaptureCutOffNotStored(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		send func(ctx context.Context, t *testing.T, addr string)
+	}{
+		{"HTTP", func(ctx context.Context, t *testing.T, addr string) {
+			hr, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/v1/logs",
+				bytes.NewReader(mustProto(t, twoRecords())))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			hr.Header.Set("Content-Type", ctProto)
+			if resp, err := http.DefaultClient.Do(hr); err == nil {
+				resp.Body.Close()
+				t.Error("the push was answered")
+			}
+		}},
+		{"gRPC", func(ctx context.Context, t *testing.T, addr string) {
+			if err := exportGRPC(ctx, dial(t, addr), twoRecords()); err == nil {
+				t.Error("the push was answered")
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &recorder{}
+			entered, release := make(chan struct{}), make(chan struct{})
+			rcv := NewCaptureReceiver(func(sig Signal, req proto.Message) error {
+				close(entered)
+				<-release
+				return rec.capture(sig, req)
+			}, rec.refused, rec.cutOff)
+			addr := startBoth(t, rcv)
+			ctx, cancel := context.WithCancel(ctx5(t))
+			sent := make(chan struct{})
+			go func() { defer close(sent); c.send(ctx, t, addr) }()
+			<-entered
+			cancel()
+			<-sent
+			time.Sleep(50 * time.Millisecond) // the server sees the client go
+			close(release)
+			waitInflight(t, rcv, false)
+			rcv.Drain(0, 100*time.Millisecond)
+			if n := len(rec.all()); n != 1 {
+				t.Errorf("captured %d, want 1", n)
+			}
+			if cut, refused := rec.cutOffs.Load(), rec.refusals.Load(); cut != 0 || refused != 0 {
+				t.Errorf("cut off %d, refused %d, want none", cut, refused)
+			}
+		})
+	}
+}
+
+func TestCaptureTooLate(t *testing.T) {
+	rec := &recorder{}
+	rcv := NewCaptureReceiver(rec.capture, rec.refused, rec.cutOff)
+	addr := startBoth(t, rcv)
+	// As Drain does, before it shuts the server down.
+	rcv.dmu.Lock()
+	rcv.closed = true
+	rcv.dmu.Unlock()
+	resp, _ := post(t, "http://"+addr+"/v1/logs", ctProto, mustProto(t, twoRecords()), nil)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("HTTP: %d, want 503", resp.StatusCode)
+	}
+	reaches(t, "cut off", &rec.cutOffs, 1)
+	if err := exportGRPC(ctx5(t), dial(t, addr), twoRecords()); status.Code(err) != codes.Unavailable {
+		t.Errorf("gRPC: %v, want Unavailable", err)
+	}
+	reaches(t, "cut off", &rec.cutOffs, 2)
+	if n := rec.refusals.Load(); n != 0 {
+		t.Errorf("refused %d times", n)
+	}
+	if n := len(rec.all()); n != 0 {
+		t.Errorf("captured %d requests", n)
 	}
 }
 
 func TestCaptureHostGuard(t *testing.T) {
 	rec := &recorder{}
-	addr := startBoth(t, NewCaptureReceiver(rec.capture, rec.refused))
+	addr := startBoth(t, NewCaptureReceiver(rec.capture, rec.refused, rec.cutOff))
 	hr, err := http.NewRequestWithContext(ctx5(t), http.MethodPost, "http://"+addr+"/v1/logs",
 		strings.NewReader(""))
 	if err != nil {

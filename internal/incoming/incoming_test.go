@@ -37,7 +37,7 @@ func TestCreateListAdopt(t *testing.T) {
 		t.Fatalf("pending = %+v", p)
 	}
 	var locked *logfile.LockedError
-	if err := Adopt(p, func([]byte) {}, func([]byte) {}); !errors.As(err, &locked) {
+	if err := Adopt(p, func([]byte, time.Time) {}, func([]byte) {}); !errors.As(err, &locked) {
 		t.Fatalf("Adopt while held = %v; want *logfile.LockedError", err)
 	}
 
@@ -48,7 +48,7 @@ func TestCreateListAdopt(t *testing.T) {
 		t.Fatalf("after Close: %+v", list)
 	}
 	var lines, spanLines []string
-	if err := Adopt(list[0], func(b []byte) { lines = append(lines, string(b)) }, func(b []byte) { spanLines = append(spanLines, string(b)) }); err != nil {
+	if err := Adopt(list[0], func(b []byte, _ time.Time) { lines = append(lines, string(b)) }, func(b []byte) { spanLines = append(spanLines, string(b)) }); err != nil {
 		t.Fatal(err)
 	}
 	if len(lines) != 2 || lines[0] != "one" || lines[1] != `{"a":1}` {
@@ -105,7 +105,7 @@ func TestAdoptMissingMeta(t *testing.T) {
 		t.Fatalf("List = %+v, %v", list, err)
 	}
 	var got []string
-	if err := Adopt(list[0], func(b []byte) { got = append(got, string(b)) }, func([]byte) {}); err != nil {
+	if err := Adopt(list[0], func(b []byte, _ time.Time) { got = append(got, string(b)) }, func([]byte) {}); err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 1 || got[0] != "lost" {
@@ -156,7 +156,7 @@ func TestAdoptMovesFolderFirst(t *testing.T) {
 	l.Close()
 	list, _ := List(data)
 	var during []string
-	err = Adopt(list[0], func([]byte) {
+	err = Adopt(list[0], func([]byte, time.Time) {
 		ents, _ := os.ReadDir(filepath.Join(data, "incoming"))
 		for _, e := range ents {
 			during = append(during, e.Name())
@@ -233,5 +233,36 @@ func TestAdoptKeepsAttrsMeta(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(data, Dir, "r2", metaName))
 	if err != nil || strings.Contains(string(b), "attrs") {
 		t.Fatalf("run.json without attrs = %s, %v", b, err)
+	}
+}
+
+// Each line comes with its file's modification time.
+func TestAdoptModTime(t *testing.T) {
+	data := t.TempDir()
+	logs, spans, err := Create(data, meta("r1", "api", time.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs.Write([]byte("one"))
+	logs.Write([]byte("two"))
+	spans.Close()
+	logs.Close()
+	mod := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(data, Dir, "r1", "loghorn.log"), mod, mod); err != nil {
+		t.Fatal(err)
+	}
+	list, err := List(data)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	n := 0
+	err = Adopt(list[0], func(b []byte, got time.Time) {
+		n++
+		if !got.Equal(mod) {
+			t.Errorf("line %q came with %v, want %v", b, got, mod)
+		}
+	}, func([]byte) {})
+	if err != nil || n != 2 {
+		t.Fatalf("Adopt = %v, %d lines, want 2", err, n)
 	}
 }

@@ -29,7 +29,7 @@ func supersededOf(files []supFile) []int {
 	var fs []archiveFile
 	for _, x := range files {
 		name := archiveName(x.first, x.last, x.tag, x.gen)
-		first, last, tag, legacy, gen, _ := parseArchiveName(name)
+		first, last, tag, legacy, gen, _, _ := parseArchiveName(name)
 		fs = append(fs, archiveFile{first: first, last: last, tag: tag, legacyProducer: legacy, gen: gen, path: name})
 	}
 	markSuperseded(fs)
@@ -134,6 +134,11 @@ func TestMergeGroupsKeepOverlapsTogether(t *testing.T) {
 	a, hot, b := file(d, d, 1, 1), file(d+1, d+1, 2, 1), file(d+2, d+2, 3, 1)
 	if g := mergeGroups([]archiveFile{a, hot, b}, map[string]bool{hot.path: true}, 100); len(g) != 0 {
 		t.Errorf("groups %v, want none across the blocked file", g)
+	}
+	// Files of one day are never merged alone: a .g file of one day reads as
+	// an export of it.
+	if g := mergeGroups([]archiveFile{file(d, d, 1, 1), file(d, d, 2, 1)}, nil, 100); len(g) != 0 {
+		t.Errorf("groups %v, want none for one day", g)
 	}
 }
 
@@ -390,5 +395,37 @@ func TestSupersededRebuildsIndex(t *testing.T) {
 	defer e.Close()
 	if rows := ixRows(t, e, "all_instances", "app_key = 'ghost'"); len(rows) != 1 {
 		t.Errorf("index rows of ghost %v, want the one added (no second rebuild)", rows)
+	}
+}
+
+func TestImportFilesCoexist(t *testing.T) {
+	file := func(name string) archiveFile {
+		first, last, tag, legacy, gen, imported, ok := parseArchiveName(name)
+		if !ok {
+			t.Fatalf("bad name %q", name)
+		}
+		return archiveFile{first: first, last: last, tag: tag, legacyProducer: legacy, gen: gen, imported: imported, path: name}
+	}
+	superseded := func(files []archiveFile) []bool {
+		markSuperseded(files)
+		var out []bool
+		for _, f := range files {
+			out = append(out, f.superseded)
+		}
+		return out
+	}
+	files := []archiveFile{
+		file(archiveName(archDay, archDay, tagApp, 5)),
+		file(importArchiveName(archDay, tagTest, 6)),
+		file(importArchiveName(archDay, tagTest, 7)),
+	}
+	if got, want := superseded(files), []bool{false, false, false}; !slices.Equal(got, want) {
+		t.Errorf("superseded %v, want %v", got, want)
+	}
+	files = append(files,
+		file(archiveName(archDay, archDay, tagApp, 8)),
+		file(importArchiveName(archDay, tagTest, 9)))
+	if got, want := superseded(files), []bool{true, true, true, false, false}; !slices.Equal(got, want) {
+		t.Errorf("after an export, superseded %v, want %v", got, want)
 	}
 }

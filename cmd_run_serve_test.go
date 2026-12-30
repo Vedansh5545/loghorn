@@ -18,18 +18,8 @@ import (
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
 	"github.com/jimbeveridge/loghorn/internal/duckstore/duckstoretest"
 	"github.com/jimbeveridge/loghorn/internal/sock"
+	"github.com/jimbeveridge/loghorn/internal/testenv"
 )
-
-// freePort returns a loopback port that was free a moment ago.
-func freePort(t *testing.T) int {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
-}
 
 // userPorts writes this environment's user config with the given [serve]
 // ports, so a serve started by run -serve stays off 4380, 4318 and 4317.
@@ -48,7 +38,7 @@ func (e serveEnv) userPorts(t *testing.T, web, otlp, grpc int) {
 
 func TestRunServeOneShot(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
 	cmd := e.cmd(t, context.Background(), "run", "-serve", "--", "sh", "-c",
 		`echo '{"labels":{"schema":"app"},"message":"one-shot"}'; exit 3`)
 	cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME=")
@@ -101,7 +91,7 @@ func TestRunServeStartFailureFallsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer busy.Close()
-	e.userPorts(t, freePort(t), busy.Addr().(*net.TCPAddr).Port, freePort(t))
+	e.userPorts(t, testenv.FreePort(t), busy.Addr().(*net.TCPAddr).Port, testenv.FreePort(t))
 	r := e.run(t, nil, []string{"XDG_CONFIG_HOME="}, "run", "-serve", "-spool", "--", "echo", "hi")
 	if r.code != 0 || r.stdout != "hi\n" || !strings.Contains(r.stderr, "can't start serve") || !strings.Contains(r.stderr, "is in use") {
 		t.Fatalf("code %d stdout %q stderr %q", r.code, r.stdout, r.stderr)
@@ -117,7 +107,7 @@ func TestRunServeStartFailureWithoutSpoolFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer busy.Close()
-	e.userPorts(t, freePort(t), busy.Addr().(*net.TCPAddr).Port, freePort(t))
+	e.userPorts(t, testenv.FreePort(t), busy.Addr().(*net.TCPAddr).Port, testenv.FreePort(t))
 	marker := filepath.Join(t.TempDir(), "ran")
 	r := e.run(t, nil, []string{"XDG_CONFIG_HOME="}, "run", "-serve", "--", "touch", marker)
 	if r.code != 1 || !strings.Contains(r.stderr, "can't start serve") || !strings.Contains(r.stderr, "Rerun with -spool") {
@@ -147,7 +137,7 @@ func (e serveEnv) waitExit(t *testing.T, cmd *exec.Cmd, stderr *watchWriter) {
 func TestRunServeTermDuringCommandStops(t *testing.T) {
 	unixOnly(t, "Windows has no SIGTERM to forward; TestRunServeOneCtrlCStopsAll covers Ctrl-Break")
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
 	cmd := e.cmd(t, context.Background(), "run", "-serve", "--", "sh", "-c", "echo started; sleep 30")
 	cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME=")
 	errw := newWatchWriter("recording to serve")
@@ -167,7 +157,7 @@ func TestRunServeTermDuringCommandStops(t *testing.T) {
 
 func TestRunServePipeSignalStops(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +184,7 @@ func TestRunServePipeSignalStops(t *testing.T) {
 // (and recording) while the command ran.
 func TestRunServeOneCtrlCStopsAll(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
 	cmd := e.cmd(t, context.Background(), "run", "-serve", "-shutdown-grace", "300ms", "--", "sh", "-c", "echo started; sleep 30")
 	cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME=")
 	cmd.Stdin = ttyStdin(t)
@@ -220,7 +210,7 @@ func TestRunServeOneCtrlCStopsAll(t *testing.T) {
 // with or without -serve, and status says which kind of serve is up.
 func TestRunWarnsOnOtherRunsOneShot(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
 	cmd := e.cmd(t, context.Background(), "run", "-serve", "--", "sh", "-c", "echo started; sleep 30")
 	cmd.Env = append(cmd.Env, "XDG_CONFIG_HOME=")
 	errw := newWatchWriter("recording to serve")
@@ -271,7 +261,7 @@ func (e serveEnv) v1Data(t *testing.T) string {
 // files before run starts the command.
 func TestRunServeMigratesBeforeChild(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
 	e.v1Data(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -297,7 +287,7 @@ func TestRunServeMigratesBeforeChild(t *testing.T) {
 // with -spool) and exits with its code.
 func TestRunServeNewerSchemaStillRunsChild(t *testing.T) {
 	e := newServeEnv(t)
-	e.userPorts(t, freePort(t), freePort(t), freePort(t))
+	e.userPorts(t, testenv.FreePort(t), testenv.FreePort(t), testenv.FreePort(t))
 	arch := e.v1Data(t)
 	if err := duckstoretest.StampArchive(arch, duckstore.SchemaVersion+1); err != nil {
 		t.Fatal(err)

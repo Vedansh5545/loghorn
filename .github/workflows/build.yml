@@ -3,10 +3,10 @@ name: build
 # Tests one commit on every platform a release has files for, and builds and
 # checks those files. release.yml and nightly.yml call it and publish what it
 # uploads, so a release is exactly what was tested here:
-#   loghorn_{linux,darwin}_{amd64,arm64}.tar.gz   loghorn, LICENSE, README.md, docs/guide/*.md
-#   loghorn_X.Y.Z_windows_amd64.zip      loghorn.exe, duckdb.dll, LICENSE, README.md, docs\guide\*.md
+#   loghorn_{linux,darwin}_{amd64,arm64}.tar.gz   loghorn, LICENSE, THIRD_PARTY_NOTICES, README.md, docs/guide/*.md
+#   loghorn_X.Y.Z_windows_amd64.zip      loghorn.exe, duckdb.dll, LICENSE, THIRD_PARTY_NOTICES, README.md, docs\guide\*.md
 #   loghorn-setup-X.Y.Z.exe              the Windows installer (packaging/windows); not in a nightly
-#   loghorn-ci_<os>_<arch>.tar.gz        loghorn-ci, LICENSE: what the GitHub action installs
+#   loghorn-ci_<os>_<arch>.tar.gz        loghorn-ci, LICENSE, THIRD_PARTY_NOTICES: what the GitHub action installs
 # The README links into docs/guide/, which describes this version: ship it
 # alongside. The rest of docs/ is for working on loghorn and stays out.
 #
@@ -37,10 +37,13 @@ jobs:
           # Never ubuntu-latest: a Linux binary needs the glibc it was built
           # against (2.39 here) or newer, so a newer image would drop systems
           # that the README and install.sh (min_glibc) promise.
-          - { target: linux_amd64, runner: ubuntu-24.04 }
-          - { target: linux_arm64, runner: ubuntu-24.04-arm }
-          - { target: darwin_arm64, runner: macos-latest }
-          - { target: darwin_amd64, runner: macos-26-intel }
+          - { target: linux_amd64, runner: ubuntu-24.04, tests: ./... }
+          - { target: linux_arm64, runner: ubuntu-24.04-arm, tests: ./... }
+          - { target: darwin_arm64, runner: macos-latest, tests: ./... }
+          # Only the root package, which has the tests of the real binary: these
+          # machines are about ten times slower than a developer's, and the
+          # other runners cover both macOS and x86-64.
+          - { target: darwin_amd64, runner: macos-26-intel, tests: . }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
@@ -57,11 +60,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      - name: DuckDB without the TPC extensions
+        # For the tests and the build below: test what ships (D-071).
+        run: bash scripts/duckdb-without-tpc.sh "$RUNNER_TEMP/duckdb" >> "$GITHUB_ENV"
       - name: test
-        # GitHub's Intel Macs run these tests about ten times slower than a
-        # developer's machine: duckstore alone passes go test's limit of 10
-        # minutes.
-        run: go test -timeout 30m ./...
+        # A slow runner can pass go test's limit of 10 minutes for a package.
+        run: go test -timeout 30m ${{ matrix.tests }}
       - name: build
         # DuckDB's cgo flags name -lstdc++ explicitly, which -static-libstdc++
         # doesn't rewrite. A search folder holding only libstdc++.a, ahead of
@@ -74,7 +78,7 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             mkdir -p "$RUNNER_TEMP/static"
             ln -s "$(g++ -print-file-name=libstdc++.a)" "$RUNNER_TEMP/static/libstdc++.a"
-            CGO_LDFLAGS="-L$RUNNER_TEMP/static" \
+            CGO_LDFLAGS="-L$RUNNER_TEMP/static $CGO_LDFLAGS" \
               go build -trimpath -ldflags="-s -w -extldflags '-static-libgcc'" -o dist/loghorn .
           else
             go build -trimpath -ldflags="-s -w" -o dist/loghorn .
@@ -105,24 +109,28 @@ jobs:
           for i in $(seq 100); do [ -S "$tmp/sock" ] && break; sleep 0.2; done
           dist/loghorn status
           dist/loghorn query -sql 'select 42 as answer' | grep -x 42
+          # Of these functions only read_parquet is there: the others are the
+          # TPC extensions', which must not be linked in (D-071).
+          dist/loghorn query -sql "select string_agg(distinct function_name, ' ') as f from duckdb_functions() where function_name in ('dbgen', 'dsdgen', 'read_parquet')" | grep -x read_parquet
+          if grep -aqE 'TpchExtension|TpcdsExtension' dist/loghorn; then exit 1; fi
           kill %1
           wait %1 || true
           cat "$tmp/serve.log"
       - name: package
         run: |
-          cp LICENSE README.md dist/
+          cp LICENSE THIRD_PARTY_NOTICES README.md dist/
           mkdir -p dist/docs/guide
           cp docs/guide/*.md dist/docs/guide/
           # Keeps macOS's tar from adding its own files to the archive.
           export COPYFILE_DISABLE=1
-          tar -czf loghorn_${{ matrix.target }}.tar.gz -C dist loghorn LICENSE README.md docs
+          tar -czf loghorn_${{ matrix.target }}.tar.gz -C dist loghorn LICENSE THIRD_PARTY_NOTICES README.md docs
       - uses: actions/upload-artifact@v7
         with:
           name: release-${{ matrix.target }}
           path: loghorn_${{ matrix.target }}.tar.gz
           if-no-files-found: error
 
-  # The slim build the GitHub action installs. action/install.sh reads the
+  # The slim build the GitHub action installs. loghorn-ci/install.sh reads the
   # archives' names.
   loghorn-ci:
     runs-on: ubuntu-latest
@@ -221,7 +229,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist\docs\guide | Out-Null
           Copy-Item docs\guide\*.md dist\docs\guide\
-          Compress-Archive -Path dist\loghorn.exe, dist\duckdb.dll, LICENSE, README.md, dist\docs `
+          Compress-Archive -Path dist\loghorn.exe, dist\duckdb.dll, LICENSE, THIRD_PARTY_NOTICES, README.md, dist\docs `
             -DestinationPath "loghorn_${env:VERSION}_windows_amd64.zip"
       - name: installer
         # Its version must be a number, which a nightly has none of.

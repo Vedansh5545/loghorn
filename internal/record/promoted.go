@@ -88,14 +88,18 @@ type pathWriter struct {
 	fields    map[string]any
 	literal   map[string]bool
 	protected map[string]bool
+	parents   map[string]bool // when not nil, gets the ancestors of every path (addParents)
+	prefixes  *prefixBudget
+	losers    map[string]int // the next number freeNested tries for a path
 }
 
-func newPathWriter(fields map[string]any) *pathWriter {
-	return &pathWriter{fields: fields, literal: map[string]bool{}}
+func newPathWriter(fields map[string]any, b *prefixBudget) *pathWriter {
+	return &pathWriter{fields: fields, literal: map[string]bool{}, prefixes: b}
 }
 
 // flatten writes v at path, recursing into maps; arrays stay whole and an empty
-// map is kept as a nil leaf. lit says the path so far went through a dotted key.
+// map is kept as a nil leaf, and one the budget can't afford whole. lit says the
+// path so far went through a dotted key.
 func (w *pathWriter) flatten(path string, v any, lit bool) {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -106,6 +110,10 @@ func (w *pathWriter) flatten(path string, v any, lit bool) {
 		w.put(path, nil, lit)
 		return
 	}
+	if !w.prefixes.afford(path, len(m)) {
+		w.put(path, v, lit)
+		return
+	}
 	for _, k := range sortedKeys(m) {
 		w.flatten(path+"."+k, m[k], lit || strings.Contains(k, "."))
 	}
@@ -114,7 +122,8 @@ func (w *pathWriter) flatten(path string, v any, lit bool) {
 func (w *pathWriter) put(path string, v any, lit bool) {
 	old, exists := w.fields[path]
 	if !exists {
-		w.fields[path], w.literal[path] = v, lit
+		w.add(path, v)
+		w.literal[path] = lit
 		return
 	}
 	if reflect.DeepEqual(old, v) {
@@ -122,21 +131,42 @@ func (w *pathWriter) put(path string, v any, lit bool) {
 		return
 	}
 	if lit && !w.literal[path] && !w.protected[path] {
-		w.fields[w.freeNested(path)] = old
+		w.add(w.freeNested(path), old)
 		w.fields[path], w.literal[path] = v, true
 		return
 	}
-	w.fields[w.freeNested(path)] = v
+	w.add(w.freeNested(path), v)
 }
 
-// freeNested returns NestedPrefix+path, or that with the prefix repeated until
-// the name is free, so no value is ever dropped.
+// add writes a path that is not a field yet.
+func (w *pathWriter) add(path string, v any) {
+	w.fields[path] = v
+	if w.parents != nil {
+		addParents(w.parents, path)
+	}
+}
+
+// freeNested returns a free name for a value that lost path, so no value is
+// ever dropped: NestedPrefix+path, or that with the prefix twice or three
+// times, then _nested.4.path and on. Not the prefix alone: a path of n
+// segments can be written in 2^(n-1) ways, and its losers' names would grow
+// with their number.
 func (w *pathWriter) freeNested(path string) string {
-	np := NestedPrefix + path
-	for {
+	np := path
+	for range 3 {
+		np = NestedPrefix + np
 		if _, taken := w.fields[np]; !taken {
 			return np
 		}
-		np = NestedPrefix + np
+	}
+	if w.losers == nil {
+		w.losers = map[string]int{}
+	}
+	for n := max(w.losers[path], 4); ; n++ {
+		np = NestedPrefix + strconv.Itoa(n) + "." + path
+		if _, taken := w.fields[np]; !taken {
+			w.losers[path] = n + 1
+			return np
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package duckstore
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,23 +57,35 @@ func archiveName(first, last int, tag string, gen int) string {
 	return n + ".g" + strconv.Itoa(gen) + ".parquet"
 }
 
+// importArchiveName is the name of an import file: rows of one day, of one
+// tag (app or test), written by an import's publish. A day may hold several,
+// which coexist until archiveDay replaces them.
+func importArchiveName(day int, tag string, gen int) string {
+	return archivePrefix + dayName(day) + "." + tag + ".i" + strconv.Itoa(gen) + ".parquet"
+}
+
 // parseArchiveName reads an archive's name; ok is false for anything else.
 // tag is app or test, or "" for a mixed file: untagged, legacy (gen 0) or
-// an earlier version's producer file (legacyProducer).
-func parseArchiveName(name string) (first, last int, tag string, legacyProducer bool, gen int, ok bool) {
+// an earlier version's producer file (legacyProducer). imported is set for
+// an import file (importArchiveName), which is tagged and of one day.
+func parseArchiveName(name string) (first, last int, tag string, legacyProducer bool, gen int, imported, ok bool) {
 	rest, ok1 := strings.CutPrefix(name, archivePrefix)
 	rest, ok2 := strings.CutSuffix(rest, ".parquet")
 	if !ok1 || !ok2 {
-		return 0, 0, "", false, 0, false
+		return 0, 0, "", false, 0, false, false
 	}
 	parts := strings.Split(rest, ".")
 	switch len(parts) {
 	case 1: // legacy
 	case 2, 3:
 		g, found := strings.CutPrefix(parts[len(parts)-1], "g")
+		if !found && len(parts) == 3 && (parts[1] == tagApp || parts[1] == tagTest) {
+			g, found = strings.CutPrefix(parts[2], "i")
+			imported = found
+		}
 		n, err := strconv.Atoi(g)
 		if !found || err != nil || n < 1 || g != strconv.Itoa(n) {
-			return 0, 0, "", false, 0, false
+			return 0, 0, "", false, 0, false, false
 		}
 		gen = n
 		if len(parts) == 3 {
@@ -82,29 +95,29 @@ func parseArchiveName(name string) (first, last int, tag string, legacyProducer 
 			case isProducerKey(p):
 				legacyProducer = true
 			default:
-				return 0, 0, "", false, 0, false
+				return 0, 0, "", false, 0, false, false
 			}
 		}
 	default:
-		return 0, 0, "", false, 0, false
+		return 0, 0, "", false, 0, false, false
 	}
 	days := strings.Split(parts[0], "_")
-	if len(days) > 2 || (len(days) == 2 && gen == 0) {
-		return 0, 0, "", false, 0, false
+	if len(days) > 2 || (len(days) == 2 && (gen == 0 || imported)) {
+		return 0, 0, "", false, 0, false, false
 	}
 	var ds []int
 	for _, s := range days {
 		d, err := time.Parse("2006-01-02", s)
 		if err != nil {
-			return 0, 0, "", false, 0, false
+			return 0, 0, "", false, 0, false, false
 		}
 		ds = append(ds, int(d.Unix()/86400))
 	}
 	first, last = ds[0], ds[len(ds)-1]
 	if last <= first && len(ds) == 2 {
-		return 0, 0, "", false, 0, false
+		return 0, 0, "", false, 0, false, false
 	}
-	return first, last, tag, legacyProducer, gen, true
+	return first, last, tag, legacyProducer, gen, imported, true
 }
 
 // isProducerKey reports whether s is an earlier version's producer key: 12
@@ -136,6 +149,9 @@ type commitMeta struct {
 	// folder synced: from then on the files may be replaced by later
 	// commits, so recovery finishes the commit without looking for them.
 	Published bool `json:"published,omitempty"`
+	// Import is the scratch file (import-<n>.duckdb) an import's publish
+	// moves to its files (publishImport).
+	Import string `json:"import,omitempty"`
 }
 
 // newFile is one file a commit publishes: its name and the SELECT of the
@@ -162,7 +178,7 @@ func (e *Engine) nextGen() int {
 	entries, _ := os.ReadDir(e.archiveDir())
 	for _, en := range entries {
 		name := strings.TrimSuffix(en.Name(), ".tmp")
-		if _, _, _, _, n, ok := parseArchiveName(name); ok {
+		if _, _, _, _, n, _, ok := parseArchiveName(name); ok {
 			g = max(g, n)
 		} else if s, ok := strings.CutPrefix(name, "commit-"); ok {
 			if n, err := strconv.Atoi(strings.TrimSuffix(s, ".json")); err == nil {
@@ -308,9 +324,9 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 	}
 	for _, f := range out {
 		// Every new file is tagged: an untagged one would hold both kinds
-		// of rows.
-		_, _, tag, _, g, ok := parseArchiveName(f.name)
-		ok = ok && tag != ""
+		// of rows. An import file is written by a publish only.
+		_, _, tag, _, g, imported, ok := parseArchiveName(f.name)
+		ok = ok && tag != "" && !imported
 		if !ok || g == 0 || (meta.Gen != 0 && g != meta.Gen) {
 			return nil, fmt.Errorf("archive commit: bad file name %q", f.name)
 		}
@@ -321,32 +337,45 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 	if err != nil {
 		return nil, err
 	}
-	removeTmps := func() {
-		for _, f := range out {
-			os.Remove(filepath.Join(dir, f.name+".tmp"))
-		}
+	added, err := e.writeFiles(e.wc, dir, out, commitJSON)
+	if err != nil {
+		return nil, err
 	}
+	for i, f := range out {
+		added[i].first, added[i].last, added[i].tag, _, added[i].gen, _, _ = parseArchiveName(f.name)
+	}
+	if err := writeJournal(dir, meta.Gen, commitJSON); err != nil {
+		removeTmps(dir, out)
+		return nil, err
+	}
+	return added, nil
+}
+
+// writeFiles writes each file of out to dir as <name>.tmp on c, carrying
+// commitJSON, checks that together they hold their sources' rows, one per
+// _id, and syncs them. It returns their entries with path (the published
+// name) and bytes; it does not parse the names. On failure it removes the
+// temporaries.
+func (e *Engine) writeFiles(c *sql.Conn, dir string, out []newFile, commitJSON []byte) ([]archiveFile, error) {
 	var srcs, tmps []string
 	var added []archiveFile
 	for _, f := range out {
 		tmp := filepath.Join(dir, f.name+".tmp")
-		kv := []string{kvCommitKey, string(commitJSON)}
 		os.Remove(tmp)
-		if err := e.exportParquet(f.src, tmp, kvMetadata(SchemaVersion, kv...)); err != nil {
-			removeTmps()
+		if err := e.exportParquet(c, f.src, tmp, kvMetadata(SchemaVersion, kvCommitKey, string(commitJSON))); err != nil {
+			removeTmps(dir, out)
 			return nil, err
 		}
 		srcs = append(srcs, "("+f.src+")")
 		tmps = append(tmps, tmp)
-		first, last, tag, _, gen, _ := parseArchiveName(f.name)
-		added = append(added, archiveFile{first: first, last: last, tag: tag, gen: gen, path: filepath.Join(dir, f.name)})
+		added = append(added, archiveFile{path: filepath.Join(dir, f.name)})
 	}
 	// The files together hold the sources' rows, each _id once.
 	got := archiveSelect(tmps)
-	err = e.compareRows(strings.Join(srcs, " UNION ALL "), got, true, true)
+	err := e.compareRows(c, strings.Join(srcs, " UNION ALL "), got, true, true)
 	if err == nil {
 		var n, distinct int64
-		if err = e.wc.QueryRowContext(bg, "SELECT count(*), count(DISTINCT _id) FROM ("+got+")").Scan(&n, &distinct); err == nil && n != distinct {
+		if err = c.QueryRowContext(bg, "SELECT count(*), count(DISTINCT _id) FROM ("+got+")").Scan(&n, &distinct); err == nil && n != distinct {
 			err = fmt.Errorf("archive commit: %d rows for %d ids", n, distinct)
 		}
 	}
@@ -359,14 +388,18 @@ func (e *Engine) writeCommit(out []newFile, meta *commitMeta) ([]archiveFile, er
 			}
 		}
 	}
-	if err == nil {
-		err = writeJournal(dir, meta.Gen, commitJSON)
-	}
 	if err != nil {
-		removeTmps()
+		removeTmps(dir, out)
 		return nil, err
 	}
 	return added, nil
+}
+
+// removeTmps removes the temporaries writeFiles made for out in dir.
+func removeTmps(dir string, out []newFile) {
+	for _, f := range out {
+		os.Remove(filepath.Join(dir, f.name+".tmp"))
+	}
 }
 
 // writeJournal writes a commit's journal whole (through a temporary file)
@@ -417,11 +450,16 @@ func (e *Engine) unpublish(out []newFile, gen int) {
 // (its published files are deleted; what it replaces is still whole,
 // since a replaced file is deleted only after every file of the commit is
 // published). A file without a journal is complete, legacy ones included.
-func recoverCommits(dir string, files []archiveFile) ([]archiveFile, error) {
+//
+// An import publish's journal (Import set) is left alone and returned: its
+// side tables go to the database file and its rows sit in a scratch part,
+// so only the engine can finish or undo it (recoverImports).
+func recoverCommits(dir string, files []archiveFile) ([]archiveFile, []commitMeta, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	var imports []commitMeta
 	present := map[string]bool{}
 	for _, f := range files {
 		present[filepath.Base(f.path)] = true
@@ -453,6 +491,10 @@ func recoverCommits(dir string, files []archiveFile) ([]archiveFile, error) {
 			errs = append(errs, fmt.Errorf("%s: %w", p, err))
 			continue
 		}
+		if m.Import != "" {
+			imports = append(imports, m)
+			continue
+		}
 		del := m.Replaces // complete: finish it
 		for _, f := range m.Files {
 			if m.Published {
@@ -480,7 +522,7 @@ func recoverCommits(dir string, files []archiveFile) ([]archiveFile, error) {
 		syncFile(dir)
 	}
 	if len(errs) > 0 {
-		return nil, fmt.Errorf("archive recovery: %w", errors.Join(errs...))
+		return nil, nil, fmt.Errorf("archive recovery: %w", errors.Join(errs...))
 	}
-	return slices.DeleteFunc(files, func(f archiveFile) bool { return slices.Contains(drop, filepath.Base(f.path)) }), nil
+	return slices.DeleteFunc(files, func(f archiveFile) bool { return slices.Contains(drop, filepath.Base(f.path)) }), imports, nil
 }

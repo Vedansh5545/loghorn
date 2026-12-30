@@ -132,8 +132,8 @@ Shipped after v0 in response to real use:
 - **Notification sound** (`--notify-sound`, on by default): macOS shows `osascript` notifications
   under Script Editor's alert style, which is "Banners" out of the box — they auto-dismiss after
   a few seconds, so a silent one is easy to miss entirely. The sound is the only part loghorn
-  controls; making them persist means setting Script Editor (or terminal-notifier, which beeep
-  prefers when it is on `PATH`) to "Alerts" in System Settings › Notifications.
+  controls; making them persist means setting Script Editor to "Alerts" in System
+  Settings › Notifications.
 - **Always-on log file**: every record is appended, as its original line(s), to
   `.loghorn/loghorn.log` in the directory loghorn was started from, not next to the
   executable. One binary serving every project would otherwise mean every loghorn on the
@@ -251,10 +251,13 @@ overlaps an earlier section or a spec, it says so.
 
 ### Non-OTel logs (raw and structured)
 
-1. **Text-format parsers** — glog/klog, logfmt, Go `slog`/zap text, Python `logging`,
-   nginx/Apache access logs; detected per stream, giving time, severity, file:line and
-   message fields. The first rung of the raw → structured → OTel ladder has no fields
-   today, and lnav ships dozens of formats. Extends "Additional format adapters" below.
+1. **Text-format parsers** — giving time, severity, message and other fields to the
+   first rung of the raw → structured → OTel ladder (lnav ships dozens of formats).
+   **Done**, detected per line: glog/klog, logfmt (Go `slog`'s TextHandler) and the
+   Java defaults (Spring Boot, unconfigured Logback, Log4j 2). Left: Python `logging`,
+   zap's console text, nginx/Apache access logs, database logs, a generic
+   "timestamp + level" fallback, and the lines inside JSON records (a GitHub
+   import's job logs). Extends "Additional format adapters" below.
 2. ~~**Multi-line grouping**~~ — **done**. Java, Python and Go panic stack traces kept as one record,
    so failure detection and `-filter` don't show a traceback as dozens of lines. The v1
    item above.

@@ -6,6 +6,8 @@ name: test
 # paths-ignore: only `paths` can take README.md back in after excluding *.md.
 on:
   push:
+    # Not tags, which skip the path filters: release.yml tests those.
+    branches: ["**"]
     paths:
       - "**"
       - "!packaging/**"
@@ -13,6 +15,9 @@ on:
       - "!images/**"
       - "!**/*.md"
       - "!LICENSE"
+      - "!THIRD_PARTY_NOTICES"
+      - "!licenses/**"
+      - "!.github/workflows/notices.yml"
       - "!.github/workflows/build.yml"
       - "!.github/workflows/nightly.yml"
       - "!.github/workflows/release.yml"
@@ -27,6 +32,9 @@ on:
       - "!images/**"
       - "!**/*.md"
       - "!LICENSE"
+      - "!THIRD_PARTY_NOTICES"
+      - "!licenses/**"
+      - "!.github/workflows/notices.yml"
       - "!.github/workflows/build.yml"
       - "!.github/workflows/nightly.yml"
       - "!.github/workflows/release.yml"
@@ -63,6 +71,10 @@ jobs:
       - name: DuckDB (Windows)
         if: runner.os == 'Windows'
         uses: ./.github/actions/duckdb-windows
+      - name: DuckDB without the TPC extensions
+        # As the releases link it (D-071).
+        if: runner.os != 'Windows'
+        run: bash scripts/duckdb-without-tpc.sh "$RUNNER_TEMP/duckdb" >> "$GITHUB_ENV"
       - name: gofmt
         # A Windows checkout has CRLF line ends, which gofmt reports.
         if: runner.os != 'Windows'
@@ -77,5 +89,6 @@ jobs:
         run: go vet ./...
       - name: test
         # The race detector runs on Linux only; macOS and Windows check the
-        # platform.
-        run: go test ${{ runner.os == 'Linux' && '-race' || '' }} ./...
+        # platform. A slow runner can pass go test's limit of 10 minutes for a
+        # package.
+        run: go test -timeout 30m ${{ runner.os == 'Linux' && '-race' || '' }} ./...

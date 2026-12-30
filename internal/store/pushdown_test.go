@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -66,6 +67,9 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 		q      query.Query
 	}{
 		{"samples", record.SourceLog, query.Query{Range: rng, Limit: 20}},
+		// The cursor is the hot day's log at its mid time.
+		{"samples cursor", record.SourceLog, query.Query{Range: rng, Limit: 20,
+			Cursor: &query.Cursor{Seq: duckstoretest.PushdownToday<<32 + 3}}},
 		{"samples to only", record.SourceLog, query.Query{Range: query.Range{From: "all", To: to.Format(time.RFC3339)}, Limit: 20}},
 		// A focus is column conditions with no time window of its own: over
 		// all time it has no bound to push, as samples over all time has none.
@@ -143,7 +147,13 @@ func TestPageQueriesPushTimeDown(t *testing.T) {
 				if strings.HasSuffix(strings.TrimSpace(r.q), "SELECT (SELECT count(*) FROM r), (SELECT count(*) FROM m)") {
 					continue
 				}
-				plantest.TimeFilters(t, e.DB(), r.q, r.args, "_time", duckstoretest.PushdownScans)
+				want := duckstoretest.PushdownScans
+				// The cursor's record is looked up by _id, so statistics drop
+				// the archives that can't hold it; a scan left still filters.
+				if strings.Contains(r.q, "SELECT _time FROM m WHERE _id = ?") {
+					want = plantest.Scans{}
+				}
+				plantest.TimeFilters(t, e.DB(), r.q, r.args, "_time", want)
 				checked++
 			}
 			if checked == 0 {
@@ -173,4 +183,60 @@ func TestDedupQueryPrunesArchives(t *testing.T) {
 	}
 	// s.SQL left the test-mode model's views in place.
 	plantest.TimeFilters(t, e.DB(), q, nil, "_ts", duckstoretest.PushdownScans)
+}
+
+// TestStoredSpansIgnoreArtifacts: a span that holds an artifact's ID on its
+// resource never counts as a job's, whatever span ID it claims, nor does one
+// from a job's log (it holds a loghorn.run.id), and those keys
+// are read only from the rows whose span ID matched.
+func TestStoredSpansIgnoreArtifacts(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	base := focusBase()
+	var recs []record.Record
+	for i, artifact := range []any{nil, "21", "absent"} {
+		r := modeSpan(t, "shop", fmt.Sprintf("a%d", i), fmt.Sprint(i+1), "", base, true)
+		r.Fields["span_id"] = fmt.Sprintf("a00000000000000%d", i+1)
+		if artifact != "absent" {
+			r.Fields["otel.resource.gh.artifact_id"] = artifact
+		}
+		recs = append(recs, r)
+	}
+	// A job's log line in a span's shape can claim any span ID. serve gives
+	// each line its run's ID, unless it has one: of any type, an object's
+	// members being fields of their own.
+	for i, run := range []struct {
+		key string
+		v   any
+	}{{"loghorn.run.id", "r"}, {"loghorn.run.id", nil}, {"loghorn.run.id.x", "r"}} {
+		r := modeSpan(t, "shop", fmt.Sprintf("b%d", i), fmt.Sprint(i+4), "", base, true)
+		r.Fields["span_id"], r.Fields[run.key] = fmt.Sprintf("a00000000000000%d", i+4), run.v
+		recs = append(recs, r)
+	}
+	addAll(s, recs)
+	q := StoredSpansSQL([]string{"a000000000000001", "a000000000000002", "a000000000000003", "a000000000000004", "a000000000000005", "a000000000000006"}, base.Add(-time.Hour), base.Add(time.Hour))
+	res, err := s.SQL(context.Background(), q, 100000, nil, SQLOptions{Tests: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(res.Columns, res.Rows); got != "[span_id] [[a000000000000003]]" {
+		t.Errorf("got %s, want the job's span alone", got)
+	}
+	rows, err := s.e.DB().Query("EXPLAIN " + q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	plan := ""
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		plan += v
+	}
+	json, id := strings.LastIndex(plan, "json_exists"), strings.Index(plan, "a000000000000001")
+	if json < 0 || id < 0 || json > id {
+		t.Errorf("the key is not read above the span_id filter:\n%s", plan)
+	}
 }

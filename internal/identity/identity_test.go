@@ -162,6 +162,18 @@ func TestCollectGitHub(t *testing.T) {
 		{"the user's values win", gh("GITHUB_REF_NAME=main", "GITHUB_REF_TYPE=branch",
 			"OTEL_RESOURCE_ATTRIBUTES=vcs.ref.head.name=mine,cicd.pipeline.name=a%2Cb,cicd.pipeline.run.id="), g, true,
 			[]otlp.ResourceAttr{host, repo, branch("mine"), commit, {Key: "cicd.pipeline.name", Value: "a,b"}, run[2]}},
+		{"a matrix job", gh("GITHUB_REF_NAME=main", "GITHUB_REF_TYPE=branch",
+			"LOGHORN_CI_MATRIX={\n  \"shard\": 2,\n  \"os\": \"ubuntu, new\",\n  \"cfg\": {\n    \"a\": [1, true]\n  },\n  \"a,b=c\": 3.5,\n  \"none\": null,\n  \"empty\": \"\"\n}"), g, true,
+			append(with(host, repo, branch("main"), commit),
+				otlp.ResourceAttr{Key: "github.matrix.a-b-c", Value: "3.5"},
+				otlp.ResourceAttr{Key: "github.matrix.cfg", Value: `{"a":[1,true]}`},
+				otlp.ResourceAttr{Key: "github.matrix.os", Value: "ubuntu, new"},
+				otlp.ResourceAttr{Key: "github.matrix.shard", Value: "2"})},
+		{"the user's matrix value wins", gh("GITHUB_REF_TYPE=tag", `LOGHORN_CI_MATRIX={"shard":2}`,
+			"OTEL_RESOURCE_ATTRIBUTES=github.matrix.shard=two"), g, true,
+			append(with(host, repo, commit), otlp.ResourceAttr{Key: "github.matrix.shard", Value: "two"})},
+		{"no matrix", gh("GITHUB_REF_TYPE=tag", "LOGHORN_CI_MATRIX=null"), g, true, with(host, repo, commit)},
+		{"a matrix that isn't JSON", gh("GITHUB_REF_TYPE=tag", "LOGHORN_CI_MATRIX={"), g, true, with(host, repo, commit)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Collect(tc.env, "runner", tc.g, tc.inGit)

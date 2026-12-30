@@ -185,13 +185,15 @@ func ParseResourceAttrs(v string) map[string]string {
 	return attrs
 }
 
-// encodeResourceValue percent-encodes v for OTEL_RESOURCE_ATTRIBUTES: '%', ','
-// and '=' and every byte outside 0x21-0x7E, the W3C baggage form SDKs decode.
+// encodeResourceValue percent-encodes v for OTEL_RESOURCE_ATTRIBUTES: '%', '='
+// and every byte that a W3C baggage value can't hold (a control, a space, '"',
+// ',', ';', '\\', anything above 0x7E). SDKs decode it, and some drop the whole
+// variable over a raw one.
 func encodeResourceValue(v string) string {
 	var b strings.Builder
 	for i := 0; i < len(v); i++ {
 		c := v[i]
-		if c < 0x21 || c > 0x7E || c == '%' || c == ',' || c == '=' {
+		if c < 0x21 || c > 0x7E || strings.IndexByte(`%,=";\`, c) >= 0 {
 			fmt.Fprintf(&b, "%%%02X", c)
 			continue
 		}

@@ -54,11 +54,11 @@ func TestGHRunOnlyFlagsNeedGHRun(t *testing.T) {
 
 // stubJobs is run 900 of o/r: "build" passed, "test" failed in "go test".
 const stubJobs = `{"total_count":2,"jobs":[
-{"id":11,"name":"build","workflow_name":"ci","run_id":900,"run_attempt":1,"head_branch":"main","status":"completed","conclusion":"success",
+{"id":11,"name":"build","workflow_name":"ci","run_id":900,"run_attempt":1,"head_branch":"main","head_sha":"aaaa","status":"completed","conclusion":"success",
  "html_url":"https://github.com/o/r/actions/runs/900/job/11","started_at":"2026-11-16T20:00:00Z","completed_at":"2026-11-16T20:01:00Z",
  "steps":[{"number":1,"name":"Set up job","status":"completed","conclusion":"success","started_at":"2026-11-16T20:00:00Z","completed_at":"2026-11-16T20:00:05Z"},
           {"number":2,"name":"go build","status":"completed","conclusion":"success","started_at":"2026-11-16T20:00:05Z","completed_at":"2026-11-16T20:01:00Z"}]},
-{"id":12,"name":"test","workflow_name":"ci","run_id":900,"run_attempt":1,"head_branch":"main","status":"completed","conclusion":"failure",
+{"id":12,"name":"test","workflow_name":"ci","run_id":900,"run_attempt":1,"head_branch":"main","head_sha":"aaaa","status":"completed","conclusion":"failure",
  "html_url":"https://github.com/o/r/actions/runs/900/job/12","started_at":"2026-11-16T20:00:10Z","completed_at":"2026-11-16T20:03:00Z",
  "steps":[{"number":1,"name":"Set up job","status":"completed","conclusion":"success","started_at":"2026-11-16T20:00:10Z","completed_at":"2026-11-16T20:00:15Z"},
           {"number":2,"name":"go test","status":"completed","conclusion":"failure","started_at":"2026-11-16T20:00:15Z","completed_at":"2026-11-16T20:02:59Z"},
@@ -97,8 +97,13 @@ const stubJobs901 = `{"total_count":2,"jobs":[
 // files replaces the default files (jobs.json, job12.json, log11.txt,
 // log12.txt) or adds others (log13.txt, say); an empty body removes one, so a
 // request for it fails as a missing log does. A file ratelimit<id> makes the
-// request for that job's log fail as GitHub's rate limit does. Each
-// request's path is appended to <dir>/calls. It returns the environment to
+// request for that job's log fail as GitHub's rate limit does; a file
+// hold<id> makes it touch held<id> and wait (up to 10s) for a file release.
+// A run's artifact list is artifacts<run>.json, else empty (ratelimitlist<run>
+// makes it fail as the rate limit does), and an artifact's zip artifact<id>.zip,
+// or the bytes a Range header names (all of it with a file norange).
+// Each request's path is appended to <dir>/calls, and a range on a line of its
+// own. It returns the environment to
 // run loghorn with, and the stub's directory.
 func withStubGH(t *testing.T, files map[string]string) ([]string, string) {
 	t.Helper()
@@ -121,7 +126,8 @@ func withStubGH(t *testing.T, files map[string]string) ([]string, string) {
 		}
 	}
 	script := `#!/bin/sh
-for a; do last=$a; done
+range=
+for a; do last=$a; case "$a" in "Range: bytes="*) range=${a#Range: bytes=} ;; esac; done
 d=$(dirname "$0")
 echo "$last" >> "$d/calls"
 case "$last" in
@@ -132,7 +138,20 @@ case "$last" in
   *"/actions/jobs/"*"/logs")
     id=${last%/logs}; id=${id##*/}
     if [ -f "$d/ratelimit$id" ]; then echo "API rate limit exceeded for user ID 1. (HTTP 403)" >&2; exit 1; fi
+    if [ -f "$d/hold$id" ]; then touch "$d/held$id"; i=0; while [ ! -f "$d/release" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; fi
     if [ -f "$d/log$id.txt" ]; then cat "$d/log$id.txt"; else echo "HTTP 404: no log $id" >&2; exit 1; fi ;;
+  *"/actions/runs/"*"/artifacts?"*)
+    id=${last%/artifacts*}; id=${id##*/}
+    if [ -f "$d/ratelimitlist$id" ]; then echo "API rate limit exceeded for user ID 1. (HTTP 403)" >&2; exit 1; fi
+    if [ -f "$d/artifacts$id.json" ]; then cat "$d/artifacts$id.json"; else echo '{"total_count":0,"artifacts":[]}'; fi ;;
+  *"/actions/artifacts/"*"/zip")
+    id=${last%/zip}; id=${id##*/}; f="$d/artifact$id.zip"
+    if [ -n "$range" ]; then echo "range $range" >> "$d/calls"; fi
+    if [ -f "$d/ratelimit$id" ]; then echo "API rate limit exceeded for user ID 1. (HTTP 403)" >&2; exit 1; fi
+    if [ ! -f "$f" ]; then echo "HTTP 404: no artifact $id" >&2; exit 1; fi
+    if [ -z "$range" ] || [ -f "$d/norange" ]; then cat "$f"; else
+      from=${range%-*}; to=${range#*-}
+      tail -c +$((from+1)) "$f" | head -c $((to-from+1)); fi ;;
   *"/actions/jobs/12") cat "$d/job12.json" ;;
   *) echo "HTTP 404: unexpected $last" >&2; exit 1 ;;
 esac
@@ -312,14 +331,14 @@ func TestGHMaxMB(t *testing.T) {
 	}
 }
 
-// -gh-max-mb needs -gh-all-jobs, -gh-trace or -gh-since, and refuses a value
+// -gh-max-mb needs -gh-run or -gh-since, and refuses a value
 // whose bytes overflow an int (issue #29).
 func TestGHMaxMBUsage(t *testing.T) {
 	for _, c := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"-gh-run", "900", "-gh-max-mb", "5"}, "-gh-max-mb needs -gh-all-jobs, -gh-trace or -gh-since"},
+		{[]string{"-gh-job", "12", "-gh-max-mb", "5"}, "-gh-max-mb needs -gh-run or -gh-since"},
 		{[]string{"-temp", "-gh-run", "900", "-gh-trace", "-gh-max-mb", "-1", "--", "true"}, "-gh-max-mb wants 0 (no limit) to"},
 		{[]string{"-temp", "-gh-run", "900", "-gh-trace", "-gh-max-mb", "9000000000000", "--", "true"}, "-gh-max-mb wants 0 (no limit) to"},
 	} {

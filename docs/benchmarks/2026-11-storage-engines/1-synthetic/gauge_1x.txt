@@ -1,0 +1,116 @@
+=== RUN   TestAgree
+    spike_test.go:101: Q1 native: matched 9495, rows 100
+    spike_test.go:130: Q2 native: groups 900, first [{gateway false} {/api/v1/res000 false} {15020 false} {0.06787424194407457 false}]
+    spike_test.go:130: Q2p native: groups 900, first [{gateway false} {/api/v1/res000 false} {15020 false} {0.06787424194407457 false} {0.184324 false}]
+    spike_test.go:194: Q3 native: 3 series, 60 buckets, 180 non-empty cells
+--- PASS: TestAgree (316.38s)
+=== RUN   TestInvestigation
+    spike_test.go:235: Q5 gms: 20 rows first=[/api/v1/res045 0 0.6 0.6 27]
+    spike_test.go:235: Q5 gmsmem: 20 rows first=[/api/v1/res045 0 0.6 0.6 27]
+    spike_test.go:235: Q5 sqlite: 20 rows first=[/api/v1/res045 0 0.6 0.6 27]
+    spike_test.go:235: Q5 sqliteidx: 20 rows first=[/api/v1/res045 0 0.6 0.6 27]
+--- PASS: TestInvestigation (5.51s)
+PASS
+ok  	github.com/jimbeveridge/loghorn/internal/sqlspike	322.613s
+BenchmarkNative/N=50000/Q1-18            2678375       ns/op
+BenchmarkNative/N=50000/Q2-18            8493125       ns/op
+BenchmarkNative/N=50000/Q2p-18           7810292       ns/op
+BenchmarkNative/N=50000/Q3-18            8161583       ns/op
+BenchmarkNative/N=500000/Q1-18           28099875      ns/op
+BenchmarkNative/N=500000/Q2-18           99133750      ns/op
+BenchmarkNative/N=500000/Q2p-18          106844875     ns/op
+BenchmarkNative/N=500000/Q3-18           99577917      ns/op
+BenchmarkSQL/N=50000/Q1/gms-18           14270417      ns/op
+BenchmarkSQL/N=50000/Q1/gmsmem-18        3531958       ns/op
+BenchmarkSQL/N=50000/Q1/sqlite-18        2456958       ns/op
+BenchmarkSQL/N=50000/Q1/sqliteidx-18     937417        ns/op
+BenchmarkSQL/N=50000/Q2/gms-18           13724667      ns/op
+BenchmarkSQL/N=50000/Q2/gmsmem-18        10417667      ns/op
+BenchmarkSQL/N=50000/Q2/sqlite-18        17342250      ns/op
+BenchmarkSQL/N=50000/Q2/sqliteidx-18     9624167       ns/op
+BenchmarkSQL/N=50000/Q2p/sqlite-18       19507166      ns/op
+BenchmarkSQL/N=50000/Q2p/sqliteidx-18    11580000      ns/op
+BenchmarkSQL/N=50000/Q2pw/gms-18         174004875     ns/op
+BenchmarkSQL/N=50000/Q2pw/gmsmem-18      168242541     ns/op
+BenchmarkSQL/N=50000/Q2pw/sqlite-18      70932750      ns/op
+BenchmarkSQL/N=50000/Q2pw/sqliteidx-18   65135416      ns/op
+BenchmarkSQL/N=50000/Q3/gms-18           1062452000    ns/op
+BenchmarkSQL/N=50000/Q3/gmsmem-18        963252667     ns/op
+BenchmarkSQL/N=50000/Q3/sqlite-18        8820333       ns/op
+BenchmarkSQL/N=50000/Q3/sqliteidx-18     19809333      ns/op
+BenchmarkSQL/N=50000/Q4/gms-18           16036875      ns/op
+BenchmarkSQL/N=50000/Q4/gmsmem-18        7882208       ns/op
+BenchmarkSQL/N=50000/Q4/sqlite-18        17865000      ns/op
+BenchmarkSQL/N=50000/Q4/sqliteidx-18     1866417       ns/op
+BenchmarkSQL/N=50000/Q5/gms-18           65862875      ns/op
+BenchmarkSQL/N=50000/Q5/gmsmem-18        55774958      ns/op
+BenchmarkSQL/N=50000/Q5/sqlite-18        4578541       ns/op
+BenchmarkSQL/N=50000/Q5/sqliteidx-18     3483333       ns/op
+BenchmarkSQL/N=50000/Q6/gms-18           18013708      ns/op
+BenchmarkSQL/N=50000/Q6/gmsmem-18        15492625      ns/op
+BenchmarkSQL/N=50000/Q6/sqlite-18        33439416      ns/op
+BenchmarkSQL/N=50000/Q6/sqliteidx-18     33590709      ns/op
+BenchmarkSQL/N=50000/Q7/gms-18           983325542     ns/op
+BenchmarkSQL/N=50000/Q7/gmsmem-18        967489416     ns/op
+BenchmarkSQL/N=50000/Q7/sqlite-18        5026500       ns/op
+BenchmarkSQL/N=50000/Q7/sqliteidx-18     5077917       ns/op
+BenchmarkSQL/N=50000/Q8/gms-18           8911416       ns/op
+BenchmarkSQL/N=50000/Q8/gmsmem-18        7157375       ns/op
+BenchmarkSQL/N=50000/Q8/sqlite-18        7060458       ns/op
+BenchmarkSQL/N=50000/Q8/sqliteidx-18     11066708      ns/op
+BenchmarkSQL/N=50000/Q9/gms-18           23980699042   ns/op
+BenchmarkSQL/N=50000/Q9/gmsmem-18        24307270833   ns/op
+BenchmarkSQL/N=50000/Q9/sqlite-18        3209625       ns/op
+BenchmarkSQL/N=50000/Q9/sqliteidx-18     2351792       ns/op
+BenchmarkSQL/N=500000/Q1/gms-18          131163959     ns/op
+BenchmarkSQL/N=500000/Q1/gmsmem-18       39935000      ns/op
+BenchmarkSQL/N=500000/Q1/sqlite-18       22079375      ns/op
+BenchmarkSQL/N=500000/Q1/sqliteidx-18    7772750       ns/op
+BenchmarkSQL/N=500000/Q2/gms-18          121224292     ns/op
+BenchmarkSQL/N=500000/Q2/gmsmem-18       84824666      ns/op
+BenchmarkSQL/N=500000/Q2/sqlite-18       191148125     ns/op
+BenchmarkSQL/N=500000/Q2/sqliteidx-18    117595209     ns/op
+BenchmarkSQL/N=500000/Q2p/sqlite-18      205502750     ns/op
+BenchmarkSQL/N=500000/Q2p/sqliteidx-18   160950459     ns/op
+BenchmarkSQL/N=500000/Q2pw/gms-18        2296180167    ns/op
+BenchmarkSQL/N=500000/Q2pw/gmsmem-18     2544244958    ns/op
+BenchmarkSQL/N=500000/Q2pw/sqlite-18     815321208     ns/op
+BenchmarkSQL/N=500000/Q2pw/sqliteidx-18  717218584     ns/op
+BenchmarkSQL/N=500000/Q3/gms-18          10149203792   ns/op
+BenchmarkSQL/N=500000/Q3/gmsmem-18       9840260125    ns/op
+BenchmarkSQL/N=500000/Q3/sqlite-18       116060958     ns/op
+BenchmarkSQL/N=500000/Q3/sqliteidx-18    216940125     ns/op
+BenchmarkSQL/N=500000/Q4/gms-18          128466625     ns/op
+BenchmarkSQL/N=500000/Q4/gmsmem-18       62525375      ns/op
+BenchmarkSQL/N=500000/Q4/sqlite-18       463319042     ns/op
+BenchmarkSQL/N=500000/Q4/sqliteidx-18    14809250      ns/op
+BenchmarkSQL/N=500000/Q5/gms-18          652179625     ns/op
+BenchmarkSQL/N=500000/Q5/gmsmem-18       499831000     ns/op
+BenchmarkSQL/N=500000/Q5/sqlite-18       43513625      ns/op
+BenchmarkSQL/N=500000/Q5/sqliteidx-18    42455667      ns/op
+BenchmarkSQL/N=500000/Q6/gms-18          193326834     ns/op
+BenchmarkSQL/N=500000/Q6/gmsmem-18       143281750     ns/op
+BenchmarkSQL/N=500000/Q6/sqlite-18       399471000     ns/op
+BenchmarkSQL/N=500000/Q6/sqliteidx-18    389255250     ns/op
+BenchmarkSQL/N=500000/Q7/gms-18          9587501583    ns/op
+BenchmarkSQL/N=500000/Q7/gmsmem-18       9681582459    ns/op
+BenchmarkSQL/N=500000/Q7/sqlite-18       64697167      ns/op
+BenchmarkSQL/N=500000/Q7/sqliteidx-18    64775041      ns/op
+BenchmarkSQL/N=500000/Q8/gms-18          86737666      ns/op
+BenchmarkSQL/N=500000/Q8/gmsmem-18       67980041      ns/op
+BenchmarkSQL/N=500000/Q8/sqlite-18       72066375      ns/op
+BenchmarkSQL/N=500000/Q8/sqliteidx-18    168435375     ns/op
+BenchmarkSQL/N=500000/Q9/gms-18          248542605375  ns/op
+BenchmarkSQL/N=500000/Q9/gmsmem-18       260374622458  ns/op
+BenchmarkSQL/N=500000/Q9/sqlite-18       46174042      ns/op
+BenchmarkSQL/N=500000/Q9/sqliteidx-18    25224250      ns/op
+BenchmarkLoad/N=50000/sqlite-18          91400791      ns/op
+BenchmarkLoad/N=50000/sqliteidx-18       182984584     ns/op
+BenchmarkLoad/N=50000/gmsmem-18          3613472708    ns/op
+BenchmarkLoad/N=500000/sqlite-18         919131208     ns/op
+BenchmarkLoad/N=500000/sqliteidx-18      2029759375    ns/op
+BenchmarkLoad/N=500000/gmsmem-18         289044645959  ns/op
+PASS
+ok                                       1184.529s
+
+[exited with code 0]

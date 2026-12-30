@@ -203,6 +203,26 @@ func TestCaptureFailedWrite(t *testing.T) {
 	assertLine(t, got[1], &collogspb.ExportLogsServiceRequest{}, logReq("after"))
 }
 
+// A span in a failed write never arrived, as far as its child knows.
+func TestCaptureFailedWriteParent(t *testing.T) {
+	f := newFiles(t.TempDir(), "run")
+	s := failing(f)
+	s.fail = true
+	if err := f.capture(otlp.Traces, spansReq(spanOf(1, 1, 0, 0))); err == nil {
+		t.Fatal("capture with a failing write returned nil")
+	}
+	s.fail = false
+	if err := f.capture(otlp.Traces, spansReq(spanOf(1, 2, 1, 0))); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := f.counts(), (counts{Spans: 1, FailedWrites: 1, MissingParent: 1}); got != want {
+		t.Errorf("counts = %+v, want %+v", got, want)
+	}
+	if err := f.close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A file that can't be cut back takes no more lines, so none is joined to the
 // torn one. Other signals go on.
 func TestCaptureBrokenFile(t *testing.T) {

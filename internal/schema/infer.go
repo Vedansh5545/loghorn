@@ -42,7 +42,7 @@ func classify(v any) kind {
 		return kFloat
 	case bool:
 		return kBool
-	case []any:
+	case []any, map[string]any: // an object is one record.Normalize kept whole
 		return kJSON
 	case string:
 		switch {
@@ -213,8 +213,10 @@ func rankFields(source string, fields []Field) []rankedField {
 	for _, f := range fields {
 		byPath[f.Path] = f
 	}
+	// A log's line as emitted is never picked, also when logs carry the
+	// field themselves.
 	shown := func(f Field) bool {
-		return !f.Hidden && !strings.HasPrefix(f.Path, "labels.") && f.Type != TJSON
+		return !f.Hidden && !strings.HasPrefix(f.Path, "labels.") && f.Type != TJSON && !IsOriginal(source, f.Path)
 	}
 	var out []rankedField
 	used := map[string]bool{}

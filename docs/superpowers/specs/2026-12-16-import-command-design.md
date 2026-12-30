@@ -509,7 +509,7 @@ command's result, and a stored import's result is in serve):
 
 ```
 loghorn: stored 18,204 records from capture.json as app capture (import 20261216-…); web view at http://127.0.0.1:4380/
-loghorn: stored 18,204 records from capture.json as test data in app capture (import 20261216-…); web view at http://127.0.0.1:4380/?mode=tests
+loghorn: stored 18,204 records from capture.json as test data in app capture (import 20261216-…); query them with 'loghorn query -tests'; web view at http://127.0.0.1:4380/?mode=tests
 loghorn: run 43954926722: stored 3 jobs (41.2 MB, 220,117 records, 61 spans); 2 already stored; 1 still running, not imported
 loghorn: stored 14 jobs of 9 runs since 2026-12-13T10:00:00Z (412 MB); 31 already stored
 ```

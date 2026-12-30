@@ -90,7 +90,7 @@ func TestQuerySQLErrors(t *testing.T) {
 		t.Fatalf("not running: exit %d; stderr %q", r.code, r.stderr)
 	}
 	for _, o := range []opts{
-		{sql: countDB, url: "/?q=x"},
+		{sql: countDB, url: "/app/shop"},
 		{sql: countDB, toSQL: true},
 		{sql: countDB, format: "yaml"},
 		{sql: countDB, limit: 0, limitSet: true},
@@ -126,8 +126,9 @@ func TestQueryUsageTeachesSQL(t *testing.T) {
 			"SELECT app_key, count(*) AS n FROM logs", "loghorn.attr(attributes,",
 			"instead of SELECT *", "unnest(json_keys(attributes))", "-max-cell", "-max-bytes",
 		},
+		"views":     {"-view trace", "-view aggregate", "-trace", "@-", "trace_id", "wait", "6 hex digits", "1000", "both modes", "-focus"},
 		"focus":     {"env_key", "loghorn.instances", "-focus env=", "env=*", `"vcs.ref.head.name" = 'main'`, `"service.instance.id"`, `"loghorn.run.id"`, "run=, at=, host=, service= or\ncommit="},
-		"tests":     {"-tests", "test", "loghorn.fields", "mode=tests", "test.case.name", "env=gcp/staging", "dev/test"},
+		"tests":     {"-tests", "test", "loghorn.fields", "/tests/shop", "test.case.name", "env=gcp/staging"},
 		"favorites": {"loghorn.favorites", "where_sql", `favorites."`, "loghorn.fields"},
 		"incident":  {"favorites.slow_cart", "baseline"},
 	} {
@@ -183,6 +184,7 @@ func TestQuerySQLFavorites(t *testing.T) {
 type helpExample struct {
 	sql   string
 	tests bool
+	view  string // the -view of a Trace or Aggregate example, else empty
 }
 
 // helpExamples are the SQL statements query's help and the topics teach: each -sql '...'
@@ -198,16 +200,21 @@ func helpExamples(t *testing.T) []helpExample {
 		if tests {
 			l = "loghorn query -sql " + strings.TrimPrefix(l, "loghorn query -tests -sql ")
 		}
+		view := ""
+		if rest, ok := strings.CutPrefix(l, "loghorn query -view "); ok {
+			view, rest, _ = strings.Cut(rest, " ")
+			l = "loghorn query " + rest
+		}
 		switch {
 		case strings.HasPrefix(l, "loghorn query -sql '") && strings.HasSuffix(l, "'"):
 			q := strings.TrimSuffix(strings.TrimPrefix(l, "loghorn query -sql '"), "'")
-			out = append(out, helpExample{strings.ReplaceAll(q, `'\''`, "'"), tests})
+			out = append(out, helpExample{strings.ReplaceAll(q, `'\''`, "'"), tests, view})
 		case strings.HasPrefix(l, "loghorn query -sql @- <<'SQL'"):
 			var b []string
 			for i++; i < len(lines) && strings.TrimSpace(lines[i]) != "SQL"; i++ {
 				b = append(b, lines[i])
 			}
-			out = append(out, helpExample{strings.Join(b, "\n"), tests})
+			out = append(out, helpExample{strings.Join(b, "\n"), tests, view})
 		}
 	}
 	return out
@@ -260,14 +267,21 @@ func TestQueryUsageExamplesRun(t *testing.T) {
 	if len(ex) < 8 {
 		t.Fatalf("found only %d examples in the help", len(ex))
 	}
-	tests := 0
+	tests, views := 0, 0
 	for _, q := range ex {
 		if q.tests {
 			tests++
 		}
-		if r := runCLI(t, opts{sql: "@-", tests: q.tests}, strings.NewReader(q.sql), path); r.code != 0 {
-			t.Errorf("exit %d for (tests %v)\n%s\nstderr %q", r.code, q.tests, q.sql, r.stderr)
+		r := runCLI(t, opts{sql: "@-", tests: q.tests, view: q.view}, strings.NewReader(q.sql), path)
+		if r.code != 0 || (q.view != "" && r.stdout == "") {
+			t.Errorf("exit %d for (tests %v, view %q)\n%s\nstdout %q\nstderr %q", r.code, q.tests, q.view, q.sql, r.stdout, r.stderr)
 		}
+		if q.view != "" {
+			views++
+		}
+	}
+	if views < 2 {
+		t.Errorf("found %d -view -sql examples in the help, want at least 2", views)
 	}
 	if tests == 0 {
 		t.Error("found no -tests -sql examples in the help")

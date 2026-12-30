@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jimbeveridge/loghorn/internal/duckstore"
+	"github.com/jimbeveridge/loghorn/internal/record"
 	"github.com/jimbeveridge/loghorn/internal/sock"
 )
 
@@ -159,8 +160,54 @@ func TestImportAnswersAfterCommit(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("got %d %q", code, body)
 	}
-	if !s.st.Synced() {
-		t.Error("the 200 came before everything was written")
+	// The answer follows the sink's commit: the rows are readable at once
+	// (Synced covers only the live writer's queue, not imports).
+	if got := len(records(s)); got != len(lines) {
+		t.Errorf("right after the 200, %d of %d lines readable", got, len(lines))
+	}
+}
+
+// TestImportSeenRightAfterAnswer: every line is readable as soon as the 200
+// comes, and still once, no more, after the idle publish has moved them to
+// import files and removed the scratch file.
+func TestImportSeenRightAfterAnswer(t *testing.T) {
+	o := testOpts(t)
+	s := start(t, o)
+	s.st.SetImportIdle(50 * time.Millisecond)
+	lines := make([]string, 50)
+	for i := range lines {
+		lines[i] = lineOf(fmt.Sprintf("seen %d", i))
+	}
+	code, body, res := postImport(t, s, sock.ImportHeader{App: "capture", RunID: "seen"}, append(lines, `{"span":`+importSpan+`}`)...)
+	if code != 200 || res.Records != len(lines) || res.Spans != 1 {
+		t.Fatalf("got %d %q %+v", code, body, res)
+	}
+	want := len(lines) + 1
+	if got := len(records(s)); got != want {
+		t.Fatalf("right after the 200, %d of %d records readable", got, want)
+	}
+	dir := filepath.Join(o.DataDir, duckstore.ImportDir)
+	waitFor(t, "the idle publish to empty "+dir, func() bool {
+		ents, err := os.ReadDir(dir)
+		return err == nil && len(ents) == 0
+	})
+	if got := len(records(s)); got != want {
+		t.Errorf("after the publish, %d records readable, want %d", got, want)
+	}
+}
+
+// TestImportRefusedRecordCounted: a record the sink refuses for its own
+// data is skipped, counted in the answer, and the rest are stored.
+func TestImportRefusedRecordCounted(t *testing.T) {
+	s := start(t, testOpts(t))
+	s.st.SetRejectRow(func(r record.Record) bool { return strings.Contains(string(r.Raw), "bad one") })
+	code, body, res := postImport(t, s, sock.ImportHeader{App: "capture", RunID: "rej"},
+		lineOf("good one"), lineOf("bad one"), lineOf("good two"))
+	if code != 200 || res.Skipped != 1 || res.Records != 3 {
+		t.Fatalf("got %d %q %+v; want 200 with one skipped", code, body, res)
+	}
+	if got := stored(s); got != "good one\ngood two\n" {
+		t.Errorf("stored %q", got)
 	}
 }
 
@@ -202,5 +249,80 @@ func TestImportMemoryServe503(t *testing.T) {
 	}
 	if n := len(records(s)); n != 0 {
 		t.Errorf("%d records stored in a memory serve", n)
+	}
+}
+
+// TestReplaceArtifacts: over the socket, a request that names only artifacts
+// deletes their earlier copy.
+func TestReplaceArtifacts(t *testing.T) {
+	s := start(t, testOpts(t))
+	send := func(msg string) sock.ImportResult {
+		t.Helper()
+		line := func(extra string) string {
+			return lineOf(`{"message":"` + msg + `","otel.resource.gh.artifact_id":"21"` + extra + `}`)
+		}
+		mark := func(event string) string {
+			return line(`,"otel.scope.name":"loghorn.import","event.name":"loghorn.import.` + event + `"`)
+		}
+		code, body, res := postImport(t, s, sock.ImportHeader{App: "r", RunID: msg}, mark("started"), line(""), mark("finished"))
+		if code != 200 || res.Records != 3 {
+			t.Fatalf("got %d %q %+v", code, body, res)
+		}
+		return res
+	}
+	send("old")
+	res := send("new")
+	b, err := json.Marshal(sock.ReplaceRequest{ArtifactIDs: []string{"21"}, Before: res.FirstID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := sock.ClientWait(s.o.Socket, time.Minute).Post("http://loghorn"+sock.ReplacePath, "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got sock.ReplaceResult
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil || resp.StatusCode != 200 || got.Removed != 3 {
+		t.Fatalf("status %d, %+v, %v; want 3 removed", resp.StatusCode, got, err)
+	}
+	left := records(s)
+	for _, r := range left {
+		if strings.Contains(string(r.Raw), `"old"`) {
+			t.Errorf("still stored: %s", r.Raw)
+		}
+	}
+	if len(left) != 3 {
+		t.Errorf("%d records left, want 3", len(left))
+	}
+}
+
+// A time printed only in part is completed from the header's reference, and
+// from serve's clock when the client sends none.
+func TestImportRefTime(t *testing.T) {
+	const line = "I1120 10:00:00.000000    1234 server.go:42] started"
+	day := func(y, m, d int) time.Time { return time.Date(y, time.Month(m), d, 12, 0, 0, 0, time.Local) }
+	for name, c := range map[string]struct {
+		ref  time.Time
+		want string
+	}{
+		"file time":   {day(2026, 1, 5), "2025-11-20"},
+		"serve clock": {time.Time{}, "2026-11-20"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := testOpts(t)
+			o.Now = func() time.Time { return day(2027, 1, 5) }
+			s := start(t, o)
+			code, body, res := postImport(t, s, sock.ImportHeader{App: "capture", RunID: "r", RefTime: c.ref}, lineOf(line))
+			if code != 200 || res.Records != 1 {
+				t.Fatalf("got %d %q %+v", code, body, res)
+			}
+			recs := records(s)
+			if len(recs) != 1 {
+				t.Fatalf("stored %d records, want 1", len(recs))
+			}
+			if got := recs[0].Time.In(time.Local).Format(time.DateOnly); got != c.want {
+				t.Errorf("stored on %s, want %s", got, c.want)
+			}
+		})
 	}
 }

@@ -3,6 +3,8 @@ package duckstore
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -38,7 +40,7 @@ var columns = []struct{ name, typ string }{
 
 // testKeysSQL is isTestRecord over the attributes column: the one SQL form
 // (its key list is testMarkKeys).
-const testKeysSQL = `coalesce(len(list_filter(json_keys(attributes), lambda k: starts_with(k, 'test.') OR starts_with(k, 'otel.resource.test.') OR k IN ('gh.job_id', 'otel.resource.gh.job_id', 'gh.run_attempt', 'otel.resource.gh.run_attempt', 'loghorn.test', 'otel.resource.loghorn.test'))) > 0, false)`
+const testKeysSQL = `coalesce(len(list_filter(json_keys(attributes), lambda k: starts_with(k, 'test.') OR starts_with(k, 'otel.resource.test.') OR k IN ('gh.job_id', 'otel.resource.gh.job_id', 'gh.run_attempt', 'otel.resource.gh.run_attempt', 'gh.artifact_id', 'otel.resource.gh.artifact_id', 'loghorn.test', 'otel.resource.loghorn.test'))) > 0, false)`
 
 // envSQL is _env as SQL computes it (envOf is the Go form):
 // "<cloud.provider or local>/<deployment.environment.name or dev>". The
@@ -82,11 +84,14 @@ func fieldsDDL(ref string) string {
 // recordsTable holds logs and spans alike; _source tells them apart.
 const recordsTable = "records"
 
-// part is one records table: in memory or in the database file.
+// part is one records table: in memory, in the database file, or in an
+// import sink's scratch file (imported: written by the sink, never by the
+// writer, and not hot).
 type part struct {
 	alias    string // catalog
 	writable bool
 	file     bool
+	imported bool
 }
 
 func (p *part) ref() string          { return ident(p.alias) + ".main." + recordsTable }
@@ -109,6 +114,33 @@ func recordsView(tests bool) string {
 		return sessionSchema + "all_test_records"
 	}
 	return sessionSchema + "all_app_records"
+}
+
+// countRanges is how many id ranges CountModes puts in one query.
+const countRanges = 200
+
+// ModeCount is how many logs and spans one mode holds.
+type ModeCount struct{ Logs, Spans int }
+
+// CountModes counts the app and the test records whose id is in one of ids,
+// each a first and a last id. The caller holds ReadLock.
+func (e *Engine) CountModes(ids [][2]int64) (app, tests ModeCount, err error) {
+	for chunk := range slices.Chunk(ids, countRanges) {
+		cond := make([]string, len(chunk))
+		for i, r := range chunk {
+			cond[i] = fmt.Sprintf("_id BETWEEN %d AND %d", r[0], r[1])
+		}
+		for _, n := range []*ModeCount{&app, &tests} {
+			var all, spans int
+			if err := e.db.QueryRow("SELECT count(*), count(*) FILTER (WHERE _source = "+lit(record.SourceOtel)+") FROM "+recordsView(n == &tests)+
+				" WHERE "+strings.Join(cond, " OR ")).Scan(&all, &spans); err != nil {
+				return app, tests, err
+			}
+			n.Logs += all - spans
+			n.Spans += spans
+		}
+	}
+	return app, tests, nil
 }
 
 // RecordsView is the view holding one mode's records, with all_records'

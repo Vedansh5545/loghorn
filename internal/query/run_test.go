@@ -104,6 +104,66 @@ func TestFilterIn(t *testing.T) {
 	eq(t, seqs(run(t, recs, s, q)), []int{3})
 }
 
+func TestFilterStringOps(t *testing.T) {
+	s := sch(schema.Field{Path: "q", Type: schema.TString})
+	recs := []record.Record{rec(1, t0, "", "q", "Alpha"), rec(2, t0, "", "q", "alps"),
+		rec(3, t0, "", "q", "beta"), rec(4, t0, "", "q", "50%"), rec(5, t0, "")}
+	for _, c := range []struct {
+		op   string
+		vals []string
+		want []int
+	}{
+		{"starts-with", []string{"AL"}, []int{1, 2}},
+		{"starts-with", []string{"50%"}, []int{4}},
+		{"starts-with", []string{"be", "50"}, []int{3, 4}},
+		{"like", []string{"al%"}, []int{2}},
+		{"like", []string{`50\%`}, []int{4}},
+		{"like", []string{"_lpha", "bet_"}, []int{1, 3}},
+		{"not-like", []string{"al%", "Al%"}, []int{3, 4, 5}},
+		{"not-like", []string{"al%"}, []int{1, 3, 4, 5}},
+		{"contains", []string{"LPH", "et"}, []int{1, 3}},
+		{"not-contains", []string{"lph", "et"}, []int{2, 4, 5}},
+		{"=", []string{"alps", "beta"}, []int{2, 3}},
+		{"!=", []string{"alps", "beta"}, []int{1, 4, 5}},
+	} {
+		q := Query{Sort: Sort{Field: "timestamp"}, Filters: []Filter{{Field: "q", Op: c.op, Values: c.vals}}}
+		if got := seqs(run(t, recs, s, q)); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%s %v: got %v want %v", c.op, c.vals, got, c.want)
+		}
+	}
+}
+
+func TestFilterSeveralTyped(t *testing.T) {
+	for _, c := range []struct {
+		typ      schema.Type
+		in       []any // the last value doesn't fit the type
+		operands []string
+	}{
+		{schema.TInt, []any{json.Number("1"), json.Number("2"), json.Number("3"), "x"}, []string{"1", "3"}},
+		{schema.TFloat, []any{json.Number("1.5"), json.Number("2"), json.Number("2.5"), "x"}, []string{"1.5", "2.5"}},
+		{schema.TDuration, []any{"1ms", "2ms", "3ms", "x"}, []string{"1ms", "3ms"}},
+	} {
+		s := sch(schema.Field{Path: "v", Type: c.typ})
+		var recs []record.Record
+		for i, v := range c.in {
+			recs = append(recs, rec(i+1, t0, "", "v", v))
+		}
+		recs = append(recs, rec(5, t0, "")) // no such field
+		for _, op := range []struct {
+			op   string
+			want []int
+		}{
+			{"=", []int{1, 3}}, {"in", []int{1, 3}},
+			{"!=", []int{2, 5}}, {"not-in", []int{2, 5}},
+		} {
+			q := Query{Sort: Sort{Field: "timestamp"}, Filters: []Filter{{Field: "v", Op: op.op, Values: c.operands}}}
+			if got := seqs(run(t, recs, s, q)); fmt.Sprint(got) != fmt.Sprint(op.want) {
+				t.Errorf("%s %s: got %v want %v", c.typ, op.op, got, op.want)
+			}
+		}
+	}
+}
+
 func TestFilterContainsCaseInsensitive(t *testing.T) {
 	s := sch(schema.Field{Path: "q", Type: schema.TString})
 	recs := []record.Record{rec(1, t0, "", "q", "SELECT * FROM Users"), rec(2, t0, "", "q", "insert")}
@@ -399,9 +459,10 @@ func TestQuery50kUnder2s(t *testing.T) {
 		t.Skip("slow")
 	}
 	// A slow machine's time says nothing about loghorn: GitHub's Intel Macs take
-	// 6s, and WSL2 (its kernel names Microsoft) has a slow disk.
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
-		t.Skip("speed is not checked on Intel Macs")
+	// 6s and its Windows machines about 2s, and WSL2 (its kernel names Microsoft)
+	// has a slow disk.
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
+		t.Skip("speed is not checked on Windows or Intel Macs")
 	}
 	if v, _ := os.ReadFile("/proc/version"); bytes.Contains(bytes.ToLower(v), []byte("microsoft")) {
 		t.Skip("speed is not checked under WSL2")
@@ -493,9 +554,9 @@ func TestIntervalColumns(t *testing.T) {
 	if len(res.Columns) != 1 || res.Columns[0].Path != "bar" {
 		t.Fatalf("explicit columns = %+v", res.Columns)
 	}
-	// A pin no matched record holds is dropped; with none left, fill shows
-	// the inferred columns.
-	q.Columns = []string{"foo"}
+	// A built-in's pin no matched record holds is dropped; with none left,
+	// fill shows the inferred columns.
+	q.Columns = []string{"http.method"}
 	res = run(t, recs, s, q)
 	if len(res.Columns) != 1 || res.Columns[0].Path != "bar" || !res.Columns[0].Adaptive {
 		t.Fatalf("absent pin columns = %+v", res.Columns)
@@ -739,6 +800,108 @@ func TestTimeOrderPagesBound(t *testing.T) {
 		res := run(t, recs, s, Query{Range: allTime, Sort: c.sort, Limit: c.limit, Offset: c.offset})
 		if got := seqs(res); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: seqs %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// cursorFixture is records 1 to 7 of TestTimeOrderPagesBound: 3, 4 and 5
+// share a time, 7 is untimed. Newest first they are 6 5 4 3 2 1 7.
+func cursorFixture() (schema.Schema, []record.Record) {
+	at := func(sec int) time.Time { return t0.Add(time.Duration(sec) * time.Second) }
+	untimed := time.Date(1600, 1, 1, 0, 0, 0, 0, time.UTC) // stored as NULL _time
+	return sch(schema.Field{Path: "x", Type: schema.TString}), []record.Record{
+		rec(1, at(1), ""), rec(2, at(2), ""), rec(3, at(3), ""), rec(4, at(3), ""),
+		rec(5, at(3), ""), rec(6, at(4), ""), rec(7, untimed, ""),
+	}
+}
+
+func TestCursorPages(t *testing.T) {
+	s, recs := cursorFixture()
+	for _, c := range []struct {
+		name      string
+		cursor    *Cursor
+		want      []int
+		remaining int
+	}{
+		{"none", nil, []int{6, 5}, 5},
+		{"after 5", &Cursor{Seq: 5}, []int{4, 3}, 3},
+		{"after 4", &Cursor{Seq: 4}, []int{3, 2}, 2},
+		{"after 1", &Cursor{Seq: 1}, []int{7}, 0},
+		{"after the untimed one", &Cursor{Seq: 7}, []int{}, 0},
+		{"from 5", &Cursor{Seq: 5, Include: true}, []int{5, 4}, 4},
+		{"from the untimed one", &Cursor{Seq: 7, Include: true}, []int{7}, 0},
+		{"not matched", &Cursor{Seq: 99}, []int{}, 0},
+	} {
+		res := run(t, recs, s, Query{Range: allTime, Limit: 2, Cursor: c.cursor})
+		if got := seqs(res); fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("%s: seqs %v, want %v", c.name, got, c.want)
+		}
+		if res.Remaining != c.remaining || res.Truncated != (c.remaining > 0) || res.Matched != 7 {
+			t.Errorf("%s: remaining=%d truncated=%v matched=%d, want remaining %d, matched 7",
+				c.name, res.Remaining, res.Truncated, res.Matched, c.remaining)
+		}
+	}
+}
+
+// Times apart by less than a microsecond page apart: the cursor and the
+// page's bound keep nanoseconds, in both time orders.
+func TestCursorNanoseconds(t *testing.T) {
+	s := sch(schema.Field{Path: "x", Type: schema.TString})
+	var recs []record.Record
+	for i := 1; i <= 5; i++ {
+		recs = append(recs, rec(i, t0.Add(time.Duration(i)*100*time.Nanosecond), ""))
+	}
+	eq(t, seqs(run(t, recs, s, Query{Range: allTime, Limit: 2, Cursor: &Cursor{Seq: 4}})), []int{3, 2})
+	eq(t, seqs(run(t, recs, s, Query{Range: allTime, Limit: 2, Sort: Sort{Field: "timestamp"}})), []int{1, 2})
+}
+
+func TestCursorSkipsLaterArrivals(t *testing.T) {
+	s, recs := cursorFixture()
+	recs = recs[:6]
+	eq(t, seqs(run(t, recs, s, Query{Range: allTime, Limit: 2})), []int{6, 5})
+	recs = append(recs, rec(8, t0.Add(time.Hour), ""))
+	res := run(t, recs, s, Query{Range: allTime, Limit: 2, Cursor: &Cursor{Seq: 5}})
+	eq(t, seqs(res), []int{4, 3})
+	if res.Matched != 7 || res.Remaining != 2 {
+		t.Errorf("matched=%d remaining=%d, want 7 and 2", res.Matched, res.Remaining)
+	}
+}
+
+func TestReadingOrder(t *testing.T) {
+	s, recs := cursorFixture()
+	for _, c := range []struct {
+		limit  int
+		cursor *Cursor
+		want   []int
+	}{
+		{3, nil, []int{4, 5, 6}},
+		{2, &Cursor{Seq: 4}, []int{2, 3}},
+		{7, nil, []int{7, 1, 2, 3, 4, 5, 6}},
+	} {
+		res := run(t, recs, s, Query{Range: allTime, Reading: true, Limit: c.limit, Cursor: c.cursor})
+		eq(t, seqs(res), c.want)
+	}
+}
+
+func TestCursorRefused(t *testing.T) {
+	cur := &Cursor{Seq: 1}
+	if err := (Query{Cursor: cur, Offset: 1}).Validate(sch()); err == nil {
+		t.Error("cursor with an offset accepted")
+	}
+	for _, c := range []struct {
+		sort Sort
+		ok   bool
+	}{
+		{Sort{}, true},
+		{Sort{Field: "timestamp", Desc: true}, true},
+		{Sort{Field: "timestamp"}, false},
+		{Sort{Field: "x"}, false},
+		{Sort{Field: "x", Desc: true}, false},
+	} {
+		for name, q := range map[string]Query{"cursor": {Sort: c.sort, Cursor: cur}, "reading": {Sort: c.sort, Reading: true}} {
+			if err := q.Validate(sch()); (err == nil) != c.ok {
+				t.Errorf("%s with sort %+v: err = %v", name, c.sort, err)
+			}
 		}
 	}
 }

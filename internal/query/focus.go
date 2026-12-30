@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,9 +28,8 @@ const (
 // environment, then the worktree.
 var Facets = []Facet{FacetEnv, FacetRepo, FacetBranch}
 
-// LegacyFocusKeys are keys an older focus carried. A focus's JSON and URL
-// parameters still read them for one release and skip them; -focus refuses
-// them.
+// LegacyFocusKeys are keys an older focus carried. A focus's JSON still
+// reads them for one release and skips them; -focus refuses them.
 var LegacyFocusKeys = []string{"run", "at", "host", "service", "commit"}
 
 // legacyKey reports whether k is a legacy key that is no longer a facet.
@@ -106,9 +104,9 @@ func knownFacet(s string) (Facet, bool) {
 // must send its app with it, or the focus applies to the request's app.
 //
 // A new field must be threaded through MarshalJSON, UnmarshalJSON,
-// Validate, FocusFromValues, Values, ParseFocusFlag, Key and String, the
-// web's focusURL keys, and every setFocus call in focus.js (pickEnvBox,
-// pickWorktree, adoptDefault), or it is silently dropped.
+// Validate, ParseFocusFlag, Key and String, the page URL (pageurl's
+// Page.Focus and its twin, web's focusURL), and what builds a focus in
+// focus.js (nextFocus, setBranch, adoptDefault), or it is silently dropped.
 type Focus struct {
 	App string
 	// Tests is the mode: test records (those of a process marked a test,
@@ -322,43 +320,6 @@ func (f Focus) Validate() error {
 	return nil
 }
 
-// modeParam is the URL parameter of the mode, and modeTests its value for
-// test mode (no parameter is app mode).
-const (
-	modeParam = "mode"
-	modeTests = "tests"
-)
-
-// FocusFromValues reads a focus from URL parameters: the facet names and
-// mode=tests (test mode); a LegacyFocusKeys key is skipped. The old
-// tests=only and env=dev/test are test mode and env=dev/app app mode, read
-// for one release, each with no env constraint. It returns nil, nil when
-// neither a mode, the old tests nor a facet is present (service alone is
-// still the page's alias of app). An empty facet value is NULL, but an env
-// of "" or "*" is no constraint (All environments).
-func FocusFromValues(v url.Values) (*Focus, error) {
-	present := v.Has("tests") || v.Has(modeParam)
-	for _, fc := range Facets {
-		if v.Has(string(fc)) {
-			present = true
-		}
-	}
-	if !present {
-		return nil, nil
-	}
-	var f Focus
-	for _, fc := range Facets {
-		if v.Has(string(fc)) && !(fc == FacetEnv && allEnvs(v.Get(string(fc)))) {
-			f.set(fc, v.Get(string(fc)))
-		}
-	}
-	f.oldEnv()
-	if v.Get(modeParam) == modeTests || v.Get("tests") == oldTestsOnly {
-		f.Tests = true
-	}
-	return &f, nil
-}
-
 // set constrains fc to s, an empty s meaning NULL.
 func (f *Focus) set(fc Facet, s string) {
 	if f.Constraints == nil {
@@ -369,27 +330,6 @@ func (f *Focus) set(fc Facet, s string) {
 		return
 	}
 	f.Constraints[fc] = &s
-}
-
-// Values is the focus as URL parameters, FocusFromValues' inverse: NULL is
-// an empty value, and test mode is mode=tests (never the old tests).
-func (f Focus) Values() url.Values {
-	v := url.Values{}
-	for _, fc := range Facets {
-		c, ok := f.Constraints[fc]
-		if !ok {
-			continue
-		}
-		if c == nil {
-			v.Set(string(fc), "")
-		} else {
-			v.Set(string(fc), *c)
-		}
-	}
-	if f.Tests {
-		v.Set(modeParam, modeTests)
-	}
-	return v
 }
 
 // ParseFocusFlag reads the -focus flag's form: comma-separated key=value
@@ -413,7 +353,7 @@ func ParseFocusFlag(s string) (Focus, error) {
 		case "run":
 			return f, fmt.Errorf("focus: run= was removed: filter on loghorn.run.id or service.instance.id, or set the range")
 		case "tests":
-			return f, fmt.Errorf("focus: tests= was removed: add -tests")
+			return f, fmt.Errorf("focus: tests= was removed: use a /tests/ link")
 		case "at":
 			return f, fmt.Errorf("focus: at= was removed: set the range")
 		case "host":
@@ -430,7 +370,7 @@ func ParseFocusFlag(s string) (Focus, error) {
 			if fc == FacetEnv {
 				switch val {
 				case record.EnvDevTest:
-					return f, fmt.Errorf("focus: env=%s was removed: test data is a mode now; add -tests", record.EnvDevTest)
+					return f, fmt.Errorf("focus: env=%s was removed: test data is a mode now; use a /tests/ link", record.EnvDevTest)
 				case record.EnvDevApp:
 					return f, fmt.Errorf("focus: env=%s was removed: app data is the default; drop env= or use env=%s", record.EnvDevApp, record.EnvDefault)
 				}

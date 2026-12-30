@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"sort"
 	"testing"
@@ -197,5 +198,30 @@ func TestAppsByMode(t *testing.T) {
 	}
 	if a, err := s.Apps("otel", true, time.Time{}, time.Time{}); err != nil || !reflect.DeepEqual(a, []Count{{"runner", 2}, {"shop", 1}}) {
 		t.Errorf("test mode = %v, %v; want runner 2, shop 1", a, err)
+	}
+}
+
+// TestTracesRecords: the named traces come whole, app and test mode alike,
+// whatever the case of the IDs; another trace does not.
+func TestTracesRecords(t *testing.T) {
+	s := New(ModeHistorical)
+	defer s.Close()
+	base := focusBase()
+	ids := addAll(s, []record.Record{
+		modeSpan(t, "shop", "b1", "1", "", base, false),
+		modeSpan(t, "runner", "b2", "2", "", base.Add(time.Millisecond), true),
+		modeSpan(t, "shop", "b3", "3", "", base.Add(2*time.Millisecond), false),
+	})
+	recs, err := s.TracesRecords(context.Background(), []string{fmt.Sprintf("%032s", "B1"), " ", fmt.Sprintf("%032s", "b2"), fmt.Sprintf("%032s", "b1")})
+	var got []int
+	for _, r := range recs {
+		got = append(got, r.Seq)
+	}
+	sort.Ints(got)
+	if err != nil || !reflect.DeepEqual(got, ids[:2]) {
+		t.Errorf("traces = %v, %v; want %v", got, err, ids[:2])
+	}
+	if recs, err := s.TracesRecords(context.Background(), []string{"", "0000"}); recs != nil || err != nil {
+		t.Errorf("no ids = %v, %v; want nil, nil", recs, err)
 	}
 }

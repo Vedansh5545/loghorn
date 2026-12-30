@@ -345,6 +345,30 @@ func TestRecordEventStackText(t *testing.T) {
 	}
 }
 
+// TestRecordFields: the answer names the record's fields, and the trace and
+// span it belongs to, for the Live view's pane.
+func TestRecordFields(t *testing.T) {
+	logf := filepath.Join(t.TempDir(), "app.log")
+	line := `{"severity":"INFO","time":"2026-11-17T17:00:01.000Z","message":"hi","http":{"status":200},"trace":"projects/p/traces/0000000000000000000000000000000A","spanId":"000000000000000a","logging.googleapis.com/labels":{"schema":"app"}}` + "\n"
+	if err := os.WriteFile(logf, []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, logf)
+	var got struct {
+		Fields          []string
+		TraceID, SpanID string
+	}
+	f.getJSON(t, "/api/record?seq=1", &got)
+	for _, p := range []string{"http.status", "message", "severity"} {
+		if !slices.Contains(got.Fields, p) {
+			t.Errorf("fields = %q, want %s in them", got.Fields, p)
+		}
+	}
+	if !slices.IsSorted(got.Fields) || got.TraceID != "0000000000000000000000000000000a" || got.SpanID != "000000000000000a" {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestRecordSQLFormatted(t *testing.T) {
 	f := newFixture(t, pino)
 	sdir := f.svcDir("default")
@@ -541,6 +565,54 @@ func TestIndexServed(t *testing.T) {
 	code, _ := f.do(t, http.MethodGet, "/nope", "", "")
 	if code != 404 {
 		t.Fatalf("GET /nope = %d; want 404", code)
+	}
+}
+
+// TestPageRoutes: every page URL's path answers with the page itself, not a
+// redirect (which would lose an escaped slash), and nothing else does.
+func TestPageRoutes(t *testing.T) {
+	f := newFixture(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	get := func(path, host string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, f.srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if host != "" {
+			req.Host = host
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, b
+	}
+	page := []byte("<title>loghorn</title>")
+	for _, p := range []string{
+		"/", "/app", "/tests", "/app/shop", "/tests/shop/checkout.submit", "/app/*", "/app/shop/logs",
+		"/app/shop/GET%20%2Fusers%2F%7Bid%7D", "/app/a%2F%2Fb/x", "/app/shop/a%2F%2Fb", "/app/shop/50%25",
+		"/app/shop/a%3Fb%23c", "/app/shop/it%27s", "/app/shop/a+b", "/app/gr%C3%B6%C3%9Fe/x", "/app?app=..",
+		"/app/shop?env=local/dev&q=nonsense",
+	} {
+		if code, b := get(p, ""); code != 200 || !bytes.Contains(b, page) {
+			t.Errorf("GET %s = %d %.200s; want the page", p, code, b)
+		}
+	}
+	for _, p := range []string{"/app/shop/logs/x", "/other", "/app/shop/", "/other/shop", "/tests/"} {
+		if code, b := get(p, ""); code != 404 || bytes.Contains(b, page) {
+			t.Errorf("GET %s = %d %.200s; want 404", p, code, b)
+		}
+	}
+	for _, p := range []string{"/app", "/app/shop", "/tests/shop/x"} {
+		if code, b := get(p, "evil.example"); code != 403 {
+			t.Errorf("GET %s for a foreign Host = %d %.200s; want 403", p, code, b)
+		}
 	}
 }
 
@@ -1306,8 +1378,8 @@ func TestQueryEndpointFocus(t *testing.T) {
 		}
 		return res
 	}
-	// No focus: the default, main's worktree.
-	if r := run(""); r.Matched != 2 {
+	// No focus: the default, every branch.
+	if r := run(""); r.Matched != 4 {
 		t.Errorf("no focus: %+v", r)
 	}
 	if r := run(`,"focus":{}`); r.Matched != 4 {
@@ -1442,8 +1514,10 @@ func modeServer(t *testing.T, modes ...bool) *http.Client {
 // empty, never when the query's own mode has records (a filter that matched
 // nothing), and never when the query found rows.
 func TestNoResultsHint(t *testing.T) {
-	const addTests = "there are no app records; test records are separate: add -tests"
-	const dropTests = "there are no test records; app records are separate: drop -tests"
+	const addTests = "there are no app records; test records are separate: use a /tests/ link"
+	const addTestsSQL = "there are no app records; test records are separate: add -tests"
+	const dropTests = "there are no test records; app records are separate: use an /app/ link"
+	const dropTestsSQL = "there are no test records; app records are separate: drop -tests"
 	note := func(c *http.Client, path, body string) string {
 		t.Helper()
 		resp, b := postSQL(t, c, "http://loghorn"+path, body)
@@ -1471,7 +1545,7 @@ func TestNoResultsHint(t *testing.T) {
 			t.Errorf("tests only, test mode with rows, format %q: note %q", format, got)
 		}
 	}
-	if got := note(testsOnly, "/api/sql", sqlBody(false)); got != addTests {
+	if got := note(testsOnly, "/api/sql", sqlBody(false)); got != addTestsSQL {
 		t.Errorf("tests only, /api/sql app mode: note %q", got)
 	}
 	if got := note(testsOnly, "/api/sql", sqlBody(true)); got != "" {
@@ -1489,7 +1563,7 @@ func TestNoResultsHint(t *testing.T) {
 	if got := note(appsOnly, "/api/sql", `{"sql":"SELECT * FROM spans WHERE name = 'none'"}`); got != "" {
 		t.Errorf("apps only, /api/sql app mode no rows: note %q", got)
 	}
-	if got := note(appsOnly, "/api/sql", sqlBody(true)); got != dropTests {
+	if got := note(appsOnly, "/api/sql", sqlBody(true)); got != dropTestsSQL {
 		t.Errorf("apps only, /api/sql test mode: note %q", got)
 	}
 	both := modeServer(t, false, true)
@@ -1515,8 +1589,8 @@ func TestAggregateFocusParam(t *testing.T) {
 		f.postJSON(t, "/api/aggregate", aggBody(append([]string{`"app":"shop-api"`, aSpans}, extra...)...), &got)
 		return got.Traces
 	}
-	if n := traces(); n != 2 { // the default focus: main
-		t.Errorf("no focus: %d traces; want 2", n)
+	if n := traces(); n != 3 { // the default focus: every branch
+		t.Errorf("no focus: %d traces; want 3", n)
 	}
 	if n := traces(`"focus":{}`); n != 3 {
 		t.Errorf("empty focus: %d traces; want 3", n)
@@ -1528,5 +1602,114 @@ func TestAggregateFocusParam(t *testing.T) {
 	wantError(t, code, 400, b)
 	if !strings.Contains(string(b), "bad focus") {
 		t.Errorf("bad focus: %s", b)
+	}
+}
+
+// TestResolveTracesAPI: entries resolve to sorted IDs; short and ambiguous
+// prefixes and oversize sets are usage errors, an unknown prefix a 404.
+func TestResolveTracesAPI(t *testing.T) {
+	var lines []string
+	for _, tid := range []string{"4bf9a1c2", "4bf9a1d0", "77e0d3"} {
+		lines = append(lines, fmt.Sprintf(`{"trace_id":"%s","span_id":"0000000000000001","name":"GET /cart","start":"2026-11-17T17:00:00Z","end":"2026-11-17T17:00:01Z","duration_ms":1000,"kind":"server","service.name":"shop-api"}`, tid+strings.Repeat("0", 32-len(tid))))
+	}
+	file := filepath.Join(t.TempDir(), "spans.jsonl")
+	if err := os.WriteFile(file, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixture(t, file)
+	full := func(p string) string { return p + strings.Repeat("0", 32-len(p)) }
+
+	var ok struct{ IDs []string }
+	f.getJSON(t, "/api/traces/resolve?id=77E0D3&id=4bf9a1c2,%204bf9a1c2", &ok)
+	if want := []string{full("4bf9a1c2"), full("77e0d3")}; !reflect.DeepEqual(ok.IDs, want) {
+		t.Fatalf("ids = %v, want %v", ok.IDs, want)
+	}
+
+	many := "/api/traces/resolve?id=" + strings.Repeat("a", 6) + "&id=" + strings.Repeat("b", 6)
+	for i := 0; i < 1000; i++ {
+		many += fmt.Sprintf("&id=%06x", 0x100000+i)
+	}
+	for _, tc := range []struct {
+		path   string
+		code   int
+		usage  bool
+		prefix string
+		msg    string
+	}{
+		{"/api/traces/resolve?id=4bf9", 400, true, "4bf9", `trace ID prefix "4bf9": give at least 6 hex digits`},
+		{"/api/traces/resolve?id=4bf9a1", 400, true, "4bf9a1", `trace ID prefix "4bf9a1" matches several traces (` + full("4bf9a1c2") + ", " + full("4bf9a1d0") + `); give more digits`},
+		{"/api/traces/resolve?id=abcdef", 404, false, "abcdef", `no trace ID starts with "abcdef"`},
+		{"/api/traces/resolve", 400, true, "", "give at least one trace ID"},
+		{many, 400, true, "", "1002 traces; at most 1000 can be exported at once: narrow the set"},
+	} {
+		code, b := f.do(t, http.MethodGet, tc.path, "", "")
+		wantError(t, code, tc.code, b)
+		var e struct {
+			Error, Prefix string
+			Usage         bool
+		}
+		_ = json.Unmarshal(b, &e)
+		if e.Error != tc.msg || e.Prefix != tc.prefix || e.Usage != tc.usage {
+			t.Errorf("%.60s: %+v; want %q prefix %q usage %v", tc.path, e, tc.msg, tc.prefix, tc.usage)
+		}
+	}
+}
+
+// TestEventsLive: with ?live=1 the event stream also says what the writer has
+// stored, at once and again when that changes.
+func TestEventsLive(t *testing.T) {
+	var st *store.Store
+	f := newFixtureWith(t, func(o *Options) { st = o.Store }, "../../testdata/web/aggregate.jsonl")
+	open := func(path string, wait time.Duration) (next func() (event, data string, ok bool)) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		t.Cleanup(cancel) // ends the stream before the fixture's server closes
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, f.srv.URL+path, nil)
+		resp, err := f.srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		sc := bufio.NewScanner(resp.Body)
+		return func() (string, string, bool) {
+			event := ""
+			for sc.Scan() {
+				if v, ok := strings.CutPrefix(sc.Text(), "event: "); ok {
+					event = v
+				}
+				if v, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+					return event, v, true
+				}
+			}
+			return "", "", false
+		}
+	}
+	type state struct{ Written, Skipped int64 }
+	next := open("/api/events?live=1", 10*time.Second)
+	data := func() state {
+		t.Helper()
+		event, d, ok := next()
+		var s state
+		if !ok || event != "data" || json.Unmarshal([]byte(d), &s) != nil {
+			t.Fatalf("event %q, data %q, ok %v: want a data event", event, d, ok)
+		}
+		return s
+	}
+	if event, _, ok := next(); !ok || event != "instance" {
+		t.Fatalf("first event %q, want instance", event)
+	}
+	first := data()
+	st.Add(record.Record{Time: time.Date(2026, 11, 17, 17, 0, 0, 0, time.UTC)}, time.Time{})
+	if got := data(); got.Written <= first.Written || got.Skipped != 0 {
+		t.Errorf("after a record: %+v, was %+v", got, first)
+	}
+
+	plain := open("/api/events", 600*time.Millisecond)
+	if event, _, ok := plain(); !ok || event != "instance" {
+		t.Fatalf("first event %q, want instance", event)
+	}
+	st.Add(record.Record{Time: time.Date(2026, 11, 17, 17, 0, 1, 0, time.UTC)}, time.Time{})
+	if event, d, ok := plain(); ok {
+		t.Errorf("without live=1: event %q %q", event, d)
 	}
 }
